@@ -1,7 +1,10 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api, API_URL, WEB_BASE } from "@/src/utils/api";
+import { msgErro } from "@/src/utils/erro";
+import { PastaCompartilhar } from "@/src/components/office/PastaCompartilhar";
 
 type Doc = { doc_id: string; tipo: string; arquivo: string; origem: string; enviado_em: string | null; lido_em: string | null; lido: boolean; ilegivel: boolean; fiscal?: boolean; mes?: string | null };
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
@@ -19,19 +22,52 @@ const tipoFiscal = (arq: string) => {
 };
 
 /** Pasta do cliente: documentos da ficha e dos casos; notas, guias e recibos fiscais separados por mês. */
-export function PastaCliente({ docs }: { docs: Doc[] }) {
+export function PastaCliente({ cid, docs }: { cid: string; docs: Doc[] }) {
+  const [abrindo, setAbrindo] = useState<string | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [comp, setComp] = useState(false);
+  const abrir = async (d: Doc, baixar: boolean) => {
+    const chave = `${d.doc_id}-${baixar ? "b" : "a"}`;
+    setAbrindo(chave); setErro(null);
+    // No navegador a aba abre antes da espera (senão o bloqueador de janelas barra); no celular abre no navegador do sistema.
+    const w = Platform.OS === "web" && typeof window !== "undefined" ? window.open("", "_blank") : null;
+    try {
+      const r = await api<{ url: string }>(`/office/clients/${cid}/docs/${d.doc_id}/abrir`, { method: "POST" });
+      const url = `${WEB_BASE ? window.location.origin : API_URL}${r.url}${baixar ? "&baixar=1" : ""}`;
+      if (w) w.location.href = url; else await Linking.openURL(url);
+    } catch (e) { w?.close(); setErro(msgErro(e, "Não foi possível abrir o arquivo agora. Tente de novo.")); }
+    finally { setAbrindo(null); }
+  };
+  const botoes = (d: Doc) => (
+    <View style={s.acoes}>
+      {([[false, "eye-outline", "Abrir"], [true, "download-outline", "Baixar"]] as const).map(([b, ic, r]) => (
+        <Pressable key={r} onPress={() => abrir(d, b)} disabled={!!abrindo} style={s.mini} testID={`pasta-${b ? "baixar" : "abrir"}-${d.doc_id}`}
+          accessibilityRole="button" accessibilityLabel={`${r} ${d.arquivo}`}>
+          {abrindo === `${d.doc_id}-${b ? "b" : "a"}` ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name={ic} size={22} color={colors.brandPrimary} />}
+        </Pressable>
+      ))}
+    </View>
+  );
   const fiscais = docs.filter((d) => d.fiscal);
   const outros = docs.filter((d) => !d.fiscal);
   const mesDe = (d: Doc) => d.mes || (d.enviado_em ? new Date(d.enviado_em).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }).slice(0, 7) : "sem data");
   const meses = Array.from(new Set(fiscais.map(mesDe))).sort().reverse();
-  const [aberto, setAberto] = useState<string | null>(meses[0] || null);
+  const [escolhido, setAberto] = useState<string | null | undefined>(undefined);
+  const aberto = escolhido === undefined || (escolhido && !meses.includes(escolhido)) ? meses[0] || null : escolhido;  // acompanha a lista quando os documentos mudam
   const lidos = outros.filter((d) => d.lido).length;
   return (
     <View style={s.card} testID="pasta-cliente">
       <View style={s.cab}>
         <MaterialCommunityIcons name="folder-account-outline" size={24} color={colors.brandPrimary} />
-        <Text style={s.t} accessibilityRole="header">Pasta do cliente</Text>
+        <Text style={[s.t, { flex: 1 }]} accessibilityRole="header">Pasta do cliente</Text>
+        <Pressable onPress={() => setComp(!comp)} style={[s.comp, comp && { backgroundColor: colors.brandTertiary }]} testID="pasta-compartilhar-abrir"
+          accessibilityRole="button" accessibilityState={{ expanded: comp }}>
+          <MaterialCommunityIcons name="share-variant-outline" size={20} color={colors.brandPrimary} />
+          <Text style={[s.small, { color: colors.brandPrimary, fontWeight: "800" }]}>Compartilhar</Text>
+        </Pressable>
       </View>
+      {comp ? <PastaCompartilhar cid={cid} nomeMes={nomeMes} /> : null}
+      {erro ? <Text style={[s.small, { color: colors.error, fontWeight: "700" }]} testID="pasta-erro">{erro}</Text> : null}
       {fiscais.length ? (
         <View style={{ gap: spacing.xs }} testID="pasta-fiscal">
           <Text style={s.nome}>Notas, guias e recibos fiscais</Text>
@@ -55,6 +91,7 @@ export function PastaCliente({ docs }: { docs: Doc[] }) {
                         <Text style={s.nome}>{t}</Text>
                         <Text style={s.small}>{d.arquivo.replace(/\.(pdf|xml|json)$/i, "")} · {dt(d.enviado_em)}</Text>
                       </View>
+                      {botoes(d)}
                     </View>
                   );
                 }) : null}
@@ -76,6 +113,7 @@ export function PastaCliente({ docs }: { docs: Doc[] }) {
               {d.ilegivel ? "Ilegível: envie de novo" : d.lido ? `Lido em ${dt(d.lido_em) || "data não registrada"}` : "Ainda não lido"}
             </Text>
           </View>
+          {d.origem === "Ficha do cliente" ? botoes(d) : null}
         </View>
       ))}
     </View>
@@ -86,6 +124,9 @@ const s = StyleSheet.create({
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   cab: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  acoes: { flexDirection: "row", gap: spacing.xs, alignSelf: "center" },
+  mini: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
+  comp: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brandPrimary },
   item: { flexDirection: "row", gap: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.divider },
   mes: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.brandTertiary },
   n: { minWidth: 32, textAlign: "center", paddingHorizontal: spacing.xs, borderRadius: radius.pill, backgroundColor: colors.border, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },

@@ -3265,8 +3265,9 @@ async def _pix_automatico(cust: str, valor: float, periodicidade: str, ref: str,
         "customerId": cust, "contractId": ref[:35], "frequency": _PIX_AUTO_FREQ.get(periodicidade, "MONTHLY"), "startDate": (now_utc() + timedelta(days=1)).date().isoformat(),
         "value": round(valor, 2), "description": desc[:35], "paymentCreationMode": "SUBSCRIPTION", "retryPolicy": "ALLOW_THREE_IN_SEVEN_DAYS",
         "immediateQrCode": {"expirationSeconds": 86400, "originalValue": round(valor, 2)}})
-    qr = a.get("immediateQrCode") or {}
-    return {"pix_auto_id": a.get("id"), "pix_auto_status": a.get("status"), "pix_copia_cola": qr.get("payload"), "pix_qr": qr.get("encodedImage"), "renovacao_automatica": True}
+    qr = a.get("immediateQrCode") if isinstance(a.get("immediateQrCode"), dict) else {}
+    return {"pix_auto_id": a.get("id"), "pix_auto_status": a.get("status"), "pix_copia_cola": a.get("payload") or qr.get("payload"),  # o Asaas devolve o QR no topo da resposta
+            "pix_qr": a.get("encodedImage") or qr.get("encodedImage"), "renovacao_automatica": True}
 
 
 async def _asaas_customer(u: dict) -> str:
@@ -24933,7 +24934,8 @@ async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
     out = []
     for d in docs:
         lido = cn.get("lido_em") if cn.get("doc_id") == d["doc_id"] else d.get("leitura_ficha_em")
-        mes = _aware(d["created_at"]).astimezone(TZ).strftime("%Y-%m") if isinstance(d.get("created_at"), datetime) else None
+        ca = datetime.fromisoformat(d["created_at"]) if isinstance(d.get("created_at"), str) else d.get("created_at")
+        mes = _aware(ca).astimezone(TZ).strftime("%Y-%m") if isinstance(ca, datetime) else None
         out.append({"doc_id": d["doc_id"], "kind": d["kind"], "tipo": KIND_LABEL.get(d["kind"], d["kind"].upper()), "arquivo": d.get("filename") or "", "origem": "Ficha do cliente",
                     "fiscal": d["kind"] == "fiscal", "mes": mes,
                     "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(lido or d.get("leitura_ficha")), "ilegivel": d.get("problema") == "ilegivel"})
@@ -27230,6 +27232,236 @@ async def pedido_pagina(token: str):
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
 
 
+# ---------------------------------------------------------------- Pasta do cliente: abrir com um toque, link de compartilhamento e resumo mensal por e-mail
+def _pasta_sig(doc_id: str, exp: int) -> str:
+    return _hmac.new(JWT_SECRET.encode(), f"pasta:{doc_id}:{exp}".encode(), _hashlib.sha256).hexdigest()[:32]
+
+
+def _pasta_resp(d: dict, content: bytes, ctype: str, baixar: bool) -> Response:
+    nome = re.sub(r"[^\w.\- ]", "_", d.get("filename") or "arquivo")[:120]
+    return Response(content=content, media_type=d.get("content_type") or ctype,
+                    headers={"Content-Disposition": f"{'attachment' if baixar else 'inline'}; filename=\"{nome}\"", "Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+@api.post("/office/clients/{cid}/docs/{doc_id}/abrir")
+async def pasta_doc_link(cid: str, doc_id: str, ctx=Depends(office_ctx)):
+    """Endereço assinado (10 minutos) para abrir ou baixar o arquivo com um toque, inclusive no celular."""
+    if not await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "doc_id": doc_id, "deleted_at": None}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    exp = int((now_utc() + timedelta(minutes=10)).timestamp())
+    return {"url": f"/api/pasta/arquivo/{doc_id}?e={exp}&s={_pasta_sig(doc_id, exp)}"}
+
+
+@api.get("/pasta/arquivo/{doc_id}")
+async def pasta_doc_assinado(doc_id: str, e: int, s: str, baixar: int = 0):
+    if e < now_utc().timestamp() or not _hmac.compare_digest(s, _pasta_sig(doc_id, e)):
+        raise HTTPException(status_code=403, detail="link_vencido")
+    d = await db.office_client_docs.find_one({"doc_id": doc_id, "deleted_at": None}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return _pasta_resp(d, content, ctype, bool(baixar))
+
+
+class PastaLinkIn(BaseModel):
+    dias: int = Field(30, ge=1, le=90)
+    so_fiscal: bool = True
+    mes: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}$")
+
+
+def _mes_intervalo(mes: str) -> tuple:
+    ini = datetime(int(mes[:4]), int(mes[5:7]), 1, tzinfo=TZ)
+    return ini, (ini + timedelta(days=32)).replace(day=1)
+
+
+async def _pasta_link_criar(office_id: str, cid: str, por: str, dias: int, so_fiscal: bool, mes: Optional[str], origem: str = "manual") -> dict:
+    token = pysecrets.token_urlsafe(24)
+    doc = {"token": token, "office_id": office_id, "client_id": cid, "so_fiscal": so_fiscal, "mes": mes, "criado_por": por, "criado_em": now_utc(),
+           "expira_em": now_utc() + timedelta(days=dias), "revogado_em": None, "acessos": 0, "origem": origem}
+    await db.pasta_links.insert_one(doc)
+    return doc
+
+
+def _pasta_link_out(x: dict) -> dict:
+    return {"token": x["token"], "url": f"/api/pasta/p/{x['token']}", "so_fiscal": x["so_fiscal"], "mes": x.get("mes"), "acessos": x.get("acessos", 0),
+            "expira_em": _aware(x["expira_em"]).isoformat(), "criado_em": _aware(x["criado_em"]).isoformat(), "origem": x.get("origem") or "manual"}
+
+
+@api.post("/office/clients/{cid}/pasta/links")
+async def pasta_link_novo(cid: str, b: PastaLinkIn, ctx=Depends(office_ctx)):
+    """Link para o cliente (ou o contador dele) ver e baixar a pasta sem entrar no app. Vence sozinho e pode ser desativado."""
+    await _cliente_do_escritorio(cid, ctx)
+    if await db.pasta_links.count_documents({"office_id": ctx["office_id"], "client_id": cid, "revogado_em": None, "expira_em": {"$gt": now_utc()}}) >= 20:
+        raise HTTPException(status_code=429, detail={"codigo": "PL-01", "texto": "Este cliente já tem 20 links ativos. Desative algum antes de criar outro."})
+    return _pasta_link_out(await _pasta_link_criar(ctx["office_id"], cid, ctx["user_id"], b.dias, b.so_fiscal, b.mes))
+
+
+@api.get("/office/clients/{cid}/pasta/links")
+async def pasta_links(cid: str, ctx=Depends(office_ctx)):
+    await _cliente_do_escritorio(cid, ctx)
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "email": 1, "resumo_mensal": 1, "resumo_enviado": 1})
+    ls = await db.pasta_links.find({"office_id": ctx["office_id"], "client_id": cid, "revogado_em": None, "expira_em": {"$gt": now_utc()}}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(20)
+    return {"links": [_pasta_link_out(x) for x in ls], "tem_email": bool((c.get("email") or "").strip()), "resumo_mensal": bool(c.get("resumo_mensal")), "resumo_enviado": c.get("resumo_enviado")}
+
+
+@api.delete("/office/clients/{cid}/pasta/links/{token}")
+async def pasta_link_desativar(cid: str, token: str, ctx=Depends(office_ctx)):
+    r = await db.pasta_links.update_one({"office_id": ctx["office_id"], "client_id": cid, "token": token, "revogado_em": None}, {"$set": {"revogado_em": now_utc(), "revogado_por": ctx["user_id"]}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+async def _pasta_link_valido(token: str) -> dict:
+    x = await db.pasta_links.find_one({"token": token}, {"_id": 0})
+    if not x or x.get("revogado_em") or _aware(x["expira_em"]) <= now_utc():
+        raise HTTPException(status_code=404, detail="link_vencido")
+    return x
+
+
+def _pasta_link_filtro(x: dict) -> dict:
+    f = {"office_id": x["office_id"], "client_id": x["client_id"], "deleted_at": None}
+    if x["so_fiscal"]:
+        f["kind"] = "fiscal"
+    if x.get("mes"):
+        ini, fim = _mes_intervalo(x["mes"])
+        f["created_at"] = {"$gte": ini, "$lt": fim}
+    return f
+
+
+@api.get("/pasta/p/{token}")
+async def pasta_link_pagina(token: str):
+    x = await _pasta_link_valido(token)
+    await db.pasta_links.update_one({"token": token}, {"$inc": {"acessos": 1}, "$set": {"ultimo_acesso": now_utc()}})
+    off = await db.offices.find_one({"office_id": x["office_id"]}, {"_id": 0, "name": 1}) or {}
+    c = await db.office_clients.find_one({"office_id": x["office_id"], "client_id": x["client_id"]}, {"_id": 0, "name": 1}) or {}
+    marca = await _marca_publica(x["office_id"])
+    cor = (marca or {}).get("cor") or "#0E5E6F"
+    topo = (f"<img src='{_esc(marca['logo'])}' alt='' style='max-height:56px'>" if marca.get("logo") else "") if marca else "<div style='font-size:26px;font-weight:800;color:#0E5E6F'>Aposentei!</div>"
+    grupos: dict = {}
+    async for d in db.office_client_docs.find(_pasta_link_filtro(x), {"_id": 0, "doc_id": 1, "filename": 1, "kind": 1, "created_at": 1}).sort("created_at", DESCENDING).limit(500):
+        q = _aware(d["created_at"]).astimezone(TZ)
+        grupos.setdefault(q.strftime("%Y-%m"), []).append((d, q))
+    meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+    blocos = ""
+    for m, ls in grupos.items():
+        itens = "".join(f"<li><span>{_esc(d.get('filename') or 'Arquivo')}<small>{q.strftime('%d/%m/%Y')}</small></span>"
+                        f"<a href='/api/pasta/p/{token}/{d['doc_id']}'>Abrir</a><a href='/api/pasta/p/{token}/{d['doc_id']}?baixar=1'>Baixar</a></li>" for d, q in ls)
+        blocos += f"<section><h2>{meses[int(m[5:]) - 1]} de {m[:4]} <small>({len(ls)})</small></h2><ul>{itens}</ul></section>"
+    html = ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>Pasta de {_esc(c.get('name') or 'cliente')}</title><style>body{{font-family:Arial,sans-serif;color:#13233F;max-width:680px;margin:0 auto;padding:20px;font-size:18px;line-height:1.5}}"
+            "section{border:1px solid #d5dcea;border-radius:12px;padding:16px;margin:16px 0}h1{font-size:24px}h2{font-size:20px;margin:0 0 8px}ul{list-style:none;padding:0;margin:0}"
+            "li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid #e6eaf2}li span{flex:1 1 240px;word-break:break-word}small{display:block;color:#555;font-size:15px}h2 small{display:inline}"
+            "a{display:inline-block;min-height:44px;line-height:44px;padding:0 16px;border-radius:10px;background:" + cor + ";color:#fff;font-weight:700;text-decoration:none}</style></head>"
+            f"<body>{topo}<h1>Pasta de {_esc(c.get('name') or 'cliente')}</h1><p>{_esc(off.get('name') or 'O escritório')} compartilhou estes arquivos"
+            f"{' (notas, guias e recibos fiscais)' if x['so_fiscal'] else ''}. Link válido até {_aware(x['expira_em']).astimezone(TZ).strftime('%d/%m/%Y')}.</p>"
+            f"{blocos or '<p>Ainda não há arquivos nesta pasta.</p>'}<p style='font-size:14px;color:#555'>Este link é pessoal: compartilhe só com quem precisa ver estes arquivos.</p></body></html>")
+    return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"})
+
+
+@api.get("/pasta/p/{token}/{doc_id}")
+async def pasta_link_arquivo(token: str, doc_id: str, baixar: int = 0):
+    x = await _pasta_link_valido(token)
+    d = await db.office_client_docs.find_one({**_pasta_link_filtro(x), "doc_id": doc_id}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, d["storage_path"])
+    return _pasta_resp(d, content, ctype, bool(baixar))
+
+
+class ResumoIn(BaseModel):
+    ativo: bool
+
+
+@api.put("/office/clients/{cid}/pasta/resumo")
+async def pasta_resumo_ativar(cid: str, b: ResumoIn, ctx=Depends(office_ctx)):
+    """Liga ou desliga o e-mail mensal ao cliente com as notas, guias e recibos do mês anterior."""
+    await _cliente_do_escritorio(cid, ctx)
+    await db.office_clients.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {"resumo_mensal": b.ativo, "resumo_mensal_por": ctx["user_id"], "resumo_mensal_em": now_utc(),
+                                                                                     **({"resumo_enviado": _mes_passado()} if b.ativo else {})}})  # o 1º automático é o do mês que está correndo; o passado sai pelo "Enviar agora"
+    return {"ok": True, "resumo_mensal": b.ativo}
+
+
+def _mes_passado() -> str:
+    return (datetime.now(TZ).date().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+
+async def _pasta_resumo_enviar(office_id: str, cid: str, mes: str, por: str, origem: str) -> int:
+    """Envia ao cliente o e-mail do mês com um link seguro (30 dias) para abrir e baixar cada arquivo. Devolve quantos arquivos foram listados."""
+    c = await db.office_clients.find_one({"office_id": office_id, "client_id": cid}, {"_id": 0, "name": 1, "email": 1})
+    if not c or not (c.get("email") or "").strip():
+        return -1
+    ini, fim = _mes_intervalo(mes)
+    docs = await db.office_client_docs.find({"office_id": office_id, "client_id": cid, "kind": "fiscal", "deleted_at": None, "created_at": {"$gte": ini, "$lt": fim}},
+                                            {"_id": 0, "doc_id": 1, "filename": 1, "created_at": 1}).sort("created_at", 1).to_list(200)
+    if not docs:
+        return 0
+    base = PUBLIC_BASE["url"] or os.environ.get("PUBLIC_URL", "")
+    if not base:
+        raise RuntimeError("sem_endereco_publico")  # sem endereço, os links do e-mail não abririam
+    lk = await db.pasta_links.find_one({"office_id": office_id, "client_id": cid, "mes": mes, "so_fiscal": True, "revogado_em": None,
+                                        "origem": {"$in": ["resumo_manual", "resumo_mensal"]}, "expira_em": {"$gt": now_utc() + timedelta(days=20)}}, {"_id": 0})
+    lk = lk or await _pasta_link_criar(office_id, cid, por, 30, True, mes, origem)  # reaproveita o link do mesmo mês: não acumula links
+    off = await db.offices.find_one({"office_id": office_id}, {"_id": 0, "name": 1}) or {}
+    mp = await _marca_publica(office_id)
+    meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+    nome_mes = f"{meses[int(mes[5:]) - 1]} de {mes[:4]}"
+    li = "".join(f"<li style='margin:6px 0'>{_esc((d.get('filename') or 'Arquivo').rsplit('.', 1)[0])} ({_esc((d.get('filename') or '').rsplit('.', 1)[-1].upper())}): "
+                 f"<a href='{base}/api/pasta/p/{lk['token']}/{d['doc_id']}?baixar=1'>baixar</a></li>" for d in docs)
+    eid = await send_email(to=c["email"].strip(), subject=f"Suas notas e guias de {nome_mes}", force=True,
+                     marca={"nome": mp["nome"], "cor": mp.get("cor")} if mp and mp.get("nome") else None,
+                     html=f"<table role='presentation' width='100%'><tr><td style='padding:20px;font-family:Arial,sans-serif;font-size:16px;color:#13233F'>"
+                          f"<p>Olá, {_esc(c.get('name') or '')}.</p><p>{_esc(off.get('name') or 'O escritório')} separou as notas, guias e recibos fiscais de <b>{nome_mes}</b> ({len(docs)} arquivo(s)):</p>"
+                          f"<ul>{li}</ul><p><a href='{base}/api/pasta/p/{lk['token']}'>Ver todos os arquivos do mês</a> (link válido por 30 dias).</p>"
+                          f"<p style='font-size:12px;color:#888'>Enviado por {_esc(mp['nome'] if mp and mp.get('nome') else 'Aposentei!')}. Nunca pedimos senha ou dados de cartão por e-mail.</p></td></tr></table>")
+    if not eid:
+        raise RuntimeError("email_falhou")
+    await db.office_clients.update_one({"office_id": office_id, "client_id": cid}, {"$set": {"resumo_enviado": mes, "resumo_enviado_em": now_utc(), "resumo_email_id": eid}})
+    return len(docs)
+
+
+class ResumoEnviarIn(BaseModel):
+    mes: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}$")
+
+
+@api.post("/office/clients/{cid}/pasta/resumo/enviar")
+async def pasta_resumo_agora(cid: str, b: ResumoEnviarIn, ctx=Depends(office_ctx)):
+    await _cliente_do_escritorio(cid, ctx)
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "resumo_enviado_em": 1})
+    if c and c.get("resumo_enviado_em") and _aware(c["resumo_enviado_em"]) > now_utc() - timedelta(minutes=5):
+        raise HTTPException(status_code=429, detail={"codigo": "PR-03", "texto": "O resumo acabou de ser enviado. Espere 5 minutos para enviar de novo."})
+    mes = b.mes or _mes_passado()
+    try:
+        n = await _pasta_resumo_enviar(ctx["office_id"], cid, mes, ctx["user_id"], "resumo_manual")
+    except RuntimeError:
+        raise HTTPException(status_code=502, detail={"codigo": "PR-04", "texto": "O e-mail não saiu agora. Confira o e-mail do cliente e tente de novo em alguns minutos."})
+    if n < 0:
+        raise HTTPException(status_code=422, detail={"codigo": "PR-01", "texto": "Cadastre o e-mail do cliente para enviar o resumo."})
+    if n == 0:
+        raise HTTPException(status_code=422, detail={"codigo": "PR-02", "texto": "Não há notas, guias ou recibos fiscais nesse mês."})
+    return {"ok": True, "arquivos": n, "mes": mes}
+
+
+async def _pasta_resumo_mensal():
+    """Todo começo de mês: clientes com o resumo ligado recebem o e-mail do mês anterior (uma vez por mês; poucos por volta, por causa do limite de envio)."""
+    mes = _mes_passado()
+    enviados = 0
+    async for c in db.office_clients.find({"resumo_mensal": True, "resumo_enviado": {"$ne": mes}, "email": {"$nin": [None, ""]}}, {"_id": 0, "office_id": 1, "client_id": 1, "resumo_mensal_por": 1}).limit(200):
+        r = await db.office_clients.update_one({"office_id": c["office_id"], "client_id": c["client_id"], "resumo_enviado": {"$ne": mes}}, {"$set": {"resumo_enviado": mes}})
+        if not r.modified_count:
+            continue  # outra instância já pegou
+        try:
+            n = await _pasta_resumo_enviar(c["office_id"], c["client_id"], mes, c.get("resumo_mensal_por") or "sistema", "resumo_mensal")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("resumo mensal falhou %s: %s", c["client_id"], e)
+            await db.office_clients.update_one({"office_id": c["office_id"], "client_id": c["client_id"]}, {"$unset": {"resumo_enviado": ""}})  # tenta na próxima volta
+            break
+        if n > 0:
+            enviados += 1
+            if enviados >= 8:
+                break
+
+
 async def _pedido_aviso(p: dict, rotulo: str):
     c = await db.office_clients.find_one({"office_id": p["office_id"], "client_id": p["client_id"]}, {"_id": 0, "name": 1, "nome": 1, "responsavel": 1}) or {}
     with suppress(Exception):
@@ -28674,6 +28906,8 @@ async def _crm_lembretes_loop():
             await _gestao_lembrar()
         with suppress(Exception):
             await _pedido_lembrar()
+        with suppress(Exception):
+            await _pasta_resumo_mensal()
         with suppress(Exception):
             await _acbr_cota_checar()
         with suppress(Exception):

@@ -17,7 +17,7 @@ export function FichaCliente({ cid }: { cid: string }) {
   return (
     <View style={{ gap: spacing.md }}>
       <LinhaTempoCnis cid={cid} cnis={d.cnis} temCnis={temCnis} onAtualizar={setD} />
-      <PastaCliente docs={d.pasta || []} />
+      <PastaCliente cid={cid} docs={d.pasta || []} />
       <FichaDocumentos cid={cid} checklist={d.checklist} onMudou={load} />
     </View>
   );

@@ -1,0 +1,42 @@
+{
+  "summary": "Pasta do cliente (main-agent iteration 294). Backend: 11/11 pytest pass. Covered: signed abrir/baixar URL (inline/attachment, PDF+XML), tampered/swapped/expired signature returns 403, unauthenticated/other user returns 401/403/404, a doc from another client returns 404; links lifecycle (create/list/public HTML grouped by month/file/acessos count/revoke returns 404/double revoke returns 404), so_fiscal excludes non-fiscal, so_fiscal=false includes them, month filter, validation 422; resumo toggle persists; enviar: PR-01 (no email), PR-02 (empty past month), cross-user 403/404, extra to/subject/html fields ignored, real send to delivered@resend.dev returned 200 with arquivos=2 (email_status.last_ok_at updated), then PR-03 429. Frontend (390x844, served web build): Pasta do cliente renders the fiscal month accordion; pasta-abrir/pasta-baixar open signed URLs that return 200 inline/attachment; the Compartilhar panel opens, scope/validity chips select, pasta-link-criar creates the link, copies it to the clipboard (alert shown) and lists it; pasta-link-desativar removes it and the public URL then returns 404; pasta-resumo-switch toggles ON with a success message; pasta-resumo-agora shows the PR-02 message in December (November has no files). Public page renders on mobile and its download works. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/clients/{cid}/pasta/resumo/enviar", "issue": "_pasta_resumo_enviar ignores the send_email return value. send_email returns None on provider error (>=400), but the endpoint still returns 200 {ok, arquivos}, sets resumo_enviado/resumo_enviado_em (which blocks a retry for 5 min with PR-03), and the monthly routine marks the month as sent without retrying. The response also has no email_id. server.py:27407-27414"},
+      {"endpoint": "_pasta_resumo_enviar (email template)", "issue": "Links use base = PUBLIC_BASE['url'] or ''. If the monthly routine runs before the first HTTP request after a restart, the hrefs are relative ('/api/pasta/p/...') and broken in email clients. Fall back to an env PUBLIC_URL. server.py:27400"},
+      {"endpoint": "_pasta_resumo_enviar", "issue": "Every send creates a new 30-day pasta_link and does not check the 20-active-links limit (PL-01), so links can pile up beyond 20. Minor."},
+      {"endpoint": "GET /api/pasta/p/{token}", "issue": "marca['logo'] is put into <img src='...'> without escaping (the value is office-controlled). Escape it or allow only https/data URLs. server.py:27340"},
+      {"endpoint": "Email template", "issue": "The email footer does not name the app (only the header logo or the office brand name does). The playbook expects the footer to name the app."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PastaCliente month accordion", "issue": "useState(meses[0]) is set only on the first render. If the docs prop changes later (refresh or a new fiscal month), no month is open by default. Minor.", "testID": "pasta-mes-{YYYY-MM}", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Ficha > Pasta do cliente > Compartilhar", "issues": ["The 'Enviar agora o do mês passado' button label wraps to 2 lines at 390px and the email icon sits on the left border. Shorten the label (e.g. 'Enviar resumo do mês passado') or let the icon shrink.", "Month header shows 'dezembro de 2026' in lowercase in the app while the public page capitalizes it ('Dezembro de 2026'). Inconsistent.", "Radio chips (pasta-link-escopo-*, pasta-link-dias-*) render aria-checked=null on web. accessibilityState.checked is not exposed, so screen readers cannot tell which chip is selected.", "'Enviar agora' only sends the previous month. In December, with only December files, the office cannot send the current month from the UI (always PR-02). Consider a month picker."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_pasta_cliente_iter295.py", "/app/backend/tests/pasta_seed_iter295.py", "/app/test_reports/pytest/pytest_iter295.xml"],
+  "action_items": [
+    "Check the send_email return in _pasta_resumo_enviar. If it returns None, raise 502/503 (e.g. PR-04) and do not set resumo_enviado/resumo_enviado_em. Return email_id in the response.",
+    "Use os.environ PUBLIC_URL as a fallback base for links in resumo emails sent by the background routine.",
+    "Escape the marca logo src on the public pasta page.",
+    "Optional UX: shorter label for 'Enviar agora', a month selector, capitalized month names, aria-checked on chips."
+  ],
+  "critical_code_review_comments": [
+    "The signed URL HMAC covers doc_id+exp only and is not tied to an office. That is acceptable because issuing requires office ctx and it expires in 10 min.",
+    "DELETE /pasta/links/{token} skips _cliente_do_escritorio but filters by office_id, so isolation is fine.",
+    "Pydantic ignores extra fields on ResumoEnviarIn, so recipient/subject/html cannot be injected (verified)."
+  ],
+  "updated_files": ["/app/backend/tests/test_pasta_cliente_iter295.py (new)", "/app/backend/tests/pasta_seed_iter295.py (new)"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "TEST_PastaPy_* (pytest fixture) and TEST_Pasta_Cliente_Email / TEST_Pasta_Sem_Email (UI) clients in office of_a9afc3c07a08, with fiscal PDF/XML and one non-fiscal doc via server._pasta_guardar. All were deleted by client_id afterwards (docs, links, clients). Stored objects in object storage were not removed. 1 real email sent to delivered@resend.dev.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python3 -m pytest -n 0 tests/test_pasta_cliente_iter295.py. The fixture seeds and cleans up itself and sends 1 real email per run (rate limit about 10 per 10 min). UI path: /escritorio > tab 'Atendimento' > sub-tab office-tab-Clientes > clientes-busca > clientes-{cid}-abrir > pasta-cliente. Inject the token via localStorage 'inss_facil_token' = JSON.stringify(session_token). In headless runs navigator.share is absent, so the link is copied and window.alert fires.",
+  "rca_of_issue": ""
+}

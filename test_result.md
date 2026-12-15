@@ -185,3 +185,10 @@
 - DJEN: core/djen usa DJEN_RELAY_URL + DJEN_RELAY_TOKEN (cabeçalho X-Relay-Token) quando existir; scripts/djen_relay.py para a VPS no Brasil. Usuário ainda não tem VPS.
 - Admin: GET/PUT /api/admin/custos-fixos (require_admin) com ponto de equilíbrio pelo mix real de assinaturas; card CustosFixos (custos-fixos, custo-{chave}, custo-{chave}-ok, custos-salvar, custos-equilibrio) em Admin > Ajustes.
 - Franquia final do contábil (tabela do dono): IA 8/30/60/100, notas 38/77/137/330, declarações 4/9/17/42 (core/precos.FRANQUIA_TABELA).
+
+## Iteration 294 (main agent) — pasta do cliente: abrir/baixar, link de compartilhamento, resumo mensal; correção do QR do Pix Automático
+- POST /api/office/clients/{cid}/docs/{doc_id}/abrir -> {url:/api/pasta/arquivo/{doc_id}?e&s} (assinado 10 min; &baixar=1 = attachment). Assinatura errada 403.
+- Links: POST/GET /api/office/clients/{cid}/pasta/links {dias 1-90, so_fiscal, mes?}; DELETE .../links/{token}; público GET /api/pasta/p/{token} (HTML por mês) e /api/pasta/p/{token}/{doc_id}[?baixar=1]; desativado/vencido 404. Máx 20 ativos (PL-01 429).
+- Resumo: PUT /api/office/clients/{cid}/pasta/resumo {ativo}; POST .../pasta/resumo/enviar {mes?} (mês passado; PR-01 sem e-mail, PR-02 sem arquivos, PR-03 429 em 5 min). Rotina _pasta_resumo_mensal no loop (1x por mês, até 8 por volta). E-mail traz links (o e-mail gerenciado não anexa arquivos).
+- Frontend: PastaCliente (pasta-abrir-{doc}, pasta-baixar-{doc}, pasta-compartilhar-abrir) + PastaCompartilhar (pasta-link-escopo-fiscal/tudo, pasta-link-dias-7/30/90, pasta-link-criar, pasta-link-{token}, pasta-link-desativar-{token}, pasta-resumo-switch, pasta-resumo-agora, pasta-compartilhar-msg).
+- Pix Automático: _pix_automatico agora lê payload/encodedImage do topo da resposta do Asaas (antes vinham vazios). Chave CNPJ ativa no Asaas.
