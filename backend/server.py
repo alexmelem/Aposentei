@@ -28058,6 +28058,152 @@ async def crm_obrigacao_editar(ob_id: str, body: ObrigPatch, ctx=Depends(crm_ctx
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- eSocial pela eMensageria (conta única do Aposentei!; cada espaço só vê o que é dele)
+import emensageria as _em  # noqa: E402
+
+
+def _em_perfil(ctx: dict):
+    if ctx["office"].get("kind") not in ("contabil", "empresa"):
+        raise HTTPException(status_code=403, detail={"codigo": "ES-01", "texto": "O eSocial fica disponível para contabilidade e empresa."})
+    if ctx.get("role") == "apoio":
+        raise HTTPException(status_code=403, detail={"codigo": "ES-02", "texto": "Seu papel não permite esta operação."})
+
+
+async def _em_api(metodo: str, caminho: str, json: dict | None = None, params: dict | None = None):
+    try:
+        return await _em.chamar(db, metodo, caminho, json, params)
+    except _em.ErroEm as e:
+        st = e.status if e.status in (400, 401, 403, 404, 409, 422, 429, 502, 503, 504) else 502
+        raise HTTPException(status_code=st, detail={"codigo": "ES-03", "texto": _em.mensagens(e.dados, e.status)[0], "erros": _em.mensagens(e.dados, e.status), "http": e.status})
+
+
+async def _em_meus(ctx: dict, tipo: str) -> list:
+    return [x["em_id"] async for x in db.em_cadastros.find({"office_id": ctx["office_id"], "tipo": tipo}, {"_id": 0, "em_id": 1})]
+
+
+@api.get("/office/esocial/resumo")
+async def es_resumo(ctx=Depends(office_ctx)):
+    """Certificados, transmissores e eventos deste espaço (a conta eMensageria é compartilhada; a separação é feita aqui)."""
+    _em_perfil(ctx)
+    out: dict = {"ambiente": _em.ambiente(), "certificados": [], "transmissores": [], "configurado": True}
+    try:
+        _em.tenant()
+    except _em.ErroEm:
+        return {**out, "configurado": False}
+    for tipo, cam in (("certificado", "certificados/"), ("transmissor", "transmissores/")):
+        meus = set(await _em_meus(ctx, tipo))
+        if meus:
+            lst = await _em_api("GET", _em.esocial(cam))
+            lst = lst.get("results", lst) if isinstance(lst, dict) else lst
+            out[tipo + "s" if tipo == "certificado" else "transmissores"] = [x for x in (lst or []) if str(x.get("id")) in meus]
+    out["eventos"] = await db.em_eventos.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("em", DESCENDING).to_list(50)
+    return out
+
+
+class EsCertIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=120)
+    nrinsc: str = Field(pattern=r"^\d{11}$|^\d{14}$")
+    certificado: str = Field(min_length=100, max_length=40000)  # PFX em Base64 (Base64 não é criptografia: vai só por HTTPS à eMensageria)
+    senha: str = Field(min_length=1, max_length=200)
+    prazo_inatividade_dias: int = Field(5, ge=1, le=60)
+
+
+@api.post("/office/esocial/certificados")
+async def es_cert(b: EsCertIn, ctx=Depends(office_ctx)):
+    _em_perfil(ctx)
+    r = await _em_api("POST", _em.esocial("certificados/"), b.model_dump())
+    await db.em_cadastros.insert_one({"office_id": ctx["office_id"], "tipo": "certificado", "em_id": str(r.get("id")), "nrinsc": b.nrinsc, "por": ctx["user_id"], "em": now_utc()})
+    return {"ok": True, "certificado": r, "aviso": r.get("mensagem_erro") or None}  # cadastro salvo não quer dizer certificado válido
+
+
+class EsTransIn(BaseModel):
+    nome_empresa: str = Field(min_length=2, max_length=150)
+    tpinsc: int = Field(1, ge=1, le=2)
+    nrinsc: str = Field(pattern=r"^\d{8,14}$")
+    transmissor_tpinsc: int = Field(1, ge=1, le=2)
+    transmissor_nrinsc: str = Field(pattern=r"^\d{11}$|^\d{14}$")
+    certificado: str
+
+
+@api.post("/office/esocial/transmissores")
+async def es_trans(b: EsTransIn, ctx=Depends(office_ctx)):
+    _em_perfil(ctx)
+    if b.certificado not in await _em_meus(ctx, "certificado"):
+        raise HTTPException(status_code=404, detail={"codigo": "ES-04", "texto": "Certificado não encontrado neste espaço."})
+    r = await _em_api("POST", _em.esocial("transmissores/"), {**b.model_dump(), "certificado": int(b.certificado) if b.certificado.isdigit() else b.certificado})
+    await db.em_cadastros.insert_one({"office_id": ctx["office_id"], "tipo": "transmissor", "em_id": str(r.get("id")), "nrinsc": b.nrinsc, "por": ctx["user_id"], "em": now_utc()})
+    return {"ok": True, "transmissor": r}
+
+
+class EsEventoIn(BaseModel):
+    evento: str = Field(pattern=r"^s\d{4}$")
+    versao: str = Field("v_S_01_03_00", max_length=20)
+    operacao: int = Field(1, ge=1, le=3)
+    tpinsc: int = Field(1, ge=1, le=2)
+    nrinsc: str = Field(pattern=r"^\d{8,14}$")
+    evento_xml: Optional[str] = Field(None, max_length=500000)
+    evento_json: Optional[dict] = None
+    identidade: str = Field("", max_length=60)
+    confirmar: bool = False
+
+
+@api.post("/office/esocial/eventos")
+async def es_evento(b: EsEventoIn, ctx=Depends(office_ctx)):
+    """Sem confirmar: conferência (não envia nem gasta). Com confirmar: envia com sync=false e guarda o id para acompanhar."""
+    _em_perfil(ctx)
+    if bool(b.evento_xml) == bool(b.evento_json):
+        raise HTTPException(status_code=422, detail={"codigo": "ES-05", "texto": "Envie o evento em XML ou em formulário (um dos dois)."})
+    meus = await db.em_cadastros.find_one({"office_id": ctx["office_id"], "tipo": "transmissor", "nrinsc": b.nrinsc}, {"_id": 1})
+    if not meus:
+        raise HTTPException(status_code=409, detail={"codigo": "ES-06", "texto": "Cadastre a empresa (transmissor) deste CNPJ/CPF antes de enviar eventos."})
+    if not b.confirmar:
+        await _fiscal_conferir(ctx, "emissao-nfse", _cf.CUSTO["esocial"])
+        return {"previa": True, "evento": b.evento.upper(), "nrinsc": b.nrinsc, "operacao": b.operacao, "ambiente": _em.ambiente(), "creditos": "1 crédito libera 20 eventos"}
+    await _franquia_uso(ctx, "notas", so_conferir=True)
+    await _fiscal_conferir(ctx, "emissao-nfse", _cf.CUSTO["esocial"])
+    corpo = {"identidade": b.identidade, "versao": b.versao, "evento": b.evento, "operacao": b.operacao, "tpinsc": b.tpinsc, "nrinsc": b.nrinsc,
+             "verproc": "aposentei-1.0", "sync": False, **({"evento_xml": b.evento_xml} if b.evento_xml else {"evento_json": b.evento_json})}
+    r = await _em_api("POST", _em.esocial("eventos/?format=json"), corpo)
+    ev = (r or {}).get("event") or {}
+    if not ev.get("id"):
+        raise HTTPException(status_code=502, detail={"codigo": "ES-07", "texto": "A eMensageria não devolveu o número do evento. Confira a lista antes de enviar de novo.", "erros": _em.mensagens(r, 200)})
+    await _franquia_uso(ctx, "notas", custo=_cf.CUSTO["esocial"])
+    doc = {"office_id": ctx["office_id"], "em_id": str(ev["id"]), "evento": b.evento.upper(), "nrinsc": b.nrinsc, "status": ev.get("status"), "pendente": r.get("processing_pending"),
+           "mensagens": _em.mensagens({k: r.get(k) for k in ("detail", "code") if r.get(k)}, 200) if (r.get("detail") or r.get("code")) else [], "por": ctx["user_id"], "em": now_utc()}
+    await db.em_eventos.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {"ok": True, **doc}
+
+
+@api.get("/office/esocial/eventos/{em_id}")
+async def es_evento_status(em_id: str, ctx=Depends(office_ctx)):
+    """Status, recibo e críticas reais do eSocial (HTTP 201 no envio não garante aceitação)."""
+    _em_perfil(ctx)
+    if not await db.em_eventos.find_one({"office_id": ctx["office_id"], "em_id": em_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail={"codigo": "ES-08", "texto": "Evento não encontrado neste espaço."})
+    r = await _em_api("GET", _em.esocial(f"eventos/{em_id}/"))
+    ev = r.get("event", r) if isinstance(r, dict) else {}
+    crit = _em.mensagens({k: ev.get(k) for k in ("ocorrencias", "mensagem_erro", "impedimento_processamento") if ev.get(k)}, 200) if any(ev.get(k) for k in ("ocorrencias", "mensagem_erro", "impedimento_processamento")) else []
+    await db.em_eventos.update_one({"office_id": ctx["office_id"], "em_id": em_id}, {"$set": {"status": ev.get("status"), "recibo": ev.get("recibo") or ev.get("nrrecibo"), "mensagens": crit, "atualizado_em": now_utc()}})
+    return {"status": ev.get("status"), "recibo": ev.get("recibo") or ev.get("nrrecibo"), "mensagens": crit}
+
+
+@api.get("/admin/esocial/saldo")
+async def es_saldo(user=Depends(require_admin)):
+    try:
+        return await _em.chamar(db, "GET", f"/api/credits/{_em.tenant()}/balance/")
+    except _em.ErroEm as e:
+        raise HTTPException(status_code=502, detail={"codigo": "ES-03", "texto": _em.mensagens(e.dados, e.status)[0]})
+
+
+@api.post("/admin/esocial/renovar-token")
+async def es_renovar(user=Depends(require_admin)):
+    try:
+        return await _em.renovar(db)
+    except _em.ErroEm as e:
+        raise HTTPException(status_code=502 if e.status not in (401, 409, 429) else e.status, detail={"codigo": "ES-09", "texto": _em.mensagens(e.dados, e.status)[0]})
+
+
 # ---------------------------------------------------------------- Agenda do escritório (v6, seção 24): compromissos do espaço com os próprios clientes
 class AgendaIn(BaseModel):
     titulo: str = Field(min_length=2, max_length=120)

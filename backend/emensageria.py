@@ -1,0 +1,120 @@
+"""eMensageriaPro (eSocial): cliente do servidor. O token fica só aqui: vem do ambiente ou, depois de renovado, do banco cifrado.
+Nunca registra em log token, senha ou PFX; os erros do servidor são devolvidos como texto seguro, sem credenciais."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import os
+from typing import Any
+
+import httpx
+from cryptography.fernet import Fernet
+
+BASE = "https://app.emensageria.com.br"
+_SEGREDOS = ("token", "senha", "certificado", "password", "api_token")
+_lock = asyncio.Lock()
+
+
+def ambiente() -> str:
+    return os.environ.get("EMENSAGERIA_ENVIRONMENT_SLUG") or "producao-restrita"  # testes em produção restrita; produção só na operação real
+
+
+def tenant() -> str:
+    t = (os.environ.get("EMENSAGERIA_TENANT_SLUG") or "").strip()
+    if not t:
+        raise ErroEm(503, {"detail": "A integração com a eMensageria ainda não foi configurada."})
+    return t
+
+
+class ErroEm(Exception):
+    def __init__(self, status: int, dados: Any):
+        self.status, self.dados = status, dados
+
+
+def _cifra() -> Fernet:
+    chave = os.environ.get("EMENSAGERIA_CRYPT_KEY") or ("em:" + os.environ.get("JWT_SECRET", ""))  # chave separada do token
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(chave.encode()).digest()))
+
+
+async def token_atual(db) -> str:
+    doc = await db.integracoes.find_one({"_id": "emensageria_token"}, {"_id": 0, "cifrado": 1, "origem": 1})
+    env = (os.environ.get("EMENSAGERIA_API_TOKEN") or "").strip()
+    if doc and doc.get("cifrado") and doc.get("origem") == hashlib.sha256(env.encode()).hexdigest():
+        return _cifra().decrypt(doc["cifrado"].encode()).decode()
+    if not env:
+        raise ErroEm(503, {"detail": "A integração com a eMensageria ainda não foi configurada."})
+    return env
+
+
+def limpar(d: Any) -> Any:
+    """Tira credenciais e material do certificado da resposta antes de mostrar ou guardar."""
+    if isinstance(d, dict):
+        return {k: ("•••" if k.lower() in _SEGREDOS and isinstance(v, str) and len(v) > 20 else limpar(v)) for k, v in d.items() if k.lower() not in ("senha", "password")}
+    if isinstance(d, list):
+        return [limpar(x) for x in d]
+    return d
+
+
+def mensagens(d: Any, status: int) -> list[str]:
+    """Erros em qualquer formato (detail, non_field_errors, por campo, listas, status/mensagem_erro), como texto."""
+    out: list[str] = []
+    def vai(x: Any, campo: str = ""):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("detail", "non_field_errors", "mensagem_erro", "message", "erro", "error"):
+                    vai(v, campo)
+                elif k not in ("status", "id", "code") and isinstance(v, (list, dict, str)):
+                    vai(v, f"{campo}{k}: " if not campo else f"{campo}{k}.")
+        elif isinstance(x, list):
+            for i in x:
+                vai(i, campo)
+        elif x not in (None, ""):
+            out.append(f"{campo}{x}"[:500])
+    vai(d)
+    return out or [f"A eMensageria respondeu com erro HTTP {status}."]
+
+
+async def chamar(db, metodo: str, caminho: str, json: dict | None = None, params: dict | None = None) -> Any:
+    """Só para o destino oficial; sem seguir redirecionamento (o token não vai para outro endereço)."""
+    tk = await token_atual(db)
+    try:
+        async with httpx.AsyncClient(base_url=BASE, timeout=60, follow_redirects=False) as c:
+            r = await c.request(metodo, caminho, json=json, params=params,
+                                headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+    except httpx.TimeoutException:
+        raise ErroEm(504, {"detail": "A eMensageria não respondeu a tempo. O resultado não foi confirmado: confira a lista antes de enviar de novo."})
+    except httpx.HTTPError:
+        raise ErroEm(502, {"detail": "Falha de conexão com a eMensageria. O resultado não foi confirmado."})
+    try:
+        dados = r.json()
+    except ValueError:
+        dados = {"detail": (r.text or "")[:500] or f"HTTP {r.status_code} sem conteúdo"}
+    if r.status_code in (403, 503) and "challenge" in (r.text or "")[:3000].lower() + r.headers.get("server", "").lower() + ("cloudflare" if "cf-ray" in r.headers else ""):
+        # Proteção anti-robô da eMensageria barrou o servidor (a chave nem chegou a ser conferida)
+        raise ErroEm(r.status_code, {"detail": "A proteção de acesso da eMensageria bloqueou o servidor do Aposentei!. Peça à eMensageria a liberação do acesso da API para o servidor (não é erro do seu token)."})
+    if r.status_code >= 400 or 300 <= r.status_code < 400:
+        raise ErroEm(r.status_code, limpar(dados))
+    return limpar(dados)
+
+
+def esocial(caminho: str) -> str:
+    return f"/esocial/api/{tenant()}/{ambiente()}/{caminho.lstrip('/')}"
+
+
+async def renovar(db) -> dict:
+    """POST refresh sem corpo; o novo token vai cifrado para o banco (o anterior vale até previous_token_valid_until)."""
+    async with _lock:
+        tk = await token_atual(db)
+        async with httpx.AsyncClient(base_url=BASE, timeout=60, follow_redirects=False) as c:
+            r = await c.post(f"/api-token-auth/{tenant()}/{ambiente()}/refresh/", headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0"})
+        try:
+            dados = r.json()
+        except ValueError:
+            dados = {}
+        if r.status_code >= 400 or not dados.get("token"):
+            raise ErroEm(r.status_code, limpar(dados) or {"detail": f"HTTP {r.status_code}"})
+        env = (os.environ.get("EMENSAGERIA_API_TOKEN") or "").strip()
+        await db.integracoes.update_one({"_id": "emensageria_token"}, {"$set": {"cifrado": _cifra().encrypt(dados["token"].encode()).decode(),
+                                                                               "origem": hashlib.sha256(env.encode()).hexdigest(), "anterior_ate": dados.get("previous_token_valid_until")}}, upsert=True)
+        return {"ok": True, "anterior_valido_ate": dados.get("previous_token_valid_until")}

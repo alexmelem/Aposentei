@@ -27,6 +27,7 @@ import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 import { AgendaEscritorio } from "@/src/components/office/AgendaEscritorio";
+import { EsocialCard } from "@/src/components/office/EsocialCard";
 import { compraNoApp } from "@/src/utils/compras";
 import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscritorio";
 import { DjenCard } from "@/src/components/office/DjenCard";
@@ -250,6 +251,7 @@ export default function Escritorio() {
           {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
             <FiscalResumo />
             <NfeGuiada />
+            {d.office?.kind === "contabil" || d.office?.kind === "empresa" ? <EsocialCard /> : null}
             <GestaoCard key={`f-${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba || "nfse"} tipoInicial={gestIni?.tipo} fiscal />
             {d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
             <AcbrConsole />
