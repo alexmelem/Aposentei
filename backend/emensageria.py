@@ -30,6 +30,7 @@ def tenant() -> str:
 def destino() -> tuple[str, dict]:
     """Direto na eMensageria ou, se configurado, pelo repasse com IP no Brasil (scripts/djen_relay.py, rota /em)."""
     url = (os.environ.get("EMENSAGERIA_RELAY_URL") or "").strip().rstrip("/")
+    url = url[:-3] if url.endswith("/em") else url  # aceita o endereço com ou sem /em no final
     if url.startswith("https://"):
         return url + "/em", {"X-Relay-Token": os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""}
     return BASE, {}

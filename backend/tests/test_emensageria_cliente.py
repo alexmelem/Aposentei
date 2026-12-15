@@ -156,6 +156,8 @@ def test_destino_pelo_repasse(monkeypatch):
     monkeypatch.setenv("EMENSAGERIA_RELAY_URL", "https://vps.exemplo/")
     monkeypatch.setenv("EMENSAGERIA_RELAY_TOKEN", "x")
     assert em.destino() == ("https://vps.exemplo/em", {"X-Relay-Token": "x"})
+    monkeypatch.setenv("EMENSAGERIA_RELAY_URL", "https://vps.exemplo/em/")
+    assert em.destino()[0] == "https://vps.exemplo/em"
     monkeypatch.setenv("EMENSAGERIA_RELAY_URL", "http://inseguro")
     assert em.destino() == (em.BASE, {})
 
