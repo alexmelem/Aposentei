@@ -83,6 +83,7 @@ export function FgtsCard() {
           <View key={c.cid} style={es.bloco} testID={`fgts-res-${c.cid}`}>
             <Text style={es.blocoT}>{TIPOS[c.tipo]} · {c.alvo || "—"}{c.periodo ? ` · ${c.periodo}` : ""}</Text>
             {c.tipo === "crf" ? <Text style={es.small}>Situação: {brl(r.situacao)} · {r.razao_social || r.nome || ""}{r.validade_fim_data ? ` · válida até ${r.validade_fim_data}` : ""}{r.crf ? ` · CRF ${r.crf}` : ""}</Text> : null}
+            {c.tipo === "crf" && r.validade_fim_data ? <Text style={es.small}>Você recebe um aviso no app 10 dias antes de vencer e outro quando vencer.</Text> : null}
             {c.tipo === "guia_rapida" ? <Text style={es.small}>Competência {brl(r.competencia)} · vence {brl(r.data_vencimento)} · {brl(r.quantidade_trabalhadores)} trabalhador(es) · total {brl(r.valor_total)}</Text> : null}
             {c.tipo === "guias" ? (r.guias || []).map((g: any, i: number) => <Text key={i} style={es.small}>• {g.numero || "guia"} · {g.situacao || ""} · vence {brl(g.data_vencimento)} · {brl(g.valor_total)}</Text>) : null}
             {c.cliente ? <Text style={[es.small, { color: c.na_pasta ? colors.success : colors.warning }]} testID={`fgts-pasta-${c.cid}`}>{c.na_pasta ? `Guardado na pasta de ${c.cliente}` : `Sem PDF para guardar na pasta de ${c.cliente}`}</Text> : null}

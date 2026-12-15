@@ -28215,6 +28215,50 @@ async def _es_status_loop():
                     await _es_atualizar(e["office_id"], e["em_id"])
 
 
+def _crf_validade(c: dict) -> Optional[date]:
+    v = str(((c.get("resultado") or {}).get("validade_fim_data")) or "")
+    with suppress(ValueError):
+        return datetime.strptime(v[:10], "%d/%m/%Y").date()
+    return None
+
+
+async def _crf_lembretes(hoje: Optional[date] = None) -> int:
+    """CRF perto de vencer (10 dias) e vencido: um aviso no app de cada tipo por certidão, para quem consultou. Só a consulta mais recente de cada CNPJ conta."""
+    hoje = hoje or datetime.now(TZ).date()
+    vistos, n = set(), 0
+    async for c in db.fgts_consultas.find({"tipo": "crf"}, {"_id": 0, "office_id": 1, "cid": 1, "alvo": 1, "resultado": 1, "por": 1, "cliente": 1, "lembrado": 1}).sort("created_at", DESCENDING).limit(5000):
+        chave = (c["office_id"], c.get("alvo"))
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        fim = _crf_validade(c)
+        if not fim or not c.get("por"):
+            continue
+        dias = (fim - hoje).days
+        etapa = "vencido" if dias < 0 else "perto" if dias <= 10 else None
+        if not etapa or etapa in (c.get("lembrado") or []):
+            continue
+        quem = c.get("cliente") or (c.get("resultado") or {}).get("razao_social") or c.get("alvo")
+        txt = (f"O CRF de {quem} venceu em {fim.strftime('%d/%m/%Y')}. Consulte de novo para emitir a certidão atual." if etapa == "vencido"
+               else f"O CRF de {quem} vence em {fim.strftime('%d/%m/%Y')} ({dias} dia(s)). Consulte de novo para ter a certidão nova a tempo.")
+        await _notify(c["por"], "FGTS: CRF " + ("vencido" if etapa == "vencido" else "perto de vencer"), txt, kind="alerta", url="/escritorio", botao="Consultar o CRF")
+        await db.fgts_consultas.update_one({"office_id": c["office_id"], "cid": c["cid"]}, {"$addToSet": {"lembrado": etapa}})
+        n += 1
+    return n
+
+
+async def _crf_loop():
+    while True:
+        with suppress(Exception):
+            await _crf_lembretes()
+        await asyncio.sleep(6 * 3600)
+
+
+@app.on_event("startup")
+async def _start_crf():
+    asyncio.create_task(_crf_loop())
+
+
 @app.on_event("startup")
 async def _start_es_status():
     if os.environ.get("EMENSAGERIA_TENANT_SLUG"):

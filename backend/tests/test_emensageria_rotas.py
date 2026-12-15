@@ -128,3 +128,18 @@ def test_erro_do_servidor_aparece(mundo, monkeypatch):
     r = run(req("POST", "/api/office/esocial/certificados", mundo["a"], {"nome": "Cert", "nrinsc": "12345678000190", "certificado": "A" * 120, "senha": "x"}))
     d = r.json()["detail"]
     assert r.status_code == 400 and "nrinsc: Inscrição inválida" in d["erros"] and "Certificado vencido" in d["erros"]
+
+
+def test_crf_lembretes(mundo):
+    from datetime import date
+    a = mundo["a"]
+    async def cria():
+        for cid, alvo, fim, quando in (("fg_v1", "1", "20/12/2026", 2), ("fg_v0", "1", "01/12/2026", 1), ("fg_v2", "2", "05/12/2026", 1), ("fg_v3", "3", "30/01/2027", 1)):
+            await server.db.fgts_consultas.insert_one({"office_id": a["office_id"], "cid": cid, "tipo": "crf", "alvo": alvo, "por": a["user_id"],
+                                                       "resultado": {"validade_fim_data": fim, "razao_social": f"Emp {alvo}"}, "created_at": server.now_utc() + server.timedelta(seconds=quando)})
+    run(cria())
+    hoje = date(2026, 12, 15)
+    assert run(server._crf_lembretes(hoje)) == 2  # 1 perto (só a consulta mais nova do CNPJ 1) + 1 vencido; o de janeiro não
+    assert run(server._crf_lembretes(hoje)) == 0  # não repete
+    t = [x["title"] for x in run(server.db.notifications.find({"user_id": a["user_id"]}).to_list(10))]
+    assert sorted(x for x in t if x.startswith("FGTS")) == ["FGTS: CRF perto de vencer", "FGTS: CRF vencido"]
