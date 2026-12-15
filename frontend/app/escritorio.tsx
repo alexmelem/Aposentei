@@ -26,6 +26,7 @@ import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
+import { AgendaEscritorio } from "@/src/components/office/AgendaEscritorio";
 import { compraNoApp } from "@/src/utils/compras";
 import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscritorio";
 import { DjenCard } from "@/src/components/office/DjenCard";
@@ -237,6 +238,7 @@ export default function Escritorio() {
             </View>
           ) : null}
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
+          {tab === "Carteira" && d.role !== "apoio" ? <AgendaEscritorio clients={clients} /> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}

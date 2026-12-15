@@ -125,6 +125,12 @@ _EMPRESA = (
     ("conferencia-enquadramento", "Conferencia de enquadramento", 3, False, ()),
     ("folha-pagamento", "Folha de pagamento completa", 4, False, ()),
     ("guia-orientacao-defesa", "Defesa administrativa do auto", 4, True, ()),
+    # v6 (dez/2026), seção 18.5: a empresa recebe a defesa completa, a retenção, a desoneração, a compensação e o tempo especial
+    ("tese-defensiva-auto", "Escolha da tese de defesa", 4, True, ()),
+    ("conferencia-retencao", "Retencao de 11 por cento", 3, False, ()),
+    ("simulacao-desoneracao", "Desoneracao da folha", 3, False, ()),
+    ("conferencia-compensacao", "Compensacao previdenciaria", 3, False, ()),
+    ("mapa-tecnico-tempo-especial", "Mapa de tempo especial por funcao", 3, True, ()),
     ("gestao-caixa", "Caixa e a receber", 6, False, ()),
     ("emissao-nfse", "Emissao de NFS-e", 5, False, ()),
     ("consulta-receita", "Consulta Receita de CNPJ", 5, False, ()),

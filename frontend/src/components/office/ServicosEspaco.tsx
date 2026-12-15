@@ -5,7 +5,17 @@ import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { iconeDe } from "@/src/components/home/Vitrine";
 
-type Serv = { destaque?: boolean; slug: string; nome: string; descricao?: string; creditos?: number; grupo?: string; pode: boolean; texto?: string; codigo?: string; oferta?: string; funcao?: string };
+type Serv = { destaque?: boolean; slug: string; nome: string; descricao?: string; creditos?: number; grupo?: string; pode: boolean; texto?: string; codigo?: string; oferta?: string; funcao?: string; numero?: string; grupo_ordem?: string };
+
+// v6 (seção 8.3): três pesos de custo e o indisponível, cada um com aparência própria
+type Tom = "zero" | "leve" | "alto" | "off";
+const tomDe = (x: Serv): Tom => (!x.pode ? "off" : x.funcao === "emissao-nfse" || x.funcao === "integra-contador" || !x.creditos ? "zero" : x.creditos <= 2 ? "leve" : "alto");
+const TOM: Record<Tom, { fundo: string; texto: string; borda: string; rotulo: (x: Serv) => string }> = {
+  zero: { fundo: colors.brandTertiary, texto: colors.brandPrimary, borda: "transparent", rotulo: (x) => (x.funcao === "emissao-nfse" ? "Franquia de notas" : x.funcao === "integra-contador" ? "Franquia de declarações" : "Sem consumir crédito") },
+  leve: { fundo: colors.surfaceSecondary, texto: colors.onSurface, borda: colors.border, rotulo: (x) => `${x.creditos} crédito${(x.creditos ?? 0) > 1 ? "s" : ""}` },
+  alto: { fundo: colors.warningContainer, texto: colors.onSurface, borda: colors.warning, rotulo: (x) => `${x.creditos} créditos` },
+  off: { fundo: colors.surfaceTertiary, texto: colors.error, borda: colors.error, rotulo: (x) => ((x as any).travado ? "Travado" : "Indisponível") },
+};
 
 /** Serviços do espaço em cartões com ícone, agrupados; descrição completa no "Saiba mais" (lâmpada). */
 export function ServicosEspaco({ servicos, wide, onAbrirOutro, onFuncao }: { servicos: Serv[]; wide: boolean; onAbrirOutro: () => void; onFuncao?: (slug: string) => void }) {
@@ -19,7 +29,7 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro, onFuncao }: { ser
   const freq = servicos.filter((x) => x.destaque && x.pode).slice(0, 3);
   const grupos: [string, Serv[]][] = [];
   for (const x of vis) {
-    const g = x.grupo || "Serviços";
+    const g = x.grupo_ordem ? `${x.grupo_ordem}|${x.grupo || "Serviços"}` : x.grupo || "Serviços";
     const item = grupos.find(([n]) => n === g);
     if (item) item[1].push(x); else grupos.push([g, [x]]);
   }
@@ -51,7 +61,8 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro, onFuncao }: { ser
         return (
         <View key={g} style={{ gap: spacing.sm }}>
           <Pressable testID={`servicos-grupo-${gi}`} onPress={() => setGAberto((x) => (x.includes(g) ? x.filter((y) => y !== g) : [...x, g]))} style={s.grupoCab} accessibilityRole="button" accessibilityState={{ expanded: aberta }}>
-            <Text style={s.grupo}>{g}</Text>
+            {g.includes("|") ? <Text style={s.grupoOrdem}>{g.split("|")[0]}</Text> : null}
+            <Text style={s.grupo} numberOfLines={2}>{g.split("|").slice(-1)[0]}</Text>
             <Text style={s.grupoN}>{lista.length}</Text>
             <MaterialCommunityIcons name={aberta ? "chevron-up" : "chevron-down"} size={26} color={colors.muted} />
           </Pressable>
@@ -63,13 +74,14 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro, onFuncao }: { ser
                 <View key={x.slug} style={[s.card, wide && s.cardWide, !x.pode && s.cardOff]} testID={`servico-${x.slug}`}>
                   <View style={s.topo}>
                     <View style={s.icone}><MaterialCommunityIcons name={iconeDe(x) as any} size={26} color={colors.brandPrimary} /></View>
+                    {x.numero ? <Text style={s.numero} testID={`servico-numero-${x.slug}`}>{x.numero}</Text> : null}
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.titulo}>{titulo}</Text>
                       {sub ? <Text style={s.sub}>{sub}</Text> : null}
                     </View>
                   </View>
                   <View style={s.meta}>
-                    {x.pode ? <Text style={s.pill}>{x.funcao === "emissao-nfse" ? "Usa a franquia de notas" : x.funcao === "integra-contador" ? "Usa a franquia de declarações" : x.creditos ? `${x.creditos} crédito${x.creditos > 1 ? "s" : ""} de IA` : "Sem gastar crédito"}</Text> : <Text style={[s.pill, s.pillOff]}>{(x as any).travado ? "Travado" : "Indisponível"}</Text>}
+                    {(() => { const t = TOM[tomDe(x)]; return <Text style={[s.pill, { backgroundColor: t.fundo, color: t.texto, borderColor: t.borda }]} testID={`servico-peso-${x.slug}`}>{t.rotulo(x)}</Text>; })()}
                     {x.descricao ? (
                       <Pressable testID={`servico-info-${x.slug}`} onPress={() => setAberto(info ? null : x.slug)} style={s.info} accessibilityRole="button" accessibilityState={{ expanded: info }}>
                         <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color={colors.brandPrimary} />
@@ -112,14 +124,15 @@ const s = StyleSheet.create({
   grade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   card: { width: "100%", gap: spacing.sm, justifyContent: "space-between", padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   cardWide: { width: "48.5%" },
-  cardOff: { backgroundColor: colors.surfaceTertiary },
+  cardOff: { backgroundColor: colors.surfaceTertiary, opacity: 1 },  // só o fundo muda; o texto mantém o contraste (seção 8.4)
+  grupoOrdem: { minWidth: 32, fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
+  numero: { fontSize: 16, fontWeight: "800", color: colors.muted, minWidth: 26 },
   topo: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
   icone: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   titulo: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
   sub: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 21, marginTop: 2 },
   meta: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs, flexWrap: "wrap" },
-  pill: { fontSize: 14, fontWeight: "800", color: colors.onBrandTertiary, backgroundColor: colors.brandTertiary, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: "hidden" },
-  pillOff: { color: colors.muted, backgroundColor: colors.surface },
+  pill: { fontSize: 16, fontWeight: "800", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, borderWidth: 1, overflow: "hidden" },
   info: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm },
   infoT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   desc: { fontSize: fontSize.sm, lineHeight: 21, color: colors.onSurface },

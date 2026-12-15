@@ -199,3 +199,14 @@
 - CRM: crm-aba-* AbasTopo; crm-sub-*, crm-canal-* Segmentado; crm-detalhe-aba-* AbasTopo. cs.tab/tabOn com contorno azul.
 - Pasta do cliente redesenhada (pasta-mes-anterior/proximo/atual, pasta-filtro-*, pasta-resumo-mes); Compartilhar em folha cheia (pasta-compartilhar, pasta-compartilhar-fechar, pasta-link-escopo-true/false, pasta-link-dias-N, pasta-resumo-mes-true/false).
 - Integra Contador por cliente: GradeAcoes (ic-v-grade-{vinc}, ic-v-painel-{id}, ic-v-dica-{vinc}). PedidoDocs e CrmDisparo com passos numerados.
+
+## Iteration 298 (v6 etapa 1) — fronts 1, 2, 5 done; tests/test_iter298_v6_fiscal_servicos.py 10/10 after numbering fix (resto ordenado por grupo) and PL-01 before DPS.
+
+## Iteration 299 (v6 etapa 2) — fronts 3,4,6,7,8 + agenda
+- GET /api/office/acbr/metadados?codigo_ibge= (cache 30 dias; provedor_emissao nacional|padrao; precisa_login); cadastro de emitente usa e guarda; certificado exige prefeitura_login/senha quando precisa_login (AC-09); emissão usa provedor do emitente.
+- GET /api/office/acbr/status (AC-05/AC-02/NF-11).
+- chave_nfse guardada na atualização; PDF/XML guardados no 1º download (nfse_notas.arquivos).
+- GET /api/office/nfse/motivos; POST /notas/{id}/cancelar {motivo 1|2|9, justificativa>=15, requisicao_id} NF-01..NF-16; POST /notas/{id}/substituir {motivo 01-05|99, campos, confirmar} prévia com 'mudou', NF-12 sem chave, NF-13 sem mudança.
+- Frontend: NfEventoFolha (nf-evento, nf-evento-motivo-*, nf-evento-texto, nf-subst-*, nf-evento-enviar), NfseCard chips nf-cancelar/nf-substituir; NfeGuiada botão nfeg-confirmar sempre visível (avisos não travam).
+- Agenda: GET/POST /api/office/agenda, PUT /office/agenda/{id}/status, DELETE; AG-02 choque de horário. Frontend AgendaEscritorio no Início (agenda-escritorio, agenda-novo, agenda-folha, agenda-titulo, agenda-data, agenda-hora, agenda-salvar, agenda-feito-*, agenda-cancelar-*).
+- Iteration 299 fixes: NfEventoFolha remonta a cada abertura (key), reserva de requisição em db.nfse_requisicoes antes da ACBr (apaga se falhar), download com arquivo guardado ausente baixa de novo; textos só em créditos e quantidade de serviços. 33/33 (iter298+iter299).

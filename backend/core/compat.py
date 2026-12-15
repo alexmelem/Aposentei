@@ -42,11 +42,43 @@ def prateleira(perfil: str) -> list:
                       "slug": it["slug"], "ordem": it["ordem"], "destaque": it["destaque"], "medidor": it["medidor"], "nome": it["nome"], "descricao": it["descricao"] or base.get("descricao"), "etapa": it["etapa"],
                       "grupo": str(it["etapa"]) + ". " + it["ato"], "travado": motivo})
     saida.sort(key=lambda x: (x["etapa"], not x["destaque"], x["ordem"]))
+    return _numerar(saida, perfil)
+# v6 (dez/2026), seção 18: a empresa tem quatro grupos próprios; as funções do espaço (notas, caixa, Receita) ficam num quinto
+GRUPOS_EMPRESA = (
+    ("Exposição e risco", ("auditoria-exposicao", "diagnostico-passivo", "mapa-envelhecimento", "mapa-tecnico-tempo-especial")),
+    ("Auto de infração e defesa", ("mapa-auto-infracao", "tese-defensiva-auto", "guia-orientacao-defesa")),
+    ("Folha e contribuição", ("folha-pagamento", "conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao")),
+    ("Crédito e planejamento", ("conferencia-compensacao", "planejamento-empresario", "conferencia-enquadramento")),
+)
+ROMANO = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII")
+def _numerar(saida: list, perfil: str) -> list:
+    """Numeral romano no grupo e dois dígitos no item, com contagem contínua entre grupos (seção 8.2)."""
+    if perfil == "empresa":
+        pos = {slug: (gi, nome) for gi, (nome, slugs) in enumerate(GRUPOS_EMPRESA) for slug in slugs}
+        ordem = {slug: i for _, slugs in GRUPOS_EMPRESA for i, slug in enumerate(slugs)}
+        for x in saida:
+            gi, nome = pos.get(x["slug"], (len(GRUPOS_EMPRESA), "Funções do espaço"))
+            x["_g"], x["grupo"] = gi, nome
+        saida.sort(key=lambda x: (x["_g"], ordem.get(x["slug"], 99), x["ordem"]))
+    else:
+        for x in saida:
+            x["_g"], x["grupo"] = x["etapa"], x["grupo"].split(". ", 1)[-1]
+    gs = []
+    for n, x in enumerate(saida, 1):
+        if x["_g"] not in gs:
+            gs.append(x["_g"])
+        x["grupo_ordem"], x["numero"] = ROMANO[gs.index(x["_g"])], f"{n:02d}"
+        del x["_g"]
     return saida
 def grupos(perfil: str) -> list:
-    pr = prateleira(perfil)
-    return [{"grupo": str(n) + ". " + nome, "itens": [x for x in pr if x["etapa"] == n]}
-            for n, nome in servicos.ETAPAS if any(x["etapa"] == n for x in pr)]
+    """Grupos na ordem da prateleira: {"ordem": "I", "nome", "total", "itens"} (seção 8.2)."""
+    out = []
+    for x in prateleira(perfil):
+        if not out or out[-1]["nome"] != x["grupo"]:
+            out.append({"ordem": x["grupo_ordem"], "nome": x["grupo"], "grupo": f"{x['grupo_ordem']}. {x['grupo']}", "itens": [], "total": 0})
+        out[-1]["itens"].append(x)
+        out[-1]["total"] += 1
+    return out
 def fluxo(perfil: str) -> list:
     return [{"etapa": n, "nome": nome, "itens": [item(s.slug, perfil) for s in itens]}
             for n, nome, itens in servicos.fluxo(perfil)]

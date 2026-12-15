@@ -49,7 +49,7 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
       {owner ? <CertificadoIc cert={d.certificado} onSalvo={aplicar} /> : null}
       <View style={s.consumo} testID="ic-consumo">
         <Text style={s.b}>Usos do mês: {d.consumo_mes.requisicoes}</Text>
-        <Text style={s.small}>Cada consulta ou transmissão usa 1 crédito de declaração do mês. Apoio e monitoramento não usam crédito.</Text>
+        <Text style={s.small}>1 crédito libera 20 consultas, 15 guias ou 12 declarações. Apoio e monitoramento não gastam crédito.</Text>
       </View>
       <IcVinculados ativo={!!d.pronto} servicos={d.servicos} onConsumo={() => api<any>("/office/integra-contador").then(aplicar).catch(() => {})} />
     </View>

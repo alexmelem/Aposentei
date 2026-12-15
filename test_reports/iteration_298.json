@@ -1,0 +1,46 @@
+{
+  "summary": "Tested v6 fronts 1, 2 and 5 (backend and UI at 360x780). Backend: 7 of 10 tests pass. The group catalog, the 5 new empresa services (own items, pages return 200), GET /office/fiscal usos, PL-01 and FISCAL-01 all work. FAIL: in /espaco/servicos the items from other profiles are not ordered by group before numbering. For all three kinds a group's items get split (empresa: group VI holds 19-33 and also 40-43 after VII 34-39; contábil: VIII 42 sits between VII items; escritório: VII 29-33 and 45-46 around VIII). The UI merges them under one header, so numbering inside a group jumps (19..33, 40..43). The Fiscal card shows the usos text and no '1 crédito de nota' remains. The weight pills look different for zero, leve and off, and the unavailable card text is not faded (opacity 1, normal colour). The 'alto' weight never appears because no service in the current catalog costs more than 1 credit.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/espaco/servicos", "issue": "Numbering of other-profile items is not continuous inside groups. server.py:14108-14115 numbers 'resto' in list order, and that list mixes groups (outros + own items that have outro_perfil). Fix: sort resto by gs index (stable), after building gs, before assigning numero. Affects empresa, contábil and escritório.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servicos (escritorio)", "issue": "The 5 new empresa services (tese-defensiva-auto, conferencia-retencao, simulacao-desoneracao, conferencia-compensacao, mapa-tecnico-tempo-especial) show under 'Da contabilidade' for an escritório office. _esp.SERVICOS lists them for both contabil and empresa, and the 'vistos' dedupe picks contabil first."},
+      {"endpoint": "Catalog credits vs spec 18 table", "issue": "Spec 18 lists conferencia-evento-folha 2, retencao 1, desoneracao 2, compensacao 2 and planejamento 2 credits. The API returns 0 for all of these, and every empresa service costs at most 1, so the 'alto' pill never renders. E1 said the catalog was not changed, so this is known. Spec 18.3 also leaves conferencia-enquadramento out of group IV (implementation has 3 items, spec has 2)."},
+      {"endpoint": "POST /api/office/nfse/notas (no subscription)", "issue": "PL-01 is raised only inside _nf_uso. Before that the code increments proximo_numero on the emitente and inserts an nfse_notas record (status 'erro'). Call _franquia_uso(ctx,'notas',so_conferir=True) before the record and the DPS number are created (server.py:26151-26163)."},
+      {"endpoint": "Naming", "issue": "auditoria-exposicao is named 'Tempo especial por função — mapa de risco…' and mapa-tecnico-tempo-especial is 'Mapa de tempo especial — …'. The two titles sit next to each other in group I and look almost the same."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ServicosEspaco group VI/VII (empresa), VII/VIII (contábil)", "issue": "Item numbers jump inside a group (VI: 19..33, 40, 41, 42, 43; VII: 34..39). Caused by the backend ordering bug above.", "testID": "servico-numero-*", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Fiscal / FiscalResumo", "issues": ["Usos use a dot decimal ('59.34 usos', '44.68') but the cost list on the same card uses a comma ('1,33', '1,67'). Format with pt-BR (toLocaleString('pt-BR')).", "'crédito(s)' is awkward; pluralise it properly."]},
+      {"screen": "Serviços cards", "issues": ["The 'leve' pill (surfaceSecondary with border) and the 'off' pill (white with border) look very alike on a white or light card. The text tells them apart, the colour barely does.", "On the Emissão NFS-e card at 360px, 'Franquia de notas' pushes 'Saiba mais' to its own line. Also, 'Franquia de notas/declarações' still uses the old franchise wording instead of 'usos'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter298_v6_fiscal_servicos.py", "/app/backend/tests/ui_setup_iter298.py", "/app/backend/tests/debug_iter298_dump.py", "/app/test_reports/pytest/pytest_iter298.xml"],
+  "action_items": [
+    "HIGH: server.py espaco_servicos (~14108): build gs from meus plus every resto group first, then sort resto by gs.index(x['grupo']) (stable) and number it. Re-run tests/test_iter298_v6_fiscal_servicos.py (test_grupos_e_numeracao and test_numeracao_continua_outros should pass).",
+    "MEDIUM: Decide which profile the 5 new services belong to when shown in an escritório office (currently 'Da contabilidade').",
+    "MEDIUM: nf_emitir: check the subscription (PL-01) before taking a DPS number and inserting the nfse_notas record.",
+    "LOW: FiscalResumo: use pt-BR decimal format for usos and pluralise crédito(s).",
+    "LOW: Make the 'leve' pill look more different from the 'off' pill. Consider 'usos' wording for the emissão and Integra pills."
+  ],
+  "critical_code_review_comments": [
+    "_fiscal_conferir: if notas OR declaracoes excedente is authorized, both units unlock (aut.get('notas') or aut.get('declaracoes')). The UI only offers 'notas', so authorizing notes also unlocks Integra. Confirm this is intended.",
+    "_fiscal_conferir lets the call through when the pack has at least 1 credit, without checking whether that credit covers the cost. Fine at today's prices (max 167 cents, less than 2000).",
+    "Escritório plans have no notas or declaracoes franquia (budget 0), so every escritório NFS-e or ACBr operation needs a pack or the excedente. This predates this round, but confirm it is intended under 'applies to everyone'.",
+    "meus is sorted by the numero string. That breaks if a profile ever has more than 99 items."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter298_v6_fiscal_servicos.py (new)", "/app/backend/tests/ui_setup_iter298.py (new)", "/app/backend/tests/debug_iter298_dump.py (new)"],
+  "success_rate": {"backend": "70% (7/10; all 3 failures share one root cause)", "frontend": "~85% (group headers, pills, off-card contrast, Fiscal usos text and the new service page work; numbering inside groups broken)"},
+  "seed_data_creation": "Created TEST_ Iter298 empresa (ilim_empresa), contábil (ilim_contador / none), escritório and empresa-without-plan accounts, plus a fake nfse_emitentes doc and a franquia_mes doc for the FISCAL-01 test. All removed by their ids (0 left). The owner account was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest -n 0 tests/test_iter298_v6_fiscal_servicos.py -v (creates and cleans its own TEST_ offices; the FISCAL-01 test makes sure restam==0 before calling emission, so ACBr production is never reached). UI: python tests/ui_setup_iter298.py setup writes /tmp/ui298.json with empresa/contabil tokens. Set localStorage 'inss_facil_token' to the JSON string, open {BASE}/api/web/escritorio, then office-tab-Serviços or office-tab-Fiscal. Run cleanup afterwards. debug_iter298_dump.py [kind...] prints the numbering.",
+  "rca_of_issue": "Numbering: in espaco_servicos, 'todos' = proprios + outros. Own items that are in prat get catalog numbers. Everything else ('resto') keeps list order, which is the _esp.SERVICOS order for outros plus own items with outro_perfil, and that interleaves groups (escritório, contabil, then escritório again). Each item gets n+1 in that order while the frontend groups by grupo_ordem|grupo, so a group shows non-consecutive numbers. Fix: stable-sort resto by group index before numbering."
+}

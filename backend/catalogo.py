@@ -7,7 +7,7 @@ import unicodedata
 from pathlib import Path
 
 CSV = Path(__file__).parent / "data" / "catalogo_v1.csv"
-CONTAGEM = {"consumidor": 13, "escritorio": 21, "empresa": 9}  # dez/2026: + folha de pagamento na empresa
+CONTAGEM = {"consumidor": 16, "escritorio": 21, "empresa": 9}  # v6: consumidor 16 no CSV (a empresa ganha 5 serviços pelo registro core/servicos, não pelo CSV)
 CONTABIL_NIVEIS = {"habilitado": 19, "restrito": 3, "bloqueado": 1}  # dez/2026: + folha de pagamento
 # dez/2026 (decisão do responsável pelo produto): serviços do trabalhador liberados ao contador; a peça para a Justiça segue
 # bloqueada porque é ato privativo de advogado (Lei 8.906/1994, art. 1º)

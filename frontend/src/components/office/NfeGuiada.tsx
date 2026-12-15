@@ -164,11 +164,12 @@ export function NfeGuiada() {
           <Text style={cs.p}>Quem compra: {dest.nome || "consumidor"} {dest.documento || ""}{dest.logradouro ? ` · ${dest.logradouro}, ${dest.numero || "s/n"} - ${dest.municipio || ""}/${dest.uf || ""}` : ""}</Text>
           {itens.filter((i) => i.descricao).map((i, n) => <Text key={n} style={cs.p}>• {i.descricao} · {i.quantidade} x {money(Number(String(i.valor_unitario).replace(",", ".")))} · NCM {i.ncm} · CFOP {i.cfop}</Text>)}
           <Text style={cs.p}>Natureza: {nat} · Pagamento: {PAG.find((p) => p[0] === pag)?.[1]}</Text>
-          {conf.avisos?.length ? (<>
+          {conf.avisos?.length ? (<View style={{ gap: spacing.xs }} testID="nfeg-avisos">
             <Text style={[cs.label, { color: colors.error }]}>Antes de emitir, vale ajustar:</Text>
             {conf.avisos.map((a: string) => <Text key={a} style={cs.p}>• {a}</Text>)}
-          </>) : <BotaoAcao testID="nfeg-confirmar" icon="check-circle" title="Confirmar emissão" loading={busy} onPress={emitir} />}
-          <Text style={cs.p}>Esta emissão usa 1 crédito de nota.</Text>
+          </View>) : null}
+          <BotaoAcao testID="nfeg-confirmar" icon="check-circle" title={conf.avisos?.length ? "Conferi e quero emitir assim" : "Confirmar emissão"} loading={busy} onPress={emitir} />
+          <Text style={cs.p}>1 crédito libera 20 emissões.</Text>
           <Pressable testID="nfeg-voltar" onPress={() => setConf(null)} style={{ minHeight: 48, alignItems: "center", justifyContent: "center" }}><Text style={[cs.label, { color: colors.brandPrimary }]}>Voltar e corrigir</Text></Pressable>
         </View>
       )}

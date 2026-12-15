@@ -25,24 +25,25 @@ export function FiscalResumo() {
       <Text style={cs.nome}>Créditos fiscais do mês</Text>
       {d.erro ? <Text style={cs.err}>{d.erro}</Text> : !d.itens ? <Text style={cs.p}>Os créditos de nota e de declaração vêm com a assinatura. Assine um plano em Ajustes para emitir.</Text> : null}
       {d.isento ? <Text style={cs.p}>Este espaço está isento: nada é cobrado.</Text> : null}
-      {d.itens ? Object.entries(d.itens).map(([k, x]: [string, any]) => {
-        const libera = k === "notas" ? "emissões de NFS-e" : "consultas ou transmissões no Integra Contador";
+      {d.usos && !d.isento ? (() => {
+        const u = d.usos; const br = (n: number) => n.toLocaleString("pt-BR", { maximumFractionDigits: 2 }); const pc = d.pacote || 0; const acabou = u.restam <= 0; const aut = d.itens?.notas?.autorizado || d.itens?.declaracoes?.autorizado;
         return (
-        <View key={k} style={{ gap: spacing.xs }} testID={`fiscal-${k}`}>
-          <Text style={cs.label}>{k === "notas" ? "Créditos de nota" : "Créditos de declaração"}</Text>
-          <Text style={cs.p}>{x.franquia} crédito{x.franquia === 1 ? "" : "s"} no mês · liberam {x.franquia} {libera}</Text>
-          <Text style={cs.p} testID={`fiscal-${k}-restam`}>Restam {x.restam} crédito{x.restam === 1 ? "" : "s"} · {x.restam} {libera}</Text>
-          {x.restam === 0 && !d.isento ? (x.autorizado
-            ? <Text style={[cs.p, { color: colors.success }]}>Créditos extras liberados neste mês: cada uso a mais gasta 1 crédito do pacote comprado.</Text>
-            : <Text style={[cs.p, { color: colors.error }]}>Os créditos do mês acabaram. O próximo uso só sai com os créditos extras liberados.</Text>) : null}
-          {x.restam === 0 && !d.isento && d.pode_autorizar ? (
-            <BotaoAcao testID={`fiscal-autorizar-${k}`} title={x.autorizado ? "Parar os créditos extras" : "Liberar créditos extras no mês"} icon={x.autorizado ? "close-circle" : "check-circle"}
-              perigo={!!x.autorizado} loading={busy === k} disabled={!!busy} onPress={() => autorizar(k, !x.autorizado)} />
-          ) : null}
-        </View>
+          <View style={{ gap: spacing.xs }} testID="fiscal-usos">
+            <Text style={cs.label}>Créditos fiscais do mês</Text>
+            <Text style={cs.p}>O plano traz {br(u.plano / u.por_credito)} créditos no mês{pc ? ` e você tem ${pc} ${pc === 1 ? "crédito" : "créditos"} de pacote` : ""}.</Text>
+            <Text style={cs.p} testID="fiscal-usos-restam">Restam {br(u.restam / u.por_credito)} créditos: dá para fazer até {Math.floor(u.restam)} notas ou consultas, {Math.floor((u.restam * 100) / 133)} guias ou {Math.floor((u.restam * 100) / 167)} declarações.</Text>
+            <Text style={cs.p}>1 crédito libera 20 notas ou consultas, 15 guias ou 12 declarações. Apoio e monitoramento não gastam crédito.</Text>
+            {acabou ? (aut
+              ? <Text style={[cs.p, { color: colors.success }]}>Créditos extras liberados neste mês: o que passar entra na próxima fatura.</Text>
+              : <Text style={[cs.p, { color: colors.error }]}>Os créditos do mês acabaram. Compre um pacote de créditos ou libere créditos extras.</Text>) : null}
+            {acabou && d.pode_autorizar ? (
+              <BotaoAcao testID="fiscal-autorizar-notas" title={aut ? "Parar os créditos extras" : "Liberar créditos extras no mês"} icon={aut ? "close-circle" : "check-circle"}
+                perigo={!!aut} loading={busy === "notas"} disabled={!!busy} onPress={() => autorizar("notas", !aut)} />
+            ) : null}
+          </View>
         );
-      }) : null}
-      {d.itens ? <Text style={cs.p} testID="fiscal-pacote">Créditos de pacote: {d.pacote || 0}. Os créditos extras (nota ou declaração além do mês) saem do pacote comprado, que vale por 12 meses.</Text> : null}
+      })() : null}
+      {d.itens ? <Text style={cs.p} testID="fiscal-pacote">Créditos de pacote: {d.pacote || 0}. O pacote vale por 12 meses.</Text> : null}
       {err ? <Text style={cs.err}>{err}</Text> : null}
     </View>
   );

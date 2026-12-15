@@ -10,6 +10,7 @@ import { base64 } from "./CertificadoIc";
 import { cs } from "./crm/estilo";
 import { Opcoes } from "./crm/Folha";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
+import { NfEventoFolha } from "./NfEventoFolha";
 
 const ST: Record<string, [string, string]> = { autorizada: ["Autorizada", colors.success], processando: ["Processando", colors.warning], enviando: ["Enviando", colors.warning],
   negada: ["Negada", colors.error], erro: ["Erro", colors.error], cancelada: ["Cancelada", colors.muted], cancelando: ["Cancelando", colors.warning] };
@@ -32,7 +33,7 @@ export function NfseCard() {
   const [previa, setPrevia] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [enviando, setEnviando] = useState(false);
-  const [cancelar, setCancelar] = useState<string | null>(null);
+  const [evento, setEvento] = useState<{ nota: any; modo: "cancelar" | "substituir" } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(async (atualizar = false) => {
@@ -65,7 +66,7 @@ export function NfseCard() {
     <View style={{ gap: spacing.md }} testID="nf-card">
       <View style={cs.card}>
         <View style={cs.row}><MaterialCommunityIcons name="file-document-edit-outline" size={24} color={colors.brandPrimary} /><Text style={[cs.nome, { flex: 1 }]}>Notas fiscais de serviço (NFS-e)</Text></View>
-        <Text style={cs.p}>Cada nota emitida usa 1 crédito de nota do mês. Cadastro, consulta, PDF e cancelamento não usam crédito.</Text>
+        <Text style={cs.p}>1 crédito libera 20 notas (emitir ou cancelar). Cadastro e consulta não gastam crédito. O primeiro PDF e XML de cada nota sai sem gastar e fica guardado na pasta do cliente.</Text>
         {e.producao ? <Text style={[cs.p, { color: colors.warning }]} testID="nf-producao">Ambiente de produção: a nota emitida tem valor fiscal.</Text> : <Text style={cs.p}>Ambiente de testes (homologação).</Text>}
       </View>
 
@@ -82,7 +83,7 @@ export function NfseCard() {
           <View style={{ gap: spacing.sm }}>
             <Pressable testID="nf-cert-escolher" onPress={escolherCert} style={cs.chip}><Text style={cs.chipT}>{cert.nome ? `Arquivo: ${cert.nome}` : "Escolher arquivo .pfx"}</Text></Pressable>
             <TextInput testID="nf-cert-senha" value={cert.senha} onChangeText={(t) => setCert({ ...cert, senha: t })} secureTextEntry placeholder="Senha do certificado" placeholderTextColor={colors.muted} style={cs.input} />
-            <Text style={cs.p}>O certificado vai direto para a ACBr e não fica guardado no Aposentei. Gasta 2 usos.</Text>
+            <Text style={cs.p}>O certificado vai direto para a ACBr e não fica guardado no Aposentei..</Text>
             <BotaoAcao testID="nf-cert-enviar" disabled={busy || !cert.b64 || !cert.senha} onPress={() => run(() => api(`/office/nfse/emitentes/${cert.cnpj}/certificado`, { method: "PUT", body: JSON.stringify({ pfx_b64: cert.b64, senha: cert.senha }) }).then(() => setCert(null)), "Certificado enviado: a empresa já pode emitir.")} icon="send-outline" title="Enviar certificado" />
           </View>
         ) : null}
@@ -142,12 +143,14 @@ export function NfseCard() {
               <View style={cs.chips}>
                 <Pressable testID="nf-pdf" onPress={() => arquivo(n, "pdf")} style={cs.chip}><Text style={cs.chipT}>PDF</Text></Pressable>
                 <Pressable testID="nf-xml" onPress={() => arquivo(n, "xml")} style={cs.chip}><Text style={cs.chipT}>XML</Text></Pressable>
-                <Pressable testID="nf-cancelar" onPress={() => (cancelar === n.nf_id ? run(() => api(`/office/nfse/notas/${n.nf_id}/cancelar`, { method: "POST", body: JSON.stringify({ motivo: "Cancelamento solicitado pelo emitente no Aposentei" }) }).then(() => setCancelar(null)), "Pedido de cancelamento enviado.") : setCancelar(n.nf_id))} style={cs.chip}><Text style={[cs.chipT, { color: colors.error }]}>{cancelar === n.nf_id ? "Confirmar cancelamento (nota real)" : "Cancelar"}</Text></Pressable>
+                <Pressable testID="nf-cancelar" onPress={() => setEvento({ nota: n, modo: "cancelar" })} style={cs.chip}><Text style={[cs.chipT, { color: colors.error }]}>Cancelar</Text></Pressable>
+                <Pressable testID="nf-substituir" onPress={() => setEvento({ nota: n, modo: "substituir" })} style={cs.chip}><Text style={cs.chipT}>Substituir</Text></Pressable>
               </View>
             ) : null}
           </View>
         ))}
       </View>
+      <NfEventoFolha key={evento ? `${evento.nota.nf_id}-${evento.modo}` : "fechado"} nota={evento?.nota} modo={evento?.modo || null} onFechar={() => setEvento(null)} onFeito={(t) => { setEvento(null); setMsg(t); load(); }} />
     </View>
   );
 }

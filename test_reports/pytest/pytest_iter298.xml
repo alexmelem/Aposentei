@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="10" time="7.435" timestamp="2026-12-15T15:51:16.062669+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestServicosEmpresa" name="test_grupos_e_numeracao" time="5.163"><failure message="AssertionError: grupos fora de ordem&#10;assert ['I', 'I', 'I...I', 'II', ...] == ['I', 'I', 'I...I', 'II', ...]&#10;  &#10;  At index 33 diff: 'VII' != 'VI'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    [&#10;        'I',&#10;        'I',...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/test_iter298_v6_fiscal_servicos.py:64: in test_grupos_e_numeracao
+    assert ordens == sorted(ordens, key=ROMANOS.index), "grupos fora de ordem"
+E   AssertionError: grupos fora de ordem
+E   assert ['I', 'I', 'I...I', 'II', ...] == ['I', 'I', 'I...I', 'II', ...]
+E     
+E     At index 33 diff: 'VII' != 'VI'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E           'I',
+E           'I',...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestServicosEmpresa" name="test_novos_servicos_proprios" time="0.197" /><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestServicosEmpresa" name="test_pagina_novos_servicos" time="0.705" /><testcase classname="tests.test_iter298_v6_fiscal_servicos" name="test_numeracao_continua_outros[contabil]" time="0.147"><failure message="AssertionError: [('I', 'Entender o caso'), ('II', 'Conferir a prova'), ('III', 'Calcular'), ('IV', 'Pedir e recorrer'), ('V', 'Entregar'), ('VI', 'Fechar o financeiro'), ...]&#10;assert ['I', 'II', '...', 'III', ...] == ['I', 'II', '...', 'III', ...]&#10;  &#10;  At index 41 diff: 'VIII' != 'VII'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    [&#10;        'I',&#10;        'II',...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/test_iter298_v6_fiscal_servicos.py:85: in test_numeracao_continua_outros
+    assert ordens == sorted(ordens, key=ROMANOS.index), list(dict.fromkeys(zip(ordens, [x["grupo"] for x in sv])))
+E   AssertionError: [('I', 'Entender o caso'), ('II', 'Conferir a prova'), ('III', 'Calcular'), ('IV', 'Pedir e recorrer'), ('V', 'Entregar'), ('VI', 'Fechar o financeiro'), ...]
+E   assert ['I', 'II', '...', 'III', ...] == ['I', 'II', '...', 'III', ...]
+E     
+E     At index 41 diff: 'VIII' != 'VII'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E           'I',
+E           'II',...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase><testcase classname="tests.test_iter298_v6_fiscal_servicos" name="test_numeracao_continua_outros[escritorio]" time="0.127"><failure message="AssertionError: [('I', 'Entender o caso'), ('II', 'Conferir a prova'), ('III', 'Calcular'), ('IV', 'Pedir e recorrer'), ('V', 'Entregar'), ('VI', 'Fechar o financeiro'), ...]&#10;assert ['I', 'II', '...I', 'II', ...] == ['I', 'II', '...I', 'II', ...]&#10;  &#10;  At index 33 diff: 'VIII' != 'VII'&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    [&#10;        'I',&#10;        'II',...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/test_iter298_v6_fiscal_servicos.py:85: in test_numeracao_continua_outros
+    assert ordens == sorted(ordens, key=ROMANOS.index), list(dict.fromkeys(zip(ordens, [x["grupo"] for x in sv])))
+E   AssertionError: [('I', 'Entender o caso'), ('II', 'Conferir a prova'), ('III', 'Calcular'), ('IV', 'Pedir e recorrer'), ('V', 'Entregar'), ('VI', 'Fechar o financeiro'), ...]
+E   assert ['I', 'II', '...I', 'II', ...] == ['I', 'II', '...I', 'II', ...]
+E     
+E     At index 33 diff: 'VIII' != 'VII'
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E           'I',
+E           'II',...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase><testcase classname="tests.test_iter298_v6_fiscal_servicos" name="test_catalogo_grupos_empresa" time="0.120" /><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestFiscal" name="test_usos_com_plano" time="0.127" /><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestFiscal" name="test_sem_plano" time="0.142" /><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestNfseRegressao" name="test_pl01_sem_assinatura" time="0.155" /><testcase classname="tests.test_iter298_v6_fiscal_servicos.TestNfseRegressao" name="test_fiscal01_orcamento_esgotado" time="0.376" /></testsuite></testsuites>

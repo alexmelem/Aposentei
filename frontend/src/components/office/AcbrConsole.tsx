@@ -56,7 +56,7 @@ export function AcbrConsole() {
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="acbr-console">
       <Text style={cs.nome}>Todas as funções fiscais (ACBr)</Text>
-      <Text style={cs.p}>NF-e, NFC-e, CT-e, MDF-e, NFCom, DC-e, NFS-e, notas recebidas, configurações, CEP e CNPJ. Cada emissão usa 1 crédito de nota. Consultas, PDF, XML, cancelamento e eventos não usam crédito.</Text>
+      <Text style={cs.p}>NF-e, NFC-e, CT-e, MDF-e, NFCom, DC-e, NFS-e, notas recebidas, configurações, CEP e CNPJ. 1 crédito libera 20 documentos (emitir, cancelar, eventos ou envio por e-mail). O primeiro PDF ou XML de cada documento sai sem gastar.</Text>
       {emits.length ? (
         <View style={[cs.row, { flexWrap: "wrap", gap: spacing.xs }]}>
           {emits.map((m) => (
@@ -88,7 +88,7 @@ export function AcbrConsole() {
                 <Text style={cs.p}>Empresa emitente: {emits.find((m) => m.cnpj === cnpj)?.nome_razao_social || cnpj || "—"}</Text>
                 {campos.filter((p) => (vals[p.nome] || "").trim()).map((p) => <Text key={p.nome} style={cs.p}>{p.nome}: {vals[p.nome]}</Text>)}
                 {op.corpo ? <Text style={[cs.p, { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 14 }]} selectable>{JSON.stringify(JSON.parse(corpo || "{}"), null, 2).slice(0, 3000)}</Text> : null}
-                {op.emissao ? <Text style={cs.p}>Esta emissão usa 1 crédito de nota.</Text> : null}
+                {op.emissao ? <Text style={cs.p}>1 crédito libera 20 emissões.</Text> : null}
                 <BotaoAcao testID="acbr-confirmar" title={op.emissao ? "Confirmar emissão" : "Confirmar"} icon="check-circle" loading={busy} onPress={executar} />
                 <Pressable testID="acbr-voltar" onPress={() => setConf(false)} style={{ minHeight: 48, alignItems: "center", justifyContent: "center" }} accessibilityRole="button">
                   <Text style={[cs.label, { color: colors.brandPrimary }]}>Voltar e corrigir</Text>

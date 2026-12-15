@@ -14097,7 +14097,22 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
             outros.append({**tr, "slug": x["slug"], "nome": it.get("nome") or x["nome"], "ordem": 1000 + int(x["ordem"] or 0), "descricao": it.get("descricao"),
                            "creditos": await _espaco_custo(ctx, x["slug"]), "grupo": GRUPO_OUTRO.get(x["perfil_catalogo"], "De outro perfil"), "outro_perfil": x["perfil_catalogo"], **_etapa_de(x["slug"])})
     proprios.sort(key=lambda i: (i["etapa"], not i.get("destaque"), i["ordem"]))  # ordem de uso: etapas 1 a 6, destaques primeiro
-    return {"kind": kind, "servicos": proprios + outros, "etapas": [{"numero": n, "nome": nm} for n, nm in _srv.ETAPAS]}
+    # v6 (dez/2026), seção 8.2: grupo com numeral romano e item com dois dígitos, contagem contínua; o que é do registro do perfil vira "próprio"
+    todos = proprios + outros
+    for x in todos:
+        p = prat.get(x["slug"])
+        if p:
+            x.update({"grupo": p["grupo"], "grupo_ordem": p["grupo_ordem"], "numero": p["numero"]})
+            x.pop("outro_perfil", None)
+    meus = sorted([x for x in todos if x.get("numero")], key=lambda x: x["numero"])
+    resto = [x for x in todos if not x.get("numero")]
+    gs = list(dict.fromkeys([x["grupo"] for x in meus] + [x["grupo"] for x in resto]))
+    resto.sort(key=lambda x: gs.index(x["grupo"]))  # estável: cada grupo de outro perfil fica junto, sem números pulando
+    n = len(meus)
+    for x in resto:  # grupos de outros perfis continuam a numeração
+        n += 1
+        x.update({"grupo_ordem": _compat.ROMANO[min(gs.index(x["grupo"]), len(_compat.ROMANO) - 1)], "numero": f"{n:02d}"})
+    return {"kind": kind, "servicos": meus + resto, "etapas": [{"numero": n, "nome": nm} for n, nm in _srv.ETAPAS]}
 
 
 @api.get("/espaco/servico/{slug}")
@@ -16159,7 +16174,7 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
     quem = ctx.get("cobra_office_id") or ctx["office_id"]
     if cobra:  # sem assinatura, não chama o Serpro
         await _franquia_uso(ctx, "declaracoes", so_conferir=True)
-        await _fiscal_conferir(ctx, "integra-contador")  # franquia de declarações: acima dela, só com o excedente autorizado
+        await _fiscal_conferir(ctx, "integra-contador", _cf.custo_integra(sv["tipo"]))  # v6: Consultar 1 uso, Emitir 1,33, Declarar 1,67
     tok = await _ic_token_procurador(ctx["office_id"], est["cnpj_autor"])
     try:
         r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados, tok)
@@ -16174,7 +16189,7 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
     creditos = 0
     if r["status_http"] == 200 and cobra:  # créditos do plano: 1 crédito abre um pacote de N requisições do mesmo tipo
         mes = datetime.now(TZ).strftime("%Y-%m")
-        await _franquia_uso(ctx, "declaracoes")  # franquia de declarações do plano; acima dela, excedente na fatura
+        await _franquia_uso(ctx, "declaracoes", custo=_cf.custo_integra(sv["tipo"]))
         await db.integra_contador_cobranca.insert_one({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"], "servico": servico, "valor_centavos": 0, "creditos": creditos,
                                                        "fatura_id": "creditos", "contribuinte": _ic.so_digitos(contribuinte)[-4:], "user_id": ctx["user_id"], "em": now_utc()})
     return {**r, "resumo": _ic.resumo(r), "creditos_usados": creditos}
@@ -25847,6 +25862,7 @@ async def crm_tarefa_apagar(tid: str, ctx=Depends(crm_ctx)):
 
 # ---------------------------------------------------------------- NFS-e pela ACBr API (conta da plataforma; créditos: 1 a cada 20 usos da API)
 import nfse_acbr as _nf  # noqa: E402
+from core import credito_fiscal as _cf  # noqa: E402
 
 
 def _nf_perfil(ctx: dict):
@@ -25856,9 +25872,10 @@ def _nf_perfil(ctx: dict):
         raise HTTPException(status_code=503, detail={"codigo": "NF-09", "texto": "A emissão de notas ainda não está ligada na plataforma."})
 
 
-async def _franquia_uso(ctx: dict, unidade: str, so_conferir: bool = False) -> dict:
-    """Medidor da franquia do plano (core/precos): notas e declarações do mês. Dentro da franquia não cobra; acima, lança o excedente
-    na fatura (R$ 0,99 por nota, R$ 3,90 por declaração) com o teto: a conta nunca passa do plano seguinte; ao alcançá-lo, sobe de plano."""
+async def _franquia_uso(ctx: dict, unidade: str, so_conferir: bool = False, custo: Optional[int] = None) -> dict:
+    """Crédito fiscal por custo (Especificação v6, seção 3): cada operação debita o seu custo em centésimos de uso (UC) do saldo do mês
+    do plano. Acabou o saldo: gasta o pacote de créditos (1 crédito = 20 usos, vence em 12 meses); sem pacote, só com o excedente
+    autorizado pelo dono, lançado na fatura pelo custo do crédito (R$ 9,98 a cada 20 usos)."""
     quem = ctx.get("cobra_office_id") or ctx["office_id"]
     if ctx.get("isento"):
         return {"isento": True}
@@ -25868,26 +25885,25 @@ async def _franquia_uso(ctx: dict, unidade: str, so_conferir: bool = False) -> d
         raise HTTPException(status_code=402, detail={"codigo": "PL-01", "texto": "Esta função faz parte da assinatura. Assine um plano para continuar."})
     if so_conferir:
         return {"ok": True}
-    perfil, codigo, mes = pl["kind"], pl["codigo"], datetime.now(TZ).strftime("%Y-%m")
-    antes = await db.franquia_mes.find_one_and_update({"office_id": quem, "mes": mes}, {"$inc": {unidade: 1}}, upsert=True, return_document=ReturnDocument.BEFORE) or {}
-    old = {k: int(antes.get(k) or 0) for k in ("notas", "declaracoes", "leituras")}
-    new = {**old, unidade: old[unidade] + 1}
-    c0, c1 = _precos.cobranca_desde(perfil, codigo, old), _precos.cobranca_desde(perfil, codigo, new)
-    a_mais = _precos.q(c1["cobranca"] - c0["cobranca"])
-    lim = int(_precos.franquia(perfil, codigo).get(unidade) or 0)
-    if unidade in ("notas", "declaracoes") and new[unidade] > lim:  # crédito extra: sai do pacote de créditos comprado (vence em 12 meses)
-        if not await _pacote_debitar(quem, f"{unidade}:{mes}:{new[unidade]}"):
-            logger.warning("fiscal: uso acima da franquia sem crédito de pacote (%s)", quem)
-        a_mais = _precos.q(0)
-    elif a_mais > 0:
-        await _cob.lancar(db, quem, mes, "excedente", f"Excedente da franquia: 1 {'nota fiscal' if unidade == 'notas' else 'declaração/guia'} acima do plano", float(a_mais),
-                          f"exc:{quem}:{mes}:{unidade}:{new[unidade]}")
-    if c1["subiu"] and not c0["subiu"]:
-        await db.subscriptions.update_one({"office_id": quem}, {"$set": {"subir_para": f"{[b for b, k in _cob.BASE_KIND.items() if k == perfil][0]}{_cob.SUFIXO[c1['plano']]}", "subir_em": now_utc()}})
-        if sub.get("user_id"):
-            with suppress(Exception):
-                await _notify(sub["user_id"], "Seu plano vai subir", f"O uso deste mês alcançou o valor do plano {_cob.NOME_NIVEL[c1['plano']]}. Você paga no máximo esse valor e ganha a franquia maior na renovação.", "info", url="/escritorio")
-    return {"dentro": a_mais <= 0, "excedente": float(a_mais), "mes": mes, **new}
+    custo = _cf.CUSTO["acbr" if unidade == "notas" else "integra:Declarar"] if custo is None else custo
+    mes = datetime.now(TZ).strftime("%Y-%m")
+    if custo <= 0:
+        return {"dentro": True, "excedente": 0, "mes": mes}
+    antes = await db.franquia_mes.find_one_and_update({"office_id": quem, "mes": mes}, {"$inc": {unidade: 1, "uc": custo}}, upsert=True, return_document=ReturnDocument.BEFORE) or {}
+    orc = _cf.orcamento_mes(pl["kind"], pl["codigo"])
+    novo = int(antes.get("uc") or 0) + custo
+    falta = novo - orc - int(antes.get("uc_pacote") or 0)  # centésimos acima do plano ainda não cobertos por crédito de pacote
+    a_mais = _precos.q(0)
+    while falta > 0:
+        if await _pacote_debitar(quem, f"uc:{mes}:{novo}"):
+            await db.franquia_mes.update_one({"office_id": quem, "mes": mes}, {"$inc": {"uc_pacote": _cf.CENT_POR_CREDITO}})
+            falta -= _cf.CENT_POR_CREDITO
+            continue
+        a_mais = _precos.q(Decimal(min(falta, custo)) * Decimal(_cf.PRECO_CREDITO_CENT) / Decimal(_cf.CENT_POR_CREDITO) / 100)
+        await _cob.lancar(db, quem, mes, "excedente", f"Uso fiscal acima do plano: {_cf.usos(min(falta, custo))} uso(s) ({'nota fiscal' if unidade == 'notas' else 'Integra Contador'})",
+                          float(a_mais), f"exc:{quem}:{mes}:uc:{novo}")
+        break
+    return {"dentro": a_mais <= 0, "excedente": float(a_mais), "mes": mes, "uc": novo, "orcamento": orc}
 
 
 async def _fiscal_plano(ctx: dict):
@@ -25899,22 +25915,25 @@ async def _fiscal_plano(ctx: dict):
     return quem, pl, mes, uso
 
 
-async def _fiscal_conferir(ctx: dict, slug: str):
+async def _fiscal_conferir(ctx: dict, slug: str, custo: Optional[int] = None):
     """Antes de emitir nota ou chamar o Integra: acabou a franquia do mês e o excedente não foi autorizado -> 402 FISCAL-01 (nada sai, nada cobra)."""
     if ctx.get("isento"):
         return
     quem, pl, mes, uso = await _fiscal_plano(ctx)
     if not pl.get("codigo"):
         return  # sem assinatura, o medidor já recusa com PL-01
-    try:
-        _fiscal.conferir(pl["kind"], pl["codigo"], slug, uso, uso.get("excedente_autorizado") or {})
-        if int(uso.get(_fiscal.UNIDADE[slug]) or 0) >= int(_precos.franquia(pl["kind"], pl["codigo"]).get(_fiscal.UNIDADE[slug]) or 0) and await _pacote_saldo(quem) < 1:
-            raise HTTPException(status_code=402, detail={"codigo": "FISCAL-03", "unidade": _fiscal.UNIDADE[slug],
-                                                         "texto": "Os créditos do mês acabaram e não há crédito de pacote. Compre um pacote de créditos em Ajustes para continuar."})
-    except _fiscal.SemFranquia as e:
-        oque = "nota" if e.unidade == "notas" else "declaração"
-        raise HTTPException(status_code=402, detail={"codigo": "FISCAL-01", "unidade": e.unidade,
-                                                     "texto": f"Os créditos de {oque} do mês acabaram ({e.usado} de {e.franquia}). O dono do espaço libera créditos extras em Fiscal para continuar."})
+    unidade = _fiscal.UNIDADE[slug]
+    custo = _cf.CUSTO["acbr" if unidade == "notas" else "integra:Declarar"] if custo is None else custo
+    if custo <= 0:
+        return
+    livre = _cf.orcamento_mes(pl["kind"], pl["codigo"]) + int(uso.get("uc_pacote") or 0) - int(uso.get("uc") or 0)
+    if livre >= custo or await _pacote_saldo(quem) >= 1:
+        return
+    aut = uso.get("excedente_autorizado") or {}
+    if aut.get("notas") or aut.get("declaracoes"):
+        return
+    raise HTTPException(status_code=402, detail={"codigo": "FISCAL-01", "unidade": unidade,
+                                                 "texto": "Os créditos fiscais do mês acabaram. Compre um pacote de créditos ou o dono do espaço libera créditos extras em Fiscal."})
 
 
 async def _pacote_saldo(quem: str) -> int:
@@ -25938,8 +25957,13 @@ async def fiscal_resumo(ctx=Depends(office_ctx)):
     quem, pl, mes, uso = await _fiscal_plano(ctx)
     if not pl.get("codigo"):
         return {"mes": mes, "plano": None, "itens": None, "pode_autorizar": ctx["role"] == "proprietario"}
+    orc, usado = _cf.orcamento_mes(pl["kind"], pl["codigo"]), int(uso.get("uc") or 0)
+    pac = await _pacote_saldo(quem)
     return {"mes": mes, "plano": pl["codigo"], "isento": bool(ctx.get("isento")), "itens": _fiscal.resumo(pl["kind"], pl["codigo"], uso, uso.get("excedente_autorizado") or {}),
-            "pode_autorizar": ctx["role"] == "proprietario", "pacote": await _pacote_saldo(quem)}
+            "pode_autorizar": ctx["role"] == "proprietario", "pacote": pac,
+            "usos": {"plano": _cf.usos(orc), "usados": _cf.usos(usado), "pacote_aberto": _cf.usos(int(uso.get("uc_pacote") or 0)),
+                     "restam": _cf.usos(max(0, orc + int(uso.get("uc_pacote") or 0) - usado) + pac * _cf.CENT_POR_CREDITO), "por_credito": _cf.UC_POR_CREDITO,
+                     "custos": {"Nota (emitir ou cancelar)": 1, "Integra: consultar": 1, "Integra: emitir guia": 1.33, "Integra: declarar": 1.67, "Integra: apoiar e monitorar": 0}}}
 
 
 class FiscalAutorizarIn(BaseModel):
@@ -25961,6 +25985,11 @@ async def fiscal_autorizar(b: FiscalAutorizarIn, ctx=Depends(office_ctx)):
 async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = None, bruto: bool = False, motivo: str = ""):
     """Toda chamada à ACBr é um uso (R$ 0,48): sem pacote aberto e sem saldo, não chama. 1 crédito abre 20 usos."""
     await _franquia_uso(ctx, "notas", so_conferir=True)  # sem assinatura, não chama a ACBr
+    ja = bool(metodo == "GET" and await db.acbr_downloads.find_one({"office_id": ctx["office_id"], "caminho": caminho.split("?")[0]}, {"_id": 1}))
+    n_docs = len((json or {}).get("documentos") or (json or {}).get("dps") or []) if isinstance(json, dict) else 1
+    custo = _cf.custo_acbr(metodo, caminho, ja, n_docs or 1)
+    if custo:
+        await _fiscal_conferir(ctx, "emissao-nfse", custo)
     try:
         r = await _nf.chamar(metodo, caminho, json, bruto)
     except _nf.AcbrErro as e:
@@ -25977,10 +26006,56 @@ async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = N
                             detail={"codigo": "NF-02", "texto": "A prefeitura/ACBr recusou: " + ("; ".join(e.mensagens) or f"erro {e.status}"), "acbr_status": e.status})
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail={"codigo": "NF-03", "texto": "A emissão de notas não respondeu agora. Tente de novo em instantes."})
-    uso = await _franquia_uso(ctx, "notas") if motivo == "emissao" else {}  # Correção v3.0: só a nota emitida consome a franquia de notas
+    if metodo == "GET" and _cf._DOWNLOAD.search(caminho.split("?")[0]) and not ja:  # 1º download isento: marca para saber que o próximo custa
+        await db.acbr_downloads.update_one({"office_id": ctx["office_id"], "caminho": caminho.split("?")[0]}, {"$setOnInsert": {"em": now_utc()}}, upsert=True)
+    uso = await _franquia_uso(ctx, "notas", custo=custo) if custo else {}  # v6: consome por documento/requisição cobrada (Tabela 2), não por chamada
     creditos = 0
     await db.nfse_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id"), "uso": motivo, "status": 200, "creditos": creditos, "excedente": uso.get("excedente", 0), "em": now_utc()})
     return r
+
+
+async def _nf_metadados(ctx: dict, ibge: str) -> dict:
+    """v6, seção 20: provedor da cidade (padrão nacional ou provedor próprio), credenciais exigidas e ambientes. Guardado por 30 dias."""
+    if not re.fullmatch(r"\d{7}", ibge or ""):
+        raise HTTPException(status_code=422, detail={"codigo": "AC-08", "texto": "Código IBGE da cidade inválido (7 números)."})
+    c = await db.nfse_metadados.find_one({"ibge": ibge, "em": {"$gt": now_utc() - timedelta(days=30)}}, {"_id": 0})
+    if not c:
+        try:
+            m = await _nf_uso(ctx, "GET", f"/nfse/metadados?codigo_ibge={ibge}", motivo="metadados")
+        except HTTPException as e:
+            raise HTTPException(status_code=502, detail={"codigo": "AC-08", "texto": "Não foi possível consultar a cidade agora. Tente de novo em instantes.",
+                                                         "acbr": (e.detail or {}).get("texto") if isinstance(e.detail, dict) else None})
+        m = m if isinstance(m, dict) else {}
+        prov = str(m.get("provedor") or "")
+        cred = [str(x) for x in (m.get("credenciais") or ["certificado"])]
+        c = {"ibge": ibge, "municipio": m.get("municipio"), "uf": m.get("uf"), "provedor": prov or "não informado",
+             "provedor_emissao": "nacional" if prov.lower().replace(" ", "") in ("padraonacional", "nacional") else "padrao",
+             "credenciais": cred, "precisa_login": any("login" in x or "senha" in x for x in cred), "ambientes": m.get("ambientes") or ["producao"], "em": now_utc()}
+        await db.nfse_metadados.update_one({"ibge": ibge}, {"$set": c}, upsert=True)
+    return {k: v for k, v in c.items() if k != "em"}
+
+
+@api.get("/office/acbr/status")
+async def acbr_status(ctx=Depends(office_ctx)):
+    """v6, seção 22: o que falta para emitir (integração, empresa emitente, certificado e saldo de usos), com os códigos AC."""
+    _nf_perfil(ctx)
+    emits = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "cnpj": 1, "nome": 1, "certificado_ok": 1, "provedor": 1, "precisa_login": 1}).to_list(50)
+    if not emits:
+        return {"pronto": False, "bloqueio": {"codigo": "AC-05", "texto": "Cadastre a empresa emitente para começar."}, "emitentes": []}
+    if not any(e.get("certificado_ok") for e in emits):
+        return {"pronto": False, "bloqueio": {"codigo": "AC-02", "texto": "Envie o certificado A1 da empresa emitente."}, "emitentes": emits}
+    quem, pl, mes, uso = await _fiscal_plano(ctx)
+    restam = (_cf.orcamento_mes(pl["kind"], pl["codigo"]) + int(uso.get("uc_pacote") or 0) - int(uso.get("uc") or 0) + await _pacote_saldo(quem) * _cf.CENT_POR_CREDITO) if pl.get("codigo") else 0
+    if not ctx.get("isento") and restam < _cf.CUSTO["acbr"]:
+        return {"pronto": False, "bloqueio": {"codigo": "NF-11", "texto": "Os créditos fiscais deste mês acabaram."}, "emitentes": emits}
+    return {"pronto": True, "emitentes": emits, "usos_restantes": _cf.usos(max(0, restam))}
+
+
+@api.get("/office/acbr/metadados")
+async def acbr_metadados(codigo_ibge: str, ctx=Depends(office_ctx)):
+    """Primeiro passo do cadastro de emitente: a cidade diz o provedor, as credenciais e os ambientes."""
+    _nf_perfil(ctx)
+    return await _nf_metadados(ctx, codigo_ibge)
 
 
 class NfEmitenteIn(BaseModel):
@@ -26026,6 +26101,7 @@ async def nf_emitente(body: NfEmitenteIn, ctx=Depends(office_ctx)):
     corpo = {"cpf_cnpj": cnpj, "nome_razao_social": body.nome_razao_social, "email": body.email, **({"inscricao_municipal": body.inscricao_municipal} if body.inscricao_municipal else {}),
              "endereco": {"logradouro": body.logradouro, "numero": body.numero, "bairro": body.bairro, "codigo_municipio": body.codigo_municipio, "uf": body.uf, "cep": body.cep}}
     ja = await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "cnpj": cnpj, "removido_em": None}, {"_id": 1})
+    meta = await _nf_metadados(ctx, body.codigo_municipio)  # obrigatório (v6, seção 20): sem o provedor certo a nota não sai em cidade do padrão nacional
     try:
         await _nf_uso(ctx, "PUT" if ja else "POST", f"/empresas/{cnpj}" if ja else "/empresas", corpo, motivo="cadastro")
     except HTTPException as e:
@@ -26036,14 +26112,17 @@ async def nf_emitente(body: NfEmitenteIn, ctx=Depends(office_ctx)):
     await db.nfse_emitentes.update_one({"office_id": ctx["office_id"], "cnpj": cnpj, "removido_em": None}, {"$set": {
         "nome": body.nome_razao_social, "regime": body.regime, "codigo_municipio": body.codigo_municipio, "uf": body.uf, "im": body.inscricao_municipal,
         "logradouro": body.logradouro, "numero": body.numero, "bairro": body.bairro, "cep": body.cep, "ie": body.ie, "municipio": body.municipio,
-        "client_id": body.client_id, "atualizado_em": now_utc()}, "$setOnInsert": {"emit_id": f"em_{uuid.uuid4().hex[:10]}", "certificado_ok": False, "config_ok": False,
+        "client_id": body.client_id, "provedor": meta["provedor"], "provedor_emissao": meta["provedor_emissao"], "precisa_login": meta["precisa_login"],
+        "atualizado_em": now_utc()}, "$setOnInsert": {"emit_id": f"em_{uuid.uuid4().hex[:10]}", "certificado_ok": False, "config_ok": False,
                                                                                     "proximo_numero": 1, "criado_em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
-    return {"ok": True}
+    return {"ok": True, "cidade": meta}
 
 
 class NfCertIn(BaseModel):
     pfx_b64: str = Field(min_length=100, max_length=40000)
     senha: str = Field(min_length=1, max_length=200)
+    prefeitura_login: Optional[str] = Field(None, max_length=120)  # só vai para a ACBr; não fica guardado no Aposentei
+    prefeitura_senha: Optional[str] = Field(None, max_length=200)
 
 
 async def _nf_emit(ctx: dict, cnpj: str) -> dict:
@@ -26059,10 +26138,13 @@ async def nf_certificado(cnpj: str, body: NfCertIn, ctx=Depends(office_ctx)):
     _nf_perfil(ctx)
     _no_apoio(ctx)
     e = await _nf_emit(ctx, cnpj)
+    if e.get("precisa_login") and not (body.prefeitura_login and body.prefeitura_senha):
+        raise HTTPException(status_code=422, detail={"codigo": "AC-09", "texto": "A prefeitura desta cidade pede o usuário e a senha do sistema de notas dela. Informe os dois para continuar."})
     await _nf_uso(ctx, "PUT", f"/empresas/{e['cnpj']}/certificado", {"certificado": body.pfx_b64, "password": body.senha}, motivo="certificado")
     await _nf_uso(ctx, "PUT", f"/empresas/{e['cnpj']}/nfse", {"ambiente": "producao" if _nf.producao() else "homologacao", "numeracao_automatica": False,
                                                               "regTrib": {"opSimpNac": 3 if e.get("regime") == "simples" else 2 if e.get("regime") == "mei" else 1, "regApTribSN": 1 if e.get("regime") == "simples" else 0, "regEspTrib": 0},
-                                                              "rps": {"lote": 1, "serie": "1", "numero": int(e.get("proximo_numero") or 1)}}, motivo="configuracao")
+                                                              "rps": {"lote": 1, "serie": "1", "numero": int(e.get("proximo_numero") or 1)},
+                                                              **({"prefeitura": {"login": body.prefeitura_login, "senha": body.prefeitura_senha}} if body.prefeitura_login and body.prefeitura_senha else {})}, motivo="configuracao")
     await db.nfse_emitentes.update_one({"office_id": ctx["office_id"], "cnpj": e["cnpj"], "removido_em": None}, {"$set": {"certificado_ok": True, "config_ok": True, "certificado_em": now_utc()}})
     return {"ok": True}
 
@@ -26105,6 +26187,10 @@ def _rot_fmt(v: float) -> str:
 @api.post("/office/nfse/notas")
 async def nf_emitir(b: NfNotaIn, ctx=Depends(office_ctx)):
     """Sem confirmar: devolve a prévia e os avisos (sem gastar). Com confirmar: emite a nota."""
+    return await _nf_emitir(b, ctx)
+
+
+async def _nf_emitir(b, ctx: dict, subst: Optional[dict] = None):
     _nf_perfil(ctx)
     _no_apoio(ctx)
     e = await _nf_emit(ctx, b.cnpj)
@@ -26116,6 +26202,7 @@ async def nf_emitir(b: NfNotaIn, ctx=Depends(office_ctx)):
         return {"previa": True, "avisos": avisos, "producao": _nf.producao(), "valor": b.valor, "tomador": b.tomador_nome, "competencia": comp}
     if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    await _franquia_uso(ctx, "notas", so_conferir=True)  # sem assinatura (PL-01) antes de reservar número de DPS ou gravar a nota
     await _fiscal_conferir(ctx, "emissao-nfse")  # franquia de notas: acima dela, só com o excedente autorizado
     ref = (b.referencia or f"ap-{uuid.uuid4().hex[:20]}")[:50]
     if await db.nfse_notas.find_one({"office_id": ctx["office_id"], "referencia": ref}, {"_id": 1}):
@@ -26123,10 +26210,10 @@ async def nf_emitir(b: NfNotaIn, ctx=Depends(office_ctx)):
     num = (await db.nfse_emitentes.find_one_and_update({"office_id": ctx["office_id"], "cnpj": e["cnpj"], "removido_em": None}, {"$inc": {"proximo_numero": 1}}))["proximo_numero"]
     agora = datetime.now(TZ).replace(microsecond=0).isoformat()
     nota = {**b.model_dump(exclude={"confirmar", "referencia", "competencia", "cnpj"}), "competencia": comp}
-    corpo = {"provedor": "padrao", "ambiente": "producao" if _nf.producao() else "homologacao", "referencia": ref, "documentos": [{"referencia": ref, "infDPS": _nf.dps(e, nota, num, agora)}]}
+    corpo = {"provedor": e.get("provedor_emissao") or "padrao", "ambiente": "producao" if _nf.producao() else "homologacao", "referencia": ref, "documentos": [{"referencia": ref, "infDPS": {**_nf.dps(e, nota, num, agora), **({"subst": subst} if subst else {})}}]}  # v6, seção 13: chSubstda = chave da NFS-e substituída
     nid = f"nf_{uuid.uuid4().hex[:12]}"
     await db.nfse_notas.insert_one({"nf_id": nid, "office_id": ctx["office_id"], "cnpj": e["cnpj"], "referencia": ref, "numero_dps": num, **nota, "status": "enviando", "avisos": avisos,
-                                    "por": ctx["user_id"], "criado_em": now_utc()})
+                                    "por": ctx["user_id"], "criado_em": now_utc(), **({"substitui": subst} if subst else {})})
     try:
         r = await _nf_uso(ctx, "POST", "/nfse/dps/lotes", corpo, motivo="emissao")
     except HTTPException as ex:
@@ -26155,7 +26242,8 @@ async def nf_notas(atualizar: bool = False, ctx=Depends(office_ctx)):
         async for n in db.nfse_notas.find({"office_id": ctx["office_id"], "status": {"$in": ["processando", "pendente"]}, "acbr_id": {"$ne": None}}, {"_id": 0}).limit(20):
             with suppress(HTTPException):
                 x = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}", motivo="consulta")
-                await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"status": x.get("status") or n["status"], "numero": x.get("numero"), "mensagens": _nf._msgs_doc(x)}})
+                await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"status": x.get("status") or n["status"], "numero": x.get("numero"), "mensagens": _nf._msgs_doc(x),
+                                                                              **({"chave_nfse": x.get("chave_acesso") or x.get("chave")} if (x.get("chave_acesso") or x.get("chave")) else {})}})  # v6: a substituição precisa da chave
                 if x.get("status") in ("concluido", "autorizado") and n.get("client_id") and not n.get("pasta_ok"):
                     if await _acbr_pasta(ctx, "nfse", n["acbr_id"], n["client_id"], f"NFS-e {x.get('numero') or n.get('numero_dps')}"):
                         await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"pasta_ok": True}})
@@ -26171,7 +26259,17 @@ async def nf_arquivo(nf_id: str, tipo: str, ctx=Depends(office_ctx)):
     n = await db.nfse_notas.find_one({"office_id": ctx["office_id"], "nf_id": nf_id}, {"_id": 0})
     if not n or n.get("status") not in ("autorizada", "cancelada") or not n.get("acbr_id"):
         raise HTTPException(status_code=409, detail={"codigo": "NF-10", "texto": "O PDF e o XML saem quando a nota estiver autorizada."})
-    b = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}/{tipo}", bruto=True, motivo=tipo)
+    guardado = (n.get("arquivos") or {}).get(tipo)
+    b = None
+    if guardado:  # v6, seção 3.3: o 2º download na ACBr custa; o arquivo guardado não
+        with suppress(Exception):
+            b, _ = await run_in_threadpool(_get_object_sync, guardado)
+    if b is None:
+        b = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}/{tipo}", bruto=True, motivo=tipo)
+        path = f"{APP_NAME}/nfse/{ctx['office_id']}/{nf_id}.{tipo}"
+        with suppress(Exception):
+            await run_in_threadpool(_put_object_sync, path, b, "application/pdf" if tipo == "pdf" else "application/xml")
+            await db.nfse_notas.update_one({"nf_id": nf_id}, {"$set": {f"arquivos.{tipo}": path}})
     return Response(content=b, media_type="application/pdf" if tipo == "pdf" else "application/xml",
                     headers={"Content-Disposition": f'inline; filename="nfse-{n.get("numero") or n["numero_dps"]}.{tipo}"'})
 
@@ -26387,20 +26485,109 @@ async def acbr_autopreencher_xml(b: XmlIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=422, detail={"codigo": "AP-04", "texto": "Não consegui ler esse XML. Envie o XML de uma NF-e (arquivo .xml da nota)."})
 
 
+MOTIVOS_NFSE = {  # v6, seção 17: cancelamento com 1 dígito, substituição com 2 (gravar "01" onde se espera "1" derruba a transmissão)
+    "cancelamento": {"1": "Erro na emissão", "2": "Serviço não prestado", "9": "Outros"},
+    "substituicao": {"01": "Desenquadramento de NFS-e do Simples Nacional", "02": "Enquadramento de NFS-e no Simples Nacional",
+                     "03": "Inclusão retroativa de imunidade/isenção para NFS-e", "04": "Exclusão retroativa de imunidade/isenção para NFS-e",
+                     "05": "Rejeição de NFS-e pelo tomador ou pelo intermediário se responsável pelo recolhimento do tributo", "99": "Outros"},
+}
+
+
+@api.get("/office/nfse/motivos")
+async def nf_motivos(ctx=Depends(office_ctx)):
+    return {k: [{"codigo": c, "texto": t} for c, t in v.items()] for k, v in MOTIVOS_NFSE.items()}
+
+
+async def _nf_para_evento(ctx: dict, nf_id: str) -> dict:
+    _nf_perfil(ctx)
+    if ctx.get("role") == "apoio":
+        raise HTTPException(status_code=403, detail={"codigo": "NF-15", "texto": "Seu papel não permite esta operação."})
+    n = await db.nfse_notas.find_one({"office_id": ctx["office_id"], "nf_id": nf_id}, {"_id": 0})
+    if not n:
+        raise HTTPException(status_code=404, detail={"codigo": "NF-01", "texto": "Não encontramos esta nota no seu espaço."})
+    if n.get("status") in ("cancelada", "cancelando"):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-03", "texto": "Esta nota já está cancelada."})
+    if n.get("substituida_por"):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-04", "texto": "Esta nota já foi substituída."})
+    if n.get("status") not in ("autorizada", "concluido", "autorizado"):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-02", "texto": "Esta nota ainda não foi autorizada."})
+    return n
+
+
+async def _nf_reservar(ctx: dict, req: Optional[str]):
+    """Reserva a requisição antes de chamar a ACBr: dois toques rápidos não geram dois cancelamentos nem duas cobranças (NF-16)."""
+    if not req:
+        return
+    try:
+        await db.nfse_requisicoes.insert_one({"_id": f"{ctx['office_id']}:{req}", "em": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail={"codigo": "NF-16", "texto": "Esta operação já foi enviada."})
+
+
 class NfCancelIn(BaseModel):
-    motivo: str = Field(min_length=15, max_length=255)
+    motivo: str = Field("1", pattern=r"^\d{1,2}$")
+    justificativa: str = Field(min_length=1, max_length=255)
+    requisicao_id: Optional[str] = Field(None, max_length=60)
 
 
 @api.post("/office/nfse/notas/{nf_id}/cancelar")
 async def nf_cancelar(nf_id: str, body: NfCancelIn, ctx=Depends(office_ctx)):
-    _nf_perfil(ctx)
-    _no_apoio(ctx)
-    n = await db.nfse_notas.find_one({"office_id": ctx["office_id"], "nf_id": nf_id}, {"_id": 0})
-    if not n or n.get("status") != "autorizada":
-        raise HTTPException(status_code=409, detail={"codigo": "NF-11", "texto": "Só dá para cancelar nota autorizada."})
-    x = await _nf_uso(ctx, "POST", f"/nfse/{n['acbr_id']}/cancelamento", {"codigo": "1", "motivo": body.motivo}, motivo="cancelamento")
-    await db.nfse_notas.update_one({"nf_id": nf_id}, {"$set": {"status": "cancelando" if (x or {}).get("status") != "concluido" else "cancelada", "cancel_motivo": body.motivo, "cancelado_por": ctx["user_id"]}})
-    return {"ok": True}
+    """Cancela a nota autorizada (v6, seção 16): motivo de 1 dígito, justificativa de 15 ou mais letras, sem repetir a mesma requisição."""
+    n = await _nf_para_evento(ctx, nf_id)
+    if body.motivo not in MOTIVOS_NFSE["cancelamento"]:
+        raise HTTPException(status_code=422, detail={"codigo": "NF-08", "texto": "Escolha um dos motivos da lista."})
+    if len(body.justificativa.strip()) < 15:
+        raise HTTPException(status_code=422, detail={"codigo": "NF-07", "texto": "A justificativa precisa de pelo menos 15 caracteres."})
+    await _nf_reservar(ctx, body.requisicao_id)
+    try:
+        x = await _nf_uso(ctx, "POST", f"/nfse/{n['acbr_id']}/cancelamento", {"codigo": body.motivo, "motivo": body.justificativa.strip()}, motivo="cancelamento")
+    except HTTPException:
+        await db.nfse_requisicoes.delete_one({"_id": f"{ctx['office_id']}:{body.requisicao_id}"})  # não saiu: pode tentar de novo
+        raise
+    st = "cancelada" if (x or {}).get("status") in ("concluido", "cancelado") else "cancelando"
+    await db.nfse_notas.update_one({"nf_id": nf_id}, {"$set": {"status": st, "cancel_motivo": body.justificativa.strip(), "cancel_codigo": body.motivo, "cancelado_por": ctx["user_id"], "cancelado_em": now_utc()}})
+    await db.nfse_eventos.insert_one({"office_id": ctx["office_id"], "nf_id": nf_id, "tipo": "cancelamento", "requisicao_id": None, "req": body.requisicao_id, "motivo": body.motivo, "por": ctx["user_id"], "em": now_utc()})
+    return {"ok": True, "status": st}
+
+
+class NfSubstIn(BaseModel):
+    motivo: str = Field(pattern=r"^(0[1-5]|99)$")
+    descricao: Optional[str] = Field(None, max_length=255)
+    valor: Optional[float] = Field(None, gt=0, le=100_000_000)
+    descricao_servico: Optional[str] = Field(None, max_length=2000)
+    tomador_nome: Optional[str] = Field(None, max_length=150)
+    tomador_doc: Optional[str] = Field(None, max_length=18)
+    tomador_email: Optional[str] = Field(None, max_length=120)
+    confirmar: bool = False
+    requisicao_id: Optional[str] = Field(None, max_length=60)
+
+
+@api.post("/office/nfse/notas/{nf_id}/substituir")
+async def nf_substituir(nf_id: str, body: NfSubstIn, ctx=Depends(office_ctx)):
+    """Substitui a NFS-e (v6, seção 15): nova DPS com chSubstda = chave da NFS-e substituída. Sem confirmar, mostra a comparação de campos."""
+    n = await _nf_para_evento(ctx, nf_id)
+    if not n.get("chave_nfse"):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-12", "texto": "Esta nota foi emitida antes do registro da chave. Toque em Atualizar na lista de notas e tente de novo."})
+    if body.motivo == "99" and len((body.descricao or "").strip()) < 15:
+        raise HTTPException(status_code=422, detail={"codigo": "NF-09", "texto": "Descreva o motivo com pelo menos 15 caracteres."})
+    novo = {"valor": body.valor, "descricao": body.descricao_servico, "tomador_nome": body.tomador_nome, "tomador_doc": body.tomador_doc, "tomador_email": body.tomador_email}
+    mudou = [{"campo": k, "antes": n.get(k), "depois": v} for k, v in novo.items() if v not in (None, "") and v != n.get(k)]
+    if not mudou:
+        raise HTTPException(status_code=422, detail={"codigo": "NF-13", "texto": "Nenhum campo mudou. Altere o que estava errado para substituir a nota."})
+    if not body.confirmar:
+        return {"previa": True, "mudou": mudou, "motivo": MOTIVOS_NFSE["substituicao"][body.motivo]}
+    await _nf_reservar(ctx, body.requisicao_id)
+    base = {k: n.get(k) for k in NfNotaIn.model_fields if k in n}
+    nb = NfNotaIn(**{**base, **{m["campo"]: m["depois"] for m in mudou}, "cnpj": n["cnpj"], "confirmar": True, "referencia": None})
+    subst = {"chSubstda": n["chave_nfse"], "cMotivo": body.motivo, **({"xMotivo": body.descricao.strip()} if body.descricao else {})}
+    try:
+        r = await _nf_emitir(nb, ctx, subst)
+    except HTTPException:
+        await db.nfse_requisicoes.delete_one({"_id": f"{ctx['office_id']}:{body.requisicao_id}"})
+        raise
+    await db.nfse_notas.update_one({"nf_id": nf_id}, {"$set": {"substituida_por": r.get("nf_id"), "substituida_em": now_utc()}})
+    await db.nfse_eventos.insert_one({"office_id": ctx["office_id"], "nf_id": nf_id, "tipo": "substituicao", "nova": r.get("nf_id"), "requisicao_id": None, "req": body.requisicao_id, "motivo": body.motivo, "por": ctx["user_id"], "em": now_utc()})
+    return {"ok": True, **r}
 
 
 # ---------------------------------------------------------------- Gestão: financeiro (todos os perfis, ligado ao CRM), estoque, notas lançadas e agenda (empresa)
@@ -27868,6 +28055,73 @@ async def crm_obrigacao_editar(ob_id: str, body: ObrigPatch, ctx=Depends(crm_ctx
     if mud.get("status") in ("feito", "dispensado") and o.get("status") != mud["status"]:
         await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": o["client_id"], "tipo": "sistema",
                                                                 "texto": f"{o['nome']} ({o['competencia']}): {'entregue/pago' if mud['status'] == 'feito' else 'dispensada'}.", "por": ctx["user_id"], "em": now_utc()}))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Agenda do escritório (v6, seção 24): compromissos do espaço com os próprios clientes
+class AgendaIn(BaseModel):
+    titulo: str = Field(min_length=2, max_length=120)
+    data: date
+    hora: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    duracao_min: int = Field(60, ge=10, le=600)
+    client_id: Optional[str] = None
+    local: Optional[str] = Field(None, max_length=200)
+    obs: Optional[str] = Field(None, max_length=1000)
+    responsavel: Optional[str] = None
+
+
+def _ag_out(a: dict, clis: dict, nomes: dict) -> dict:
+    return {k: a.get(k) for k in ("ag_id", "titulo", "data", "hora", "duracao_min", "client_id", "local", "obs", "status", "responsavel")} | {
+        "cliente": clis.get(a.get("client_id")), "responsavel_nome": nomes.get(a.get("responsavel")), "data_br": _br(a["data"])}
+
+
+@api.get("/office/agenda")
+async def agenda_mes(mes: Optional[str] = None, ctx=Depends(office_ctx)):
+    """Compromissos do mês (atendimentos, reuniões, retornos) que o espaço marca com os clientes dele."""
+    mes = mes if mes and re.fullmatch(r"\d{4}-\d{2}", mes) else datetime.now(TZ).strftime("%Y-%m")
+    rows = await db.office_agenda.find({"office_id": ctx["office_id"], "data": {"$regex": f"^{mes}"}, "removido_em": None}, {"_id": 0}).sort([("data", 1), ("hora", 1)]).to_list(500)
+    ids = list({r["client_id"] for r in rows if r.get("client_id")})
+    clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find({"office_id": ctx["office_id"], "client_id": {"$in": ids}}, {"_id": 0, "client_id": 1, "name": 1})}
+    nomes = {e["user_id"]: e["nome"] for e in await _crm_equipe(ctx)}
+    return {"mes": mes, "itens": [_ag_out(r, clis, nomes) for r in rows]}
+
+
+async def _ag_validar(ctx: dict, b: AgendaIn):
+    if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail={"codigo": "AG-01", "texto": "Cliente não encontrado neste espaço."})
+    choque = await db.office_agenda.find_one({"office_id": ctx["office_id"], "data": b.data.isoformat(), "hora": b.hora, "removido_em": None, "status": "marcado",
+                                              "responsavel": b.responsavel or ctx["user_id"]}, {"_id": 0, "ag_id": 1, "titulo": 1})
+    return choque
+
+
+@api.post("/office/agenda")
+async def agenda_criar(b: AgendaIn, ctx=Depends(office_ctx)):
+    choque = await _ag_validar(ctx, b)
+    if choque:
+        raise HTTPException(status_code=409, detail={"codigo": "AG-02", "texto": f"Já existe um compromisso nesse horário: {choque['titulo']}."})
+    ag = {"ag_id": f"ag_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **b.model_dump(exclude={"data"}), "data": b.data.isoformat(),
+          "responsavel": b.responsavel or ctx["user_id"], "status": "marcado", "por": ctx["user_id"], "criado_em": now_utc(), "removido_em": None}
+    await db.office_agenda.insert_one(ag)
+    return {"ok": True, "ag_id": ag["ag_id"]}
+
+
+class AgendaStatusIn(BaseModel):
+    status: str = Field(pattern=r"^(marcado|feito|cancelado)$")
+
+
+@api.put("/office/agenda/{ag_id}/status")
+async def agenda_status(ag_id: str, b: AgendaStatusIn, ctx=Depends(office_ctx)):
+    r = await db.office_agenda.update_one({"office_id": ctx["office_id"], "ag_id": ag_id, "removido_em": None}, {"$set": {"status": b.status, "status_por": ctx["user_id"], "status_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.delete("/office/agenda/{ag_id}")
+async def agenda_apagar(ag_id: str, ctx=Depends(office_ctx)):
+    r = await db.office_agenda.update_one({"office_id": ctx["office_id"], "ag_id": ag_id, "removido_em": None}, {"$set": {"removido_em": now_utc(), "removido_por": ctx["user_id"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
     return {"ok": True}
 
 

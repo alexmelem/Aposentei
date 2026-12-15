@@ -1,0 +1,46 @@
+{
+  "summary": "Tested v6 stage 2 (fronts 3, 4, 6, 7, 8 plus the office agenda) in the backend and in the UI at 360x780, as office owner test_owner_desat. Nothing was sent to the real ACBr account. Backend: the new tests/test_iter299_v6_nfse_eventos_agenda.py passes 23/23 and the iter298 regression passes 10/10. Covered: motivos, cancel validations NF-01/02/03/07/08/16, substitution NF-12/13/09/04 and the preview 'mudou' list, acbr/status AC-05/AC-02/NF-11, metadados AC-08 and the cache, and agenda CRUD with AG-02, AG-01 and tenant isolation. A valid cancel stops at 402 PL-01 before ACBr. UI: the agenda card, sheet, create, list, mark done, month arrows and AG-02 message all work. The NfseCard chips open NfEventoFolha with the right motivo cards. The send button is disabled until a motivo is chosen and the text has 15 or more characters, and the substitution preview shows the comparison. Bugs: NfEventoFolha keeps its state between cancel and substitution and between notes. The stale motivo '1' was sent to /substituir and the backend returned 422. The requisicao_id is reused across operations. The stored-file download returns 500 when the stored object is missing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/nfse/notas/{id}/pdf|xml", "issue": "When nfse_notas.arquivos.{tipo} points to an object that is missing from storage, _get_object_sync raises HTTPError 404 and the endpoint returns a plain 500 'Internal Server Error'. Reproduced by setting arquivos.pdf to a missing path. Fix: on failure, download again from ACBr (or return a friendly NF-10/NF-03 code)."},
+      {"endpoint": "POST /api/office/nfse/notas/{id}/cancelar", "issue": "NF-16 only protects against a repeat after success: the event is written after the ACBr call. Two quick taps with the same requisicao_id both pass the check, so the note is cancelled and charged twice. Fix: insert a 'pendente' event first, with a unique index on (office_id, requisicao_id). The same applies to substituir confirmar=true."},
+      {"endpoint": "NF error codes", "issue": "Some codes mean two things. NF-03: 'já cancelada' and also 'não respondeu' (_nf_uso). NF-12: 'sem chave' and also 'indisponível'. NF-13: 'nenhum campo mudou' and also 'emissão pausada'. NF-09: 'motivo 99 curto' and also 'emissão não ligada' (_nf_perfil). The front end and support cannot tell them apart by code."},
+      {"endpoint": "POST /api/office/agenda", "issue": "responsavel is not checked against the office team, so any string is accepted. AG-02 only matches the exact same hora, so 10:00 for 60 min and 10:30 do not clash. Acceptable for the spec, but worth noting."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "NfEventoFolha", "issue": "State (motivo, texto, campos, previa) is not reset when the sheet closes, when the mode changes or when a different note is opened. Reproduced: open Cancelar, pick motivo 1, close, open Substituir. No card is selected, but 'Conferir mudanças' is enabled. Tapping it sent POST /substituir {motivo:'1'} and got 422, shown as the generic 'Confira os dados digitados.' Motivo 99 also comes pre-filled with the old cancel justificativa.", "testID": "nf-evento-enviar", "priority": "HIGH"},
+      {"component": "NfEventoFolha", "issue": "requisicao_id (req) is created once per mount by useState(() => rq_...). NfseCard keeps the sheet mounted, so every cancel and substitution in the session sends the same id. After one successful cancel, a second cancel or a substitution confirm on any note gets 409 NF-16 'Esta operação já foi enviada' until the page reloads. Found in code and confirmed: the network payload showed the same rq_ id. Fix: make a new req each time the sheet opens, or key the sheet by nf_id+modo.", "testID": "nf-evento", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Início > AgendaEscritorio", "issues": ["At 360px the item title has about 90px of width, so long words break mid-word ('Atendim/ento'). Move the check and X buttons below the title, or shrink them.", "The date and time are free-text fields (AAAA-MM-DD / HH:MM) with no picker or mask. Entering '29/12/2026' or '9:00' only shows the generic 'Confira os dados digitados.'", "The step title reads '1. O que e com quem' (should be 'O quê e com quem').", "The old agenda-erro stays visible when the sheet is reopened, because setErr is not cleared when it opens.", "The agenda card sits above the 'Olá, Dono' greeting, which is a slightly odd order."]},
+      {"screen": "NfEventoFolha (Substituir)", "issues": ["The Conferência block shows raw field keys and numbers ('valor: 250 → 275.5') instead of labels and R$ format ('Valor: R$ 250,00 → R$ 275,50').", "The 'hoje:' labels show unformatted values ('hoje: 250')."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter299_v6_nfse_eventos_agenda.py", "/app/backend/tests/ui_setup_iter299.py", "/app/test_reports/pytest/pytest_iter299.xml"],
+  "action_items": [
+    "NfEventoFolha: reset motivo, texto, campos, previa and err, and make a new requisicao_id each time the sheet opens (useEffect on [modo, nota?.nf_id]), or render it with key={nf_id+modo}.",
+    "nf_cancelar / nf_substituir: reserve the requisicao_id before the ACBr call (unique index on office_id+requisicao_id, status pendente), so double taps cannot reach ACBr twice.",
+    "nf_arquivo: if the stored object fails to load, fall back to the ACBr download (or return a friendly code) instead of a 500.",
+    "Remove the duplicate NF codes (NF-03, NF-09, NF-12, NF-13).",
+    "AgendaEscritorio: fix the title wrapping at 360px, add a date/time mask or picker with field-specific errors, clear err when the sheet opens, and fix the 'O quê' typo.",
+    "NfEventoFolha preview: use human labels and BRL formatting."
+  ],
+  "critical_code_review_comments": [
+    "nf_cancelar runs update_one({'nf_id': nf_id}) without office_id. It is safe today because the note was loaded by office first, but office_id should be added to the filter.",
+    "agenda_mes looks up client names with {'office_id': ...}, while _ag_validar uses _repo(ctx).f(...). This may not match for contábil shared-repo clients.",
+    "Only checked in code (not run): NfeGuiada nfeg-confirmar is always shown after conferir, and the title changes to 'Conferi e quero emitir assim' when there are avisos, so it does not dead-end. The UI path needs an emitter with a certificate.",
+    "A PDF downloaded after a cancellation will be the stored pre-cancel PDF. Check whether the spec expects the cancelled version."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter299_v6_nfse_eventos_agenda.py (new)", "/app/backend/tests/ui_setup_iter299.py (new)"],
+  "success_rate": {"backend": "100% (33/33 tests: 23 iter299 + 10 iter298 regression); 1 extra 500 found manually", "frontend": "~85% (agenda flows pass; NfEventoFolha renders and validates but has the state leak and reused requisicao_id)"},
+  "seed_data_creation": "Pytest creates and deletes its own TEST_ Iter299 users and offices, plus their notes, events and agenda. For the UI, one TEST nfse_notas note was planted in office of_a9afc3c07a08 (test_owner_desat), and 2 agenda items were created from the UI. All were deleted by id (ui_setup_iter299.py cleanup). Nothing is left over, and the office's franquia was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && python -m pytest -n 0 tests/test_iter299_v6_nfse_eventos_agenda.py tests/test_iter298_v6_fiscal_servicos.py -q. Notes are seeded with referencia=nf_id because of the unique index (office_id, referencia). The notes office has no subscription, so any valid call stops at 402 PL-01 before ACBr. UI: python tests/ui_setup_iter299.py setup plants an authorized note in test_owner_desat's office. Log in with POST /api/auth/login (email/password), put JSON.stringify(token) in localStorage 'inss_facil_token', and open {BASE}/api/web/escritorio. The agenda is on Início. For notes: tap the bottom tab 'Financeiro', then gestao-aba-nfse (open gestao-ver first if it is hidden), then nf-cancelar / nf-substituir. NEVER click 'Confirmar cancelamento' or 'Confirmar substituição' in that office. Add any agenda ag_ids to /tmp/ui299.json['agenda'] and run cleanup.",
+  "rca_of_issue": "NfEventoFolha state leak: NfseCard always renders <NfEventoFolha nota=... modo=...> and only switches visibility, so the component never unmounts. Its useState values (motivo, texto, campos, previa, and the lazy-initialised req) live for the whole NfseCard session. Repro: Cancelar, pick motivo 1, close, Substituir, enter valor, tap Conferir. The request carries motivo:'1' and fails the Pydantic pattern ^(0[1-5]|99)$ with 422. The same unchanging req id will trigger NF-16 after the first successful event."
+}
