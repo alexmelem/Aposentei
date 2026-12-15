@@ -33,7 +33,7 @@ export function FiscalResumo() {
           <Text style={cs.p}>{x.franquia} crédito{x.franquia === 1 ? "" : "s"} no mês · liberam {x.franquia} {libera}</Text>
           <Text style={cs.p} testID={`fiscal-${k}-restam`}>Restam {x.restam} crédito{x.restam === 1 ? "" : "s"} · {x.restam} {libera}</Text>
           {x.restam === 0 && !d.isento ? (x.autorizado
-            ? <Text style={[cs.p, { color: colors.success }]}>Créditos extras liberados neste mês: cada uso a mais vale 1 crédito extra, na fatura, sem passar do plano seguinte.</Text>
+            ? <Text style={[cs.p, { color: colors.success }]}>Créditos extras liberados neste mês: cada uso a mais gasta 1 crédito do pacote comprado.</Text>
             : <Text style={[cs.p, { color: colors.error }]}>Os créditos do mês acabaram. O próximo uso só sai com os créditos extras liberados.</Text>) : null}
           {x.restam === 0 && !d.isento && d.pode_autorizar ? (
             <BotaoAcao testID={`fiscal-autorizar-${k}`} title={x.autorizado ? "Parar os créditos extras" : "Liberar créditos extras no mês"} icon={x.autorizado ? "close-circle" : "check-circle"}
@@ -42,6 +42,7 @@ export function FiscalResumo() {
         </View>
         );
       }) : null}
+      {d.itens ? <Text style={cs.p} testID="fiscal-pacote">Créditos de pacote: {d.pacote || 0}. Os créditos extras (nota ou declaração além do mês) saem do pacote comprado, que vale por 12 meses.</Text> : null}
       {err ? <Text style={cs.err}>{err}</Text> : null}
     </View>
   );

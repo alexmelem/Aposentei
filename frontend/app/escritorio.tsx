@@ -30,6 +30,7 @@ import { DjenCard } from "@/src/components/office/DjenCard";
 import { DjenCalendario } from "@/src/components/office/DjenCalendario";
 import { SuporteIA } from "@/src/components/SuporteIA";
 import { FiscalResumo } from "@/src/components/office/FiscalResumo";
+import { AcbrConsole } from "@/src/components/office/AcbrConsole";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -255,13 +256,14 @@ export default function Escritorio() {
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
             onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
-            {d.office?.kind === "escritorio" ? <FiscalResumo /> : null}
+            {d.office?.kind === "escritorio" ? <><FiscalResumo /><AcbrConsole /></> : null}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
           </> : null}
           {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
             <FiscalResumo />
             <GestaoCard key={`f-${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba || "nfse"} tipoInicial={gestIni?.tipo} fiscal />
             {d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
+            <AcbrConsole />
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}

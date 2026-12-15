@@ -1,0 +1,938 @@
+[
+{
+"id": "transdeclaracao11",
+"idSistema": "PGDASD",
+"idServico": "TRANSDECLARACAO11",
+"tipo": "Declarar",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Entregar declaração mensal"
+},
+{
+"id": "gerardas12",
+"idSistema": "PGDASD",
+"idServico": "GERARDAS12",
+"tipo": "Emitir",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Gerar DAS"
+},
+{
+"id": "consdeclaracao13",
+"idSistema": "PGDASD",
+"idServico": "CONSDECLARACAO13",
+"tipo": "Consultar",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Consultar Declarações transmitidas"
+},
+{
+"id": "consultimadecrec14",
+"idSistema": "PGDASD",
+"idServico": "CONSULTIMADECREC14",
+"tipo": "Consultar",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Consultar a Última Declaração/Recibo transmitida"
+},
+{
+"id": "consdecrec15",
+"idSistema": "PGDASD",
+"idServico": "CONSDECREC15",
+"tipo": "Consultar",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Consultar Declaração/Recibo"
+},
+{
+"id": "consextrato16",
+"idSistema": "PGDASD",
+"idServico": "CONSEXTRATO16",
+"tipo": "Consultar",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Consultar Extrato do DAS"
+},
+{
+"id": "gerardascobranca17",
+"idSistema": "PGDASD",
+"idServico": "GERARDASCOBRANCA17",
+"tipo": "Emitir",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Gerar um DAS referente a um período no sistema de Cobrança da RFB"
+},
+{
+"id": "gerardasprocesso18",
+"idSistema": "PGDASD",
+"idServico": "GERARDASPROCESSO18",
+"tipo": "Emitir",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Gerar um DAS referente a um processo no sistema de Cobrança da RFB"
+},
+{
+"id": "gerardasavulso19",
+"idSistema": "PGDASD",
+"idServico": "GERARDASAVULSO19",
+"tipo": "Emitir",
+"grupo": "Simples Nacional",
+"nome": "PGDASD: Gerar um DAS Avulso para declarações transmitidas no período de apuração"
+},
+{
+"id": "efetuaropcaoregime101",
+"idSistema": "REGIMEAPURACAO",
+"idServico": "EFETUAROPCAOREGIME101",
+"tipo": "Declarar",
+"grupo": "Simples: regime de apuração",
+"nome": "REGIMEAPURACAO: Efetuar a opção pelo Regime de Apuração de Receitas"
+},
+{
+"id": "consultaranoscalendarios102",
+"idSistema": "REGIMEAPURACAO",
+"idServico": "CONSULTARANOSCALENDARIOS102",
+"tipo": "Consultar",
+"grupo": "Simples: regime de apuração",
+"nome": "REGIMEAPURACAO: Consultar todas as opções de Regime de Apuração de Receitas"
+},
+{
+"id": "consultaropcaoregime103",
+"idSistema": "REGIMEAPURACAO",
+"idServico": "CONSULTAROPCAOREGIME103",
+"tipo": "Consultar",
+"grupo": "Simples: regime de apuração",
+"nome": "REGIMEAPURACAO: Consultar a opção pelo Regime de Apuração de Receitas"
+},
+{
+"id": "consultarresolucao104",
+"idSistema": "REGIMEAPURACAO",
+"idServico": "CONSULTARRESOLUCAO104",
+"tipo": "Consultar",
+"grupo": "Simples: regime de apuração",
+"nome": "REGIMEAPURACAO: Consultar a resolução para o Regime de Caixa"
+},
+{
+"id": "transdeclaracao141",
+"idSistema": "DEFIS",
+"idServico": "TRANSDECLARACAO141",
+"tipo": "Declarar",
+"grupo": "Simples: DEFIS",
+"nome": "DEFIS: Transmissão da declaração das informações socioeconômicas e fiscais (DEFIS)"
+},
+{
+"id": "consdeclaracao142",
+"idSistema": "DEFIS",
+"idServico": "CONSDECLARACAO142",
+"tipo": "Consultar",
+"grupo": "Simples: DEFIS",
+"nome": "DEFIS: Consulta que devolve uma lista com todas os números de declarações DEFIS transmitidas à base da RFB, para um cont"
+},
+{
+"id": "consultimadecrec143",
+"idSistema": "DEFIS",
+"idServico": "CONSULTIMADECREC143",
+"tipo": "Consultar",
+"grupo": "Simples: DEFIS",
+"nome": "DEFIS: Consulta uma cópia do pdf do recibo de entrega e declaração referentes à última declaração transmitida à RFB em u"
+},
+{
+"id": "consdecrec144",
+"idSistema": "DEFIS",
+"idServico": "CONSDECREC144",
+"tipo": "Consultar",
+"grupo": "Simples: DEFIS",
+"nome": "DEFIS: Consulta o pdf de uma declaração específica e seu recibo de entrega"
+},
+{
+"id": "gerardaspdf21",
+"idSistema": "PGMEI",
+"idServico": "GERARDASPDF21",
+"tipo": "Emitir",
+"grupo": "MEI",
+"nome": "PGMEI: Gerar DAS em PDF"
+},
+{
+"id": "gerardascodbarra22",
+"idSistema": "PGMEI",
+"idServico": "GERARDASCODBARRA22",
+"tipo": "Emitir",
+"grupo": "MEI",
+"nome": "PGMEI: Gerar DAS em código de barras"
+},
+{
+"id": "atubeneficio23",
+"idSistema": "PGMEI",
+"idServico": "ATUBENEFICIO23",
+"tipo": "Emitir",
+"grupo": "MEI",
+"nome": "PGMEI: Atualizar Benefício"
+},
+{
+"id": "dividaativa24",
+"idSistema": "PGMEI",
+"idServico": "DIVIDAATIVA24",
+"tipo": "Consultar",
+"grupo": "MEI",
+"nome": "PGMEI: Consultar Dívida Ativa"
+},
+{
+"id": "emitirccmei121",
+"idSistema": "CCMEI",
+"idServico": "EMITIRCCMEI121",
+"tipo": "Emitir",
+"grupo": "MEI",
+"nome": "CCMEI: Emissão do Certificado de Condição de MEI em formato PDF"
+},
+{
+"id": "dadosccmei122",
+"idSistema": "CCMEI",
+"idServico": "DADOSCCMEI122",
+"tipo": "Consultar",
+"grupo": "MEI",
+"nome": "CCMEI: Consulta os dados do Certificado de Condição MEI"
+},
+{
+"id": "ccmeisitcadastral123",
+"idSistema": "CCMEI",
+"idServico": "CCMEISITCADASTRAL123",
+"tipo": "Consultar",
+"grupo": "MEI",
+"nome": "CCMEI: Consulta a situação cadastral dos CNPJ MEI vinculados ao CPF"
+},
+{
+"id": "transdeclaracao151",
+"idSistema": "DASNSIMEI",
+"idServico": "TRANSDECLARACAO151",
+"tipo": "Declarar",
+"grupo": "MEI: DASN-SIMEI",
+"nome": "DASNSIMEI: Permite a entrega da declaração anual do MEI (DASN-SIMEI)"
+},
+{
+"id": "consultimadecrec152",
+"idSistema": "DASNSIMEI",
+"idServico": "CONSULTIMADECREC152",
+"tipo": "Consultar",
+"grupo": "MEI: DASN-SIMEI",
+"nome": "DASNSIMEI: Consulta uma cópia da última declaração transmitida à RFB em um determinado ano-calendário"
+},
+{
+"id": "gerardasexcesso153",
+"idSistema": "DASNSIMEI",
+"idServico": "GERARDASEXCESSO153",
+"tipo": "Emitir",
+"grupo": "MEI: DASN-SIMEI",
+"nome": "DASNSIMEI: Emissão do DAS de excesso de receitas"
+},
+{
+"id": "gerarguia31",
+"idSistema": "DCTFWEB",
+"idServico": "GERARGUIA31",
+"tipo": "Emitir",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Gerar Guia Declaração"
+},
+{
+"id": "consrecibo32",
+"idSistema": "DCTFWEB",
+"idServico": "CONSRECIBO32",
+"tipo": "Consultar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Consultar o Recibo da Declaração"
+},
+{
+"id": "consdeccompleta33",
+"idSistema": "DCTFWEB",
+"idServico": "CONSDECCOMPLETA33",
+"tipo": "Consultar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Consultar Declaração Completa"
+},
+{
+"id": "consrelcredito34",
+"idSistema": "DCTFWEB",
+"idServico": "CONSRELCREDITO34",
+"tipo": "Consultar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Consultar Relatório de Crédito"
+},
+{
+"id": "consreldebito35",
+"idSistema": "DCTFWEB",
+"idServico": "CONSRELDEBITO35",
+"tipo": "Consultar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Consultar Relatório de Débito"
+},
+{
+"id": "gerarguiamaed36",
+"idSistema": "DCTFWEB",
+"idServico": "GERARGUIAMAED36",
+"tipo": "Emitir",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Emitir Guia do DARF da MAED"
+},
+{
+"id": "consnotifmaed37",
+"idSistema": "DCTFWEB",
+"idServico": "CONSNOTIFMAED37",
+"tipo": "Consultar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Consultar Notificação da MAED"
+},
+{
+"id": "consxmldeclaracao38",
+"idSistema": "DCTFWEB",
+"idServico": "CONSXMLDECLARACAO38",
+"tipo": "Consultar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Consultar o XML da declaração"
+},
+{
+"id": "aplvinculacao39",
+"idSistema": "DCTFWEB",
+"idServico": "APLVINCULACAO39",
+"tipo": "Emitir",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Aplicar Vinculação"
+},
+{
+"id": "transdeclaracao310",
+"idSistema": "DCTFWEB",
+"idServico": "TRANSDECLARACAO310",
+"tipo": "Declarar",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Transmitir Declaração"
+},
+{
+"id": "gerarguiacomabatimento311",
+"idSistema": "DCTFWEB",
+"idServico": "GERARGUIACOMABATIMENTO311",
+"tipo": "Emitir",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Gerar guia residual com abatimento de DARF pago anteriormente e DCOMP"
+},
+{
+"id": "editarvalorsuspenso312",
+"idSistema": "DCTFWEB",
+"idServico": "EDITARVALORSUSPENSO312",
+"tipo": "Emitir",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Editar valor Suspenso"
+},
+{
+"id": "gerarguiaandamento313",
+"idSistema": "DCTFWEB",
+"idServico": "GERARGUIAANDAMENTO313",
+"tipo": "Emitir",
+"grupo": "DCTFWeb",
+"nome": "DCTFWEB: Gerar Documento de Arrecadação para Declaração em Andamento"
+},
+{
+"id": "encapuracao314",
+"idSistema": "MIT",
+"idServico": "ENCAPURACAO314",
+"tipo": "Declarar",
+"grupo": "DCTFWeb: MIT",
+"nome": "MIT: Encerrar Apuração MIT"
+},
+{
+"id": "situacaoenc315",
+"idSistema": "MIT",
+"idServico": "SITUACAOENC315",
+"tipo": "Apoiar",
+"grupo": "DCTFWeb: MIT",
+"nome": "MIT: Consultar Situação Encerramento MIT"
+},
+{
+"id": "consapuracao316",
+"idSistema": "MIT",
+"idServico": "CONSAPURACAO316",
+"tipo": "Consultar",
+"grupo": "DCTFWeb: MIT",
+"nome": "MIT: Consultar Apuração MIT"
+},
+{
+"id": "listaapuracoes317",
+"idSistema": "MIT",
+"idServico": "LISTAAPURACOES317",
+"tipo": "Consultar",
+"grupo": "DCTFWeb: MIT",
+"nome": "MIT: Consultar Apurações MIT por ano ou mês. Permite listar todas as apurações MIT por ano ou mês"
+},
+{
+"id": "obterprocuracao41",
+"idSistema": "PROCURACOES",
+"idServico": "OBTERPROCURACAO41",
+"tipo": "Consultar",
+"grupo": "Procurações",
+"nome": "PROCURACOES: Obter Procuração"
+},
+{
+"id": "consolidargerardarf51",
+"idSistema": "SICALC",
+"idServico": "CONSOLIDARGERARDARF51",
+"tipo": "Emitir",
+"grupo": "DARF",
+"nome": "SICALC: Consolidar e Emitir um DARF em documento PDF"
+},
+{
+"id": "consultaapoioreceitas52",
+"idSistema": "SICALC",
+"idServico": "CONSULTAAPOIORECEITAS52",
+"tipo": "Apoiar",
+"grupo": "DARF",
+"nome": "SICALC: Apoio de consulta Receitas do Sicalc"
+},
+{
+"id": "gerardarfcodbarra53",
+"idSistema": "SICALC",
+"idServico": "GERARDARFCODBARRA53",
+"tipo": "Emitir",
+"grupo": "DARF",
+"nome": "SICALC: Consolidar e Emitir um DARF em código de barras"
+},
+{
+"id": "consolidar54",
+"idSistema": "SICALC",
+"idServico": "CONSOLIDAR54",
+"tipo": "Consultar",
+"grupo": "DARF",
+"nome": "SICALC: Realiza a consolidação do débito com cálculo dos acréscimos legais, mas sem emitir o DARF"
+},
+{
+"id": "msgcontribuinte61",
+"idSistema": "CAIXAPOSTAL",
+"idServico": "MSGCONTRIBUINTE61",
+"tipo": "Consultar",
+"grupo": "Caixa Postal e-CAC",
+"nome": "CAIXAPOSTAL: Consulta de Mensagens por Contribuinte"
+},
+{
+"id": "msgdetalhamento62",
+"idSistema": "CAIXAPOSTAL",
+"idServico": "MSGDETALHAMENTO62",
+"tipo": "Consultar",
+"grupo": "Caixa Postal e-CAC",
+"nome": "CAIXAPOSTAL: Obter detalhes de uma mensagem específica"
+},
+{
+"id": "innovamsg63",
+"idSistema": "CAIXAPOSTAL",
+"idServico": "INNOVAMSG63",
+"tipo": "Monitorar",
+"grupo": "Caixa Postal e-CAC",
+"nome": "CAIXAPOSTAL: Obter Indicador de novas mensagens"
+},
+{
+"id": "consultasituacaodte111",
+"idSistema": "DTE",
+"idServico": "CONSULTASITUACAODTE111",
+"tipo": "Consultar",
+"grupo": "Caixa Postal e-CAC",
+"nome": "DTE: Consulta a situação do contribuinte quanto a adesão ao Caixa Postal do Simples Nacional e eCAC"
+},
+{
+"id": "pagamentos71",
+"idSistema": "PAGTOWEB",
+"idServico": "PAGAMENTOS71",
+"tipo": "Consultar",
+"grupo": "Pagamentos",
+"nome": "PAGTOWEB: Consulta Pagamentos"
+},
+{
+"id": "comparrecadacao72",
+"idSistema": "PAGTOWEB",
+"idServico": "COMPARRECADACAO72",
+"tipo": "Emitir",
+"grupo": "Pagamentos",
+"nome": "PAGTOWEB: Emitir Comprovante de Arrecadação"
+},
+{
+"id": "contaconsdocarrpg73",
+"idSistema": "PAGTOWEB",
+"idServico": "CONTACONSDOCARRPG73",
+"tipo": "Consultar",
+"grupo": "Pagamentos",
+"nome": "PAGTOWEB: Contar Consulta Documento de Arrecadação Pago"
+},
+{
+"id": "soliceventospf131",
+"idSistema": "EVENTOSATUALIZACAO",
+"idServico": "SOLICEVENTOSPF131",
+"tipo": "Monitorar",
+"grupo": "Eventos de atualização",
+"nome": "EVENTOSATUALIZACAO: Solicita de forma assíncrona os últimos eventos de atualização em lote de Pessoa Física, tudo de aco"
+},
+{
+"id": "soliceventospj132",
+"idSistema": "EVENTOSATUALIZACAO",
+"idServico": "SOLICEVENTOSPJ132",
+"tipo": "Monitorar",
+"grupo": "Eventos de atualização",
+"nome": "EVENTOSATUALIZACAO: Solicita de forma assíncrona os últimos eventos de atualização em lote de Pessoa Jurídica, tudo de a"
+},
+{
+"id": "obtereventospf133",
+"idSistema": "EVENTOSATUALIZACAO",
+"idServico": "OBTEREVENTOSPF133",
+"tipo": "Monitorar",
+"grupo": "Eventos de atualização",
+"nome": "EVENTOSATUALIZACAO: Consulta para obter os últimos eventos de atualização de Pessoa Física de forma assíncrona solicitad"
+},
+{
+"id": "obtereventospj134",
+"idSistema": "EVENTOSATUALIZACAO",
+"idServico": "OBTEREVENTOSPJ134",
+"tipo": "Monitorar",
+"grupo": "Eventos de atualização",
+"nome": "EVENTOSATUALIZACAO: Consulta para obter os últimos eventos de atualização de Pessoa Jurídica de forma assíncrona solicit"
+},
+{
+"id": "solicitarprotocolo91",
+"idSistema": "SITFIS",
+"idServico": "SOLICITARPROTOCOLO91",
+"tipo": "Apoiar",
+"grupo": "Situação fiscal",
+"nome": "SITFIS: Solicitação de geração de protocolo para baixar o relatório de Situação Fiscal de forma assíncrona"
+},
+{
+"id": "relatoriositfis92",
+"idSistema": "SITFIS",
+"idServico": "RELATORIOSITFIS92",
+"tipo": "Emitir",
+"grupo": "Situação fiscal",
+"nome": "SITFIS: Emissão de Relatório de Situação Fiscal"
+},
+{
+"id": "gerardas161",
+"idSistema": "PARCSN",
+"idServico": "GERARDAS161",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PARCSN: Emitir documento de arrecadação"
+},
+{
+"id": "parcelasparagerar162",
+"idSistema": "PARCSN",
+"idServico": "PARCELASPARAGERAR162",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN: Consultar parcelas disponíveis para impressão (geração do DAS)"
+},
+{
+"id": "pedidosparc163",
+"idSistema": "PARCSN",
+"idServico": "PEDIDOSPARC163",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN: Consultar todos os pedidos de parcelamentos existentes na modalidade PARCSN ordinário"
+},
+{
+"id": "obterparc164",
+"idSistema": "PARCSN",
+"idServico": "OBTERPARC164",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN: Consultar um parcelamento específico"
+},
+{
+"id": "detpagtoparc165",
+"idSistema": "PARCSN",
+"idServico": "DETPAGTOPARC165",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN: Consultar detalhe de pagamento de DAS de parcelamento ordinário"
+},
+{
+"id": "gerardas171",
+"idSistema": "PARCSN-ESP",
+"idServico": "GERARDAS171",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PARCSN-ESP: Emitir documento de arrecadação na modalidade especial"
+},
+{
+"id": "parcelasparagerar172",
+"idSistema": "PARCSN-ESP",
+"idServico": "PARCELASPARAGERAR172",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN-ESP: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade de parcelamento especial"
+},
+{
+"id": "pedidosparc173",
+"idSistema": "PARCSN-ESP",
+"idServico": "PEDIDOSPARC173",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN-ESP: Consultar todos os pedidos de parcelamentos existentes na modalidade de parcelamento especial"
+},
+{
+"id": "obterparc174",
+"idSistema": "PARCSN-ESP",
+"idServico": "OBTERPARC174",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN-ESP: Consultar um parcelamento específico na modalidade especial"
+},
+{
+"id": "detpagtoparc175",
+"idSistema": "PARCSN-ESP",
+"idServico": "DETPAGTOPARC175",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCSN-ESP: Consultar detalhe de pagamento de DAS de parcelamento especial"
+},
+{
+"id": "gerardas181",
+"idSistema": "PERTSN",
+"idServico": "GERARDAS181",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PERTSN: Emitir documento de arrecadação na modalidade PERTSN"
+},
+{
+"id": "parcelasparagerar182",
+"idSistema": "PERTSN",
+"idServico": "PARCELASPARAGERAR182",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTSN: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade de parcelamento PERTSN"
+},
+{
+"id": "pedidosparc183",
+"idSistema": "PERTSN",
+"idServico": "PEDIDOSPARC183",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTSN: Consultar todos os pedidos de parcelamentos existentes na modalidade de parcelamento PERTSN"
+},
+{
+"id": "obterparc184",
+"idSistema": "PERTSN",
+"idServico": "OBTERPARC184",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTSN: Consultar um parcelamento específico na modalidade PERTSN"
+},
+{
+"id": "detpagtoparc185",
+"idSistema": "PERTSN",
+"idServico": "DETPAGTOPARC185",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTSN: Consultar detalhe de pagamento de DAS de parcelamento PERTSN"
+},
+{
+"id": "gerardas191",
+"idSistema": "RELPSN",
+"idServico": "GERARDAS191",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "RELPSN: Emitir documento de arrecadação na modalidade RELPSN"
+},
+{
+"id": "parcelasparagerar192",
+"idSistema": "RELPSN",
+"idServico": "PARCELASPARAGERAR192",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPSN: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade de parcelamento RELPSN"
+},
+{
+"id": "pedidosparc193",
+"idSistema": "RELPSN",
+"idServico": "PEDIDOSPARC193",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPSN: Consultar todos os pedidos de parcelamentos existentes na modalidade de parcelamento RELPSN"
+},
+{
+"id": "obterparc194",
+"idSistema": "RELPSN",
+"idServico": "OBTERPARC194",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPSN: Consultar um parcelamento específico na modalidade RELPSN"
+},
+{
+"id": "detpagtoparc195",
+"idSistema": "RELPSN",
+"idServico": "DETPAGTOPARC195",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPSN: Consultar detalhe de pagamento de DAS de parcelamento RELPSN"
+},
+{
+"id": "gerardas201",
+"idSistema": "PARCMEI",
+"idServico": "GERARDAS201",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI: Emitir documento de arrecadação na modalidade PARCMEI convencional"
+},
+{
+"id": "parcelasparagerar202",
+"idSistema": "PARCMEI",
+"idServico": "PARCELASPARAGERAR202",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade PARCMEI convencional"
+},
+{
+"id": "pedidosparc203",
+"idSistema": "PARCMEI",
+"idServico": "PEDIDOSPARC203",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI: Consultar todos os pedidos de parcelamentos existentes na modalidade PARCMEI convencional"
+},
+{
+"id": "obterparc204",
+"idSistema": "PARCMEI",
+"idServico": "OBTERPARC204",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI: Consultar um parcelamento específico na modalidade PARCMEI convencional"
+},
+{
+"id": "detpagtoparc205",
+"idSistema": "PARCMEI",
+"idServico": "DETPAGTOPARC205",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI: Consultar detalhe de pagamento de DAS de parcelamento PARCMEI convencional"
+},
+{
+"id": "gerardas211",
+"idSistema": "PARCMEI-ESP",
+"idServico": "GERARDAS211",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI-ESP: Emitir documento de arrecadação na modalidade PARCMEI especial"
+},
+{
+"id": "parcelasparagerar212",
+"idSistema": "PARCMEI-ESP",
+"idServico": "PARCELASPARAGERAR212",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI-ESP: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade de parcelamento PARCMEI especi"
+},
+{
+"id": "pedidosparc213",
+"idSistema": "PARCMEI-ESP",
+"idServico": "PEDIDOSPARC213",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI-ESP: Consultar todos os pedidos de parcelamentos existentes na modalidade de PARCMEI especial"
+},
+{
+"id": "obterparc214",
+"idSistema": "PARCMEI-ESP",
+"idServico": "OBTERPARC214",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI-ESP: Consultar um parcelamento específico na modalidade PARCMEI especial"
+},
+{
+"id": "detpagtoparc215",
+"idSistema": "PARCMEI-ESP",
+"idServico": "DETPAGTOPARC215",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARCMEI-ESP: Consultar detalhe de pagamento de DAS de PARCMEI especial"
+},
+{
+"id": "gerardas221",
+"idSistema": "PERTMEI",
+"idServico": "GERARDAS221",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PERTMEI: Emitir documento de arrecadação na modalidade PERTMEI"
+},
+{
+"id": "parcelasparagerar222",
+"idSistema": "PERTMEI",
+"idServico": "PARCELASPARAGERAR222",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTMEI: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade de parcelamento PERTMEI"
+},
+{
+"id": "pedidosparc223",
+"idSistema": "PERTMEI",
+"idServico": "PEDIDOSPARC223",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTMEI: Consultar todos os pedidos de parcelamentos existentes na modalidade de parcelamento PERTMEI"
+},
+{
+"id": "obterparc224",
+"idSistema": "PERTMEI",
+"idServico": "OBTERPARC224",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTMEI: Consultar um parcelamento específico na modalidade PERTMEI"
+},
+{
+"id": "detpagtoparc225",
+"idSistema": "PERTMEI",
+"idServico": "DETPAGTOPARC225",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PERTMEI: Consultar detalhe de pagamento de DAS de parcelamento PERTMEI"
+},
+{
+"id": "gerardas231",
+"idSistema": "RELPMEI",
+"idServico": "GERARDAS231",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "RELPMEI: Emitir documento de arrecadação na modalidade RELPMEI"
+},
+{
+"id": "parcelasparagerar232",
+"idSistema": "RELPMEI",
+"idServico": "PARCELASPARAGERAR232",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPMEI: Consultar parcelas disponíveis para impressão (geração do DAS) na modalidade de parcelamento RELPMEI"
+},
+{
+"id": "pedidosparc233",
+"idSistema": "RELPMEI",
+"idServico": "PEDIDOSPARC233",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPMEI: Consultar todos os pedidos de parcelamentos existentes na modalidade de parcelamento RELPMEI"
+},
+{
+"id": "obterparc234",
+"idSistema": "RELPMEI",
+"idServico": "OBTERPARC234",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPMEI: Consultar um parcelamento específico na modalidade RELPMEI"
+},
+{
+"id": "detpagtoparc235",
+"idSistema": "RELPMEI",
+"idServico": "DETPAGTOPARC235",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "RELPMEI: Consultar detalhe de pagamento de DAS de parcelamento RELPMEI"
+},
+{
+"id": "obterextratopdf171",
+"idSistema": "PARC-PAEX",
+"idServico": "OBTEREXTRATOPDF171",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARC-PAEX: Obter Extrato em formato PDF"
+},
+{
+"id": "obterextratojson172",
+"idSistema": "PARC-PAEX",
+"idServico": "OBTEREXTRATOJSON172",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARC-PAEX: Obter Extrato em formato JSON"
+},
+{
+"id": "emitirdocarrecadacao173",
+"idSistema": "PARC-PAEX",
+"idServico": "EMITIRDOCARRECADACAO173",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PARC-PAEX: Obter Obter documento de arrecadação"
+},
+{
+"id": "obterextratopdf181",
+"idSistema": "PARC-SIPADE",
+"idServico": "OBTEREXTRATOPDF181",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARC-SIPADE: Obter Extrato em formato PDF"
+},
+{
+"id": "obterextratojson182",
+"idSistema": "PARC-SIPADE",
+"idServico": "OBTEREXTRATOJSON182",
+"tipo": "Consultar",
+"grupo": "Parcelamentos",
+"nome": "PARC-SIPADE: Obter Extrato em formato JSON"
+},
+{
+"id": "emitirdocarrecadacao183",
+"idSistema": "PARC-SIPADE",
+"idServico": "EMITIRDOCARRECADACAO183",
+"tipo": "Emitir",
+"grupo": "Parcelamentos",
+"nome": "PARC-SIPADE: Obter Obter documento de arrecadação"
+},
+{
+"id": "consvinculos261",
+"idSistema": "PNRCONTADOR",
+"idServico": "CONSVINCULOS261",
+"tipo": "Consultar",
+"grupo": "Vínculo do contador",
+"nome": "PNRCONTADOR: Consultar Vínculos"
+},
+{
+"id": "solicrenuncia262",
+"idSistema": "PNRCONTADOR",
+"idServico": "SOLICRENUNCIA262",
+"tipo": "Declarar",
+"grupo": "Vínculo do contador",
+"nome": "PNRCONTADOR: Solicitar Renúncia de Vínculo"
+},
+{
+"id": "consrenuncia263",
+"idSistema": "PNRCONTADOR",
+"idServico": "CONSRENUNCIA263",
+"tipo": "Consultar",
+"grupo": "Vínculo do contador",
+"nome": "PNRCONTADOR: Consultar Renúncias"
+},
+{
+"id": "comprenuncia264",
+"idSistema": "PNRCONTADOR",
+"idServico": "COMPRENUNCIA264",
+"tipo": "Emitir",
+"grupo": "Vínculo do contador",
+"nome": "PNRCONTADOR: Emitir Comprovante de Renúncia"
+},
+{
+"id": "sitsolicrenuncia265",
+"idSistema": "PNRCONTADOR",
+"idServico": "SITSOLICRENUNCIA265",
+"tipo": "Consultar",
+"grupo": "Vínculo do contador",
+"nome": "PNRCONTADOR: Consultar a situação da solicitação de renúncia"
+},
+{
+"id": "consprocporinter271",
+"idSistema": "EPROCESSO",
+"idServico": "CONSPROCPORINTER271",
+"tipo": "Consultar",
+"grupo": "e-Processo",
+"nome": "EPROCESSO: Consultar Processos por Interessado"
+},
+{
+"id": "obtlistdocsproc272",
+"idSistema": "EPROCESSO",
+"idServico": "OBTLISTDOCSPROC272",
+"tipo": "Consultar",
+"grupo": "e-Processo",
+"nome": "EPROCESSO: Obter Lista dos Documentos do Processo"
+},
+{
+"id": "obtdocproc273",
+"idSistema": "EPROCESSO",
+"idServico": "OBTDOCPROC273",
+"tipo": "Consultar",
+"grupo": "e-Processo",
+"nome": "EPROCESSO: Obter Documento do Processo"
+},
+{
+"id": "conscomunintim274",
+"idSistema": "EPROCESSO",
+"idServico": "CONSCOMUNINTIM274",
+"tipo": "Consultar",
+"grupo": "e-Processo",
+"nome": "EPROCESSO: Consultar Comunicados e Intimações"
+}
+]

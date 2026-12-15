@@ -551,7 +551,8 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
             await conceder(db, oid, "plano", it["creditos"], round(it["valor"] / 12, 2) if anual else it["valor"],
                            f"{order_id}:{i}:1", expira_em=t + (VENCE_ANUAL if anual else VENCE_MENSAL), paid_at=t, encerra_anterior=not anual)
         elif it["tipo"] == "pacote":
-            await conceder(db, oid, "pacote", it["creditos"], it["valor"], f"{order_id}:{i}", bonus=int(it.get("bonus") or 0), paid_at=t)
+            await conceder(db, oid, "pacote", it["creditos"], it["valor"], f"{order_id}:{i}", bonus=int(it.get("bonus") or 0), paid_at=t,
+                          expira_em=t + timedelta(days=365))  # pacote de créditos vence em 12 meses
     if primeira:
         upd = {"office_id": oid, "status": "ativa", "atualizado_em": now()}
         plano = next((it for it in o["itens"] if it["tipo"] == "plano"), None)

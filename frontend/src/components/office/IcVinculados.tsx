@@ -1,3 +1,4 @@
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -29,6 +30,10 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
     setConfirma(null); consultar(id, x.id);
   };
   const grupos = Array.from(new Set(servicos.map((x) => x.grupo)));
+  const jsonOk = (t?: string) => { try { const v = JSON.parse(t || "{}"); return !!v && typeof v === "object" && !Array.isArray(v); } catch { return false; } };
+  const falta = (x: any) => (x.campos || []).some((c: any) => !(campos[c.id] || "").trim()) || (x.livre && !jsonOk(campos.__json)) || false;
+  const [confIc, setConfIc] = useState(false);  // tela de conferência antes de transmitir declaração
+  const comPainel = (x: any) => !!(x.campos?.length || x.livre || x.tipo === "Declarar");
 
   const carregar = useCallback(() => { api<any>("/office/integra-contador/vinculados").then((r) => setVs(r.vinculados || [])).catch(() => setVs([])); }, []);
   useEffect(carregar, [carregar]);
@@ -46,10 +51,10 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
     const r = await api<any>(`/office/integra-contador/vinculados/${id}/procuracao`, { method: "POST" });
     setVs((x) => (x || []).map((v) => (v.vinc_id === id ? { ...v, procuracao: r.procuracao } : v)));
   });
-  const consultar = (id: string, servico: string) => run(`c-${id}-${servico}`, async () => {
+  const consultar = (id: string, servico: string, ok = false) => run(`c-${id}-${servico}`, async () => {
     const sv = servicos.find((x) => x.id === servico);
-    const dados = Object.fromEntries((sv?.campos || []).map((c: any) => [c.id, (campos[c.id] || "").trim()]).filter((x: any) => x[1]));
-    const r = await api<any>(`/office/integra-contador/vinculados/${id}/chamar`, { method: "POST", body: JSON.stringify({ servico, dados }) });
+    const dados = sv?.livre ? JSON.parse(campos.__json || "{}") : Object.fromEntries((sv?.campos || []).map((c: any) => [c.id, (campos[c.id] || "").trim()]).filter((x: any) => x[1]));
+    const r = await api<any>(`/office/integra-contador/vinculados/${id}/chamar`, { method: "POST", body: JSON.stringify({ servico, dados, confirmar: ok }) });
     setRes((x) => ({ ...x, [id]: { servico, creditos: r.creditos_usados, ...r.resumo } }));
     onConsumo?.();
   });
@@ -115,7 +120,7 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                     <Text style={s.grupo}>{g}</Text>
                     <View style={s.linha}>
                       {servicos.filter((x) => x.grupo === g).map((x) => (
-                        <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => (x.campos?.length ? setSrv(srv === x.id ? null : x.id) : pedir(v.vinc_id, x))}
+                        <Pressable key={x.id} testID={`ic-v-srv-${v.vinc_id}-${x.id}`} onPress={() => { setCampos({}); setConfIc(false); if (comPainel(x)) setSrv(srv === x.id ? null : x.id); else pedir(v.vinc_id, x); }}
                           disabled={!ativo || st !== "ativa" || !!busy} style={[s.chip, srv === x.id && s.chipOn, (!ativo || st !== "ativa") && { opacity: 0.5 }]}>
                           {busy === `c-${v.vinc_id}-${x.id}` ? <ActivityIndicator color={colors.brandPrimary} /> : (
                             <Text style={[s.chipT, srv === x.id && { color: colors.onBrandPrimary }]}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : x.nome.split(": ").slice(-1)[0]}</Text>)}
@@ -128,10 +133,30 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                           <TextInput key={c.id} testID={`ic-v-campo-${c.id}`} value={campos[c.id] || ""} onChangeText={(t) => setCampos((o) => ({ ...o, [c.id]: t }))} placeholder={c.rotulo}
                             placeholderTextColor={colors.muted} style={[s.input, { flexBasis: 140 }]} />
                         ))}
-                        <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => pedir(v.vinc_id, x)} disabled={!!busy || x.campos.some((c: any) => !(campos[c.id] || "").trim())}
-                          style={[s.btn, x.campos.some((c: any) => !(campos[c.id] || "").trim()) && { opacity: 0.5 }]}>
-                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : "Enviar"}</Text>
-                        </Pressable>
+                        {x.livre ? (
+                          <View style={{ width: "100%", gap: 4 }}>
+                            <Text style={s.small}>Dados do pedido, no formato do serviço {x.nome.split(":")[0]} da documentação do Serpro. Deixe {"{}"} quando o serviço não pede dados.</Text>
+                            <TextInput testID={`ic-v-json-${x.id}`} value={campos.__json ?? "{}"} onChangeText={(t) => setCampos((o) => ({ ...o, __json: t }))} multiline autoCapitalize="none"
+                              style={[s.input, { minHeight: 96, textAlignVertical: "top", width: "100%" }]} />
+                            {!jsonOk(campos.__json) ? <Text style={[s.small, { color: colors.error }]}>Os dados precisam estar entre chaves, no formato JSON.</Text> : null}
+                          </View>
+                        ) : null}
+                        {x.tipo === "Declarar" && confIc ? (
+                          <View style={{ width: "100%", gap: 6 }} testID={`ic-v-conferencia-${x.id}`}>
+                            <Text style={s.grupo}>Conferência</Text>
+                            <Text style={s.small}>Cliente: {v.nome} · {x.nome}</Text>
+                            <Text style={[s.small, { fontFamily: "monospace" }]} selectable>{x.livre ? JSON.stringify(JSON.parse(campos.__json || "{}"), null, 2).slice(0, 2000) : (x.campos || []).map((c: any) => `${c.rotulo}: ${campos[c.id] || ""}`).join("\n")}</Text>
+                            <Text style={s.small}>A declaração transmitida só se corrige com retificadora.</Text>
+                            <Pressable testID={`ic-v-confirmar-${x.id}`} onPress={() => { setConfIc(false); consultar(v.vinc_id, x.id, true); }} disabled={!!busy} style={s.btn}>
+                              <Text style={s.btnT}>Confirmar transmissão</Text>
+                            </Pressable>
+                            <Pressable testID={`ic-v-corrigir-${x.id}`} onPress={() => setConfIc(false)} style={{ minHeight: 44, justifyContent: "center" }}><Text style={s.small}>Voltar e corrigir</Text></Pressable>
+                          </View>
+                        ) : null}
+                        {!(x.tipo === "Declarar" && confIc) ? <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => (x.tipo === "Declarar" ? setConfIc(true) : pedir(v.vinc_id, x))} disabled={!!busy || falta(x)}
+                          style={[s.btn, falta(x) && { opacity: 0.5 }]}>
+                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : x.tipo === "Declarar" ? "Transmitir" : "Enviar"}</Text>
+                        </Pressable> : null}
                       </View>
                     ))}
                   </View>
@@ -163,8 +188,8 @@ const s = StyleSheet.create({
   badge: { fontSize: 13, fontWeight: "700", borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 170 },
   acoes: { gap: spacing.xs, paddingVertical: spacing.xs },
   linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: { minHeight: 44, borderWidth: 1, borderColor: colors.brandPrimary, borderRadius: radius.pill, paddingHorizontal: 14, justifyContent: "center" },
-  chipT: { fontSize: 14, fontWeight: "700", color: colors.brandPrimary },
+  chip: { flexBasis: "47%", flexGrow: 1, minHeight: 56, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  chipT: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary, textAlign: "center" },
   grupo: { fontSize: 13, fontWeight: "800", color: colors.muted, textTransform: "uppercase" },
   chipOn: { backgroundColor: colors.brandPrimary },
   link: { fontSize: 14, fontWeight: "700", color: colors.brandPrimary },

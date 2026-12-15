@@ -1,4 +1,4 @@
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from bson import ObjectId
 import asyncio
 import hmac as _hmac
@@ -15972,7 +15972,7 @@ async def _ic_estado(ctx: dict) -> dict:
             "consumo_mes": {"requisicoes": cons[0]["n"] if cons else 0, "valor_centavos": cons[0]["c"] if cons else 0, "creditos": cons[0]["cr"] if cons else 0, "mes": mes},
             "precos": {t: _ic.preco_centavos(t, 1) for t in ("Consultar", "Declarar", "Emitir")},
             "por_credito": _ic.REQ_POR_CREDITO, "pacote_restante": pac,
-            "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"], "grupo": v["grupo"], "campos": [{"id": c, "rotulo": r} for c, r in v.get("campos") or []],
+            "servicos": [{"id": k, "nome": v["nome"], "tipo": v["tipo"], "grupo": v["grupo"], "livre": bool(v.get("livre")), "campos": [{"id": c, "rotulo": r} for c, r in v.get("campos") or []],
                           "preco_centavos": _ic.preco_centavos(v["tipo"], 1)} for k, v in _ic.SERVICOS.items()],
             "aviso": ("Integração ligada." if _ic.ativo() else "Integração preparada e ainda não ativa. Ela será ligada pela equipe quando a contratação no Serpro e o certificado estiverem prontos.")}
 
@@ -16311,6 +16311,7 @@ async def ic_vinculado_procuracao(vinc_id: str, ctx=Depends(office_ctx)):
 class IcConsultaIn(BaseModel):
     servico: str
     dados: Dict[str, Any] = Field(default_factory=dict)
+    confirmar: bool = False  # transmissão de declaração (tipo Declarar): só com a conferência marcada
 
 
 @api.post("/office/integra-contador/vinculados/{vinc_id}/chamar")
@@ -16318,6 +16319,8 @@ async def ic_vinculado_chamar(vinc_id: str, body: IcConsultaIn, ctx=Depends(offi
     _ic_contabil(ctx)
     if body.servico not in _ic.SERVICOS:
         raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Serviço inválido."})
+    if _ic.SERVICOS[body.servico]["tipo"] == "Declarar" and not body.confirmar:
+        raise HTTPException(status_code=409, detail={"codigo": "IC-09", "texto": "Confira os dados na tela de conferência e confirme a transmissão."})
     v = await _ic_vinc(ctx, vinc_id)
     est = await _ic_pronto(ctx)
     r = await _ic_executar(ctx, est, body.servico, v["documento"], body.dados, v)
@@ -25813,7 +25816,12 @@ async def _franquia_uso(ctx: dict, unidade: str, so_conferir: bool = False) -> d
     new = {**old, unidade: old[unidade] + 1}
     c0, c1 = _precos.cobranca_desde(perfil, codigo, old), _precos.cobranca_desde(perfil, codigo, new)
     a_mais = _precos.q(c1["cobranca"] - c0["cobranca"])
-    if a_mais > 0:
+    lim = int(_precos.franquia(perfil, codigo).get(unidade) or 0)
+    if unidade in ("notas", "declaracoes") and new[unidade] > lim:  # crédito extra: sai do pacote de créditos comprado (vence em 12 meses)
+        if not await _pacote_debitar(quem, f"{unidade}:{mes}:{new[unidade]}"):
+            logger.warning("fiscal: uso acima da franquia sem crédito de pacote (%s)", quem)
+        a_mais = _precos.q(0)
+    elif a_mais > 0:
         await _cob.lancar(db, quem, mes, "excedente", f"Excedente da franquia: 1 {'nota fiscal' if unidade == 'notas' else 'declaração/guia'} acima do plano", float(a_mais),
                           f"exc:{quem}:{mes}:{unidade}:{new[unidade]}")
     if c1["subiu"] and not c0["subiu"]:
@@ -25842,10 +25850,28 @@ async def _fiscal_conferir(ctx: dict, slug: str):
         return  # sem assinatura, o medidor já recusa com PL-01
     try:
         _fiscal.conferir(pl["kind"], pl["codigo"], slug, uso, uso.get("excedente_autorizado") or {})
+        if int(uso.get(_fiscal.UNIDADE[slug]) or 0) >= int(_precos.franquia(pl["kind"], pl["codigo"]).get(_fiscal.UNIDADE[slug]) or 0) and await _pacote_saldo(quem) < 1:
+            raise HTTPException(status_code=402, detail={"codigo": "FISCAL-03", "unidade": _fiscal.UNIDADE[slug],
+                                                         "texto": "Os créditos do mês acabaram e não há crédito de pacote. Compre um pacote de créditos em Ajustes para continuar."})
     except _fiscal.SemFranquia as e:
         oque = "nota" if e.unidade == "notas" else "declaração"
         raise HTTPException(status_code=402, detail={"codigo": "FISCAL-01", "unidade": e.unidade,
                                                      "texto": f"Os créditos de {oque} do mês acabaram ({e.usado} de {e.franquia}). O dono do espaço libera créditos extras em Fiscal para continuar."})
+
+
+async def _pacote_saldo(quem: str) -> int:
+    t = now_utc()
+    return sum([int(g.get("quantidade") or 0) async for g in db.credit_grants.find({"office_id": quem, "tipo": "pacote", **_cob._vigente(t)}, {"_id": 0, "quantidade": 1})])
+
+
+async def _pacote_debitar(quem: str, motivo: str) -> bool:
+    """Crédito extra (nota ou declaração acima da franquia) sai do pacote comprado: gasta primeiro o que vence antes."""
+    t = now_utc()
+    g = await db.credit_grants.find_one_and_update({"office_id": quem, "tipo": "pacote", "quantidade": {"$gte": 1}, **_cob._vigente(t)},
+                                                   {"$inc": {"quantidade": -1}}, sort=[("expira_em", 1), ("at", 1)])
+    if g:
+        await db.credit_usos_extra.insert_one({"office_id": quem, "grant_id": g["grant_id"], "motivo": motivo, "em": t})
+    return bool(g)
 
 
 @api.get("/office/fiscal")
@@ -25855,7 +25881,7 @@ async def fiscal_resumo(ctx=Depends(office_ctx)):
     if not pl.get("codigo"):
         return {"mes": mes, "plano": None, "itens": None, "pode_autorizar": ctx["role"] == "proprietario"}
     return {"mes": mes, "plano": pl["codigo"], "isento": bool(ctx.get("isento")), "itens": _fiscal.resumo(pl["kind"], pl["codigo"], uso, uso.get("excedente_autorizado") or {}),
-            "pode_autorizar": ctx["role"] == "proprietario"}
+            "pode_autorizar": ctx["role"] == "proprietario", "pacote": await _pacote_saldo(quem)}
 
 
 class FiscalAutorizarIn(BaseModel):
@@ -26017,7 +26043,7 @@ def _rot_fmt(v: float) -> str:
 
 @api.post("/office/nfse/notas")
 async def nf_emitir(b: NfNotaIn, ctx=Depends(office_ctx)):
-    """Sem confirmar: devolve a prévia e os avisos (sem gastar). Com confirmar: emite de verdade (nota fiscal real em produção)."""
+    """Sem confirmar: devolve a prévia e os avisos (sem gastar). Com confirmar: emite a nota."""
     _nf_perfil(ctx)
     _no_apoio(ctx)
     e = await _nf_emit(ctx, b.cnpj)
@@ -26084,6 +26110,107 @@ async def nf_arquivo(nf_id: str, tipo: str, ctx=Depends(office_ctx)):
     b = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}/{tipo}", bruto=True, motivo=tipo)
     return Response(content=b, media_type="application/pdf" if tipo == "pdf" else "application/xml",
                     headers={"Content-Disposition": f'inline; filename="nfse-{n.get("numero") or n["numero_dps"]}.{tipo}"'})
+
+
+# ---- ACBr API completa (dez/2026): NF-e, NFC-e, CT-e, CT-e OS, MDF-e, NFCom, DC-e, NFS-e, distribuição de NF-e, configurações, CEP e CNPJ.
+# A conta ACBr é da plataforma: cada espaço só age sobre os próprios emitentes e os próprios documentos.
+_ACBR_OPS = {o["id"]: o for o in json.loads((Path(__file__).parent / "data" / "acbr_operacoes.json").read_text(encoding="utf-8"))}
+_ACBR_EMISSAO = {"post:/cte", "post:/cte/simp", "post:/cteos", "post:/dce", "post:/mdfe", "post:/mdfe/lotes", "post:/nfce", "post:/nfce/lotes", "post:/nfcom",
+                 "post:/nfe", "post:/nfe/lotes", "post:/nfse/dps", "post:/nfse/dps/lotes"}
+
+
+def _acbr_emissor(corpo) -> set:
+    """CNPJ/CPF do emitente (emit/prest) em qualquer nível do corpo."""
+    achados = set()
+    def ver(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("emit", "prest", "emitente", "prestador") and isinstance(v, dict):
+                    for kk in ("CNPJ", "CPF", "cnpj", "cpf", "cpf_cnpj"):
+                        if v.get(kk):
+                            achados.add(_assist.so_dig(str(v[kk])))
+                ver(v)
+        elif isinstance(x, list):
+            for v in x:
+                ver(v)
+    ver(corpo)
+    return achados
+
+
+class AcbrExecIn(BaseModel):
+    op: str = Field(max_length=120)
+    cnpj: Optional[str] = Field(None, max_length=18)  # emitente do espaço
+    params: Dict[str, Any] = Field(default_factory=dict)  # caminho e consulta
+    corpo: Optional[Any] = None
+    confirmar: bool = False
+
+
+@api.get("/office/acbr/operacoes")
+async def acbr_operacoes(ctx=Depends(office_ctx)):
+    _nf_perfil(ctx)
+    return {"operacoes": [{**o, "emissao": o["id"] in _ACBR_EMISSAO} for o in _ACBR_OPS.values()]}
+
+
+@api.post("/office/acbr/executar")
+async def acbr_executar(b: AcbrExecIn, ctx=Depends(office_ctx)):
+    """Executa uma operação da ACBr para um emitente do espaço. Emissão usa 1 crédito de nota; o resto não usa crédito."""
+    _nf_perfil(ctx)
+    _no_apoio(ctx)
+    op = _ACBR_OPS.get(b.op)
+    if not op:
+        raise HTTPException(status_code=404, detail={"codigo": "AC-01", "texto": "Operação inexistente."})
+    if op["metodo"] != "GET" and not b.confirmar:
+        raise HTTPException(status_code=409, detail={"codigo": "AC-02", "texto": "Confira os dados na tela de conferência e confirme."})
+    emit = (await _nf_emit(ctx, b.cnpj))["cnpj"] if b.cnpj else None
+    meus = {e["cnpj"] async for e in db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "cnpj": 1})}
+    caminho, consulta = op["caminho"], {}
+    for prm in op["params"]:
+        v = b.params.get(prm["nome"])
+        if prm["nome"] == "cpf_cnpj":
+            if not emit:
+                raise HTTPException(status_code=422, detail={"codigo": "AC-03", "texto": "Escolha a empresa emitente."})
+            v = emit  # sempre o emitente do espaço
+        if prm["nome"] == "id" and prm["onde"] == "path":
+            if not v or not (await db.acbr_docs.find_one({"office_id": ctx["office_id"], "id": str(v)}, {"_id": 1})
+                             or await db.nfse_notas.find_one({"office_id": ctx["office_id"], "acbr_id": str(v)}, {"_id": 1})):
+                raise HTTPException(status_code=404, detail={"codigo": "AC-04", "texto": "Documento não encontrado neste espaço."})
+        if v in (None, ""):
+            if prm["obrig"]:
+                raise HTTPException(status_code=422, detail={"codigo": "AC-05", "texto": f"Preencha {prm['nome']}."})
+            continue
+        if prm["onde"] == "path":
+            caminho = caminho.replace("{" + prm["nome"] + "}", quote(str(v), safe=""))
+        elif prm["onde"] == "query":
+            consulta[prm["nome"]] = v
+    if "{" in caminho:
+        raise HTTPException(status_code=422, detail={"codigo": "AC-05", "texto": "Faltam dados do caminho."})
+    corpo = b.corpo
+    for k_ in ("cpf_cnpj", "cnpj", "CNPJ", "cpf"):
+        if isinstance(corpo, dict) and corpo.get(k_) and _assist.so_dig(str(corpo[k_])) not in meus:
+            raise HTTPException(status_code=403, detail={"codigo": "AC-06", "texto": "A empresa informada não é emitente deste espaço."})
+    if b.op.endswith("/inutilizacoes") and not (isinstance(corpo, dict) and any(corpo.get(k_) for k_ in ("cnpj", "cpf_cnpj", "CNPJ"))):
+        raise HTTPException(status_code=422, detail={"codigo": "AC-05", "texto": "Informe o CNPJ da empresa emitente."})
+    dfe = consulta.get("dfe_id")
+    if dfe and not (await db.acbr_docs.find_one({"office_id": ctx["office_id"], "id": str(dfe)}, {"_id": 1})
+                    or await db.nfse_notas.find_one({"office_id": ctx["office_id"], "acbr_id": str(dfe)}, {"_id": 1})):
+        raise HTTPException(status_code=404, detail={"codigo": "AC-04", "texto": "Documento não encontrado neste espaço."})
+    emissao = b.op in _ACBR_EMISSAO
+    if emissao:
+        quem = _acbr_emissor(corpo)
+        if not quem or not quem <= meus:
+            raise HTTPException(status_code=403, detail={"codigo": "AC-06", "texto": "O emitente da nota precisa ser uma empresa cadastrada neste espaço."})
+        await _fiscal_conferir(ctx, "emissao-nfse")  # mesmos créditos de nota da NFS-e
+    if consulta:
+        caminho += "?" + urlencode(consulta)
+    bruto = caminho.split("?")[0].endswith(("/pdf", "/xml", "/nota", "/protocolo", "/logotipo"))
+    r = await _nf_uso(ctx, op["metodo"], caminho, corpo if op["metodo"] != "GET" else None, bruto=bruto, motivo="emissao" if emissao else "acbr")
+    if bruto:
+        return {"arquivo_b64": base64.b64encode(r).decode(), "tipo": "application/pdf" if caminho.split("?")[0].endswith("/pdf") else "application/xml"}
+    lista = (r.get("documentos") or r.get("notas") or (r.get("data") if any(p_["nome"] == "cpf_cnpj" for p_ in op["params"]) else None) or []) if isinstance(r, dict) else []
+    novos = [x for x in ([r] + list(lista)) if isinstance(x, dict) and x.get("id")]  # listas filtradas pelo emitente do espaço também são do espaço
+    for x in novos:  # documentos criados passam a ser do espaço (consultas, PDF, cancelamento e eventos)
+        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(x["id"])}, {"$setOnInsert": {"op": b.op, "por": ctx["user_id"], "em": now_utc()}}, upsert=True)
+    return {"resposta": r}
 
 
 class NfCancelIn(BaseModel):

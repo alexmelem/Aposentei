@@ -1,0 +1,4012 @@
+[
+{
+"id": "get:/cep/{Cep}",
+"metodo": "GET",
+"caminho": "/cep/{Cep}",
+"grupo": "CEP",
+"nome": "Consultar endereço através do CEP",
+"params": [
+{
+"nome": "Cep",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cnpj",
+"metodo": "GET",
+"caminho": "/cnpj",
+"grupo": "Consulta CNPJ",
+"nome": "Listar estabelecimentos ativos a partir da base de CNPJ",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cnae_principal",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "municipio",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "natureza_juridica",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cnpj/{Cnpj}",
+"metodo": "GET",
+"caminho": "/cnpj/{Cnpj}",
+"grupo": "Consulta CNPJ",
+"nome": "Consultar dados do CNPJ",
+"params": [
+{
+"nome": "Cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte",
+"metodo": "GET",
+"caminho": "/cte",
+"grupo": "CT-e",
+"nome": "Listar CT-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cte",
+"metodo": "POST",
+"caminho": "/cte",
+"grupo": "CT-e",
+"nome": "Emitir CT-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/cte/eventos/{id}",
+"metodo": "GET",
+"caminho": "/cte/eventos/{id}",
+"grupo": "CT-e",
+"nome": "Consultar evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/eventos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/cte/eventos/{id}/pdf",
+"grupo": "CT-e",
+"nome": "Baixar PDF do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/eventos/{id}/xml",
+"metodo": "GET",
+"caminho": "/cte/eventos/{id}/xml",
+"grupo": "CT-e",
+"nome": "Baixar XML do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/sefaz/status",
+"metodo": "GET",
+"caminho": "/cte/sefaz/status",
+"grupo": "CT-e",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cte/simp",
+"metodo": "POST",
+"caminho": "/cte/simp",
+"grupo": "CT-e",
+"nome": "Emitir CT-e Simplificado",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/cte/{id}",
+"metodo": "GET",
+"caminho": "/cte/{id}",
+"grupo": "CT-e",
+"nome": "Consultar CT-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/cte/{id}/cancelamento",
+"grupo": "CT-e",
+"nome": "Consultar o cancelamento do CT-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cte/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/cte/{id}/cancelamento",
+"grupo": "CT-e",
+"nome": "Cancelar um CT-e autorizado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/cte/{id}/cancelamento/pdf",
+"metodo": "GET",
+"caminho": "/cte/{id}/cancelamento/pdf",
+"grupo": "CT-e",
+"nome": "Baixar PDF do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/cte/{id}/cancelamento/xml",
+"grupo": "CT-e",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/carta-correcao",
+"metodo": "GET",
+"caminho": "/cte/{id}/carta-correcao",
+"grupo": "CT-e",
+"nome": "Consultar a solicitação de correção do CT-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cte/{id}/carta-correcao",
+"metodo": "POST",
+"caminho": "/cte/{id}/carta-correcao",
+"grupo": "CT-e",
+"nome": "Solicitar correção do CT-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/cte/{id}/carta-correcao/pdf",
+"metodo": "GET",
+"caminho": "/cte/{id}/carta-correcao/pdf",
+"grupo": "CT-e",
+"nome": "Baixar PDF da carta de correção",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/carta-correcao/xml",
+"metodo": "GET",
+"caminho": "/cte/{id}/carta-correcao/xml",
+"grupo": "CT-e",
+"nome": "Baixar XML da carta de correção",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cte/{id}/eventos",
+"metodo": "POST",
+"caminho": "/cte/{id}/eventos",
+"grupo": "CT-e",
+"nome": "Registrar evento do CT-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/cte/{id}/pdf",
+"metodo": "GET",
+"caminho": "/cte/{id}/pdf",
+"grupo": "CT-e",
+"nome": "Baixar PDF do DACTE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cte/{id}/sincronizar",
+"metodo": "POST",
+"caminho": "/cte/{id}/sincronizar",
+"grupo": "CT-e",
+"nome": "Sincroniza dados no CT-e a partir da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/xml",
+"metodo": "GET",
+"caminho": "/cte/{id}/xml",
+"grupo": "CT-e",
+"nome": "Baixar XML do CT-e processado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/xml/conhecimento",
+"metodo": "GET",
+"caminho": "/cte/{id}/xml/conhecimento",
+"grupo": "CT-e",
+"nome": "Baixar XML do CT-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cte/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/cte/{id}/xml/protocolo",
+"grupo": "CT-e",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos",
+"metodo": "GET",
+"caminho": "/cteos",
+"grupo": "CT-e OS",
+"nome": "Listar CT-e OS",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cteos",
+"metodo": "POST",
+"caminho": "/cteos",
+"grupo": "CT-e OS",
+"nome": "Emitir CT-e OS",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/cteos/eventos/{id}",
+"metodo": "GET",
+"caminho": "/cteos/eventos/{id}",
+"grupo": "CT-e OS",
+"nome": "Consultar evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/eventos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/cteos/eventos/{id}/pdf",
+"grupo": "CT-e OS",
+"nome": "Baixar PDF do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/eventos/{id}/xml",
+"metodo": "GET",
+"caminho": "/cteos/eventos/{id}/xml",
+"grupo": "CT-e OS",
+"nome": "Baixar XML do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/sefaz/status",
+"metodo": "GET",
+"caminho": "/cteos/sefaz/status",
+"grupo": "CT-e OS",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}",
+"metodo": "GET",
+"caminho": "/cteos/{id}",
+"grupo": "CT-e OS",
+"nome": "Consultar CT-e OS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/cteos/{id}/cancelamento",
+"grupo": "CT-e OS",
+"nome": "Consultar o cancelamento do CT-e OS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cteos/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/cteos/{id}/cancelamento",
+"grupo": "CT-e OS",
+"nome": "Cancelar um CT-e OS autorizado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/cteos/{id}/cancelamento/pdf",
+"metodo": "GET",
+"caminho": "/cteos/{id}/cancelamento/pdf",
+"grupo": "CT-e OS",
+"nome": "Baixar PDF do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/cteos/{id}/cancelamento/xml",
+"grupo": "CT-e OS",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/carta-correcao",
+"metodo": "GET",
+"caminho": "/cteos/{id}/carta-correcao",
+"grupo": "CT-e OS",
+"nome": "Consultar a solicitação de correção do CT-e OS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cteos/{id}/carta-correcao",
+"metodo": "POST",
+"caminho": "/cteos/{id}/carta-correcao",
+"grupo": "CT-e OS",
+"nome": "Solicitar correção do CT-e OS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/cteos/{id}/carta-correcao/pdf",
+"metodo": "GET",
+"caminho": "/cteos/{id}/carta-correcao/pdf",
+"grupo": "CT-e OS",
+"nome": "Baixar PDF da carta de correção",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/carta-correcao/xml",
+"metodo": "GET",
+"caminho": "/cteos/{id}/carta-correcao/xml",
+"grupo": "CT-e OS",
+"nome": "Baixar XML da carta de correção",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cteos/{id}/eventos",
+"metodo": "POST",
+"caminho": "/cteos/{id}/eventos",
+"grupo": "CT-e OS",
+"nome": "Registrar evento do CT-e OS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/cteos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/cteos/{id}/pdf",
+"grupo": "CT-e OS",
+"nome": "Baixar PDF do DACTE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/cteos/{id}/sincronizar",
+"metodo": "POST",
+"caminho": "/cteos/{id}/sincronizar",
+"grupo": "CT-e OS",
+"nome": "Sincroniza dados no CT-e OS a partir da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/xml",
+"metodo": "GET",
+"caminho": "/cteos/{id}/xml",
+"grupo": "CT-e OS",
+"nome": "Baixar XML do CT-e OS processado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/xml/conhecimento",
+"metodo": "GET",
+"caminho": "/cteos/{id}/xml/conhecimento",
+"grupo": "CT-e OS",
+"nome": "Baixar XML do CT-e OS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/cteos/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/cteos/{id}/xml/protocolo",
+"grupo": "CT-e OS",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce",
+"metodo": "GET",
+"caminho": "/dce",
+"grupo": "DC-e",
+"nome": "Listar DC-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/dce",
+"metodo": "POST",
+"caminho": "/dce",
+"grupo": "DC-e",
+"nome": "Emitir DC-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/dce/sefaz/status",
+"metodo": "GET",
+"caminho": "/dce/sefaz/status",
+"grupo": "DC-e",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce/{id}",
+"metodo": "GET",
+"caminho": "/dce/{id}",
+"grupo": "DC-e",
+"nome": "Consultar DC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/dce/{id}/cancelamento",
+"grupo": "DC-e",
+"nome": "Consultar o cancelamento da DC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/dce/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/dce/{id}/cancelamento",
+"grupo": "DC-e",
+"nome": "Cancelar uma DC-e autorizada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/dce/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/dce/{id}/cancelamento/xml",
+"grupo": "DC-e",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce/{id}/pdf",
+"metodo": "GET",
+"caminho": "/dce/{id}/pdf",
+"grupo": "DC-e",
+"nome": "Baixar PDF do DACE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce/{id}/xml",
+"metodo": "GET",
+"caminho": "/dce/{id}/xml",
+"grupo": "DC-e",
+"nome": "Baixar XML da DC-e processada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce/{id}/xml/declaracao",
+"metodo": "GET",
+"caminho": "/dce/{id}/xml/declaracao",
+"grupo": "DC-e",
+"nome": "Baixar XML da DC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/dce/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/dce/{id}/xml/protocolo",
+"grupo": "DC-e",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe",
+"grupo": "Distribuição de NF-e",
+"nome": "Listar distribuições",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/distribuicao/nfe",
+"metodo": "POST",
+"caminho": "/distribuicao/nfe",
+"grupo": "Distribuição de NF-e",
+"nome": "Distribuir documentos",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/distribuicao/nfe/documentos",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/documentos",
+"grupo": "Distribuição de NF-e",
+"nome": "Listar documentos",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "dist_nsu",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "tipo_documento",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "forma_distribuicao",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "chave_acesso",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe/documentos/{id}",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/documentos/{id}",
+"grupo": "Distribuição de NF-e",
+"nome": "Consultar documento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe/documentos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/documentos/{id}/pdf",
+"grupo": "Distribuição de NF-e",
+"nome": "Baixar PDF do documento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe/documentos/{id}/xml",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/documentos/{id}/xml",
+"grupo": "Distribuição de NF-e",
+"nome": "Baixar XML do documento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe/manifestacoes",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/manifestacoes",
+"grupo": "Distribuição de NF-e",
+"nome": "Listar Manifestações",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/distribuicao/nfe/manifestacoes",
+"metodo": "POST",
+"caminho": "/distribuicao/nfe/manifestacoes",
+"grupo": "Distribuição de NF-e",
+"nome": "Manifestar nota",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/distribuicao/nfe/manifestacoes/{id}",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/manifestacoes/{id}",
+"grupo": "Distribuição de NF-e",
+"nome": "Consultar manifestação",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe/notas-sem-manifestacao",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/notas-sem-manifestacao",
+"grupo": "Distribuição de NF-e",
+"nome": "Listar notas sem manifestação",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "conclusiva",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/distribuicao/nfe/{id}",
+"metodo": "GET",
+"caminho": "/distribuicao/nfe/{id}",
+"grupo": "Distribuição de NF-e",
+"nome": "Consultar distribuição",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/empresas/{cpf_cnpj}",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}",
+"grupo": "Empresa e configurações",
+"nome": "Consultar empresa",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}",
+"grupo": "Empresa e configurações",
+"nome": "Alterar empresa",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/certificado",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/certificado",
+"grupo": "Empresa e configurações",
+"nome": "Consultar certificado",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/certificado",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/certificado",
+"grupo": "Empresa e configurações",
+"nome": "Cadastrar certificado",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "delete:/empresas/{cpf_cnpj}/certificado",
+"metodo": "DELETE",
+"caminho": "/empresas/{cpf_cnpj}/certificado",
+"grupo": "Empresa e configurações",
+"nome": "Deletar certificado",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/certificado/upload",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/certificado/upload",
+"grupo": "Empresa e configurações",
+"nome": "Upload de certificado",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/cte",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/cte",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de CT-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/cte",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/cte",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de CT-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/cteos",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/cteos",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de CT-e OS",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/cteos",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/cteos",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de CT-e OS",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/dce",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/dce",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de DC-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/dce",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/dce",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de DC-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/distnfe",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/distnfe",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de Distribuição de NF-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/distnfe",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/distnfe",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de Distribuição de NF-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/logotipo",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/logotipo",
+"grupo": "Empresa e configurações",
+"nome": "Baixar logotipo",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/logotipo",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/logotipo",
+"grupo": "Empresa e configurações",
+"nome": "Enviar logotipo",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "delete:/empresas/{cpf_cnpj}/logotipo",
+"metodo": "DELETE",
+"caminho": "/empresas/{cpf_cnpj}/logotipo",
+"grupo": "Empresa e configurações",
+"nome": "Deletar logotipo",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/mdfe",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/mdfe",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de MDF-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/mdfe",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/mdfe",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de MDF-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/nfce",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/nfce",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de NFC-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/nfce",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/nfce",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de NFC-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/nfcom",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/nfcom",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de NFCom",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/nfcom",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/nfcom",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de NFCom",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/nfe",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/nfe",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de NF-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/nfe",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/nfe",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de NF-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/empresas/{cpf_cnpj}/nfse",
+"metodo": "GET",
+"caminho": "/empresas/{cpf_cnpj}/nfse",
+"grupo": "Empresa e configurações",
+"nome": "Consultar configuração de NFS-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "put:/empresas/{cpf_cnpj}/nfse",
+"metodo": "PUT",
+"caminho": "/empresas/{cpf_cnpj}/nfse",
+"grupo": "Empresa e configurações",
+"nome": "Alterar configuração de NFS-e",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/mdfe",
+"metodo": "GET",
+"caminho": "/mdfe",
+"grupo": "MDF-e",
+"nome": "Listar MDF-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/mdfe",
+"metodo": "POST",
+"caminho": "/mdfe",
+"grupo": "MDF-e",
+"nome": "Emitir MDF-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/mdfe/eventos/{id}",
+"metodo": "GET",
+"caminho": "/mdfe/eventos/{id}",
+"grupo": "MDF-e",
+"nome": "Consultar evento do MDF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/eventos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/mdfe/eventos/{id}/pdf",
+"grupo": "MDF-e",
+"nome": "Baixar PDF do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/eventos/{id}/xml",
+"metodo": "GET",
+"caminho": "/mdfe/eventos/{id}/xml",
+"grupo": "MDF-e",
+"nome": "Baixar XML do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/lotes",
+"metodo": "GET",
+"caminho": "/mdfe/lotes",
+"grupo": "MDF-e",
+"nome": "Listar lotes de MDF-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/mdfe/lotes",
+"metodo": "POST",
+"caminho": "/mdfe/lotes",
+"grupo": "MDF-e",
+"nome": "Emitir lote de MDF-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/mdfe/lotes/{id}",
+"metodo": "GET",
+"caminho": "/mdfe/lotes/{id}",
+"grupo": "MDF-e",
+"nome": "Consultar lote de MDF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/nao-encerrados",
+"metodo": "GET",
+"caminho": "/mdfe/nao-encerrados",
+"grupo": "MDF-e",
+"nome": "Consulta MDF-e não encerrados",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/sefaz/status",
+"metodo": "GET",
+"caminho": "/mdfe/sefaz/status",
+"grupo": "MDF-e",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}",
+"metodo": "GET",
+"caminho": "/mdfe/{id}",
+"grupo": "MDF-e",
+"nome": "Consultar manifesto",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/cancelamento",
+"grupo": "MDF-e",
+"nome": "Consultar o cancelamento do MDF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/mdfe/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/mdfe/{id}/cancelamento",
+"grupo": "MDF-e",
+"nome": "Cancelar um MDF-e autorizado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/mdfe/{id}/cancelamento/pdf",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/cancelamento/pdf",
+"grupo": "MDF-e",
+"nome": "Baixar PDF do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/cancelamento/xml",
+"grupo": "MDF-e",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/encerramento",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/encerramento",
+"grupo": "MDF-e",
+"nome": "Consultar encerramento do MDF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/mdfe/{id}/encerramento",
+"metodo": "POST",
+"caminho": "/mdfe/{id}/encerramento",
+"grupo": "MDF-e",
+"nome": "Encerrar um MDF-e autorizado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/mdfe/{id}/encerramento/pdf",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/encerramento/pdf",
+"grupo": "MDF-e",
+"nome": "Baixar PDF do encerramento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/encerramento/xml",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/encerramento/xml",
+"grupo": "MDF-e",
+"nome": "Baixar XML do encerramento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/mdfe/{id}/eventos",
+"metodo": "POST",
+"caminho": "/mdfe/{id}/eventos",
+"grupo": "MDF-e",
+"nome": "Registrar evento do MDF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "post:/mdfe/{id}/inclusao-condutor",
+"metodo": "POST",
+"caminho": "/mdfe/{id}/inclusao-condutor",
+"grupo": "MDF-e",
+"nome": "Incluir um condutor em um MDF-e autorizado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "post:/mdfe/{id}/inclusao-dfe",
+"metodo": "POST",
+"caminho": "/mdfe/{id}/inclusao-dfe",
+"grupo": "MDF-e",
+"nome": "Incluir um DF-e em um MDF-e autorizado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/mdfe/{id}/pdf",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/pdf",
+"grupo": "MDF-e",
+"nome": "Baixar PDF do DAMDFE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/mdfe/{id}/sincronizar",
+"metodo": "POST",
+"caminho": "/mdfe/{id}/sincronizar",
+"grupo": "MDF-e",
+"nome": "Sincroniza dados no MDF-e a partir da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/xml",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/xml",
+"grupo": "MDF-e",
+"nome": "Baixar XML do MDF-e processado",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/xml/manifesto",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/xml/manifesto",
+"grupo": "MDF-e",
+"nome": "Baixar XML do MDF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/mdfe/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/mdfe/{id}/xml/protocolo",
+"grupo": "MDF-e",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce",
+"metodo": "GET",
+"caminho": "/nfce",
+"grupo": "NFC-e",
+"nome": "Listar NFC-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce",
+"metodo": "POST",
+"caminho": "/nfce",
+"grupo": "NFC-e",
+"nome": "Emitir NFC-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfce/eventos",
+"metodo": "GET",
+"caminho": "/nfce/eventos",
+"grupo": "NFC-e",
+"nome": "Listar eventos",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "dfe_id",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/eventos/{id}",
+"metodo": "GET",
+"caminho": "/nfce/eventos/{id}",
+"grupo": "NFC-e",
+"nome": "Consultar evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/eventos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfce/eventos/{id}/pdf",
+"grupo": "NFC-e",
+"nome": "Baixar PDF do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/eventos/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfce/eventos/{id}/xml",
+"grupo": "NFC-e",
+"nome": "Baixar XML do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/inutilizacoes",
+"metodo": "POST",
+"caminho": "/nfce/inutilizacoes",
+"grupo": "NFC-e",
+"nome": "Inutilizar uma sequência de numeração de NFC-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfce/inutilizacoes/{id}",
+"metodo": "GET",
+"caminho": "/nfce/inutilizacoes/{id}",
+"grupo": "NFC-e",
+"nome": "Consultar a inutilização de sequência de numeração",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/inutilizacoes/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfce/inutilizacoes/{id}/pdf",
+"grupo": "NFC-e",
+"nome": "Baixar PDF da inutilização",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/inutilizacoes/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfce/inutilizacoes/{id}/xml",
+"grupo": "NFC-e",
+"nome": "Baixar XML da inutilização",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/lotes",
+"metodo": "GET",
+"caminho": "/nfce/lotes",
+"grupo": "NFC-e",
+"nome": "Listar lotes de NFC-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/lotes",
+"metodo": "POST",
+"caminho": "/nfce/lotes",
+"grupo": "NFC-e",
+"nome": "Emitir lote de NFC-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfce/lotes/{id}",
+"metodo": "GET",
+"caminho": "/nfce/lotes/{id}",
+"grupo": "NFC-e",
+"nome": "Consultar lote de NFC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/previa/pdf",
+"metodo": "POST",
+"caminho": "/nfce/previa/pdf",
+"grupo": "NFC-e",
+"nome": "Prévia do PDF do DANFCE",
+"params": [
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "nome_fantasia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "resumido",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "largura",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "margem",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": true
+},
+{
+"id": "post:/nfce/previa/xml",
+"metodo": "POST",
+"caminho": "/nfce/previa/xml",
+"grupo": "NFC-e",
+"nome": "Prévia do XML da NFC-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfce/sefaz/status",
+"metodo": "GET",
+"caminho": "/nfce/sefaz/status",
+"grupo": "NFC-e",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/{id}",
+"metodo": "GET",
+"caminho": "/nfce/{id}",
+"grupo": "NFC-e",
+"nome": "Consultar NFC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/nfce/{id}/cancelamento",
+"grupo": "NFC-e",
+"nome": "Consultar o cancelamento da NFC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/nfce/{id}/cancelamento",
+"grupo": "NFC-e",
+"nome": "Cancelar uma NFC-e autorizada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfce/{id}/cancelamento/pdf",
+"metodo": "GET",
+"caminho": "/nfce/{id}/cancelamento/pdf",
+"grupo": "NFC-e",
+"nome": "Baixar PDF do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/nfce/{id}/cancelamento/xml",
+"grupo": "NFC-e",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/{id}/email",
+"metodo": "POST",
+"caminho": "/nfce/{id}/email",
+"grupo": "NFC-e",
+"nome": "Enviar e-mail",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "nome_fantasia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "resumido",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "largura",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "margem",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfce/{id}/escpos",
+"metodo": "GET",
+"caminho": "/nfce/{id}/escpos",
+"grupo": "NFC-e",
+"nome": "Comandos ESC/POS para impressão do DANFCE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "modelo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "colunas",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/{id}/eventos",
+"metodo": "POST",
+"caminho": "/nfce/{id}/eventos",
+"grupo": "NFC-e",
+"nome": "Registrar evento da NFC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfce/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfce/{id}/pdf",
+"grupo": "NFC-e",
+"nome": "Baixar PDF do DANFCE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "nome_fantasia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "resumido",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "largura",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "margem",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfce/{id}/sincronizar",
+"metodo": "POST",
+"caminho": "/nfce/{id}/sincronizar",
+"grupo": "NFC-e",
+"nome": "Sincroniza dados na NFC-e a partir da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfce/{id}/xml",
+"grupo": "NFC-e",
+"nome": "Baixar XML da NFC-e processada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/{id}/xml/nota",
+"metodo": "GET",
+"caminho": "/nfce/{id}/xml/nota",
+"grupo": "NFC-e",
+"nome": "Baixar XML da NFC-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfce/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/nfce/{id}/xml/protocolo",
+"grupo": "NFC-e",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom",
+"metodo": "GET",
+"caminho": "/nfcom",
+"grupo": "NFCom",
+"nome": "Listar NFCom",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfcom",
+"metodo": "POST",
+"caminho": "/nfcom",
+"grupo": "NFCom",
+"nome": "Emitir NFCom",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfcom/eventos",
+"metodo": "GET",
+"caminho": "/nfcom/eventos",
+"grupo": "NFCom",
+"nome": "Listar eventos",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "dfe_id",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/eventos/{id}",
+"metodo": "GET",
+"caminho": "/nfcom/eventos/{id}",
+"grupo": "NFCom",
+"nome": "Consultar evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/eventos/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfcom/eventos/{id}/xml",
+"grupo": "NFCom",
+"nome": "Baixar XML do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/sefaz/status",
+"metodo": "GET",
+"caminho": "/nfcom/sefaz/status",
+"grupo": "NFCom",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/{id}",
+"metodo": "GET",
+"caminho": "/nfcom/{id}",
+"grupo": "NFCom",
+"nome": "Consultar NFCom",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/nfcom/{id}/cancelamento",
+"grupo": "NFCom",
+"nome": "Consultar o cancelamento da NFCom",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfcom/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/nfcom/{id}/cancelamento",
+"grupo": "NFCom",
+"nome": "Cancelar uma NFCom autorizada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfcom/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/nfcom/{id}/cancelamento/xml",
+"grupo": "NFCom",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfcom/{id}/eventos",
+"metodo": "POST",
+"caminho": "/nfcom/{id}/eventos",
+"grupo": "NFCom",
+"nome": "Registrar evento da NFCom",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfcom/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfcom/{id}/pdf",
+"grupo": "NFCom",
+"nome": "Baixar PDF do DANFE-COM",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfcom/{id}/xml",
+"grupo": "NFCom",
+"nome": "Baixar XML da NFCom processada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/{id}/xml/nota",
+"metodo": "GET",
+"caminho": "/nfcom/{id}/xml/nota",
+"grupo": "NFCom",
+"nome": "Baixar XML da NFCom",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfcom/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/nfcom/{id}/xml/protocolo",
+"grupo": "NFCom",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe",
+"metodo": "GET",
+"caminho": "/nfe",
+"grupo": "NF-e",
+"nome": "Listar NF-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe",
+"metodo": "POST",
+"caminho": "/nfe",
+"grupo": "NF-e",
+"nome": "Emitir NF-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfe/cadastro-contribuinte",
+"metodo": "GET",
+"caminho": "/nfe/cadastro-contribuinte",
+"grupo": "NF-e",
+"nome": "Consultar contribuinte",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "uf",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "argumento",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "documento",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/eventos",
+"metodo": "GET",
+"caminho": "/nfe/eventos",
+"grupo": "NF-e",
+"nome": "Listar eventos",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "dfe_id",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/eventos/{id}",
+"metodo": "GET",
+"caminho": "/nfe/eventos/{id}",
+"grupo": "NF-e",
+"nome": "Consultar evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/eventos/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfe/eventos/{id}/pdf",
+"grupo": "NF-e",
+"nome": "Baixar PDF do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/eventos/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfe/eventos/{id}/xml",
+"grupo": "NF-e",
+"nome": "Baixar XML do evento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/inutilizacoes",
+"metodo": "POST",
+"caminho": "/nfe/inutilizacoes",
+"grupo": "NF-e",
+"nome": "Inutilizar uma sequência de numeração de NF-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfe/inutilizacoes/{id}",
+"metodo": "GET",
+"caminho": "/nfe/inutilizacoes/{id}",
+"grupo": "NF-e",
+"nome": "Consultar a inutilização de sequência de numeração",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/inutilizacoes/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfe/inutilizacoes/{id}/pdf",
+"grupo": "NF-e",
+"nome": "Baixar PDF da inutilização",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/inutilizacoes/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfe/inutilizacoes/{id}/xml",
+"grupo": "NF-e",
+"nome": "Baixar XML da inutilização",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/lotes",
+"metodo": "GET",
+"caminho": "/nfe/lotes",
+"grupo": "NF-e",
+"nome": "Listar lotes de NF-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/lotes",
+"metodo": "POST",
+"caminho": "/nfe/lotes",
+"grupo": "NF-e",
+"nome": "Emitir lote de NF-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfe/lotes/{id}",
+"metodo": "GET",
+"caminho": "/nfe/lotes/{id}",
+"grupo": "NF-e",
+"nome": "Consultar lote de NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/previa/pdf",
+"metodo": "POST",
+"caminho": "/nfe/previa/pdf",
+"grupo": "NF-e",
+"nome": "Prévia do PDF do DANFE",
+"params": [
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "nome_fantasia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "formato",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "canhoto",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "largura",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "margem",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": true
+},
+{
+"id": "post:/nfe/previa/xml",
+"metodo": "POST",
+"caminho": "/nfe/previa/xml",
+"grupo": "NF-e",
+"nome": "Prévia do XML da NF-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfe/sefaz/status",
+"metodo": "GET",
+"caminho": "/nfe/sefaz/status",
+"grupo": "NF-e",
+"nome": "Consulta do Status do Serviço na SEFAZ Autorizadora",
+"params": [
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "autorizador",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}",
+"metodo": "GET",
+"caminho": "/nfe/{id}",
+"grupo": "NF-e",
+"nome": "Consultar NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/nfe/{id}/cancelamento",
+"grupo": "NF-e",
+"nome": "Consultar o cancelamento da NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/nfe/{id}/cancelamento",
+"grupo": "NF-e",
+"nome": "Cancelar uma NF-e autorizada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfe/{id}/cancelamento/pdf",
+"metodo": "GET",
+"caminho": "/nfe/{id}/cancelamento/pdf",
+"grupo": "NF-e",
+"nome": "Baixar PDF do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/nfe/{id}/cancelamento/xml",
+"grupo": "NF-e",
+"nome": "Baixar XML do cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/carta-correcao",
+"metodo": "GET",
+"caminho": "/nfe/{id}/carta-correcao",
+"grupo": "NF-e",
+"nome": "Consultar a solicitação de correção da NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/{id}/carta-correcao",
+"metodo": "POST",
+"caminho": "/nfe/{id}/carta-correcao",
+"grupo": "NF-e",
+"nome": "Solicitar correção da NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfe/{id}/carta-correcao/pdf",
+"metodo": "GET",
+"caminho": "/nfe/{id}/carta-correcao/pdf",
+"grupo": "NF-e",
+"nome": "Baixar PDF da carta de correção",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/carta-correcao/xml",
+"metodo": "GET",
+"caminho": "/nfe/{id}/carta-correcao/xml",
+"grupo": "NF-e",
+"nome": "Baixar XML da carta de correção",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/{id}/email",
+"metodo": "POST",
+"caminho": "/nfe/{id}/email",
+"grupo": "NF-e",
+"nome": "Enviar e-mail",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "nome_fantasia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "formato",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "canhoto",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "largura",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "margem",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": true
+},
+{
+"id": "post:/nfe/{id}/eventos",
+"metodo": "POST",
+"caminho": "/nfe/{id}/eventos",
+"grupo": "NF-e",
+"nome": "Registrar evento da NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfe/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfe/{id}/pdf",
+"grupo": "NF-e",
+"nome": "Baixar PDF do DANFE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "nome_fantasia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "formato",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "canhoto",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "qrcode_lateral",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "largura",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "margem",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfe/{id}/sincronizar",
+"metodo": "POST",
+"caminho": "/nfe/{id}/sincronizar",
+"grupo": "NF-e",
+"nome": "Sincroniza dados na NF-e a partir da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfe/{id}/xml",
+"grupo": "NF-e",
+"nome": "Baixar XML da NF-e processada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/xml/nota",
+"metodo": "GET",
+"caminho": "/nfe/{id}/xml/nota",
+"grupo": "NF-e",
+"nome": "Baixar XML da NF-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfe/{id}/xml/protocolo",
+"metodo": "GET",
+"caminho": "/nfe/{id}/xml/protocolo",
+"grupo": "NF-e",
+"nome": "Baixar XML do Protocolo da SEFAZ",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse",
+"metodo": "GET",
+"caminho": "/nfse",
+"grupo": "NFS-e",
+"nome": "Listar NFS-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "chave",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "serie",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse/cidades",
+"metodo": "GET",
+"caminho": "/nfse/cidades",
+"grupo": "NFS-e",
+"nome": "Cidades atendidas",
+"params": [],
+"corpo": false
+},
+{
+"id": "get:/nfse/cidades/{codigo_ibge}",
+"metodo": "GET",
+"caminho": "/nfse/cidades/{codigo_ibge}",
+"grupo": "NFS-e",
+"nome": "Consultar metadados",
+"params": [
+{
+"nome": "codigo_ibge",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfse/dps",
+"metodo": "POST",
+"caminho": "/nfse/dps",
+"grupo": "NFS-e",
+"nome": "Emitir NFS-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "post:/nfse/dps/lotes",
+"metodo": "POST",
+"caminho": "/nfse/dps/lotes",
+"grupo": "NFS-e",
+"nome": "Emitir lote de NFS-e",
+"params": [],
+"corpo": true
+},
+{
+"id": "get:/nfse/lotes",
+"metodo": "GET",
+"caminho": "/nfse/lotes",
+"grupo": "NFS-e",
+"nome": "Listar lotes de NFS-e",
+"params": [
+{
+"nome": "$top",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$skip",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "$inlinecount",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "cpf_cnpj",
+"onde": "query",
+"obrig": true
+},
+{
+"nome": "referencia",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "ambiente",
+"onde": "query",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse/lotes/{id}",
+"metodo": "GET",
+"caminho": "/nfse/lotes/{id}",
+"grupo": "NFS-e",
+"nome": "Consultar lote de NFS-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse/{id}",
+"metodo": "GET",
+"caminho": "/nfse/{id}",
+"grupo": "NFS-e",
+"nome": "Consultar NFS-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse/{id}/cancelamento",
+"metodo": "GET",
+"caminho": "/nfse/{id}/cancelamento",
+"grupo": "NFS-e",
+"nome": "Consultar o cancelamento da NFS-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfse/{id}/cancelamento",
+"metodo": "POST",
+"caminho": "/nfse/{id}/cancelamento",
+"grupo": "NFS-e",
+"nome": "Cancelar uma NFS-e autorizada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "post:/nfse/{id}/cancelamento/analise-fiscal",
+"metodo": "POST",
+"caminho": "/nfse/{id}/cancelamento/analise-fiscal",
+"grupo": "NFS-e",
+"nome": "Solicitar análise fiscal para cancelamento da NFS-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfse/{id}/cancelamento/xml",
+"metodo": "GET",
+"caminho": "/nfse/{id}/cancelamento/xml",
+"grupo": "NFS-e",
+"nome": "Baixar XML do evento de cancelamento",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfse/{id}/email",
+"metodo": "POST",
+"caminho": "/nfse/{id}/email",
+"grupo": "NFS-e",
+"nome": "Enviar e-mail",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfse/{id}/eventos",
+"metodo": "GET",
+"caminho": "/nfse/{id}/eventos",
+"grupo": "NFS-e",
+"nome": "Listar eventos da NFS-e",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse/{id}/pdf",
+"metodo": "GET",
+"caminho": "/nfse/{id}/pdf",
+"grupo": "NFS-e",
+"nome": "Baixar PDF do DANFSE",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+},
+{
+"nome": "logotipo",
+"onde": "query",
+"obrig": false
+},
+{
+"nome": "mensagem_rodape",
+"onde": "query",
+"obrig": false
+}
+],
+"corpo": false
+},
+{
+"id": "post:/nfse/{id}/sincronizar",
+"metodo": "POST",
+"caminho": "/nfse/{id}/sincronizar",
+"grupo": "NFS-e",
+"nome": "Sincroniza dados na NFS-e a partir da Prefeitura",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": true
+},
+{
+"id": "get:/nfse/{id}/xml",
+"metodo": "GET",
+"caminho": "/nfse/{id}/xml",
+"grupo": "NFS-e",
+"nome": "Baixar XML da NFS-e processada",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+},
+{
+"id": "get:/nfse/{id}/xml/dps",
+"metodo": "GET",
+"caminho": "/nfse/{id}/xml/dps",
+"grupo": "NFS-e",
+"nome": "Baixar XML da DPS",
+"params": [
+{
+"nome": "id",
+"onde": "path",
+"obrig": true
+}
+],
+"corpo": false
+}
+]
