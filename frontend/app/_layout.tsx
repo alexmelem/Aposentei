@@ -14,6 +14,7 @@ import { registerForPush } from "@/src/utils/push";
 import { AuthProvider, useAuth } from "@/src/utils/auth";
 import { api, getActAs } from "@/src/utils/api";
 import "@/src/utils/source";
+import "@/src/utils/djenTarefa";  // define a busca diária do DJEN (roda com o app fechado)
 import { colors } from "@/src/theme";
 import { PrivateAppAck } from "@/src/components/PrivateAppAck";
 import { AvisoLeitura } from "@/src/components/AvisoLeitura";

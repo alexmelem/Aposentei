@@ -27,6 +27,7 @@ import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 import { compraNoApp } from "@/src/utils/compras";
 import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscritorio";
 import { DjenCard } from "@/src/components/office/DjenCard";
+import { DjenCalendario } from "@/src/components/office/DjenCalendario";
 import { SuporteIA } from "@/src/components/SuporteIA";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
@@ -228,7 +229,7 @@ export default function Escritorio() {
           {tab === "Gestão" && cur && d.role !== "apoio" ? <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} /> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
-          {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <DjenCard /> : null}
+          {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={cases.length} clients={clients} onCadastrar={() => setNovoCli(true)}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}

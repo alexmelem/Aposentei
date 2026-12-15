@@ -26533,9 +26533,17 @@ async def _djen_avisar(office_id: str, novas: list):
     titulo = f"{len(novas)} publicação(ões) nova(s) no DJEN" if len(novas) > 1 else f"Nova {(prim.get('tipo') or 'publicação').lower()} no DJEN"
     corpo = (f"Processo {prim.get('processo') or '—'} · {prim.get('tribunal') or ''}" + (f" e mais {len(novas) - 1}" if len(novas) > 1 else "")
              + ". Confira e crie o prazo no Início.")
+    linhas = "".join(f"<li><b>{_esc(n.get('tipo') or 'Comunicação')}</b> · {_esc(n.get('tribunal') or '')} · processo {_esc(n.get('processo') or '—')} · {_esc(_br(n.get('disponibilizacao')))}</li>" for n in novas[:20])
+    html = (f"<div style='font-family:Arial,sans-serif;color:#13233F'><h2 style='color:#1F3A68'>{_esc(titulo)}</h2><ul>{linhas}</ul>"
+            "<p>Abra o Aposentei! em Meu escritório &gt; Início para ler a publicação, conferir o vencimento e criar o prazo.</p>"
+            "<p style='font-size:12px;color:#555'>Este aviso não substitui a consulta oficial ao DJEN.</p></div>")
     async for m in db.office_members.find({"office_id": office_id, "status": "ativo", "role": {"$ne": "apoio"}}, {"_id": 0, "user_id": 1}):
         with suppress(Exception):
             await _notify(m["user_id"], titulo, corpo, "alerta", url="/escritorio")
+        with suppress(Exception):  # e-mail para cada advogado da equipe
+            u = await db.users.find_one({"user_id": m["user_id"]}, {"_id": 0, "email": 1})
+            if u and u.get("email"):
+                await send_email(to=u["email"], subject=f"Aposentei! · {titulo}", html=html)
 
 
 async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
@@ -26625,6 +26633,23 @@ async def djen_pubs(dias: int = 15, ctx=Depends(office_ctx)):
 class DjenPrazoIn(BaseModel):
     publicacao_id: str = Field(min_length=1, max_length=40)
     vence: date  # o advogado confere e confirma a data (nunca automático)
+
+
+@api.get("/office/djen/prazos")
+async def djen_prazos(mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    """Prazos criados a partir do DJEN no mês (calendário), com a urgência: vencido, até 3 dias, até 7 dias, depois ou feito."""
+    ano, m = _mes_de(mes) if mes else (datetime.now(TZ).year, datetime.now(TZ).month)
+    ini = datetime(ano, m, 1, tzinfo=TZ)
+    fim = datetime(ano + (m == 12), m % 12 + 1, 1, tzinfo=TZ)
+    hoje = datetime.now(TZ).date()
+    out = []
+    async for t in db.office_crm_tarefas.find({**_repo(ctx).f(), "origem": "djen", "prazo": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
+                                              {"_id": 0, "tarefa_id": 1, "titulo": 1, "prazo": 1, "feito": 1, "processo": 1}).sort("prazo", 1):
+        dia = _aware(t["prazo"]).astimezone(TZ).date()
+        falta = (dia - hoje).days
+        urg = "feito" if t.get("feito") else "vencido" if falta < 0 else "urgente" if falta <= 3 else "atencao" if falta <= 7 else "tranquilo"
+        out.append({"tarefa_id": t["tarefa_id"], "titulo": t["titulo"], "processo": t.get("processo") or "", "dia": dia.isoformat(), "faltam": falta, "urgencia": urg, "feito": bool(t.get("feito"))})
+    return {"mes": f"{ano}-{m:02d}", "prazos": out}
 
 
 @api.post("/office/djen/prazo")

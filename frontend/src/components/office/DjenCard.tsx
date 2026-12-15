@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Linking, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, spacing } from "@/src/theme";
@@ -7,7 +7,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { cs } from "./crm/estilo";
-import { consultarDjenBrasil, janelaBrasilia } from "@/src/utils/djen";
+import { buscarDjenAgora, ligarDjenDiario, ultimaBuscaDjen } from "@/src/utils/djenTarefa";
 
 const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
 const isoDe = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -20,9 +20,14 @@ export function DjenCard() {
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [venc, setVenc] = useState<Record<string, string>>({});
+  const [diario, setDiario] = useState<{ st: string; ult: string | null } | null>(null);
   const load = useCallback(() => Promise.all([api<any>("/office/djen"), api<any>("/office/djen/publicacoes")])
     .then(([a, b]) => { setD(a); setPubs(b.publicacoes); }).catch((e) => setMsg({ ok: false, t: msgErro(e) })), []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useEffect(() => {  // com OAB cadastrada, liga a busca diária no celular (roda com o app fechado)
+    if (!d?.ativas) return;
+    Promise.all([ligarDjenDiario().catch(() => "indisponivel"), ultimaBuscaDjen()]).then(([st, ult]) => setDiario({ st, ult }));
+  }, [d?.ativas]);
   const run = async (k: string, f: () => Promise<string>) => {
     setBusy(k); setMsg(null);
     try { setMsg({ ok: true, t: await f() }); await load(); } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(""); }
@@ -55,16 +60,16 @@ export function DjenCard() {
       {d.ativas ? <BotaoAcao testID="djen-coletar" icon="refresh" title="Buscar publicações agora" loading={busy === "col"}
         onPress={() => run("col", async () => {
           // consulta feita deste aparelho (no Brasil): OAB + UF e nome, todos os tribunais, últimos 7 dias; o servidor guarda sem repetir
-          const jan = janelaBrasilia(7);
-          let novas = 0, lidas = 0;
-          for (const o of d.oabs) {
-            const itens = await consultarDjenBrasil({ numeroOab: o.numero, ufOab: o.uf, nomeAdvogado: o.apelido || undefined, ...jan });
-            lidas += itens.length;
-            const r = await api<any>("/office/djen/sincronizar", { method: "POST", body: JSON.stringify({ numero: o.numero, uf: o.uf, itens }) });
-            novas += r.novas;
-          }
-          return `${lidas} publicação(ões) encontrada(s) nos últimos 7 dias; ${novas} nova(s).`;
+          const { lidas, novas } = await buscarDjenAgora();
+          setDiario((x) => (x ? { ...x, ult: new Date().toISOString().slice(0, 10) } : x));
+          return `${lidas} publicação(ões) encontrada(s) nos últimos 3 dias; ${novas} nova(s).`;
         })} /> : null}
+      {d.ativas && diario ? <Text testID="djen-diario" style={[cs.label, { textAlign: "center" }]}>
+        {diario.st === "ligado" ? "Busca diária ligada neste celular: roda sozinha 1 vez por dia, mesmo com o app fechado (o sistema escolhe o horário)."
+          : Platform.OS === "web" ? "No navegador a busca só roda quando você toca no botão. No app instalado no celular ela roda sozinha todo dia."
+          : "O celular bloqueou tarefas em segundo plano para o app. Libere em Ajustes do celular para a busca rodar sozinha."}
+        {diario.ult ? ` Última busca: ${br(diario.ult)}.` : ""}
+      </Text> : null}
       {msg ? <Text testID="djen-msg" style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700", textAlign: "center" }]}>{msg.t}</Text> : null}
       {pubs.map((p) => (
         <View key={p.id} style={[cs.card, { gap: spacing.xs }]} testID={`djen-pub-${p.id}`}>

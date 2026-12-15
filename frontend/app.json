@@ -14,7 +14,11 @@
         "NSCameraUsageDescription": "Fotografe seus documentos para o pedido",
         "NSPhotoLibraryUsageDescription": "Envie fotos dos seus documentos",
         "NSMicrophoneUsageDescription": "Fale seu caso ao atendente e ao médico",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "UIBackgroundModes": [
+          "processing",
+          "fetch"
+        ]
       },
       "usesAppleSignIn": true,
       "buildNumber": "10"
@@ -109,7 +113,8 @@
         {
           "color": "#1F5FD6"
         }
-      ]
+      ],
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": true
