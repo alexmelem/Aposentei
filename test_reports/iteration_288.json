@@ -1,0 +1,47 @@
+{
+  "summary": "Correção v3.0 tested on backend and frontend (web preview at 390x844). Backend: 13/13 new pytest pass (tests/test_correcao_v3_iter288.py). /api/catalogo returns 28/28/13 items. Every name uses 'gancho — serviço' and has a descricao. No preco* keys. Groups run from '1. Entender o caso' to '6. Fechar o financeiro'. In contabil, peca-judicial-recurso has travado set to a reason. /espaco/servicos returns the 'funcao' items under '5. Entregar'. For escritorio and empresa, Receita and Integra come with pode=false and a texto reason; for contabil they come with pode=true. /office/fiscal returns itens:null without a subscription, and franquia 38/4 with the contabil basico plan. The excedente toggle persists in franquia_mes. A non-owner gets 403 FISCAL-02 and an invalid unidade gets 422. FISCAL-01 was checked IN-PROCESS: nf_emitir was called directly with ACBr replaced by a tripwire, against a seeded emitter with certificado_ok and notas=38. Result: 402 FISCAL-01, 0 ACBr calls, 0 nfse_notas. Once authorized, the gate lets the request through. Unit tests: 36 pass. The 2 known failures in test_etapa6_catalogo are pre-existing and ignored. Frontend: the bars per profile are correct. The Atendimento/Clientes sub-tabs work, and Equipe sits under Ajustes. fiscal-resumo shows in Fiscal; contabil also shows the Integra card. The 'Abrir' on Emissão de NFS-e goes to Fiscal (contabil/empresa) or to Financeiro with the Notas fiscais tab (escritorio). Empresa tabs are split as specified. fiscal-autorizar-notas toggles between 'Autorizar o excedente do mês' and 'Retirar a autorização'. Main issue found: every ACBr call is still counted as 1 'nota' in the franchise, so the 38-note franchise runs out faster than real invoices are issued.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_nf_uso (server.py:25896) -> all /office/nfse/* routes", "issue": "_nf_uso calls _franquia_uso(ctx,'notas') after EVERY successful ACBr call: emitter registration (2 calls), certificate (2), consulta/status, PDF/XML download and cancelamento, not only emission. franquia_mes.notas therefore counts API calls, not invoices. With the new FISCAL-01 gate (usado >= franquia), one emission plus a PDF download plus a status check uses about 3 of the 38 notes. The office gets blocked early and may be billed overage (R$0,99) for consultas. Only motivo='emissao' should count.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servicos", "issue": "honorarios has no 'funcao' item for empresa because the registry lists honorarios with perfis ('escritorio','contabil') only. This looks intentional, but the review request lists it for every profile."},
+      {"endpoint": "_fiscal_conferir + _franquia_uso", "issue": "The check and the increment are not atomic. Two emissions at the same moment with notas=37 can both pass. Low impact: the overage is still billed."},
+      {"endpoint": "GET /api/catalogo?perfil=contabil", "issue": "Stale comment at server.py:21605 ('11 de 17: os 6 bloqueados não aparecem'). Locked services are now shown with a reason."},
+      {"endpoint": "POST /api/office/fiscal/excedente", "issue": "Accepts the request and upserts franquia_mes even when there is no active subscription. Harmless, but no audit_log entry is written for an action that has financial impact."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "NfseCard (Fiscal > Notas fiscais, and escritorio Financeiro > Notas fiscais)", "issue": "Stale copy: 'Cada uso da emissão (cadastro, envio, consulta, PDF, cancelamento) custa R$ 0,48: 1 crédito vale 20 usos. Restam 0 uso(s) no pacote aberto · saldo 0 crédito(s).' This contradicts the new franchise model shown just above in fiscal-resumo and in the 'Usa a franquia de notas' pill.", "testID": "gestao-aba-nfse", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Empresa: Serviços > Emissão de NFS-e > Abrir", "issue": "If the empresa activity is set to 'Vende produtos' (comercio), GestaoCard drops the nfse tab. The Fiscal area then shows only Impostos, so 'Abrir' on Emissão de NFS-e lands on Impostos without any explanation. The 'O que a empresa faz' selector is also repeated in both the Fiscal and Financeiro areas.", "affected_testIDs": ["servico-usar-emissao-nfse", "gestao-ativ"]},
+      {"flow": "FiscalResumo load error", "issue": "FiscalResumo.tsx:15 turns any /office/fiscal error (network, 403) into {itens:null}. The user then sees 'Assine um plano em Ajustes para emitir' instead of the error message.", "affected_testIDs": ["fiscal-resumo"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio (all profiles)", "issues": ["The area bar is a 2-column wrapped grid of chips at the top. It takes about 110px (escritorio/contabil) and about 165px (empresa, 5 areas with a 3rd row holding one full-width 'Financeiro' chip) before any content. Consider a single scrollable row or a bottom tab bar.", "Locked function cards show the pill 'Indisponível', while the catalog uses 'travado'. The reason text is shown correctly."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_correcao_v3_iter288.py", "/app/backend/tests/inproc_fiscal_trava_iter288.py", "/app/test_reports/pytest/iter288.xml"],
+  "action_items": [
+    "HIGH: In _nf_uso (server.py:25896), count franquia 'notas' only for motivo=='emissao' (or move _franquia_uso(ctx,'notas') into nf_emitir after a successful emission). Today cadastro, certificado, consulta, PDF/XML and cancelamento all consume the note franchise and can trigger FISCAL-01 or overage early.",
+    "Update the NfseCard copy so it describes the monthly note franchise ('Usa a franquia de notas: X de Y'), not 'R$ 0,48 por uso / 1 crédito vale 20 usos'.",
+    "FiscalResumo: show the error from /office/fiscal instead of falling back to the 'Assine um plano' message.",
+    "Empresa with activity 'comercio': on 'Abrir' Emissão de NFS-e, either show the Notas fiscais tab or explain that NFS-e needs 'Presta serviço / Os dois'.",
+    "Optional: make the check-and-increment atomic (conditional $inc with a filter notas < franquia or excedente_autorizado). Add an audit_log entry on /office/fiscal/excedente."
+  ],
+  "critical_code_review_comments": [
+    "nf_emitir: the FISCAL-01 gate is in the right place, after NF-07/NF-06 and before the referencia/numero increment and before _nf_uso. Verified in-process with an ACBr tripwire.",
+    "_ic_executar: _fiscal_conferir runs only when 'cobra' (REQ_POR_CREDITO types and not isento). That is consistent with the metering.",
+    "compat.prateleira is now the single source for /catalogo, /espaco/servicos and the other prateleira consumers. catalogo.py no longer defines GRUPOS or prateleira."
+  ],
+  "updated_files": ["/app/backend/tests/test_correcao_v3_iter288.py (new)", "/app/backend/tests/inproc_fiscal_trava_iter288.py (new)"],
+  "success_rate": {"backend": "100% (13/13 new + 36/38 unit, 2 pre-existing known failures)", "frontend": "100% of requested flows (1 stale-copy bug, 2 minor integration notes)"},
+  "seed_data_creation": "Used ui_setup_iter286.py setup/cleanup (TEST_ users and offices). Temporarily added a subscriptions doc (plano ilim_contador, TEST_:true), franquia_mes docs, an nfse_emitentes doc and a TEST_ member. All were removed by office_id/user_id. Cleanup verified: 0 franquia_mes left, 0 TEST_ members.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python tests/ui_setup_iter286.py setup' first; test_correcao_v3_iter288.py reads /tmp/ui286.json. Run inproc_fiscal_trava_iter288.py with plain python: it patches server._nf.chamar with a tripwire, so it never calls ACBr. ACBr is configured in PRODUCTION (_nf.producao()==True), so NEVER emit through HTTP with a valid emitter. /espaco/servicos returns the key 'servicos', not 'itens'. Services groups in the UI start collapsed: tap the '5. Entregar' text to expand.",
+  "rca_of_issue": "Franchise over-count: _nf_uso was originally the per-call ACBr meter (R$0,48 per use). In v3.0 it was switched to _franquia_uso(ctx,'notas') but is still called for every ACBr endpoint, so 'notas' counts API uses rather than issued invoices."
+}

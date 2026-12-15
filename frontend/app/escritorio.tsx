@@ -29,6 +29,7 @@ import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscrito
 import { DjenCard } from "@/src/components/office/DjenCard";
 import { DjenCalendario } from "@/src/components/office/DjenCalendario";
 import { SuporteIA } from "@/src/components/SuporteIA";
+import { FiscalResumo } from "@/src/components/office/FiscalResumo";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -36,9 +37,15 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "CRM", "Gestão", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
-const TAB_LABEL: Record<string, string> = { Carteira: "Início", Conta: "Ajustes" };
-const TAB_ICON: Record<string, string> = { Carteira: "home-outline", CRM: "view-column-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline", "Gestão": "briefcase-outline" };
+const TABS = ["Carteira", "CRM", "Gestão", "Fiscal", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
+type Aba = (typeof TABS)[number];
+// Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
+const AREAS: Record<string, [string, string, Aba[]][]> = {
+  escritorio: [["Início", "home-outline", ["Carteira"]], ["Atendimento", "account-group-outline", ["CRM", "Clientes", "Casos"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Financeiro", "cash-multiple", ["Gestão"]]],
+  contabil: [["Início", "home-outline", ["Carteira"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]]],
+  empresa: [["Início", "home-outline", ["Carteira"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]], ["Financeiro", "cash-multiple", ["Gestão"]]],
+};
+const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
@@ -59,7 +66,7 @@ export default function Escritorio() {
   const [caseCli, setCaseCli] = useState<string | null>(null);
   const [proto, setProto] = useState<any>(null);
   const [check, setCheck] = useState<Record<string, boolean>>({});
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Carteira");
+  const [tab, setTab] = useState<Aba>("Carteira");
   const [novoCli, setNovoCli] = useState(false);
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
@@ -109,6 +116,15 @@ export default function Escritorio() {
   };
 
   const owner = d?.role === "proprietario";
+  const abrirFuncao = (slug: string) => {  // funções do espaço listadas em Serviços abrem a área certa
+    const k = d?.office?.kind;
+    const ir = (t: Aba, aba?: string) => { if (aba) setGestIni({ aba, k: Date.now() }); setTab(t); };
+    if (slug === "emissao-nfse") return k === "escritorio" ? ir("Gestão", "nfse") : ir("Fiscal", "nfse");
+    if (slug === "integra-contador" || slug === "consulta-receita") return ir("Fiscal");
+    if (slug === "gestao-caixa") return k === "contabil" ? ir("Fiscal", "fin") : ir("Gestão", "fin");
+    if (slug === "relatorio-pendencias") return ir("Casos");
+    return ir("CRM");  // honorários e procuração ficam na ficha do cliente, no CRM
+  };
   const formCli = (foco: boolean) => (
     <>
       <Text style={styles.h}>Novo cliente</Text>
@@ -133,14 +149,27 @@ export default function Escritorio() {
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
             </View> : null}
             {(() => {
-              const abas = TABS.filter((t) => t !== "Conta" && (t !== "Gestão" || d?.role !== "apoio")).map((t) => (
-                <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, { flexGrow: 1, justifyContent: "center", minWidth: (TAB_LABEL[t] || t).length * 9 + 56 }, tab === t && styles.tabOn]}>
-                  <MaterialCommunityIcons name={TAB_ICON[t] as any} size={18} color={tab === t ? colors.onBrandPrimary : colors.muted} />
-                  <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{TAB_LABEL[t] || t}</Text>
-                </Pressable>
-              ));
-              // abas em uma linha só, deslizando para o lado (pílulas com ícone)
-              return <View style={[styles.tabs, { flex: 1, flexWrap: "wrap" }]}>{abas}</View>;  // web e celular: as abas dividem a linha inteira (quebram de linha, nunca a palavra)
+              const areas = (AREAS[d?.office?.kind] || AREAS.escritorio).filter(([, , ts]) => d?.role !== "apoio" || !ts.some((t) => t === "Gestão" || t === "Fiscal"));
+              const atual = areas.find(([, , ts]) => ts.includes(tab));
+              const abas = areas.map(([nome, icone, ts]) => {
+                const on = atual?.[0] === nome;
+                return (
+                  <Pressable key={nome} testID={`office-tab-${ts[0]}`} onPress={() => setTab(ts[0])} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[styles.tab, { flexGrow: 1, justifyContent: "center", minWidth: nome.length * 9 + 56 }, on && styles.tabOn]}>
+                    <MaterialCommunityIcons name={icone as any} size={18} color={on ? colors.onBrandPrimary : colors.muted} />
+                    <Text style={[styles.tabT, on && styles.tabTOn]}>{nome}</Text>
+                  </Pressable>
+                );
+              });
+              const subs = atual && atual[2].length > 1 ? atual[2] : null;
+              return <View style={{ flex: 1, gap: spacing.sm }}>
+                <View style={[styles.tabs, { flexWrap: "wrap" }]}>{abas}</View>
+                {subs ? <View style={[styles.tabs, { flexWrap: "wrap" }]} testID="office-subabas">{subs.map((t) => (
+                  <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}
+                    style={[styles.tab, { flexGrow: 1, justifyContent: "center", minHeight: 44 }, tab === t && { borderColor: colors.brandPrimary, borderWidth: 2 }]}>
+                    <Text style={[styles.tabT, tab === t && { color: colors.brandPrimary, fontWeight: "800" }]}>{SUB_LABEL[t]}</Text>
+                  </Pressable>
+                ))}</View> : null}
+              </View>;  // web e celular: as abas dividem a linha inteira (quebram de linha, nunca a palavra)
             })()}
           </View>
         </View>
@@ -171,7 +200,7 @@ export default function Escritorio() {
         ) : null}
 
         {d && !outro && !faltaEspaco ? (<>
-          {tab === "Equipe" ? <View style={styles.card} testID="office-team">
+          {tab === "Conta" ? <View style={styles.card} testID="office-team">
             <Text style={styles.h}>{d.office.name}</Text>
             <Text style={styles.small}>Seu papel: {ROLE_LABEL[d.role]}</Text>
             {d.members.map((m: any) => (
@@ -207,12 +236,11 @@ export default function Escritorio() {
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
-          {tab === "Conta" && cur && d.role !== "apoio" && d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} onNome={load} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
+          {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} onFuncao={abrirFuncao} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>
@@ -222,11 +250,19 @@ export default function Escritorio() {
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
             </View>
           ) : null}
-          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab("Gestão"); }} /> : null}
+          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
             onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
-          {tab === "Gestão" && cur && d.role !== "apoio" ? <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} /> : null}
+          {tab === "Gestão" && cur && d.role !== "apoio" ? <>
+            {d.office?.kind === "escritorio" ? <FiscalResumo /> : null}
+            <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
+          </> : null}
+          {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
+            <FiscalResumo />
+            <GestaoCard key={`f-${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba || "nfse"} tipoInicial={gestIni?.tipo} fiscal />
+            {d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
+          </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}

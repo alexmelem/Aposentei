@@ -161,15 +161,19 @@ function Impostos() {
 }
 
 /** Aba Gestão do Meu escritório: financeiro em todos os perfis; notas fiscais na empresa e na contabilidade; notas lançadas, estoque e impostos na empresa. */
-export function GestaoCard({ kind, abaInicial, tipoInicial }: { kind: string; abaInicial?: string; tipoInicial?: string }) {
+export function GestaoCard({ kind, abaInicial, tipoInicial, fiscal }: { kind: string; abaInicial?: string; tipoInicial?: string; fiscal?: boolean }) {
   const [ativ, setAtiv] = useState<string | null>(null);
   useEffect(() => { if (kind === "empresa") api<any>("/office/gestao/impostos").then((r) => setAtiv(r.cfg?.atividade || "ambos")).catch(() => setAtiv("ambos")); }, [kind]);
-  const servico = kind === "contabil" || (kind === "empresa" && ativ !== "comercio");
+  const servico = kind === "contabil" || kind === "escritorio" || (kind === "empresa" && ativ !== "comercio");
   const estoque = kind === "empresa" && ativ !== "servico";
-  const abas: [string, string][] = [["fin", "Financeiro"], ...(servico ? [["nfse", "Notas fiscais"]] as [string, string][] : []),
+  const todas: [string, string][] = [["fin", "Financeiro"], ...(servico ? [["nfse", "Notas fiscais"]] as [string, string][] : []),
     ...(kind === "empresa" ? [["nr", "Notas lançadas"]] as [string, string][] : []), ...(estoque ? [["est", "Estoque"]] as [string, string][] : []),
     ...(kind === "empresa" ? [["imp", "Impostos"]] as [string, string][] : [])];
-  const [aba, setAba] = useState(abaInicial === "venda" ? "est" : abaInicial || "fin");
+  // empresa: a área Fiscal mostra notas e impostos; a área Financeiro mostra caixa, notas lançadas e estoque (contábil e escritório veem tudo junto)
+  const abas = kind !== "empresa" ? todas : todas.filter(([k]) => (fiscal ? ["nfse", "imp"] : ["fin", "nr", "est"]).includes(k));
+  const ini = abaInicial === "venda" ? "est" : abaInicial || (fiscal ? "nfse" : "fin");
+  const [aba, setAba] = useState(ini);
+  const abaOk = abas.some(([k]) => k === aba) ? aba : abas[0]?.[0] || "fin";
   const [errAtiv, setErrAtiv] = useState<string | null>(null);
   const mudarAtiv = async (v: string) => {
     const antes = ativ; setAtiv(v); setAba("fin"); setErrAtiv(null);
@@ -186,8 +190,8 @@ export function GestaoCard({ kind, abaInicial, tipoInicial }: { kind: string; ab
           {errAtiv ? <Text style={cs.err} testID="gestao-ativ-erro">{errAtiv}</Text> : null}
         </View>
       ) : null}
-      <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="gestao-aba" />
-      {aba === "fin" ? <Financeiro tipoInicial={tipoInicial} empresa={kind === "empresa"} /> : aba === "nfse" ? <NfseCard /> : aba === "nr" ? <NotasRecebidas /> : aba === "est" ? <Estoque venda={abaInicial === "venda"} /> : <Impostos />}
+      <Opcoes itens={abas} valor={abaOk} onMudar={setAba} prefixo="gestao-aba" />
+      {abaOk === "fin" ? <Financeiro tipoInicial={tipoInicial} empresa={kind === "empresa"} /> : abaOk === "nfse" ? <NfseCard /> : abaOk === "nr" ? <NotasRecebidas /> : abaOk === "est" ? <Estoque venda={abaInicial === "venda"} /> : <Impostos />}
     </View>
   );
 }

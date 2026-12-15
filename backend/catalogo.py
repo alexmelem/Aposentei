@@ -133,6 +133,12 @@ def carregar(path: Path = CSV) -> dict:
                 it.update({"descricao": t["descricao"], "vantagem_plano": t.get("plano") if perfil == "consumidor" else None, "resultado_cliente": t.get("cliente"),
                            "resultado_profissional": t.get("profissional"), "rotulo_plano": rot.get("plano") if perfil == "consumidor" else None,
                            "rotulo_cliente": rot.get("cliente"), "rotulo_profissional": rot.get("profissional")})
+    from core import nomes as _nomes  # Correção v3.0: nome (gancho — serviço) e descrição de uma linha vêm do registro
+    for perfil, lst in itens.items():
+        for it in lst:
+            t = _nomes.texto(perfil, it["slug"])
+            if t:
+                it["nome"], it["descricao"] = t
     return itens
 
 
@@ -265,40 +271,6 @@ def vitrine_para(itens: dict, perfil: str | None) -> list:
 def vitrine(itens: dict) -> list:
     """Consumidor: preço em real, nunca crédito."""
     return [{k: v for k, v in it.items() if k not in ("creditos", "creditos_reaproveitamento")} for it in itens["consumidor"]]
-
-
-# grupos do Prompt de Adaptação de Layout v1 (ordem fixa); bloqueado do contábil não aparece em menu nem busca
-GRUPOS = {
-    "escritorio": [("Leitura e conferência", ["leitura-cnis", "leitura-cnis-ppp", "conferencia-carta", "conferencia-pagamento"]),
-                   ("Análise e simulação", ["correcao-vinculos", "simulacao-aposentadoria", "requerimento-beneficio-cliente", "analise-revisao"]),
-                   ("Recurso e entrega", ["recurso-indeferimento", "peca-judicial-recurso", "acao-justica", "peticao-revisao", "requerimento-pagamento", "preparacao-pericia"]),
-                   ("Imposto e contribuição", ["isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario", "mapa-auto-infracao"]),
-                   ("Sem custo", ["diagnostico-caso", "acompanhamento-caso"])],
-    "contabil": [("Folha e contribuição", ["folha-pagamento", "conferencia-evento-folha", "conferencia-retencao", "simulacao-desoneracao", "conferencia-compensacao"]),
-                 ("Risco e passivo", ["auditoria-exposicao", "diagnostico-passivo", "mapa-envelhecimento"]),
-                 ("Auto de infração", ["mapa-auto-infracao", "tese-defensiva-auto", "guia-defesa-administrativa"]),
-                 ("Tempo especial", ["mapa-tecnico-tempo-especial"]),
-                 ("Serviços do trabalhador", ["requerimento-beneficio-trabalhador", "simulacao-aposentadoria-trabalhador", "revisao-beneficio-trabalhador",
-                                              "recurso-indeferimento-trabalhador", "preparacao-pericia-trabalhador"]),
-                 ("Imposto e contribuição", ["conferencia-enquadramento", "isencao-ir-doenca-grave", "restituicao-teto", "guia-contribuicao-atraso", "planejamento-empresario"])],
-}
-
-
-def prateleira(itens: dict, perfil: str = "escritorio") -> list:
-    """Escritório/empresa/contábil: crédito, nunca preço de varejo. Contábil bloqueado fica fora."""
-    vis = [{k: (v.replace("mapa técnico", "mapa") if isinstance(v, str) else v) for k, v in it.items() if not k.startswith("preco")}
-           for it in itens[perfil] if it.get("nivel") != "bloqueado"]  # sem nome técnico em tela
-    if perfil in GRUPOS:
-        ordem = {slug: (g, i) for g, (_, slugs) in enumerate(GRUPOS[perfil]) for i, slug in enumerate(slugs)}
-        for it in vis:
-            it["grupo"] = GRUPOS[perfil][ordem[it["slug"]][0]][0]
-        vis.sort(key=lambda it: ordem[it["slug"]])
-    return vis
-
-
-def grupos(itens: dict, perfil: str) -> list:
-    pr = prateleira(itens, perfil)
-    return [{"grupo": g, "itens": [it for it in pr if it.get("grupo") == g]} for g, _ in GRUPOS.get(perfil, [])]
 
 
 def faixas_planos(planos: dict, categoria: str = "escritorio") -> list:

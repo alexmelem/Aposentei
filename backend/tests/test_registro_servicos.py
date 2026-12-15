@@ -84,3 +84,68 @@ def test_suporte_respeita_teto():
 def test_conversao_especial():
     assert L.converter_especial(25, "H")["fator"] == 1.40
     assert L.converter_especial(10, "H")["aplicavel"] is False
+
+
+# ---- Correção v3.0 (dez/2026): a lista que a tela consome sai do registro
+def test_fiscal_aparece_na_lista_de_cada_perfil():
+    """Existir no registro nao basta: precisa aparecer na lista que a tela consome."""
+    from core import compat
+    for perfil in ("escritorio", "contabil", "empresa"):
+        slugs = [i["slug"] for i in compat.lista(perfil)]
+        for slug in ("emissao-nfse", "consulta-receita", "integra-contador"):
+            assert slug in slugs, perfil + " nao lista " + slug
+        etapas = {i["slug"]: i["etapa"] for i in compat.prateleira(perfil)}
+        assert all(etapas[s] == 5 for s in ("emissao-nfse", "consulta-receita", "integra-contador")), perfil
+
+
+def test_nenhum_servico_fica_fora_da_lista():
+    """Todo servico do perfil tem que estar na lista. Se faltar, o menu esconde."""
+    from core import compat, servicos
+    for perfil in ("escritorio", "contabil", "empresa"):
+        no_registro = {s.slug for s in servicos.CATALOGO if perfil in s.perfis}
+        assert no_registro == {i["slug"] for i in compat.lista(perfil)}, perfil
+        assert no_registro == {i["slug"] for i in compat.prateleira(perfil)}, perfil
+
+
+def test_todo_perfil_tem_credito_de_ia():
+    from core import precos as P
+    for perfil in P.PERFIS:
+        for p in P.degraus(perfil):
+            assert P.franquia(perfil, p.codigo).get("leituras", 0) > 0, perfil + "/" + p.codigo
+
+
+def test_contabil_mantem_franquia_fiscal_util():
+    from core import precos as P
+    f = P.franquia("contabil", "basico")
+    assert f["notas"] >= 30 and f["declaracoes"] >= 3, f
+    assert f == {"leituras": 8, "notas": 38, "declaracoes": 4}
+
+
+def test_nfse_debita_franquia():
+    from core import servicos as S
+    assert S.obter("emissao-nfse").medidor == "nota"
+    assert S.obter("integra-contador").medidor == "declaracao"
+
+
+def test_nomes_gancho_e_descricao_em_todo_servico():
+    from core import compat
+    for perfil in ("escritorio", "contabil", "empresa"):
+        for i in compat.prateleira(perfil):
+            assert " — " in i["nome"] and i["descricao"], (perfil, i["slug"], i["nome"])
+
+
+def test_travado_aparece_com_motivo():
+    from core import compat
+    pj = next(i for i in compat.prateleira("contabil") if i["slug"] == "peca-judicial-recurso")
+    assert pj["travado"]
+
+
+def test_fiscal_trava_sem_autorizacao():
+    import pytest
+    from core import fiscal as F
+    F.conferir("contabil", "basico", "emissao-nfse", {"notas": 37}, {})
+    with pytest.raises(F.SemFranquia):
+        F.conferir("contabil", "basico", "emissao-nfse", {"notas": 38}, {})
+    F.conferir("contabil", "basico", "emissao-nfse", {"notas": 38}, {"notas": True})
+    with pytest.raises(F.SemFranquia):
+        F.conferir("contabil", "basico", "integra-contador", {"declaracoes": 4}, {"notas": True})

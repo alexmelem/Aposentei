@@ -5,10 +5,10 @@ import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { iconeDe } from "@/src/components/home/Vitrine";
 
-type Serv = { slug: string; nome: string; descricao?: string; creditos?: number; grupo?: string; pode: boolean; texto?: string; codigo?: string; oferta?: string };
+type Serv = { slug: string; nome: string; descricao?: string; creditos?: number; grupo?: string; pode: boolean; texto?: string; codigo?: string; oferta?: string; funcao?: string };
 
 /** Serviços do espaço em cartões com ícone, agrupados; descrição completa no "Saiba mais" (lâmpada). */
-export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Serv[]; wide: boolean; onAbrirOutro: () => void }) {
+export function ServicosEspaco({ servicos, wide, onAbrirOutro, onFuncao }: { servicos: Serv[]; wide: boolean; onAbrirOutro: () => void; onFuncao?: (slug: string) => void }) {
   const router = useRouter();
   const [aberto, setAberto] = useState<string | null>(null);
   const [gAberto, setGAberto] = useState<string[]>([]);  // grupos recolhidos: só o primeiro abre sozinho
@@ -43,7 +43,7 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Ser
                     </View>
                   </View>
                   <View style={s.meta}>
-                    {x.pode ? <Text style={s.pill}>{x.creditos ? `${x.creditos} crédito${x.creditos > 1 ? "s" : ""} de IA` : "Sem gastar crédito"}</Text> : <Text style={[s.pill, s.pillOff]}>{(x as any).travado ? "Travado" : "Indisponível"}</Text>}
+                    {x.pode ? <Text style={s.pill}>{x.funcao === "emissao-nfse" ? "Usa a franquia de notas" : x.funcao === "integra-contador" ? "Usa a franquia de declarações" : x.creditos ? `${x.creditos} crédito${x.creditos > 1 ? "s" : ""} de IA` : "Sem gastar crédito"}</Text> : <Text style={[s.pill, s.pillOff]}>{(x as any).travado ? "Travado" : "Indisponível"}</Text>}
                     {x.descricao ? (
                       <Pressable testID={`servico-info-${x.slug}`} onPress={() => setAberto(info ? null : x.slug)} style={s.info} accessibilityRole="button" accessibilityState={{ expanded: info }}>
                         <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color={colors.brandPrimary} />
@@ -54,8 +54,8 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Ser
                   {info ? <Text style={s.desc} testID={`servico-desc-${x.slug}`}>{x.descricao}</Text> : null}
                   {!x.pode && x.texto ? <Text style={s.desc}>{x.texto}</Text> : null}
                   {x.pode ? (
-                    <Pressable testID={`servico-usar-${x.slug}`} onPress={() => router.push({ pathname: "/espaco-servico/[slug]", params: { slug: x.slug } } as any)} style={s.cta} accessibilityRole="button">
-                      <Text style={s.ctaT}>Usar o serviço</Text>
+                    <Pressable testID={`servico-usar-${x.slug}`} onPress={() => (x.funcao && onFuncao ? onFuncao(x.funcao) : router.push({ pathname: "/espaco-servico/[slug]", params: { slug: x.slug } } as any))} style={s.cta} accessibilityRole="button">
+                      <Text style={s.ctaT}>{x.funcao ? "Abrir" : "Usar o serviço"}</Text>
                       <MaterialCommunityIcons name="arrow-right" size={18} color={colors.onBrandPrimary} />
                     </Pressable>
                   ) : x.codigo === "TR-04" ? (

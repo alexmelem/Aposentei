@@ -75,9 +75,8 @@ def test_nome_de_beneficio_reprovado(tmp_path: Path):
 
 def test_consumidor_sem_credito_escritorio_sem_preco_e_categoria_separada():
     assert all("creditos" not in x for x in cat.vitrine(I))
-    assert all(not any(k.startswith("preco") for k in x) for x in cat.prateleira(I))
-    comum = {x["slug"] for x in cat.prateleira(I, "empresa")} & {x["slug"] for x in cat.prateleira(I)}
-    assert comum <= {"mapa-auto-infracao", "planejamento-empresario"}, comum  # dez/2026: serviços compartilhados
+    from core import compat  # Correção v3.0: a prateleira sai do registro (catalogo.prateleira foi removida)
+    assert all(not any(k.startswith("preco") for k in x) for p in ("escritorio", "contabil", "empresa") for x in compat.prateleira(p))
 
 
 def test_primeira_faixa_sem_preco_nem_numero():

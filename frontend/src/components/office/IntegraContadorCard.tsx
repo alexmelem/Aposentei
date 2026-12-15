@@ -48,9 +48,8 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
       {d.ativo ? <IcPendencias versao={d.consumo_mes.requisicoes} /> : null}
       {owner ? <CertificadoIc cert={d.certificado} onSalvo={aplicar} /> : null}
       <View style={s.consumo} testID="ic-consumo">
-        <Text style={s.b}>Consumo do mês: {d.consumo_mes.requisicoes} requisição(ões) · {d.consumo_mes.creditos} crédito(s)</Text>
-        <Text style={s.small}>1 crédito vale {d.por_credito.Consultar} consultas, {d.por_credito.Emitir} emissões ou {d.por_credito.Declarar} declarações. Apoio e monitoramento sem custo.
-          {Object.entries(d.pacote_restante || {}).filter(([, n]) => (n as number) > 0).map(([t, n]) => ` Restam ${n} ${t === "Consultar" ? "consultas" : t === "Emitir" ? "emissões" : "declarações"} do crédito atual.`).join("")}</Text>
+        <Text style={s.b}>Usos do mês: {d.consumo_mes.requisicoes}</Text>
+        <Text style={s.small}>Cada consulta ou transmissão usa 1 crédito de declaração do mês. Apoio e monitoramento não usam crédito.</Text>
       </View>
       <IcVinculados ativo={!!d.pronto} servicos={d.servicos} onConsumo={() => api<any>("/office/integra-contador").then(aplicar).catch(() => {})} />
     </View>

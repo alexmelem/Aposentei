@@ -14041,12 +14041,18 @@ def _etapa_de(slug: str) -> dict:
     return {"etapa": s_.etapa, "etapa_nome": f"{s_.etapa}. {s_.etapa_nome}"} if s_ else {"etapa": 9, "etapa_nome": "Outros"}
 
 
+_FUNCAO_TRAVA = {  # função que o perfil vê mas ainda não usa: aparece com o motivo, nunca some
+    "integra-contador": {k: "Usa a procuração eletrônica dada ao contador no e-CAC. Fica no espaço da contabilidade." for k in ("escritorio", "empresa")},
+    "consulta-receita": {k: "A situação fiscal do CNPJ sai pelo Integra Contador, no espaço da contabilidade." for k in ("escritorio", "empresa")},
+}
+
+
 @api.get("/espaco/servicos")
 async def espaco_servicos(ctx=Depends(office_ctx)):
     """Catálogo do espaço resolvido na sessão, cada serviço com a trava já aplicada (pode ou recusa com texto TR)."""
     oab = await _registro_estado(ctx["user_id"], "OAB")
     kind = ctx["office"]["kind"]
-    prat = {it["slug"]: it for it in _cat.prateleira(_cob.CATALOGO, kind)} if kind in _cob.CATALOGO else {}  # descrição, créditos e grupo para os cartões
+    prat = {it["slug"]: it for it in _compat.prateleira(kind)} if kind in _cob.CATALOGO else {}  # descrição, créditos e grupo para os cartões
     GRUPO_OUTRO = {"escritorio": "Do escritório de advocacia", "contabil": "Da contabilidade", "empresa": "Da empresa"}
     proprios = []
     for x in _esp.SERVICOS:
@@ -14057,6 +14063,14 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
                          "descricao": (prat.get(x["slug"]) or {}).get("descricao"), "creditos": await _espaco_custo(ctx, x["slug"]),  # o mesmo custo da página do serviço e da cobrança
                          **_etapa_de(x["slug"]), "destaque": x["slug"] in _srv.DESTAQUES.get(kind, ()),
                          "grupo": GRUPO_OUTRO.get(tr.get("outro_perfil")) or _etapa_de(x["slug"])["etapa_nome"]})
+    # Correção v3.0: funções do espaço (notas, Receita, Integra, caixa, honorários...) aparecem na aba Serviços; travada mostra o motivo
+    ja = {x["slug"] for x in proprios}
+    for it in (_compat.prateleira(kind) if kind in ("escritorio", "contabil", "empresa") else []):
+        if it["slug"] not in _srv.FUNCOES_DO_ESPACO or it["slug"] in ja:
+            continue
+        trava = _FUNCAO_TRAVA.get(it["slug"], {}).get(kind)
+        proprios.append({"pode": not trava, **({"texto": trava, "codigo": "TR-FN"} if trava else {}), "slug": it["slug"], "nome": it["nome"], "descricao": it["descricao"],
+                         "creditos": 0, "ordem": it["ordem"], **_etapa_de(it["slug"]), "destaque": it["destaque"], "grupo": _etapa_de(it["slug"])["etapa_nome"], "funcao": it["slug"]})
     # dez/2026: serviços dos outros perfis, usados no mesmo espaço (sem criar outra empresa ou escritório)
     vistos, outros = {x["slug"] for x in proprios}, []
     for x in _esp.SERVICOS:
@@ -16131,6 +16145,7 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
     quem = ctx.get("cobra_office_id") or ctx["office_id"]
     if cobra:  # sem assinatura, não chama o Serpro
         await _franquia_uso(ctx, "declaracoes", so_conferir=True)
+        await _fiscal_conferir(ctx, "integra-contador")  # franquia de declarações: acima dela, só com o excedente autorizado
     tok = await _ic_token_procurador(ctx["office_id"], est["cnpj_autor"])
     try:
         r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados, tok)
@@ -18853,6 +18868,8 @@ async def office_import(file: UploadFile = File(...), case_id: Optional[str] = F
 # ---------------------------------------------------------------- Etapa 7: cobrança, consumo e estorno (regras em cobranca.py)
 import cobranca as _cob  # noqa: E402
 import catalogo as _cat  # noqa: E402
+from core import compat as _compat  # noqa: E402  fonte única do menu (Correção v3.0)
+from core import fiscal as _fiscal  # noqa: E402
 
 
 class ServicoPedidoIn(BaseModel):
@@ -21584,9 +21601,9 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
         return {"perfil": perfil, "para": para, "so_assinatura": True,
                 "itens": [{**i, "creditos_ia": _pf_creditos(i)} for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
     if perfil in ("escritorio", "empresa"):
-        return {"perfil": perfil, "itens": _cat.prateleira(c, perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), **({"grupos": _cat.grupos(c, perfil)} if perfil == "escritorio" else {})}
+        return {"perfil": perfil, "itens": _compat.prateleira(perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), "grupos": _compat.grupos(perfil)}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
-        return {"perfil": perfil, "itens": _cat.prateleira(c, "contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS["contabil"], "planos": _planos_resumo("contabil"), "grupos": _cat.grupos(c, "contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
+        return {"perfil": perfil, "itens": _compat.prateleira("contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS["contabil"], "planos": _planos_resumo("contabil"), "grupos": _compat.grupos("contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
     raise HTTPException(status_code=404, detail="perfil_inexistente")
 
 
@@ -21674,7 +21691,7 @@ async def office_billing(ctx=Depends(office_ctx)):
                       "vencimentos": [_iso_all(v) for v in s["vencimentos"]], "vence_em_7_dias": s["vence_em_7_dias"]},
             "assinatura": {**_iso_all(sub), **({"conta": True} if sub and (ctx.get("cobra_office_id") or ctx["office_id"]) != ctx["office_id"] else {})}, "consumos": [_iso_all(c) for c in cons], "pedidos": [_iso_all(o) for o in orders], "fatura": fat,
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
-                         "pacotes": _cob.PACOTES, "prateleira": _cat.prateleira(_cob.CATALOGO, "empresa" if ctx["office"]["kind"] == "empresa" else "escritorio"),
+                         "pacotes": _cob.PACOTES, "prateleira": _compat.prateleira(ctx["office"]["kind"] if ctx["office"]["kind"] in ("escritorio", "contabil", "empresa") else "escritorio"),
                          "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
                          "marca_propria": _cob.TAXAS["marca_propria"][1], "ia_preco": _cob.TAXAS["ia"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
                          "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None,
@@ -23499,7 +23516,7 @@ async def espaco_funcoes(ctx=Depends(office_ctx)):
         fs, sug = bloco(c["case_id"])
         out.append({"case_id": c["case_id"], "titulo": c.get("title"), "client_id": c.get("client_id"), "cliente": clientes.get(c.get("client_id")), "criado_em": _aware(c["created_at"]).isoformat(),
                     "funcoes": fs, "sugestoes": sug if fs else [{"slug": x["slug"], "nome": x.get("nome"), "porque": "Comece o caso por aqui.", "por_causa_de": None}
-                                                                 for x in _cat.prateleira(_cob.CATALOGO, perfil)[:3]]})
+                                                                 for x in _compat.prateleira(perfil)[:3]]})
     sem, sug0 = bloco(None)
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     pl = _cob.ILIMITADOS.get(sub.get("plano") or "") or {}
@@ -25772,8 +25789,8 @@ import nfse_acbr as _nf  # noqa: E402
 
 
 def _nf_perfil(ctx: dict):
-    if ((ctx.get("office") or {}).get("kind") or "") not in ("empresa", "contabil"):
-        raise HTTPException(status_code=403, detail={"codigo": "NF-00", "texto": "Emissão de NFS-e é do perfil Empresa ou do escritório contábil."})
+    if ((ctx.get("office") or {}).get("kind") or "") not in ("empresa", "contabil", "escritorio"):
+        raise HTTPException(status_code=403, detail={"codigo": "NF-00", "texto": "Emissão de NFS-e é dos espaços profissionais (escritório, contabilidade e empresa)."})
     if not _nf.ativo():
         raise HTTPException(status_code=503, detail={"codigo": "NF-09", "texto": "A emissão de notas ainda não está ligada na plataforma."})
 
@@ -25807,6 +25824,56 @@ async def _franquia_uso(ctx: dict, unidade: str, so_conferir: bool = False) -> d
     return {"dentro": a_mais <= 0, "excedente": float(a_mais), "mes": mes, **new}
 
 
+async def _fiscal_plano(ctx: dict):
+    quem = ctx.get("cobra_office_id") or ctx["office_id"]
+    sub = await db.subscriptions.find_one({"office_id": quem, "ilimitado": True, "status": "ativa"}, {"_id": 0, "plano": 1}) or {}
+    pl = _cob.ILIMITADOS.get(sub.get("plano") or "") or {}
+    mes = datetime.now(TZ).strftime("%Y-%m")
+    uso = await db.franquia_mes.find_one({"office_id": quem, "mes": mes}, {"_id": 0}) or {}
+    return quem, pl, mes, uso
+
+
+async def _fiscal_conferir(ctx: dict, slug: str):
+    """Antes de emitir nota ou chamar o Integra: acabou a franquia do mês e o excedente não foi autorizado -> 402 FISCAL-01 (nada sai, nada cobra)."""
+    if ctx.get("isento"):
+        return
+    quem, pl, mes, uso = await _fiscal_plano(ctx)
+    if not pl.get("codigo"):
+        return  # sem assinatura, o medidor já recusa com PL-01
+    try:
+        _fiscal.conferir(pl["kind"], pl["codigo"], slug, uso, uso.get("excedente_autorizado") or {})
+    except _fiscal.SemFranquia as e:
+        oque = "nota" if e.unidade == "notas" else "declaração"
+        raise HTTPException(status_code=402, detail={"codigo": "FISCAL-01", "unidade": e.unidade,
+                                                     "texto": f"Os créditos de {oque} do mês acabaram ({e.usado} de {e.franquia}). O dono do espaço libera créditos extras em Fiscal para continuar."})
+
+
+@api.get("/office/fiscal")
+async def fiscal_resumo(ctx=Depends(office_ctx)):
+    """Franquia fiscal do mês: notas e declarações usadas, quanto resta e se o excedente foi autorizado."""
+    quem, pl, mes, uso = await _fiscal_plano(ctx)
+    if not pl.get("codigo"):
+        return {"mes": mes, "plano": None, "itens": None, "pode_autorizar": ctx["role"] == "proprietario"}
+    return {"mes": mes, "plano": pl["codigo"], "isento": bool(ctx.get("isento")), "itens": _fiscal.resumo(pl["kind"], pl["codigo"], uso, uso.get("excedente_autorizado") or {}),
+            "pode_autorizar": ctx["role"] == "proprietario"}
+
+
+class FiscalAutorizarIn(BaseModel):
+    unidade: str = Field(pattern=r"^(notas|declaracoes)$")
+    autorizar: bool = True
+
+
+@api.post("/office/fiscal/excedente")
+async def fiscal_autorizar(b: FiscalAutorizarIn, ctx=Depends(office_ctx)):
+    """Só o dono do espaço autoriza (ou retira) o excedente do mês; vale até o fim do mês."""
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail={"codigo": "FISCAL-02", "texto": "Só o dono do espaço autoriza o excedente."})
+    quem, pl, mes, _ = await _fiscal_plano(ctx)
+    await db.franquia_mes.update_one({"office_id": quem, "mes": mes}, {"$set": {f"excedente_autorizado.{b.unidade}": b.autorizar,
+                                                                                f"excedente_por.{b.unidade}": ctx["user_id"], f"excedente_em.{b.unidade}": now_utc()}}, upsert=True)
+    return {"ok": True, "mes": mes, "unidade": b.unidade, "autorizado": b.autorizar}
+
+
 async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = None, bruto: bool = False, motivo: str = ""):
     """Toda chamada à ACBr é um uso (R$ 0,48): sem pacote aberto e sem saldo, não chama. 1 crédito abre 20 usos."""
     await _franquia_uso(ctx, "notas", so_conferir=True)  # sem assinatura, não chama a ACBr
@@ -25826,7 +25893,7 @@ async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = N
                             detail={"codigo": "NF-02", "texto": "A prefeitura/ACBr recusou: " + ("; ".join(e.mensagens) or f"erro {e.status}"), "acbr_status": e.status})
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail={"codigo": "NF-03", "texto": "A emissão de notas não respondeu agora. Tente de novo em instantes."})
-    uso = await _franquia_uso(ctx, "notas")
+    uso = await _franquia_uso(ctx, "notas") if motivo == "emissao" else {}  # Correção v3.0: só a nota emitida consome a franquia de notas
     creditos = 0
     await db.nfse_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id"), "uso": motivo, "status": 200, "creditos": creditos, "excedente": uso.get("excedente", 0), "em": now_utc()})
     return r
@@ -25962,6 +26029,7 @@ async def nf_emitir(b: NfNotaIn, ctx=Depends(office_ctx)):
         return {"previa": True, "avisos": avisos, "producao": _nf.producao(), "valor": b.valor, "tomador": b.tomador_nome, "competencia": comp}
     if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    await _fiscal_conferir(ctx, "emissao-nfse")  # franquia de notas: acima dela, só com o excedente autorizado
     ref = (b.referencia or f"ap-{uuid.uuid4().hex[:20]}")[:50]
     if await db.nfse_notas.find_one({"office_id": ctx["office_id"], "referencia": ref}, {"_id": 1}):
         raise HTTPException(status_code=409, detail={"codigo": "NF-08", "texto": "Esta nota já foi enviada (mesma referência)."})

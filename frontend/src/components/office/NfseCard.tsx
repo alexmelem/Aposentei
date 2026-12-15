@@ -65,7 +65,7 @@ export function NfseCard() {
     <View style={{ gap: spacing.md }} testID="nf-card">
       <View style={cs.card}>
         <View style={cs.row}><MaterialCommunityIcons name="file-document-edit-outline" size={24} color={colors.brandPrimary} /><Text style={[cs.nome, { flex: 1 }]}>Notas fiscais de serviço (NFS-e)</Text></View>
-        <Text style={cs.p}>Cada uso da emissão (cadastro, envio, consulta, PDF, cancelamento) custa R$ 0,48: 1 crédito vale {e.usos_por_credito} usos. Restam {e.usos_restantes_pacote} uso(s) no pacote aberto · saldo {e.saldo} crédito(s).</Text>
+        <Text style={cs.p}>Cada nota emitida usa 1 crédito de nota do mês. Cadastro, consulta, PDF e cancelamento não usam crédito.</Text>
         {e.producao ? <Text style={[cs.p, { color: colors.warning }]} testID="nf-producao">Ambiente de produção: a nota emitida tem valor fiscal.</Text> : <Text style={cs.p}>Ambiente de testes (homologação).</Text>}
       </View>
 

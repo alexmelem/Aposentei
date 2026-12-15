@@ -1,7 +1,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
-from core import precos
+from core import nomes as _nomes, precos
+MEDIDOR = {"emissao-nfse": "nota", "integra-contador": "declaracao"}
 PERFIS = ("consumidor", "escritorio", "contabil", "empresa")
 ETAPAS = (
     (1, "Entender o caso"),
@@ -26,6 +27,16 @@ class Servico:
     @property
     def etapa_nome(self) -> str:
         return ETAPA_NOME[self.etapa]
+    @property
+    def medidor(self) -> Optional[str]:
+        """Franquia que o serviço consome: ia, nota ou declaracao (None quando não consome nada)."""
+        return MEDIDOR.get(self.slug) or ("ia" if self.usa_ia else None)
+    def nome_em(self, perfil: str) -> str:
+        t = _nomes.texto(perfil, self.slug)
+        return t[0] if t else self.nome
+    def descricao_em(self, perfil: str) -> Optional[str]:
+        t = _nomes.texto(perfil, self.slug)
+        return t[1] if t else None
 _CONSUMIDOR = (
     ("diagnostico-caso", "Descobrir o meu direito", 1, False, ()),
     ("relatorio-caso", "Raio-X do CNIS e da carteira", 2, True, ("cnis",)),
@@ -62,9 +73,9 @@ _ESCRITORIO = (
     ("relatorio-pendencias", "Relatorio de pendencias", 5, False, ()),
     ("procuracao", "Procuracao e contrato", 5, False, ()),
     ("honorarios", "Honorarios e parcelamento", 6, False, ()),
-    ("emissao-nfse", "Emissao de NFS-e", 6, False, ()),
-    ("consulta-receita", "Consulta Receita de CNPJ", 6, False, ()),
-    ("integra-contador", "Integra Contador", 6, False, ()),
+    ("emissao-nfse", "Emissao de NFS-e", 5, False, ()),
+    ("consulta-receita", "Consulta Receita de CNPJ", 5, False, ()),
+    ("integra-contador", "Integra Contador", 5, False, ()),
     ("gestao-caixa", "Caixa e a receber", 6, False, ()),
     ("mapa-auto-infracao", "Leitura do auto de infracao", 2, True, ("auto_infracao",)),
     ("planejamento-empresario", "Planejamento do socio", 3, False, ()),
@@ -95,9 +106,9 @@ _CONTABIL = (
     ("preparacao-pericia-trabalhador", "Preparacao para a pericia", 4, True, ()),
     ("peca-judicial-recurso", "Peca judicial a partir do recurso", 4, True, ("carta_inss",)),
     ("honorarios", "Honorarios e parcelamento", 6, False, ()),
-    ("emissao-nfse", "Emissao de NFS-e", 6, False, ()),
-    ("consulta-receita", "Consulta Receita de CNPJ", 6, False, ()),
-    ("integra-contador", "Integra Contador", 6, False, ()),
+    ("emissao-nfse", "Emissao de NFS-e", 5, False, ()),
+    ("consulta-receita", "Consulta Receita de CNPJ", 5, False, ()),
+    ("integra-contador", "Integra Contador", 5, False, ()),
     ("gestao-caixa", "Caixa e a receber", 6, False, ()),
     ("planejamento-empresario", "Planejamento do socio", 3, False, ()),
     ("guia-contribuicao-atraso", "Contribuicoes em atraso", 3, False, ("cnis",)),
@@ -115,9 +126,9 @@ _EMPRESA = (
     ("folha-pagamento", "Folha de pagamento completa", 4, False, ()),
     ("guia-orientacao-defesa", "Defesa administrativa do auto", 4, True, ()),
     ("gestao-caixa", "Caixa e a receber", 6, False, ()),
-    ("emissao-nfse", "Emissao de NFS-e", 6, False, ()),
-    ("consulta-receita", "Consulta Receita de CNPJ", 6, False, ()),
-    ("integra-contador", "Integra Contador", 6, False, ()),
+    ("emissao-nfse", "Emissao de NFS-e", 5, False, ()),
+    ("consulta-receita", "Consulta Receita de CNPJ", 5, False, ()),
+    ("integra-contador", "Integra Contador", 5, False, ()),
 )
 def _montar() -> tuple:
     acumulado = {}
