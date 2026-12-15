@@ -24933,7 +24933,9 @@ async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
     out = []
     for d in docs:
         lido = cn.get("lido_em") if cn.get("doc_id") == d["doc_id"] else d.get("leitura_ficha_em")
+        mes = _aware(d["created_at"]).astimezone(TZ).strftime("%Y-%m") if isinstance(d.get("created_at"), datetime) else None
         out.append({"doc_id": d["doc_id"], "kind": d["kind"], "tipo": KIND_LABEL.get(d["kind"], d["kind"].upper()), "arquivo": d.get("filename") or "", "origem": "Ficha do cliente",
+                    "fiscal": d["kind"] == "fiscal", "mes": mes,
                     "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(lido or d.get("leitura_ficha")), "ilegivel": d.get("problema") == "ilegivel"})
     casos = {c["case_id"]: c.get("title") or "Caso" for c in await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(50)}
     if casos:
@@ -27407,6 +27409,32 @@ async def admin_acbr_limite(b: AcbrLimIn, admin=Depends(require_admin)):
     return {"ok": True}
 
 
+async def _pedido_lembrar():
+    """Pedido de documentos sem resposta: a cada 3 dias (até 2 vezes) reenvia o e-mail ao cliente e avisa o escritório para reenviar pelo WhatsApp."""
+    agora = now_utc()
+    async for p in db.doc_pedidos.find({"cancelado_em": None, "expira_em": {"$gt": agora}, "em": {"$lte": agora - timedelta(days=3)},
+                                        "$or": [{"lembretes": {"$exists": False}}, {"lembretes": {"$lt": 2}}], "itens": {"$elemMatch": {"feito": False}}}, {"_id": 0}):
+        if p.get("lembrete_em") and _aware(p["lembrete_em"]) > agora - timedelta(days=3):
+            continue
+        r = await db.doc_pedidos.update_one({"token": p["token"], "lembretes": p.get("lembretes")} if "lembretes" in p else {"token": p["token"], "lembretes": {"$exists": False}},
+                                            {"$set": {"lembrete_em": agora}, "$inc": {"lembretes": 1}})
+        if not r.modified_count:
+            continue  # outra instância já lembrou
+        faltam = [i for i in p["itens"] if not i.get("feito")]
+        c = await db.office_clients.find_one({"office_id": p["office_id"], "client_id": p["client_id"]}, {"_id": 0, "name": 1, "nome": 1, "email": 1, "responsavel": 1}) or {}
+        off = await db.offices.find_one({"office_id": p["office_id"]}, {"_id": 0, "name": 1}) or {}
+        url = f"{PUBLIC_BASE['url'] or ''}/api/pedido/{p['token']}"
+        nome = c.get("name") or c.get("nome") or ""
+        if c.get("email"):
+            with suppress(Exception):
+                await send_email(to=c["email"], subject="Lembrete: documentos para o seu atendimento", force=True,
+                                 html=f"<p>Olá, {_esc(nome)}.</p><p>Ainda faltam estes documentos para o {_esc(off.get('name') or 'escritório')} seguir com o seu atendimento:</p><ul>"
+                                 + "".join(f"<li>{_esc(i['rotulo'])}</li>" for i in faltam) + f"</ul><p><a href='{url}'>Abra este link</a> para ver o passo a passo e enviar.</p>")
+        with suppress(Exception):
+            await _notify(c.get("responsavel") or p["por"], "Cliente ainda não mandou os documentos",
+                          f"{nome or 'O cliente'} ainda não enviou: {', '.join(i['rotulo'] for i in faltam)}. {'Reenviamos o e-mail. ' if c.get('email') else ''}Sugestão: reenvie pelo WhatsApp na ficha do cliente.")
+
+
 async def _gestao_lembrar():
     """Automação diária: conta vencendo amanhã ou atrasada e item de estoque no mínimo avisam o dono (uma vez por marco)."""
     h = datetime.now(TZ).date()
@@ -28644,6 +28672,8 @@ async def _crm_lembretes_loop():
             await _obrig_lembrar()
         with suppress(Exception):
             await _gestao_lembrar()
+        with suppress(Exception):
+            await _pedido_lembrar()
         with suppress(Exception):
             await _acbr_cota_checar()
         with suppress(Exception):
