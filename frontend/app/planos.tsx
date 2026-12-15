@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -16,7 +16,6 @@ const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestr
 
 /** Assinaturas do perfil (planilha v9): quatro ciclos com desconto crescente, usuários extras e marca própria sempre mensais. */
 function PlanosTela() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width } = useWindowDimensions();
   const wide = width >= 820;
@@ -96,13 +95,8 @@ function PlanosTela() {
 
   return (
     <View style={styles.root} testID="plans-screen">
-      <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.md, paddingHorizontal: wide ? spacing.xl : spacing.lg, maxWidth: wide ? 1100 : 640 }]}>
-        <View style={styles.titleRow}>
-          <Pressable testID="header-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))} accessibilityRole="button" accessibilityLabel="Voltar" hitSlop={10} style={styles.back}>
-            <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onSurface} />
-          </Pressable>
-          <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
-        </View>
+      <ScreenHeader title="Escolha seu plano" onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))} />
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: spacing.md, paddingHorizontal: wide ? spacing.xl : spacing.lg, maxWidth: wide ? 1100 : 640 }]}>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito da franquia do mês (não acumula): veja o número em cada plano. Notas fiscais e declarações também têm franquia; acima dela, o excedente nunca passa do valor do plano seguinte.{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
         <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário, no Pró e no Volume. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>

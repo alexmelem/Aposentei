@@ -157,7 +157,7 @@ const s = StyleSheet.create({
   novoT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: fontSize.sm },
   busca: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   buscaIn: { flex: 1, minHeight: 44, fontSize: fontSize.base, color: colors.onSurface },
-  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, justifyContent: "center" },
+  chip: { minHeight: 48, paddingHorizontal: spacing.md, borderRadius: 24, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, justifyContent: "center" },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   steps: { flexDirection: "row" },

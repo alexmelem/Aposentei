@@ -5,6 +5,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { cs, money } from "./crm/estilo";
 import { Opcoes } from "./crm/Folha";
+import { SeletorVista } from "@/src/components/ui/SeletorVista";
 import { NfseCard } from "./NfseCard";
 import { RelatorioCaixa } from "./RelatorioCaixa";
 import { Conciliacao } from "./Conciliacao";
@@ -37,9 +38,9 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
   return (
     <View style={{ gap: spacing.md }} testID="gest-fin">
       <View style={[cs.row, { justifyContent: "space-between" }]}>
-        <Pressable testID="gest-fin-ant" onPress={() => setMes(ant(-1))} style={[cs.chip, { minWidth: 48, alignItems: "center" }]}><Text style={cs.chipT}>‹</Text></Pressable>
-        <Text style={cs.nome}>Fluxo de caixa {d.mes.slice(5)}/{d.mes.slice(0, 4)}</Text>
-        <Pressable testID="gest-fin-prox" onPress={() => setMes(ant(1))} style={[cs.chip, { minWidth: 48, alignItems: "center" }]}><Text style={cs.chipT}>›</Text></Pressable>
+        <Pressable testID="gest-fin-ant" onPress={() => setMes(ant(-1))} style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel="Mês anterior"><Text style={[cs.nome, { fontSize: 30, color: colors.brandPrimary }]}>‹</Text></Pressable>
+        <View style={{ flex: 1, alignItems: "center" }}><Text style={cs.small}>Fluxo de caixa</Text><Text style={[cs.nome, { color: colors.brandPrimary }]}>{d.mes.slice(5)}/{d.mes.slice(0, 4)}</Text></View>
+        <Pressable testID="gest-fin-prox" onPress={() => setMes(ant(1))} style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel="Próximo mês"><Text style={[cs.nome, { fontSize: 30, color: colors.brandPrimary }]}>›</Text></Pressable>
       </View>
       <View style={cs.card} testID="gest-fluxo">
         <Text style={cs.t}>Entradas {money(fl.entradas)} · Saídas {money(fl.saidas)}</Text>
@@ -190,7 +191,8 @@ export function GestaoCard({ kind, abaInicial, tipoInicial, fiscal }: { kind: st
           {errAtiv ? <Text style={cs.err} testID="gestao-ativ-erro">{errAtiv}</Text> : null}
         </View>
       ) : null}
-      <Opcoes itens={abas} valor={abaOk} onMudar={setAba} prefixo="gestao-aba" />
+      {abas.length > 1 ? <SeletorVista testID="gestao-ver" valor={abaOk} onEscolher={setAba}
+        opcoes={abas.map(([k, l]) => ({ valor: k, titulo: k === "fin" && kind === "empresa" ? "Caixa (a receber e a pagar)" : l, testID: `gestao-aba-${k}` }))} /> : null}
       {abaOk === "fin" ? <Financeiro tipoInicial={tipoInicial} empresa={kind === "empresa"} /> : abaOk === "nfse" ? <NfseCard /> : abaOk === "nr" ? <NotasRecebidas /> : abaOk === "est" ? <Estoque venda={abaInicial === "venda"} /> : <Impostos />}
     </View>
   );

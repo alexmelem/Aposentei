@@ -48,14 +48,14 @@ export function CrmFunil({ wide, onFab, onTermos }: { wide: boolean; onFab?: (a:
               <MaterialCommunityIcons name={f.key === "captacao" ? "account-search-outline" : f.key === "trabalho" ? "briefcase-outline" : "account-heart-outline"} size={22} color={funil === f.key ? colors.warning : colors.muted} />
               <Text style={[cs.nome, { fontSize: wide ? 16 : 14, flex: wide ? 1 : 0, textAlign: wide ? "left" : "center" }]} numberOfLines={2}>{f.label}</Text>
             </View>
-            <Text style={[cs.p, !wide && { fontSize: 13, textAlign: "center" }]}>{f.count} {f.count === 1 ? T.pessoa.toLowerCase() : T.pessoas.toLowerCase()}</Text>
+            <Text style={[cs.p, !wide && { fontSize: 16, textAlign: "center" }]}>{f.count} {f.count === 1 ? T.pessoa.toLowerCase() : T.pessoas.toLowerCase()}</Text>
           </Pressable>
         ))}
       </View> : null}
       {!busca ? <View key={funil} style={cs.tabs}>
         {d.funis.find((f: any) => f.key === funil).etapas.map((e: any) => (
-          <Pressable key={e.key} testID={`crm-etapa-${e.key}`} onPress={() => setEtapa(e.key)} style={[cs.tab, etapa === e.key && cs.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: etapa === e.key }}>
-            <Text style={[cs.tabT, etapa === e.key && cs.tabTOn]}>{e.label}</Text>
+          <Pressable key={e.key} testID={`crm-etapa-${e.key}`} onPress={() => setEtapa(e.key)} style={[cs.tab, etapa === e.key && cs.escolha]} accessibilityRole="radio" accessibilityState={{ checked: etapa === e.key, selected: etapa === e.key }} aria-checked={etapa === e.key}>
+            <Text style={cs.tabT}>{e.label}</Text>
             <View style={[cs.count, etapa === e.key && cs.countOn]}><Text style={cs.countT}>{e.count}</Text></View>
           </Pressable>
         ))}

@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Stack, useFocusEffect, useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect, useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { FuncaoCard, Sugestoes } from "@/src/components/funcoes/FuncaoCard";
@@ -14,7 +14,6 @@ import { compraNoApp } from "@/src/utils/compras";
 /** Minhas funções: tudo o que foi contratado, o andamento e o próximo passo; no profissional, organizado por cliente ou caso. */
 export default function MinhasFuncoes() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const [d, setD] = useState<any>(null);
   const [pro, setPro] = useState(false);
   const [tok, setTok] = useState("");
@@ -33,8 +32,9 @@ export default function MinhasFuncoes() {
   useFocusEffect(load);
   const pl = d?.plano;
   return (
-    <ScrollView style={s.root} contentContainerStyle={[s.body, { paddingTop: insets.top + spacing.md }]} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="minhas-funcoes">
-      <Stack.Screen options={{ title: "Meu caso" }} />
+    <View style={s.root}>
+    <ScreenHeader title="Meu caso" />
+    <ScrollView style={s.root} contentContainerStyle={[s.body, { paddingTop: spacing.md }]} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="minhas-funcoes">
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.p}>Não foi possível carregar. Puxe para tentar de novo.</Text> : d.nativo ? (
         <View style={s.card}>
           <Text style={s.t}>Funções do escritório</Text>
@@ -92,6 +92,7 @@ export default function MinhasFuncoes() {
         </>)}
       </>)}
     </ScrollView>
+    </View>
   );
 }
 

@@ -38,7 +38,7 @@ export function PrivacyLink({ testID = "privacy-link", prefix = "" }: { testID?:
 
 const styles = StyleSheet.create({
   box: { flexDirection: "row", gap: spacing.xs, alignItems: "flex-start", paddingVertical: spacing.xs, borderRadius: radius.md },
-  text: { flex: 1, fontSize: 13, color: colors.muted, lineHeight: 19 },
+  text: { flex: 1, fontSize: 16, color: colors.muted, lineHeight: 19 },
   link: { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline", paddingVertical: 12, paddingHorizontal: 4 },
   plink: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.sm },
   ptext: { fontSize: fontSize.sm, color: colors.muted, textAlign: "center" },

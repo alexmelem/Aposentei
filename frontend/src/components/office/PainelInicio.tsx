@@ -86,7 +86,7 @@ const s = StyleSheet.create({
   kpis: { flexDirection: "row", gap: spacing.sm },
   kpi: { flex: 1, minWidth: 0, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: 4 },
   kIcon: { width: 40, height: 40, borderRadius: 10, alignItems: "center", justifyContent: "center", marginBottom: 4 },
-  kRot: { fontSize: 13, color: colors.muted, fontWeight: "600" },
+  kRot: { fontSize: 16, color: colors.muted, fontWeight: "600" },
   kN: { fontSize: 28, fontWeight: "800" },
   acoes: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   acao: { flexGrow: 1, flexBasis: 140, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
@@ -94,6 +94,6 @@ const s = StyleSheet.create({
   item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 68, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   iIcon: { width: 44, height: 44, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   iT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
-  iS: { fontSize: 13, color: colors.muted, marginTop: 2 },
+  iS: { fontSize: 16, color: colors.muted, marginTop: 2 },
   vazio: { alignItems: "center", gap: spacing.xs, padding: spacing.lg, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, borderStyle: "dashed" },
 });

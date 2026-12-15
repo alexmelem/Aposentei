@@ -1,8 +1,8 @@
 import { useState } from "react";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { acessoPost, dispositivo } from "@/src/utils/acesso";
 
@@ -26,11 +26,8 @@ export default function Ajuda() {
 
   return (
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.root}>
-      <ScrollView contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
-        <Pressable testID="header-back" onPress={() => (router.canGoBack() ? router.back() : router.replace("/(auth)/pin" as any))} accessibilityRole="button" accessibilityLabel="Voltar" hitSlop={10} style={s.back}>
-          <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onSurface} />
-        </Pressable>
-        <Text style={s.h1} accessibilityRole="header">Falar com o suporte</Text>
+      <ScreenHeader title="Falar com o suporte" onBack={() => (router.canGoBack() ? router.back() : router.replace("/(auth)/pin" as any))} />
+      <ScrollView contentContainerStyle={[s.scroll, { paddingTop: spacing.md, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <Text style={s.lead}>Conte o que aconteceu. Não precisa entrar na conta.</Text>
         <View style={{ gap: spacing.xs }}>
           <Text style={s.label}>Seu e-mail ou WhatsApp</Text>

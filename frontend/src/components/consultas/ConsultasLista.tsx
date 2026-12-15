@@ -37,7 +37,7 @@ export function ConsultasLista({ modo, limite = 30, titulo, vazio, verTodas, tes
           <Pressable onPress={() => abrir(c)} style={s.abrir} accessibilityRole="button" testID={`${testID}-abrir-${c.consulta_id}`}>
             <View style={s.ic}><MaterialCommunityIcons name={c.etapa === "Relatório pronto" ? "file-check-outline" : "progress-clock"} size={22} color={colors.brandPrimary} /></View>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.t} numberOfLines={1}>{c.titulo}</Text>
+              <Text style={s.t} numberOfLines={3}>{c.titulo}</Text>
               {c.cliente || c.caso ? <Text style={s.small} numberOfLines={1}>{c.cliente || c.caso}</Text> : null}
               <View style={s.linha}>
                 <View style={[s.etapa, { borderColor: COR[c.etapa] || colors.muted }]}><Text style={[s.etapaT, { color: COR[c.etapa] || colors.muted }]}>{c.etapa}</Text></View>
@@ -68,7 +68,7 @@ const s = StyleSheet.create({
   falta: { fontSize: fontSize.sm, fontWeight: "700", color: colors.warning },
   linha: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexWrap: "wrap" },
   etapa: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: spacing.xs, paddingVertical: 2 },
-  etapaT: { fontSize: 13, fontWeight: "700" },
+  etapaT: { fontSize: 16, fontWeight: "700" },
   ver: { minHeight: 44, justifyContent: "center", alignItems: "center" },
   verT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
   arq: { width: 48, minHeight: 64, alignItems: "center", justifyContent: "center", borderLeftWidth: 1, borderLeftColor: colors.divider },

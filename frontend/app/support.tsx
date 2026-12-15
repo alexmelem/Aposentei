@@ -119,8 +119,8 @@ const styles = StyleSheet.create({
   linksTitle: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   linksRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  linkText: { fontSize: 15, fontWeight: "700", color: colors.brandPrimary },
-  teamLabel: { fontSize: 14, fontWeight: "800", color: colors.brandPrimary },
+  linkText: { fontSize: 16, fontWeight: "700", color: colors.brandPrimary },
+  teamLabel: { fontSize: 16, fontWeight: "800", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   empty: { alignItems: "center", gap: spacing.sm, marginTop: spacing.lg },
   emptyTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
@@ -137,5 +137,5 @@ const styles = StyleSheet.create({
   inputBar: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, alignItems: "flex-end" },
   input: { flex: 1, minHeight: 64, maxHeight: 140, borderWidth: 2, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, fontSize: fontSize.lg, color: colors.onSurface, backgroundColor: colors.surfaceSecondary },
   send: { minHeight: 64, paddingHorizontal: spacing.md, backgroundColor: colors.brandPrimary, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
-  sendText: { color: colors.onBrandPrimary, fontSize: 14, fontWeight: "700" },
+  sendText: { color: colors.onBrandPrimary, fontSize: 16, fontWeight: "700" },
 });

@@ -185,7 +185,7 @@ const s = StyleSheet.create({
   prox: { backgroundColor: colors.brandTertiary, borderRadius: radius.sm, padding: spacing.sm, minHeight: 48, gap: spacing.xs },
   trilha: { flexDirection: "row", gap: 4 },
   seg: { flex: 1, height: 6, borderRadius: 3, backgroundColor: colors.border },
-  proxL: { fontSize: 12, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase" },
+  proxL: { fontSize: 16, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase" },
   proxT: { fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
   res: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },

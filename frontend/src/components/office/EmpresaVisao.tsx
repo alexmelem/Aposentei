@@ -65,7 +65,7 @@ export function EmpresaVisao({ onAbrir, wide }: { onAbrir: AbrirGestao; wide?: b
         {acoes.map((a) => (
           <Pressable key={a.k} testID={`visao-acao-${a.k}`} onPress={a.on} accessibilityRole="button" style={({ pressed }) => [s.acao, pressed && { opacity: 0.7 }]}>
             <MaterialCommunityIcons name={a.icon as any} size={26} color={a.cor} />
-            <Text style={s.acaoT} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{a.t}</Text>
+            <Text style={s.acaoT} numberOfLines={2}>{a.t}</Text>
           </Pressable>
         ))}
       </View>
@@ -138,9 +138,9 @@ const s = StyleSheet.create({
   saldo: { fontSize: 30, fontWeight: "800", color: colors.onSurface },
   pill: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.pill },
   pillT: { fontSize: fontSize.sm, fontWeight: "700" },
-  acoes: { flexDirection: "row", gap: spacing.sm },
-  acao: { flex: 1, minHeight: 76, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  acaoT: { fontSize: 13, fontWeight: "700", color: colors.onSurface },
+  acoes: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  acao: { flexGrow: 1, flexBasis: "45%", minHeight: 76, alignItems: "center", justifyContent: "center", gap: 6, paddingHorizontal: 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  acaoT: { fontSize: 16, fontWeight: "700", color: colors.onSurface, textAlign: "center" },
   grafico: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, height: 150, marginTop: spacing.sm },
   semana: { flex: 1, alignItems: "center", gap: 6, height: "100%" },
   barras: { flex: 1, flexDirection: "row", alignItems: "flex-end", gap: 6, width: "100%", justifyContent: "center", borderBottomWidth: 1, borderBottomColor: colors.divider },

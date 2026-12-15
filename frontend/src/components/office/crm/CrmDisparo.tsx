@@ -57,8 +57,9 @@ export function CrmDisparo() {
                 const on = ets.includes(e.key);
                 return (
                   <Pressable key={e.key} testID={`disp-etapa-${e.key}`} onPress={() => setEts(on ? ets.filter((x) => x !== e.key) : [...ets, e.key])}
-                    style={[cs.chip, on && cs.chipOn]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-                    <Text style={[cs.chipT, on && cs.chipTOn]}>{on ? "✓ " : ""}{e.label} ({e.count})</Text>
+                    style={[cs.chip, { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48 }, on && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on}>
+                    <MaterialCommunityIcons name={on ? "checkbox-marked" : "checkbox-blank-outline"} size={24} color={colors.brandPrimary} />
+                    <Text style={cs.chipT}>{e.label} ({e.count})</Text>
                   </Pressable>
                 );
               })}

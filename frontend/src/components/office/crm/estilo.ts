@@ -33,6 +33,7 @@ export const cs = StyleSheet.create({
   tabOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   tabT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textAlign: "center" },
   tabTOn: { color: colors.onBrandPrimary },
+  escolha: { backgroundColor: colors.brandTertiary, borderColor: colors.brandPrimary, borderWidth: 2.5 },  // guia: escolha marcada em azul-gelo (ação é que é azul cheio)
   count: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary },
   countOn: { backgroundColor: colors.accent },
   countT: { fontSize: 13, fontWeight: "800", color: colors.onSurface },

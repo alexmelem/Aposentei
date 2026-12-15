@@ -38,7 +38,7 @@ const s = StyleSheet.create({
   txt: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontSize: fontSize.base, fontWeight: "600", color: colors.onSurface },
   sub: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
-  label: { fontSize: 14, fontWeight: "600", letterSpacing: 1.2, color: colors.muted, marginTop: spacing.md },
+  label: { fontSize: 16, fontWeight: "600", letterSpacing: 1.2, color: colors.muted, marginTop: spacing.md },
   avatar: { backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   avatarT: { fontWeight: "800", color: colors.onBrandTertiary },
 });

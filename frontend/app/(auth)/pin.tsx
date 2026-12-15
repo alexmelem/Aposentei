@@ -135,7 +135,7 @@ export default function EntrarPin() {
               <View style={s.modos} accessibilityRole="radiogroup">
                 {PERFIS.map(([k, t]) => (
                   <Pressable key={k} testID={`pin-perfil-${k}`} onPress={() => mudarPerfil(k)} style={[s.chip, perfil === k && s.modoOn]} accessibilityRole="radio" accessibilityState={{ checked: perfil === k }}>
-                    <Text style={[s.modoT, { fontSize: 14, textAlign: "center" }, perfil === k && { color: colors.onBrandPrimary }]}>{t}</Text>
+                    <Text style={[s.modoT, { fontSize: 16, textAlign: "center" }, perfil === k && { color: colors.onBrandPrimary }]}>{t}</Text>
                   </Pressable>
                 ))}
               </View>
@@ -228,14 +228,14 @@ const s = StyleSheet.create({
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
   btnO: { minHeight: 52, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnOT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
-  small: { fontSize: 14, lineHeight: 20, color: colors.muted },
+  small: { fontSize: 16, lineHeight: 20, color: colors.muted },
   link: { minHeight: 48, justifyContent: "center", alignSelf: "center" },
   gratis: { gap: 4, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.success, backgroundColor: colors.surfaceSecondary, minHeight: 72, justifyContent: "center" },
   gratisT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.success },
   gratisS: { fontSize: fontSize.sm, lineHeight: 20, color: colors.onSurface },
   linkT: { fontSize: fontSize.base, fontWeight: "600", color: colors.brandPrimary, textAlign: "center" },
   linkIn: { color: colors.brandPrimary, fontWeight: "700" },
-  equipe: { fontSize: 14, color: colors.muted },
+  equipe: { fontSize: 16, color: colors.muted },
   aceite: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48 },
   box: { width: 28, height: 28, borderRadius: 6, borderWidth: 2, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   boxOn: { backgroundColor: colors.brandPrimary },
