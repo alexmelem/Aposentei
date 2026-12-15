@@ -5,6 +5,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { cs } from "./crm/estilo";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
@@ -18,8 +19,19 @@ export function DjenCalendario() {
   const [mes, setMes] = useState("");
   const [d, setD] = useState<any>(null);
   const [dia, setDia] = useState<string | null>(null);
-  const load = useCallback(() => { api<any>(`/office/djen/prazos${mes ? `?mes=${mes}` : ""}`).then(setD).catch(() => setD({ mes: mes || "", prazos: [] })); }, [mes]);
+  const [salvando, setSalvando] = useState<string | null>(null);
+  const [erro, setErro] = useState<{ id: string; t: string } | null>(null);
+  const load = useCallback(() => api<any>(`/office/djen/prazos${mes ? `?mes=${mes}` : ""}`).then(setD).catch(() => setD({ mes: mes || "", prazos: [] })), [mes]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  const marcar = async (p: any) => {
+    setSalvando(p.tarefa_id); setErro(null);
+    try {
+      await api(`/office/djen/prazos/${p.tarefa_id}/feito`, { method: "POST", body: JSON.stringify({ feito: !p.feito }) });
+      await load();
+    } catch {
+      setErro({ id: p.tarefa_id, t: "Não deu para salvar. Confira a internet e tente de novo." });
+    } finally { setSalvando(null); }
+  };
   if (!d?.mes) return <ActivityIndicator color={colors.brandPrimary} />;
   const [ano, m] = d.mes.split("-").map(Number);
   const inicio = new Date(ano, m - 1, 1).getDay();
@@ -64,10 +76,14 @@ export function DjenCalendario() {
         {LEGENDA.map(([k, t]) => <View key={k} style={cs.row}><View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: COR[k] }} /><Text style={cs.label}>{t}</Text></View>)}
       </View>
       {!d.prazos.length ? <Text style={cs.p}>Nenhum prazo do DJEN neste mês. Os prazos aparecem aqui depois que você confirma o vencimento de uma publicação.</Text> : null}
+      {dia && doDia.length ? <Text style={cs.label}>Toque em “Marcar como feito” para concluir o prazo.</Text> : null}
       {doDia.map((p) => (
-        <View key={p.tarefa_id} style={[cs.card, { borderLeftWidth: 6, borderLeftColor: COR[p.urgencia], gap: 2 }]} testID={`djen-cal-item-${p.tarefa_id}`}>
-          <Text style={cs.nome}>{p.titulo}</Text>
+        <View key={p.tarefa_id} style={[cs.card, { borderLeftWidth: 6, borderLeftColor: COR[p.urgencia], gap: spacing.xs }]} testID={`djen-cal-item-${p.tarefa_id}`}>
+          <Text style={[cs.nome, p.feito && { textDecorationLine: "line-through" }]}>{p.titulo}</Text>
           <Text style={cs.p}>{p.feito ? "Feito" : p.faltam < 0 ? `Venceu há ${-p.faltam} dia(s)` : p.faltam === 0 ? "Vence hoje" : `Faltam ${p.faltam} dia(s)`} · veja em CRM &gt; Acompanhamento</Text>
+          {erro && salvando === null && erro.id === p.tarefa_id ? <Text style={[cs.p, { color: colors.error }]}>{erro.t}</Text> : null}
+          <BotaoAcao testID={`djen-cal-feito-${p.tarefa_id}`} title={p.feito ? "Desfazer" : "Marcar como feito"} icon={p.feito ? "undo" : "check-circle"}
+            loading={salvando === p.tarefa_id} disabled={!!salvando} onPress={() => marcar(p)} />
         </View>
       ))}
     </View>

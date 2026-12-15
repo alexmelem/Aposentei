@@ -26643,13 +26643,28 @@ async def djen_prazos(mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$")
     fim = datetime(ano + (m == 12), m % 12 + 1, 1, tzinfo=TZ)
     hoje = datetime.now(TZ).date()
     out = []
-    async for t in db.office_crm_tarefas.find({**_repo(ctx).f(), "origem": "djen", "prazo": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
+    async for t in db.office_crm_tarefas.find({**_repo(ctx).f(), "origem": "djen", "apagada_em": None, "prazo": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
                                               {"_id": 0, "tarefa_id": 1, "titulo": 1, "prazo": 1, "feito": 1, "processo": 1}).sort("prazo", 1):
         dia = _aware(t["prazo"]).astimezone(TZ).date()
         falta = (dia - hoje).days
         urg = "feito" if t.get("feito") else "vencido" if falta < 0 else "urgente" if falta <= 3 else "atencao" if falta <= 7 else "tranquilo"
         out.append({"tarefa_id": t["tarefa_id"], "titulo": t["titulo"], "processo": t.get("processo") or "", "dia": dia.isoformat(), "faltam": falta, "urgencia": urg, "feito": bool(t.get("feito"))})
     return {"mes": f"{ano}-{m:02d}", "prazos": out}
+
+
+class DjenFeitoIn(BaseModel):
+    feito: bool = True
+
+
+@api.post("/office/djen/prazos/{tid}/feito")
+async def djen_prazo_feito(tid: str, b: DjenFeitoIn, ctx=Depends(office_ctx)):
+    """Marca (ou desmarca) como feito um prazo do DJEN direto do calendário."""
+    _no_apoio(ctx)
+    r = await db.office_crm_tarefas.update_one({**_repo(ctx).f({"tarefa_id": tid}), "origem": "djen", "apagada_em": None},
+                                               {"$set": {"feito": b.feito, "feito_em": now_utc() if b.feito else None, "feito_por": ctx["user_id"] if b.feito else None}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True, "feito": b.feito}
 
 
 @api.post("/office/djen/prazo")
