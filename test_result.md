@@ -192,3 +192,10 @@
 - Resumo: PUT /api/office/clients/{cid}/pasta/resumo {ativo}; POST .../pasta/resumo/enviar {mes?} (mês passado; PR-01 sem e-mail, PR-02 sem arquivos, PR-03 429 em 5 min). Rotina _pasta_resumo_mensal no loop (1x por mês, até 8 por volta). E-mail traz links (o e-mail gerenciado não anexa arquivos).
 - Frontend: PastaCliente (pasta-abrir-{doc}, pasta-baixar-{doc}, pasta-compartilhar-abrir) + PastaCompartilhar (pasta-link-escopo-fiscal/tudo, pasta-link-dias-7/30/90, pasta-link-criar, pasta-link-{token}, pasta-link-desativar-{token}, pasta-resumo-switch, pasta-resumo-agora, pasta-compartilhar-msg).
 - Pix Automático: _pix_automatico agora lê payload/encodedImage do topo da resposta do Asaas (antes vinham vazios). Chave CNPJ ativa no Asaas.
+
+## Iteration 295-297 (main agent) — padrão das imagens nas abas
+- ui/Etapas.tsx (FolhaModal, PassoTitulo, OpcaoCartoes, OpcoesPilula, IconeAcao) e ui/Abas.tsx (AbasTopo: pílulas numa linha, largura pelo nome; Segmentado: controle segmentado).
+- Meu escritório: abas do topo AbasTopo (office-tab-{primeira aba da área}); subabas Segmentado com testID office-sub-{CRM|Clientes|Casos} (antes office-tab-*). Busca de Casos abaixo das abas.
+- CRM: crm-aba-* AbasTopo; crm-sub-*, crm-canal-* Segmentado; crm-detalhe-aba-* AbasTopo. cs.tab/tabOn com contorno azul.
+- Pasta do cliente redesenhada (pasta-mes-anterior/proximo/atual, pasta-filtro-*, pasta-resumo-mes); Compartilhar em folha cheia (pasta-compartilhar, pasta-compartilhar-fechar, pasta-link-escopo-true/false, pasta-link-dias-N, pasta-resumo-mes-true/false).
+- Integra Contador por cliente: GradeAcoes (ic-v-grade-{vinc}, ic-v-painel-{id}, ic-v-dica-{vinc}). PedidoDocs e CrmDisparo com passos numerados.

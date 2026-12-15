@@ -27,7 +27,7 @@ export function GradeAcoes({ acoes, frequentes, selecionada, onEscolher, busca =
         <Text style={s.h}>Ações frequentes</Text>
         {freq.map((a) => (
           <View key={a.id} style={{ gap: spacing.sm }}>
-            <Pressable testID={`${testID}-freq-${a.id}`} onPress={() => onEscolher(a)} style={[s.freq, a.off && { opacity: 0.6 }]} accessibilityRole="button">
+            <Pressable testID={`${testID}-freq-${a.id}`} onPress={() => onEscolher(a)} style={[s.freq, a.off && { opacity: 0.6 }]} accessibilityRole="button" accessibilityState={{ disabled: !!a.off }} aria-disabled={!!a.off}>
               <MaterialCommunityIcons name={(a.icone || "file-document-outline") as any} size={34} color={colors.brandPrimary} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={s.freqT}>{a.nome}</Text>
@@ -53,10 +53,10 @@ export function GradeAcoes({ acoes, frequentes, selecionada, onEscolher, busca =
             </Pressable>
             {on ? <View style={s.grade}>
               {lista.map((a) => (
-                <Pressable key={a.id} testID={`${testID}-acao-${a.id}`} onPress={() => onEscolher(a)} accessibilityRole="button"
+                <Pressable key={a.id} testID={`${testID}-acao-${a.id}`} onPress={() => onEscolher(a)} accessibilityRole="button" accessibilityState={{ disabled: !!a.off }} aria-disabled={!!a.off}
                   style={[s.tile, selecionada === a.id && s.tileOn, a.off && { opacity: 0.6 }]}>
                   <MaterialCommunityIcons name={(a.icone || "file-document-outline") as any} size={26} color={selecionada === a.id ? colors.onBrandPrimary : colors.brandPrimary} />
-                  <Text style={[s.tileT, selecionada === a.id && { color: colors.onBrandPrimary }]}>{a.nome}</Text>
+                  <Text style={[s.tileT, selecionada === a.id && { color: colors.onBrandPrimary }]} numberOfLines={3}>{a.nome}</Text>
                 </Pressable>
               ))}
             </View> : null}

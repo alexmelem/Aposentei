@@ -24916,7 +24916,7 @@ async def _cliente_do_escritorio(cid: str, ctx: dict) -> dict:
 
 @api.get("/office/clients/{cid}/ficha")
 async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
-    await _cliente_do_escritorio(cid, ctx)
+    cli = await _cliente_do_escritorio(cid, ctx)
     docs = await db.office_client_docs.find(_repo(ctx).f({"client_id": cid, "deleted_at": None}), {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
     for d in docs:
         d["created_at"] = _aware(d["created_at"]).isoformat()
@@ -24925,7 +24925,7 @@ async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
     linha = _ficha.analisar(_ficha.aplicar_ajustes(cn["leitura"], cn.get("ajustes")), datetime.now(TZ).date(), cn.get("regularizados")) if cn.get("leitura") and tem_cnis else None
     if linha:
         linha["lido_em"] = _aware(cn["lido_em"]).isoformat()
-    return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha, "pasta": await _pasta_cliente(cid, ctx, docs, cn)}
+    return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha, "pasta": await _pasta_cliente(cid, ctx, docs, cn), "cliente": cli.get("name") or ""}
 
 
 async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
@@ -24937,7 +24937,7 @@ async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
         ca = datetime.fromisoformat(d["created_at"]) if isinstance(d.get("created_at"), str) else d.get("created_at")
         mes = _aware(ca).astimezone(TZ).strftime("%Y-%m") if isinstance(ca, datetime) else None
         out.append({"doc_id": d["doc_id"], "kind": d["kind"], "tipo": KIND_LABEL.get(d["kind"], d["kind"].upper()), "arquivo": d.get("filename") or "", "origem": "Ficha do cliente",
-                    "fiscal": d["kind"] == "fiscal", "mes": mes,
+                    "fiscal": d["kind"] == "fiscal", "mes": mes, "tamanho": d.get("size"), "baixavel": True,
                     "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(lido or d.get("leitura_ficha")), "ilegivel": d.get("problema") == "ilegivel"})
     casos = {c["case_id"]: c.get("title") or "Caso" for c in await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(50)}
     if casos:

@@ -29,10 +29,10 @@ export const cs = StyleSheet.create({
   headT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurfaceInverse },
   headS: { fontSize: fontSize.sm, color: "#C9D3E6" },
   tabs: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, paddingVertical: spacing.xs, flexGrow: 1 },  // abas dividem a linha (cada uma cresce)
-  tab: { flexGrow: 1, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  tabOn: { backgroundColor: colors.surfaceInverse, borderColor: colors.surfaceInverse },
-  tabT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
-  tabTOn: { color: colors.onSurfaceInverse },
+  tab: { flexGrow: 1, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: colors.surface },  // modelo: abas do mesmo tamanho, contorno azul
+  tabOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  tabT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textAlign: "center" },
+  tabTOn: { color: colors.onBrandPrimary },
   count: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary },
   countOn: { backgroundColor: colors.accent },
   countT: { fontSize: 13, fontWeight: "800", color: colors.onSurface },

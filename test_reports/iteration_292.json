@@ -1,0 +1,36 @@
+{
+  "summary": "Tested the redesigned Compartilhar screen and related screens on the web build at 390x844, logged in as test_owner_desat, using a seeded TEST client with email delivered@resend.dev and fiscal docs. Pasta do cliente > 'Compartilhar' (pasta-compartilhar-abrir, 143x44) opens a full-screen sheet (pasta-compartilhar) that matches the reference: navy header rgb(36,57,107) with the logo, the title and a 48x48 X; the intro text; '1. O que compartilhar' with two radio cards (Só notas, guias e recibos / Recomendado; Pasta inteira / Todos os documentos do cliente), 356x72 each; '2. Por quanto tempo' with three equal 111x52 pills; 'Criar e enviar link' (358x56); 'Links ativos' cards with 48x48 share and trash icons; the Resumo card with a switch, Mês passado/Este mês pills and the outlined 'Enviar agora o do mês'. Choosing a scope and a duration updates the visuals. pasta-link-criar (Pasta inteira, 90 dias) sent POST 200 with so_fiscal=false and an expiry 90 days ahead. The link was copied with an alert, the success message appeared and pasta-link-{token} was listed. The public URL returned 200. Re-sharing worked. pasta-link-desativar sent DELETE 200, removed the card, showed a message, and the public URL then returned 404. The X closes the sheet. pasta-resumo-switch sent PUT {ativo:true} 200 ('Resumo mensal ligado.'). With 'Este mês' selected, pasta-resumo-agora sent POST {mes:'2026-12'}, got 200 {arquivos:2}, showed 'E-mail enviado com 2 arquivo(s) de dezembro de 2026.' and added the resumo link to Links ativos. Switching back off sent PUT {ativo:false}. PedidoDocs: the '1. O que pedir' checkbox cards render (9 pedido-op-{kind}, each with a 52x52 pedido-editar-{kind}). Picking a card turns it on and enables pedido-continuar, which opens pedido-conferencia. Voltar works, the edit form opens prefilled and Cancelar works, and procuração_ecac shows '2. Quem recebe a procuração' with its input. Regression: pasta-abrir/pasta-baixar open new tabs on signed /api/pasta/arquivo URLs, and Baixar downloaded TEST_NFSe_001.pdf. CrmDisparo shows the '1. Para quem' and '2. Mensagem' headings and the preview count, but only with MOCKED CRM GET responses: CRM is not active for this office and I did not start the trial. No deprecated Expo packages were found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "PastaCompartilhar", "issues": [
+        "pasta-resumo-switch is 40x20 on web, below the 44x44 touch target. Wrap it in a 52x44 Pressable/View (as CrmAutomacoes does).",
+        "The feedback for Resumo actions (switch / Enviar agora) uses the shared message (pasta-compartilhar-msg), shown under 'Criar e enviar link', not inside the Resumo card. When the list has several links, this message is off-screen for someone working in the Resumo card.",
+        "Radio cards and pills set accessibilityState.checked, but no aria-checked shows up on the web (react-native-web 0.21 needs aria-checked/aria-selected props). Screen readers on the web don't announce which option is chosen."
+      ]},
+      {"screen": "PastaCliente header", "issues": ["At 390px the 'Compartilhar' pill pushes the 'Pasta do cliente' title onto 2 lines (cosmetic)."]},
+      {"screen": "PedidoDocs", "issues": ["The checkbox cards sit inside the pedido-docs card, which sits inside the client card. That triple nesting leaves only about 236px for the title, so most titles wrap to 2 lines (e.g. 'Extrato do INSS (CNIS)'). Consider less padding in the inner card."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/pasta_ui_seed_iter296.py", "/app/backend/tests/pasta_seed_iter295.py"],
+  "action_items": [
+    "Give pasta-resumo-switch a touch area of at least 44x44.",
+    "Show the Resumo feedback (on/off, enviado, PR-0x errors) inside the Resumo card, or scroll to the message.",
+    "Optional: pass aria-checked/aria-selected (or role props) in OpcaoCartoes/OpcoesPilula so the chosen option is announced on the web.",
+    "Optional: when GET /pasta/links fails, PastaCompartilhar falls back silently to {links:[], tem_email:false}. This shows the misleading 'Cadastre o e-mail do cliente' text instead of an error."
+  ],
+  "critical_code_review_comments": [
+    "PastaCompartilhar load(): the catch sets fake empty data, so a network or 402/403 error looks like 'no email' and there is no error state.",
+    "Etapas.tsx is a clean, reusable pattern (FolhaModal/PassoTitulo/OpcaoCartoes/OpcoesPilula/IconeAcao). FolhaModal uses safe-area insets correctly."
+  ],
+  "updated_files": ["/app/backend/tests/pasta_ui_seed_iter296.py (new UI seed helper)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested flows pass (CrmDisparo verified with MOCKED CRM GETs)"},
+  "seed_data_creation": "TEST_PastaUI296 client (oc_987510ac902b) with 3 docs, plus links created during the test. All removed through pasta_seed_iter295.py cleanup, verified at 0 records left. 1 real email sent to delivered@resend.dev. The resumo toggle was switched back off.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Seed: cd /app/backend && python3 tests/pasta_ui_seed_iter296.py seed prints {token,cid,docs}. Cleanup: python3 tests/pasta_ui_seed_iter296.py cleanup <cid>. UI path: localStorage 'inss_facil_token'=JSON token, then /escritorio > office-tab-CRM (Atendimento) > office-tab-Clientes > clientes-busca > clientes-{cid}-abrir. CRM is NOT active for test_owner_desat's office now (it shows 'Testar 7 dias grátis'). To see CrmDisparo, mock with page.route the GET /office/crm/estado ({ativo:true,pode:true}), /office/crm/funil (omit 'modelo' or the termos crash), /office/crm/disparos and /disparos/previa, after the first page load. Headless: navigator.share is missing, so alert + clipboard is used. A PDF abrir tab stays about:blank because headless downloads PDFs.",
+  "rca_of_issue": ""
+}

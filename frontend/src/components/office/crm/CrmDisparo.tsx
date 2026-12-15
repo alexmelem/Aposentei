@@ -5,6 +5,7 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { PassoTitulo } from "@/src/components/ui/Etapas";
 import { cs } from "./estilo";
 import { CrmAvisos } from "./CrmAvisos";
 
@@ -47,7 +48,7 @@ export function CrmDisparo() {
     <View style={{ gap: spacing.md }} testID="crm-disparo">
       <CrmAvisos />
       <View style={cs.card}>
-        <Text style={cs.label}>1. Para quem</Text>
+        <PassoTitulo n={1}>Para quem</PassoTitulo>
         {funil.funis.map((f: any) => (
           <View key={f.key} style={{ gap: 4 }}>
             <Text style={cs.p}>{f.label}</Text>
@@ -70,7 +71,7 @@ export function CrmDisparo() {
         {previa?.nomes?.length ? <Text style={cs.p} numberOfLines={2}>{previa.nomes.join(", ")}{previa.total > previa.nomes.length ? "…" : ""}</Text> : null}
       </View>
       <View style={cs.card}>
-        <Text style={cs.label}>2. Mensagem</Text>
+        <PassoTitulo n={2}>Mensagem</PassoTitulo>
         <TextInput testID="disp-texto" style={[cs.input, { minHeight: 110, textAlignVertical: "top", paddingTop: 12 }]} multiline maxLength={2000} value={texto} onChangeText={setTexto}
           placeholder="Ex.: Olá, {nome}! Passando para lembrar que…" placeholderTextColor={colors.muted} />
         <Text style={cs.p}>Use {"{nome}"} para o primeiro nome de cada pessoa.</Text>

@@ -10,6 +10,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { AbasTopo, Segmentado } from "@/src/components/ui/Abas";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -147,33 +148,21 @@ export default function Escritorio() {
       {d && !faltaEspaco ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
+            {(() => {
+              const areas = (AREAS[d?.office?.kind] || AREAS.escritorio).filter(([, , ts]) => d?.role !== "apoio" || !ts.some((t) => t === "Gestão" || t === "Fiscal"));
+              const atual = areas.find(([, , ts]) => ts.includes(tab));
+              const abas = <AbasTopo abas={areas.map(([nome, , ts]) => ({ valor: nome, titulo: nome, testID: `office-tab-${ts[0]}` }))} valor={atual?.[0]}
+                onEscolher={(nome) => setTab(areas.find(([n]) => n === nome)![2][0])} />;
+              const subs = atual && atual[2].length > 1 ? atual[2] : null;
+              return <View style={{ flex: 1, gap: spacing.sm, paddingBottom: spacing.sm }}>
+                {abas}
+                {subs ? <Segmentado testID="office-subabas" abas={subs.map((t) => ({ valor: t, titulo: SUB_LABEL[t], testID: `office-sub-${t}` }))} valor={tab} onEscolher={setTab} /> : null}
+              </View>;  // modelo: abas do mesmo tamanho em uma linha; subabas em controle segmentado
+            })()}
             {tab === "Casos" ? <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
               <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
             </View> : null}
-            {(() => {
-              const areas = (AREAS[d?.office?.kind] || AREAS.escritorio).filter(([, , ts]) => d?.role !== "apoio" || !ts.some((t) => t === "Gestão" || t === "Fiscal"));
-              const atual = areas.find(([, , ts]) => ts.includes(tab));
-              const abas = areas.map(([nome, icone, ts]) => {
-                const on = atual?.[0] === nome;
-                return (
-                  <Pressable key={nome} testID={`office-tab-${ts[0]}`} onPress={() => setTab(ts[0])} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[styles.tab, { flexGrow: 1, justifyContent: "center", minWidth: nome.length * 9 + 56 }, on && styles.tabOn]}>
-                    <MaterialCommunityIcons name={icone as any} size={18} color={on ? colors.onBrandPrimary : colors.muted} />
-                    <Text style={[styles.tabT, on && styles.tabTOn]}>{nome}</Text>
-                  </Pressable>
-                );
-              });
-              const subs = atual && atual[2].length > 1 ? atual[2] : null;
-              return <View style={{ flex: 1, gap: spacing.sm }}>
-                <View style={[styles.tabs, { flexWrap: "wrap" }]}>{abas}</View>
-                {subs ? <View style={[styles.tabs, { flexWrap: "wrap" }]} testID="office-subabas">{subs.map((t) => (
-                  <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}
-                    style={[styles.tab, { flexGrow: 1, justifyContent: "center", minHeight: 44 }, tab === t && { borderColor: colors.brandPrimary, borderWidth: 2 }]}>
-                    <Text style={[styles.tabT, tab === t && { color: colors.brandPrimary, fontWeight: "800" }]}>{SUB_LABEL[t]}</Text>
-                  </Pressable>
-                ))}</View> : null}
-              </View>;  // web e celular: as abas dividem a linha inteira (quebram de linha, nunca a palavra)
-            })()}
           </View>
         </View>
       ) : null}

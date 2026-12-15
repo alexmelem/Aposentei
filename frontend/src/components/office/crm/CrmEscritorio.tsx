@@ -3,7 +3,7 @@ import { ActivityIndicator, Platform, Text, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
-import { Opcoes } from "./Folha";
+import { AbasTopo, Segmentado } from "@/src/components/ui/Abas";
 import { CrmFunil } from "./CrmFunil";
 import { CrmTarefas } from "./CrmTarefas";
 import { CrmAtivacao } from "./CrmAtivacao";
@@ -36,8 +36,8 @@ export function CrmEscritorio({ wide }: { wide: boolean }) {
   const contabil = estado?.tipo === "contabil";
   const web = Platform.OS === "web";
   const abas: [string, string][] = [["funil", "Funil"], ["acompanhamento", "Acompanhamento"], ["canais", "Canais"]];
-  const subs: [string, string][] = [["tarefas", "Tarefas e prazos"], ...(contabil ? [["obrigacoes", "Obrigações do mês"], ["agenda", "Vencimentos"], ["rotinas", "Rotinas"]] as [string, string][] : [])];
-  const canais: [string, string][] = [["whatsapp", "WhatsApp"], ...(estado?.pode ? [["disparo", "Disparo em massa"] as [string, string]] : [])];
+  const subs: [string, string][] = [["tarefas", contabil ? "Tarefas" : "Tarefas e prazos"], ...(contabil ? [["obrigacoes", "Obrigações"], ["agenda", "Vencimentos"], ["rotinas", "Rotinas"]] as [string, string][] : [])];
+  const canais: [string, string][] = [["whatsapp", "WhatsApp"], ...(estado?.pode ? [["disparo", "Disparo"] as [string, string]] : [])];
   const HEAD: Record<string, [string, string]> = {
     funil: [t.titulo_funil, t.sub_funil],
     acompanhamento: ["Acompanhamento", contabil ? "Tarefas, obrigações do mês, vencimentos e rotinas" : t.sub_tarefas],
@@ -54,11 +54,11 @@ export function CrmEscritorio({ wide }: { wide: boolean }) {
         <CrmAtivacao estado={estado} onMudou={load} />
       ) : <>
         {aba !== "canais" ? <CrmAtivacao estado={estado} onMudou={load} /> : null}
-        <Opcoes itens={abas} valor={aba} onMudar={(v) => { setFab(null); setAba(v); }} prefixo="crm-aba" />
+        <AbasTopo abas={abas.map(([k, l]) => ({ valor: k, titulo: l, testID: `crm-aba-${k}` }))} valor={aba} onEscolher={(v) => { setFab(null); setAba(v); }} />
         {mostraFab ? <BotaoAcao testID={fab!.label === "Nova tarefa" ? "crm-nova-tarefa" : "crm-novo-lead"} icon="plus-circle-outline" title={fab!.label} onPress={fab!.onPress} /> : null}
         {aba === "funil" && estado?.pode ? <CrmPersonalizar onMudou={() => setRk((k) => k + 1)} /> : null}
-        {aba === "acompanhamento" && subs.length > 1 ? <Opcoes itens={subs} valor={sub} onMudar={(v) => { setFab(null); setSub(v); }} prefixo="crm-sub" /> : null}
-        {aba === "canais" ? <Opcoes itens={canais} valor={canal} onMudar={setCanal} prefixo="crm-canal" /> : null}
+        {aba === "acompanhamento" && subs.length > 1 ? <Segmentado abas={subs.map(([k, l]) => ({ valor: k, titulo: l, testID: `crm-sub-${k}` }))} valor={sub} onEscolher={(v) => { setFab(null); setSub(v); }} /> : null}
+        {aba === "canais" ? <Segmentado abas={canais.map(([k, l]) => ({ valor: k, titulo: l, testID: `crm-canal-${k}` }))} valor={canal} onEscolher={setCanal} /> : null}
         {aba === "funil" ? <CrmFunil key={rk} wide={wide} onFab={onFab} onTermos={setT} />
           : aba === "acompanhamento" ? (sub === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} /> : sub === "obrigacoes" ? <CrmObrigacoes /> : sub === "agenda" ? <CrmAgenda /> : <CrmRotinas />)
           : !web ? <Text style={cs.p} testID="crm-canais-web">O WhatsApp e o disparo em massa funcionam na versão do navegador (computador). Abra o Aposentei! no navegador para usar.</Text>

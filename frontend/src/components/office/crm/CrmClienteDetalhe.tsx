@@ -5,6 +5,7 @@ import { colors } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { Folha, Opcoes } from "./Folha";
+import { AbasTopo } from "@/src/components/ui/Abas";
 import { cs, money, seloPrazo, TERMOS_PADRAO } from "./estilo";
 import { CrmObrigacoes } from "./CrmObrigacoes";
 import { CrmRelatorios } from "./CrmRelatorios";
@@ -67,7 +68,7 @@ export function CrmClienteDetalhe({ cid, onFechar, onMudou }: { cid: string | nu
         ) : null}
         <PortalLink clientId={c.client_id} />
         <PedidoDocs clientId={c.client_id} />
-        <Opcoes itens={abas.map(([k, l]) => [k, `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`])} valor={aba} onMudar={setAba} prefixo="crm-detalhe-aba" />
+        <AbasTopo abas={abas.map(([k, l]) => ({ valor: k, titulo: `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`, testID: `crm-detalhe-aba-${k}` }))} valor={aba} onEscolher={setAba} />
         {aba === "obrigacoes" ? <CrmObrigacoes key={`${c.area}-${c.tem_funcionarios}`} clientId={c.client_id} /> : null}
         {aba === "relatorio" ? <CrmRelatorios clientId={c.client_id} /> : null}
         {aba === "historico" ? <>

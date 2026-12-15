@@ -1,0 +1,53 @@
+{
+  "summary": "Tested on the web build at 390x844. (1) Pasta do cliente, logged in as test_owner_desat with a seeded TEST client (iter296 seed plus an NFSe_TEST_002 PDF this month and a DAS guide backdated to Nov/2026). It shows the avatar initials, the name, the 'N arquivo(s) na pasta' line and Compartilhar (154x48). The month navigator works: it starts at 'Dezembro de 2026', next is disabled; previous shows 'Novembro de 2026' with 1 document, the Todos/Guias filters and previous disabled; next goes back to December. Filters work with aria-checked/role=radio: Notas = the NFSe, Recibos = the TEST_NFSe_001 pdf+xml, Outros = the RG png. The Guias pill is only shown in months that have a guide. The cards have colored icons (PDF red, XML navy, image gray), the 'date · size' line, an unread dot, and 48x48 eye/download buttons. Eye: POST /abrir 200 and a new tab with the signed URL. Download: POST 200 (headless downloads, so the tab stays about:blank). The summary reads '4 documento(s) · 1 ainda não lido(s)'. (2) Compartilhar fixes verified: the switch box is 52x44; the PUT {ativo:true}/{ativo:false} calls return 200 and the message shows INSIDE the Resumo card; the radio cards and pills expose role=radio + aria-checked, and aria-checked updates on tap; a mocked 500 on GET /pasta/links shows pasta-compartilhar-erro. (3) IcVinculados with GradeAcoes, on a TEST contabil office (ui_setup_iter286) with a TEST vinculado whose procuração was set 'ativa' in the DB, and pronto=true mocked via page.route. It shows the search, 3 'Ações frequentes' cards, 15 groups (Procurações excluded) and 2-column tiles (156px wide, 76-90px tall). A tile opens ic-v-painel-{id}. Consultar stays disabled until its fields are filled. The first tap turns it into 'Confirmar (1 crédito/20)' and makes no /chamar call. Emitir (pgdasd_das) shows 'Conferir e emitir', then the conferência with 'Confirmar emissão' and 'Voltar e corrigir'. Declarar (transdeclaracao141, found by searching 'defis') shows 'Conferir e transmitir', then 'Confirmar transmissão'. Choosing another tile closes the previous panel. For a client without procuração the tiles are dimmed (0.6) and tapping does nothing. No /chamar request was sent during the run, and nothing was confirmed. (4) Regression: GET /ficha returns cliente='TEST_PastaUI296', and every ficha pasta item has tamanho (int) and baixavel=true. No page errors. Main problems are the cramped Pasta layout at 390px, the Switch thumb drawn out of line on web, and IC tile label quality.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/clients/{cid}/ficha", "issue": "Pasta items that come from cases (db.documents branch in _pasta_cliente, server.py ~24947) have no 'tamanho', 'baixavel', 'fiscal' or 'mes'. So case documents never show the eye/download buttons, and their month comes from enviado_em on the client."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PastaCompartilhar Switch", "issue": "style={{minWidth:52,minHeight:44}} on the RN-web Switch stretches its box, but the thumb stays at the top while the track sits lower. On web the thumb is clearly drawn out of line with the track, both on and off. Wrap the Switch in a 44px View/Pressable (or use hitSlop) instead of styling the Switch itself.", "testID": "pasta-resumo-switch", "priority": "MEDIUM"},
+      {"component": "PastaCompartilhar message state", "issue": "msg is not cleared when the sheet closes. On reopen, the old 'Resumo mensal desligado.' still shows. When loading fails, tem_email=false makes it say 'Cadastre o e-mail do cliente...' even if the client has an email (misleading).", "testID": "pasta-compartilhar-msg", "priority": "LOW"},
+      {"component": "GradeAcoes off tiles", "issue": "Tiles for a client without an active procuração are only dimmed (opacity 0.6): no aria-disabled and no explanation. Tapping does nothing silently. Add accessibilityState disabled and a hint like 'Verifique a procuração para liberar'.", "testID": "ic-v-grade-{vinc}-acao-{id}", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Pasta do cliente (390px)", "issues": [
+        "There are three nested bordered cards: client card > pasta-cliente card > item card. Each item's text column is only about 90px wide. Titles break mid-word ('NFSe_TE / ST_002 …', 'DOCUME / NTO'), the date and size wrap onto 2 lines, and the header name is cut to 'TEST…' with '5 arquivo(s) / na pasta' on 3 lines. The reference shows the full name and one-line titles. Reduce the nesting/padding, make the icon smaller (52 to 40), and/or make the buttons a bit smaller, or move the name under the avatar row.",
+        "Non-fiscal docs use the KIND label as the title ('DOCUMENTO') instead of 'Nome · EXT' (e.g. 'TEST_RG_cliente · PNG') as in the reference.",
+        "'Outros' wraps onto a second line as a full-width pill (flexGrow) when there are 4 filters."
+      ]},
+      {"screen": "Integra Contador GradeAcoes", "issues": [
+        "Short service names are lowercase ('baixar relatório', 'declarações do ano', 'mensagens', 'gerar DAS', panel title 'última declaração do período'). Capitalize the first letter.",
+        "Tiles for 'livre' services use long Serpro descriptions cut server-side mid-word (e.g. '...para um cont'), which makes very tall tiles. Use short names.",
+        "The panel renders after the WHOLE group grid, not next to the tapped tile. In Parcelamentos (46 tiles) the panel ends up far below the tile. Scroll it into view or render it right after the tapped row.",
+        "SITFIS 'baixar relatório' is labelled sub 'Emitir' and its button reads 'Conferir e emitir'. A report download should not look like issuing a guide.",
+        "The search placeholder 'Buscar consulta, declaração ou guia' is cut off at 390px."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/pasta_ui_seed_iter297.py", "/app/backend/tests/pasta_ui_seed_iter296.py", "/app/backend/tests/ui_setup_iter286.py"],
+  "action_items": [
+    "Fix the Switch thumb alignment on web in PastaCompartilhar (wrap the Switch in a 44px container instead of putting minHeight on it).",
+    "Rework the Pasta do cliente card layout for 390px: less nesting/padding, wider text column, no mid-word title breaks, full client name.",
+    "Use 'arquivo · EXT' as the title for non-fiscal docs too (keep the kind as a subtitle).",
+    "Clear the Compartilhar msg on close. On load error, don't show the 'Cadastre o e-mail' text.",
+    "PastaCliente categoria(): /das/ matches anywhere in the name, so IC files named after the service (e.g. 'PGDASD: Consultar declarações ...' from _ic_pasta) are classed as Guias. Anchor or tighten the regex (e.g. \\bdas\\b|darf|guia).",
+    "GradeAcoes/IcVinculados: capitalize labels, use short names for livre services, give off tiles a disabled state and a hint, and keep the opened panel next to the tapped tile.",
+    "Optional: add tamanho/baixavel to the case-document items in _pasta_cliente."
+  ],
+  "critical_code_review_comments": [
+    "PastaCliente.categoria: /^(nfs-?e|...)/ is anchored but /guia|das|darf|gerar|emitir/ is not. 'pgdasd' contains 'das', so PGDAS-D declaration receipts are classed as Guias.",
+    "IcVinculados: during the conferência, the non-livre TextInputs stay editable (only the JSON input gets editable={!confIc}). The values can change after review; the conferência text updates live.",
+    "IcVinculados.tsx has a JSDoc comment placed above the POR const instead of above the component."
+  ],
+  "updated_files": ["/app/backend/tests/pasta_ui_seed_iter297.py (new seed helper)"],
+  "success_rate": {"backend": "100% (ficha regression: cliente, tamanho, baixavel)", "frontend": "92% (all requested flows work; 1 medium visual bug (switch), several design issues)"},
+  "seed_data_creation": "Pasta: pasta_ui_seed_iter297.py seed created TEST_PastaUI296 (oc_cb5cb9b16126) with 5 docs and was cleaned up (client, docs, links: 0 left). The resumo switch was turned on and back off. No emails were sent. IC: ui_setup_iter286 setup, plus 2 TEST vinculados (one with procuração 'ativa' set in the DB). Vinculados, offices and users were removed afterwards (0 left). Tiny test files may remain in object storage.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Pasta: cd /app/backend/tests && python3 pasta_ui_seed_iter297.py seed > /tmp/seed297.json (adds an NFSe note this month and a DAS guide backdated 35 days to the iter296 seed). Cleanup: python3 pasta_ui_seed_iter297.py cleanup <cid>. UI path: localStorage inss_facil_token, then /escritorio > office-tab-CRM > office-tab-Clientes > clientes-busca > clientes-{cid}-abrir. IC: python3 ui_setup_iter286.py setup; POST /api/office/integra-contador/vinculados as the contabil token; set integra_vinculados.procuracao={status:'ativa'} in the DB. Mock GET **/api/office/integra-contador with pronto=true (route.fetch + modify). Tabs: office-tab-Fiscal. Never tap ic-v-confirmar-* or tap a Consultar twice (real Serpro charges). Cleanup: delete the vinculados by vinc_id, then ui_setup_iter286.py cleanup."
+}

@@ -6,6 +6,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { cs } from "./estilo";
+import { OpcaoCartoes, PassoTitulo } from "@/src/components/ui/Etapas";
 
 type Op = { kind: string; rotulo: string; passos: string[]; arquivo: boolean; editado: boolean; proprio: boolean };
 
@@ -69,24 +70,23 @@ export function PedidoDocs({ clientId }: { clientId: string }) {
       <Text style={cs.nome}>Pedir documentos ao cliente</Text>
       <Text style={cs.p}>Sugestão: marque o que falta. O cliente recebe o passo a passo por e-mail e WhatsApp e envia por um link. Os arquivos entram na ficha dele.</Text>
       {!conf ? (<>
-        {ops.map((o) => (
-          <View key={o.kind} style={{ flexDirection: "row", alignItems: "center", gap: spacing.xs }}>
-            <Pressable testID={`pedido-op-${o.kind}`} onPress={() => marcar(o.kind)} accessibilityRole="checkbox" accessibilityState={{ checked: sel.includes(o.kind) }}
-              style={{ flex: 1, minHeight: 52, flexDirection: "row", alignItems: "center", gap: 8, padding: spacing.sm, borderRadius: 12, borderWidth: 1,
-                borderColor: sel.includes(o.kind) ? colors.brandPrimary : colors.border, backgroundColor: sel.includes(o.kind) ? colors.brandTertiary : colors.surface }}>
-              <MaterialCommunityIcons name={sel.includes(o.kind) ? "checkbox-marked" : "checkbox-blank-outline"} size={24} color={colors.brandPrimary} />
-              <Text style={[cs.p, { flex: 1 }]}>{o.rotulo}{o.editado ? " (modelo seu)" : ""}</Text>
-            </Pressable>
-            <Pressable testID={`pedido-editar-${o.kind}`} onPress={() => setEdit({ kind: o.kind, rotulo: o.rotulo, passos: o.passos.join("\n") })} accessibilityRole="button" accessibilityLabel={`Editar modelo: ${o.rotulo}`}
-              style={{ minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" }}>
-              <MaterialCommunityIcons name="pencil-outline" size={24} color={colors.brandPrimary} />
-            </Pressable>
-          </View>
-        ))}
+        <PassoTitulo n={1}>O que pedir</PassoTitulo>
+        <OpcaoCartoes multipla testID="pedido-op" marcado={(k) => sel.includes(k)} onEscolher={marcar}
+          opcoes={ops.map((o) => ({ valor: o.kind, titulo: o.rotulo, sub: o.editado ? "Modelo seu" : o.arquivo ? "Envia foto ou PDF" : "O cliente faz e marca como feito" }))}
+          direita={(k) => {
+            const o = ops.find((x) => x.kind === k)!;
+            return (
+              <Pressable testID={`pedido-editar-${o.kind}`} onPress={() => setEdit({ kind: o.kind, rotulo: o.rotulo, passos: o.passos.join("\n") })} accessibilityRole="button" accessibilityLabel={`Editar modelo: ${o.rotulo}`}
+                style={{ minWidth: 52, minHeight: 52, alignItems: "center", justifyContent: "center" }}>
+                <MaterialCommunityIcons name="pencil-outline" size={24} color={colors.brandPrimary} />
+              </Pressable>
+            );
+          }} />
         <Pressable testID="pedido-novo-modelo" onPress={() => setEdit({ kind: "novo", rotulo: "", passos: "" })} style={[cs.row, { minHeight: 48 }]} accessibilityRole="button">
           <MaterialCommunityIcons name="plus-circle-outline" size={24} color={colors.brandPrimary} />
           <Text style={[cs.label, { color: colors.brandPrimary }]}>Criar modelo de documento</Text>
         </Pressable>
+        {precisaProc ? <PassoTitulo n={2}>Quem recebe a procuração</PassoTitulo> : null}
         {precisaProc ? <TextInput testID="pedido-procurador" value={proc} onChangeText={setProc} keyboardType="number-pad" placeholder="CPF ou CNPJ de quem recebe a procuração" placeholderTextColor={colors.muted} style={cs.input} /> : null}
         <BotaoAcao testID="pedido-continuar" icon="send-outline" title="Pedir ao cliente" disabled={!sel.length || (precisaProc && ![11, 14].includes(proc.replace(/\D/g, "").length))} onPress={() => setConf(true)} />
       </>) : (
@@ -101,6 +101,7 @@ export function PedidoDocs({ clientId }: { clientId: string }) {
       )}
       {msg ? <Text style={[cs.p, { color: msg.ok ? colors.success : colors.error }]}>{msg.t}</Text> : null}
       {wa ? <BotaoAcao testID="pedido-whatsapp" icon="whatsapp" title="Abrir o WhatsApp" onPress={() => Linking.openURL(wa)} /> : null}
+      {pedidos.length ? <PassoTitulo>Pedidos enviados</PassoTitulo> : null}
       {pedidos.slice(0, 3).map((p) => (
         <View key={p.pedido_id} style={{ gap: 2 }} testID={`pedido-${p.pedido_id}`}>
           <Text style={cs.label}>Pedido de {String(p.em).slice(8, 10)}/{String(p.em).slice(5, 7)}</Text>
