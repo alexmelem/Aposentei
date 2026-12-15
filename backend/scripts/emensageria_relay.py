@@ -1,0 +1,34 @@
+"""Repasse do eSocial (eMensageria) para rodar na VPS no Brasil.
+Só leva o pedido a app.emensageria.com.br; não guarda nem registra token ou conteúdo.
+Rodar:  EMENSAGERIA_RELAY_TOKEN="senha-longa" venv/bin/uvicorn emensageria_relay:app --host 127.0.0.1 --port 8090
+No nginx:  location /em/ { proxy_pass http://127.0.0.1:8090; proxy_set_header Host $host; client_max_body_size 10m; }
+"""
+import hmac
+import os
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+
+EM = "https://app.emensageria.com.br"
+TOKEN = os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/em/saude")
+async def saude():
+    return {"ok": True}
+
+
+@app.api_route("/em/{caminho:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+async def repasse(caminho: str, request: Request, x_relay_token: str = Header("")):
+    if not TOKEN or not hmac.compare_digest(x_relay_token, TOKEN):
+        raise HTTPException(status_code=401, detail="token")
+    if ".." in caminho or caminho.startswith("/"):
+        raise HTTPException(status_code=400, detail="caminho")
+    h = {"User-Agent": "Mozilla/5.0", "Accept": request.headers.get("accept", "application/json")}
+    for k in ("authorization", "content-type"):
+        if request.headers.get(k):
+            h[k] = request.headers[k]
+    async with httpx.AsyncClient(timeout=60, follow_redirects=False) as c:
+        r = await c.request(request.method, f"{EM}/{caminho}", params=dict(request.query_params), content=await request.body(), headers=h)
+    return Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type", "application/json"))

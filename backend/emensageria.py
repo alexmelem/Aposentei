@@ -37,8 +37,13 @@ def destino() -> tuple[str, dict]:
 
 def proxy() -> str | None:
     """Proxy de saída só para a eMensageria (ex.: http://usuario:senha@ip-no-brasil:porta), se configurado."""
+    from urllib.parse import urlparse
     p = (os.environ.get("EMENSAGERIA_PROXY_URL") or "").strip()
-    return p if p.startswith(("http://", "https://")) else None
+    try:
+        ok = p.startswith(("http://", "https://")) and urlparse(p).port is not None  # proxy de verdade tem porta; endereço de site não serve
+    except ValueError:
+        ok = False
+    return p if ok else None
 
 
 class ErroEm(Exception):
