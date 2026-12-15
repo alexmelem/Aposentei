@@ -28247,6 +28247,7 @@ class FgtsIn(BaseModel):
     periodo: Optional[str] = Field(None, pattern=r"^\d{4}(0[1-9]|1[0-2])$")
     login_cpf: Optional[str] = Field(None, pattern=r"^\d{11}$")
     login_senha: Optional[str] = Field(None, min_length=1, max_length=200)  # só nesta consulta; nunca é guardada
+    client_id: Optional[str] = Field(None, max_length=40)  # se vier, a guia/certidão vai sozinha para a pasta deste cliente
     confirmar: bool = False
 
 
@@ -28258,6 +28259,11 @@ async def fgts_consulta(b: FgtsIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=422, detail={"codigo": "FG-01", "texto": "Informe o CNPJ (ou CPF) do empregador."})
     if b.tipo != "crf" and not (b.login_cpf and b.login_senha):
         raise HTTPException(status_code=422, detail={"codigo": "FG-02", "texto": "Para as guias do FGTS Digital, informe o CPF e a senha do gov.br de quem tem acesso à empresa."})
+    cli = None
+    if b.client_id:
+        cli = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": b.client_id}, {"_id": 0, "client_id": 1, "name": 1})
+        if not cli:
+            raise HTTPException(status_code=404, detail={"codigo": "FG-06", "texto": "Cliente não encontrado neste espaço."})
     await _franquia_uso(ctx, "notas", so_conferir=True)
     await _fiscal_conferir(ctx, "emissao-nfse", _cf.CUSTO["infosimples"])
     if not b.confirmar:
@@ -28286,6 +28292,15 @@ async def fgts_consulta(b: FgtsIn, ctx=Depends(office_ctx)):
     await db.fgts_consultas.insert_one(dict(doc))
     for i, d in enumerate(docs):
         await db.fgts_docs.insert_one({"office_id": ctx["office_id"], "cid": cid, "i": i, "tipo": d["tipo"], "dados": d["dados"], "created_at": now_utc()})
+    if cli:  # guia e certidão vão sozinhas para a pasta do cliente, no mês da consulta
+        ref = res.get("competencia") or (f"{b.periodo[4:]}/{b.periodo[:4]}" if b.periodo else datetime.now(TZ).strftime("%m/%Y"))
+        nome = {"crf": f"CRF FGTS {(res.get('validade_fim_data') or ref)}".replace("/", "-"), "guia_rapida": f"Guia FGTS {ref}".replace("/", "-"),
+                "guias": f"Guias FGTS {ref}".replace("/", "-")}[b.tipo]
+        salvos = 0
+        for i, d in enumerate([x for x in docs if x["tipo"] == "pdf"]):
+            salvos += bool(await _pasta_guardar(ctx["office_id"], cli["client_id"], nome + (f" ({i + 1})" if i else ""), d["dados"], "application/pdf", ctx["user_id"]))
+        doc.update(client_id=cli["client_id"], cliente=cli.get("name"), na_pasta=salvos)
+        await db.fgts_consultas.update_one({"cid": cid}, {"$set": {"client_id": cli["client_id"], "cliente": cli.get("name"), "na_pasta": salvos}})
     doc.pop("_id", None)
     return {"ok": True, **{**doc, "created_at": _iso(doc["created_at"])}}
 

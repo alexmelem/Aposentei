@@ -158,3 +158,10 @@ def test_destino_pelo_repasse(monkeypatch):
     assert em.destino() == ("https://vps.exemplo/em", {"X-Relay-Token": "x"})
     monkeypatch.setenv("EMENSAGERIA_RELAY_URL", "http://inseguro")
     assert em.destino() == (em.BASE, {})
+
+
+def test_proxy_de_saida(monkeypatch):
+    monkeypatch.setenv("EMENSAGERIA_PROXY_URL", "http://u:s@1.2.3.4:3128")
+    assert em.proxy() == "http://u:s@1.2.3.4:3128"
+    monkeypatch.setenv("EMENSAGERIA_PROXY_URL", "ftp://x")
+    assert em.proxy() is None

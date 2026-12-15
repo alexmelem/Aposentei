@@ -118,6 +118,7 @@ def test_fgts(mundo, monkeypatch):
     assert len(run(req("GET", "/api/office/fgts/consultas", a)).json()["consultas"]) == 2
     assert run(req("GET", "/api/office/fgts/consultas", b)).json()["consultas"] == []  # outro espaço não vê
     assert run(req("GET", f"/api/office/fgts/consultas/{r['cid']}/doc/0", a)).status_code == 404
+    assert run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "crf", "cnpj": "12345678000190", "client_id": "de_outro"})).json()["detail"]["codigo"] == "FG-06"
 
 
 def test_erro_do_servidor_aparece(mundo, monkeypatch):

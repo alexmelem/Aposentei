@@ -35,6 +35,12 @@ def destino() -> tuple[str, dict]:
     return BASE, {}
 
 
+def proxy() -> str | None:
+    """Proxy de saída só para a eMensageria (ex.: http://usuario:senha@ip-no-brasil:porta), se configurado."""
+    p = (os.environ.get("EMENSAGERIA_PROXY_URL") or "").strip()
+    return p if p.startswith(("http://", "https://")) else None
+
+
 class ErroEm(Exception):
     def __init__(self, status: int, dados: Any):
         self.status, self.dados = status, dados
@@ -88,7 +94,7 @@ async def chamar(db, metodo: str, caminho: str, json: dict | None = None, params
     tk = await token_atual(db)
     base, extra = destino()
     try:
-        async with httpx.AsyncClient(base_url=base, timeout=60, follow_redirects=False) as c:
+        async with httpx.AsyncClient(base_url=base, timeout=60, follow_redirects=False, http1=True, http2=False, proxy=proxy()) as c:
             r = await c.request(metodo, caminho, json=json, params=params,
                                 headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0", "Accept": "application/json", **extra})
     except httpx.TimeoutException:
@@ -117,7 +123,7 @@ async def renovar(db) -> dict:
     async with _lock:
         tk = await token_atual(db)
         base, extra = destino()
-        async with httpx.AsyncClient(base_url=base, timeout=60, follow_redirects=False) as c:
+        async with httpx.AsyncClient(base_url=base, timeout=60, follow_redirects=False, http1=True, http2=False, proxy=proxy()) as c:
             r = await c.post(f"/api-token-auth/{tenant()}/{ambiente()}/refresh/", headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0", **extra})
         try:
             dados = r.json()

@@ -18,6 +18,9 @@ export function FgtsCard() {
   const [previa, setPrevia] = useState<any>(null);
   const [erro, setErro] = useState<Erro>(null);
   const [busy, setBusy] = useState(false);
+  const [clientes, setClientes] = useState<any[]>([]);
+  const [cli, setCli] = useState("");
+  useEffect(() => { api<any[]>("/office/clients").then((r) => setClientes(r || [])).catch(() => setClientes([])); }, []);
   const load = useCallback(() => { api<any>("/office/fgts/consultas").then(setD).catch((e) => { setD({ consultas: [] }); setErro(lerErro(e)); }); }, []);
   useEffect(() => { load(); }, [load]);
   const so = (t: string) => t.replace(/\D/g, "");
@@ -34,7 +37,7 @@ export function FgtsCard() {
   const consultar = async () => {
     setBusy(true);
     try {
-      const body: any = { tipo, confirmar: !!previa, cnpj: f.cnpj || null };
+      const body: any = { tipo, confirmar: !!previa, cnpj: f.cnpj || null, client_id: cli || null };
       if (tipo !== "crf") Object.assign(body, { periodo: f.periodo || null, login_cpf: f.login_cpf, login_senha: f.login_senha });
       const r = await api<any>("/office/fgts/consultas", { method: "POST", body: JSON.stringify(body) });
       setErro(null);
@@ -56,8 +59,20 @@ export function FgtsCard() {
         {inp(f.login_senha, (t) => muda({ login_senha: t }), "Senha do gov.br", "fgts-login-senha", { secureTextEntry: true, autoCapitalize: "none" })}
         <Text style={es.small}>A senha vai só nesta consulta, por conexão segura, e não fica guardada no app.</Text>
       </>) : null}
+      {clientes.length ? (<>
+        <Text style={cs.label}>Guardar na pasta do cliente (opcional)</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+          {clientes.slice(0, 30).map((c) => (
+            <Pressable key={c.client_id} onPress={() => { setCli(cli === c.client_id ? "" : c.client_id); setPrevia(null); }} testID={`fgts-cli-${c.client_id}`}
+              style={[cs.chip, cli === c.client_id && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]} accessibilityState={{ selected: cli === c.client_id }}>
+              <Text style={cs.chipT}>{c.name}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {cli ? <Text style={es.small}>A guia ou a certidão em PDF vai sozinha para a pasta desse cliente, no mês da consulta.</Text> : null}
+      </>) : null}
       <CaixaErro erro={erro} onDispensar={() => setErro(null)} testID="fgts-erro" />
-      {previa ? <View style={es.bloco} testID="fgts-conferencia"><Text style={es.blocoT}>Conferência</Text><Text style={es.small}>{TIPOS[tipo]} · {f.cnpj || "sem CNPJ representado"}{f.periodo ? ` · período ${f.periodo}` : ""} · {previa.creditos}</Text></View> : null}
+      {previa ? <View style={es.bloco} testID="fgts-conferencia"><Text style={es.blocoT}>Conferência</Text><Text style={es.small}>{TIPOS[tipo]} · {f.cnpj || "sem CNPJ representado"}{f.periodo ? ` · período ${f.periodo}` : ""}{cli ? ` · pasta de ${clientes.find((c) => c.client_id === cli)?.name || "cliente"}` : ""} · {previa.creditos}</Text></View> : null}
       <Pressable testID="fgts-consultar" disabled={busy || !valido} onPress={consultar} style={[es.principal, (busy || !valido) && { opacity: 0.5 }]} accessibilityRole="button">
         {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : null}<Text style={es.principalT}>{busy && previa ? "Consultando a Caixa (pode levar alguns minutos)" : previa ? "Confirmar consulta" : "Conferir antes de consultar"}</Text>
       </Pressable>
@@ -70,6 +85,7 @@ export function FgtsCard() {
             {c.tipo === "crf" ? <Text style={es.small}>Situação: {brl(r.situacao)} · {r.razao_social || r.nome || ""}{r.validade_fim_data ? ` · válida até ${r.validade_fim_data}` : ""}{r.crf ? ` · CRF ${r.crf}` : ""}</Text> : null}
             {c.tipo === "guia_rapida" ? <Text style={es.small}>Competência {brl(r.competencia)} · vence {brl(r.data_vencimento)} · {brl(r.quantidade_trabalhadores)} trabalhador(es) · total {brl(r.valor_total)}</Text> : null}
             {c.tipo === "guias" ? (r.guias || []).map((g: any, i: number) => <Text key={i} style={es.small}>• {g.numero || "guia"} · {g.situacao || ""} · vence {brl(g.data_vencimento)} · {brl(g.valor_total)}</Text>) : null}
+            {c.cliente ? <Text style={[es.small, { color: c.na_pasta ? colors.success : colors.warning }]} testID={`fgts-pasta-${c.cid}`}>{c.na_pasta ? `Guardado na pasta de ${c.cliente}` : `Sem PDF para guardar na pasta de ${c.cliente}`}</Text> : null}
             {r.parcial ? <Text style={[es.small, { color: colors.warning }]}>A Caixa devolveu resultado parcial: confira no documento.</Text> : null}
             {Array.from({ length: c.n_docs || 0 }).map((_, i) => (
               <Pressable key={i} onPress={() => abrir(c.cid, i)} style={{ minHeight: 44, justifyContent: "center" }} testID={`fgts-doc-${c.cid}-${i}`}><Text style={[es.small, { fontWeight: "800", color: colors.brandPrimary }]}>Abrir documento {i + 1}</Text></Pressable>
