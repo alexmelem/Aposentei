@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { OfficialBanner } from "@/src/components/OfficialNotice";
 import { useCallback, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -80,6 +81,7 @@ export default function Home() {
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingHorizontal: wide ? spacing.xl : spacing.lg }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRk((k) => k + 1); load(); }} tintColor={colors.brandPrimary} />}
       >
+        <OfficialBanner testID="home-official-banner" />
         <View style={styles.top}>
           <Logo size={44} horizontal />
           <Pressable testID="home-avatar" accessibilityRole="button" accessibilityLabel="Abrir minha conta" onPress={() => router.push("/(tabs)/profile" as any)} hitSlop={8}>

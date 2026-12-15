@@ -1,0 +1,55 @@
+{
+  "summary": "Iter290. Backend: 21 pytest tests for pedido-docs (create, list, public page, upload, 'Já fiz', 404, 415, 422, isolation between offices), NF-e guiada conferência (no ACBr calls, confirmar=true never sent), autopreencher (cliente, estoque, ultima, xml, invalid fonte) and Integra IC-09. 19 of 21 pass. Two real 500 errors in nfe-guiada when the form is malformed. Frontend at 390x844: everything Google Play asked for passes. home-official-banner (consumer home), pin-official-banner, office-official-banner (Início), fin-fontes (Financeiro), fiscal-fontes (Fiscal, contabil), djen-fontes (DJEN card) and espaco-servico-official are all visible and open /fontes. /fontes lists 23 sources with visible URLs, including gov.br/inss, meu.inss.gov.br, planalto.gov.br, Receita, e-CAC, Simples Nacional, eSocial, NFS-e, NF-e, Integra Contador and comunica.pje.jus.br. Every item is at least 44px tall, and tapping one opens the official site in a new tab (checked with meu.inss.gov.br). The CRM pedido-docs flow works: choosing items, pedido-continuar, the conferência, then pedido-confirmar. That sends the e-mail (email_enviado true), opens the wa.me link with 55+DDD, and the list shows the request. The public client page works on mobile: a PDF upload shows 'Recebido' and 'Já fiz' marks the item done. The NF-e guiada UI works: fields with problems show avisos and no Confirmar button. The cliente autofill shows a suggestion with checkboxes and fills in only the ticked data. 'ultima' shows the AP-02 message and estoque shows the empty-stock message. A file chosen with 'Importar de XML' is parsed, and unticking destinatário keeps the client's data while the items and natureza come from the XML. The conferência then shows 'Confirmar emissão' (not tapped). The IcVinculados UI was only code-reviewed because it calls the production Serpro. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/acbr/nfe-guiada", "issue": "Returns 500 when form.itens is not a list of objects (e.g. 'abc' gives AttributeError: 'str' object has no attribute 'get') or when quantidade/valor_unitario is not numeric (float('abc') gives ValueError). _nfeg.conferir() runs OUTSIDE the try/except that wraps montar() (server.py:26310). Fix: move conferir into the try block (or validate form with Pydantic models for itens/destinatario) and return NG-04.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/pedido/{token}/feito", "issue": "After the client taps 'Já fiz' for procuracao_ecac, the request item is marked feito, but the ficha checklist item procuracao_ecac stays 'pendente' because the checklist is built only from office_client_docs. The office never sees it as done in the ficha."},
+      {"endpoint": "POST /api/office/clients/{cid}/pedido-docs", "issue": "procurador defaults to the office CNPJ. If the office has no CNPJ (as in the test office), step 3 tells the client to enter 'o do escritório' and the client cannot complete the e-CAC procuração. The UI has no field for procurador. Ask for it in the UI or block procuracao_ecac when there is no CPF/CNPJ."},
+      {"endpoint": "POST /api/office/clients/{cid}/pedido-docs", "issue": "WhatsApp number: the code skips the 55 prefix whenever the number starts with '55'. A number with DDD 55 (RS), e.g. 55999998888, therefore becomes wa.me/55999998888 with no country code. Check the length instead (10-11 digits means add 55)."},
+      {"endpoint": "POST /api/pedido/{token}/enviar", "issue": "Errors on this public HTML form (415, 413, 422) come back as raw JSON, so a lay client sees {\"detail\":...}. Return an HTML page or a 303 with an error message. The whole file is also read into memory before the 20MB check, and there is no limit on uploads per token or per IP."},
+      {"endpoint": "_ic_pasta (server.py:16329)", "issue": "The '- recibo' JSON is saved to the client folder even when the Serpro call failed (status_http != 200), so error responses end up as 'recibos'. Save only on success."},
+      {"endpoint": "NFS-e emission (server.py:26109)", "issue": "PDF/XML go to the client folder only through nf_notas?atualizar=true. If the ACBr answers 'concluido'/'autorizado' straight away at emission, nothing is saved until someone refreshes, and the note may never be in 'processando'. Also, _acbr_pasta sets pasta_ok=True when only one of PDF or XML was saved, so the missing one is never retried."},
+      {"endpoint": "POST /api/office/acbr/nfe-guiada confirmar=true (code review only)", "issue": "prox_{modelo} is incremented before acbr_executar. If ACBr or SEFAZ rejects the note, the number is used up and leaves a gap that needs inutilização. Consider rolling back on failure or registering the gap."},
+      {"endpoint": "GET /api/office/clients", "issue": "Returns 500 (KeyError 'created_at') if any office_clients doc has no created_at. Found because the seed instructions omit that field. Use .get with a fallback."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "IcVinculados conferência", "issue": "Line 148 calls JSON.parse(campos.__json) during render while the JSON TextInput (line 139) is still editable under the conferência. Typing invalid JSON while ic-v-conferencia-* is open throws in render and crashes the screen. Parse safely, or hide or lock the input during the conferência.", "testID": "ic-v-conferencia-*", "priority": "HIGH"},
+      {"component": "NfeGuiada conferência", "issue": "The NF-e/NFC-e modelo chips and the emitter chips stay tappable while nfeg-conferencia is shown. Changing them after the conferência makes 'Confirmar emissão' send a different modelo or CNPJ from the one checked. Hide or disable them during the conferência, or clear conf when they change.", "testID": "nfeg-modelo-55/65", "priority": "MEDIUM"},
+      {"component": "IcVinculados", "issue": "The Emitir/Declarar path skips pedir(), so the price confirmation ('Confirmar (R$ x)') is never shown and the conferência does not show the cost of the call. The button label is 'Transmitir' for both Emitir and Declarar because the 'Emitir' branch on line 158 is unreachable.", "testID": "ic-v-enviar-*", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "PedidoDocs (web)", "issue": "Linking.openURL(whatsapp) runs after an awaited API call. Real browsers (Safari, Chrome mobile) usually block this popup. It worked in Playwright. Show a 'Abrir WhatsApp' button with r.whatsapp as a fallback.", "affected_testIDs": ["pedido-confirmar"]}
+    ],
+    "design_issues": [
+      {"screen": "NfeGuiada", "issues": ["The conferência shows only the item count and total. Show each item (description, qty, unit value, NCM/CFOP) and the buyer's address before 'Confirmar emissão'.", "Client chips show only the first 12 clients with no search, so larger offices cannot pick the client.", "The emitter chips (line 93) have no testID.", "Checkbox Pressables (nfeg-marc-*, pedido-op-*) do not expose aria-checked on web (accessibilityState.checked is not mapped). Use role='checkbox' with aria-checked for a11y."]},
+      {"screen": "Public pedido page /api/pedido/{token}", "issues": ["For 'Documento com foto e CPF' the steps ask for front and back photos, but the input has no 'multiple' attribute, so the client must upload twice and the page does not say so."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter290_pedido_nfeguiada_ic.py", "/app/backend/tests/ui_seed_iter290.py", "/app/backend/tests/ui_cliente_iter290.py", "/app/test_reports/pytest/pytest_iter290.xml"],
+  "action_items": [
+    "HIGH: nfe-guiada returns 500 when form.itens is malformed or quantidade is not numeric. Put _nfeg.conferir inside the try/except or validate with Pydantic models (server.py:26310, nfe_guiada.py:59-65).",
+    "HIGH: IcVinculados.tsx:148 calls JSON.parse in render and crashes when the JSON is edited during the conferência.",
+    "MEDIUM: NfeGuiada lets the user change modelo or emitter during the conferência. Disable these chips or reset conf.",
+    "MEDIUM: after 'Já fiz', the ficha checklist procuracao_ecac stays pendente. Mark it from doc_pedidos.",
+    "MEDIUM: pedido procurador — ask for a CPF/CNPJ when the office has no CNPJ.",
+    "LOW: wa.me 55-prefix logic is wrong for DDD 55. Public pedido errors come back as raw JSON. _ic_pasta saves error responses as recibos. NFS-e that is concluded immediately is not saved to the folder. _acbr_pasta sets pasta_ok after a partial save. The NF-e number is used up when ACBr fails. Emitir/Declarar in IcVinculados skips the cost confirmation and is labelled 'Transmitir'. The web WhatsApp popup may be blocked."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 29k lines and needs to be split into modules (pedido/nfe-guiada routes could live in their own routers).",
+    "office_client_list fails on legacy or seeded docs that have no created_at.",
+    "ficha pasta always shows origem 'Ficha do cliente', even for files the client sent (origem='cliente') or the system saved (fiscal). Show the real origin.",
+    "ler_xml uses xml.etree. Prefer defusedxml for XML uploaded by users."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter290_pedido_nfeguiada_ic.py (new)", "/app/backend/tests/ui_seed_iter290.py (new)", "/app/backend/tests/ui_cliente_iter290.py (new)"],
+  "success_rate": {"backend": "90% (19/21)", "frontend": "95% (all requested flows pass; IcVinculados UI only code-reviewed)"},
+  "seed_data_creation": "Ran ui_setup_iter286 setup and created TEST_ office_clients, nfse_emitentes, an integra_vinculado and one TEST_ consumer user. All were removed by id or office (cleanup scripts). doc_pedidos and office_client_docs for these clients were deleted (0 left). Uploaded test files (tiny PDFs) may remain in object storage under the deleted TEST_ office paths.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python ui_setup_iter286.py setup', then 'python ui_seed_iter290.py setup' (clients TEST_ui290_cle/clc need created_at, which is already in the seed), then pytest -n 0 tests/test_iter290_pedido_nfeguiada_ic.py. office_clients.client_id has a GLOBAL unique index, so use different ids per office. Never send confirmar=true to nfe-guiada or integra (production). Office owners are redirected from / to /escritorio, so to see home-official-banner use a consumer user (ui_cliente_iter290.py setup). Clean up with ui_seed_iter290 cleanup, ui_cliente_iter290 cleanup and ui_setup_iter286 cleanup.",
+  "rca_of_issue": "nfe-guiada 500: in nfe_guiada(), _nfeg.conferir(b.modelo, b.form) runs before the try/except (KeyError, ValueError, TypeError) that wraps montar(). conferir calls i.get() and float() on unvalidated user input, and form is a free Dict[str, Any]. Reproduce: POST /api/office/acbr/nfe-guiada {modelo:55, cnpj:<emitter>, form:{itens:'abc'}} gives 500, and so does itens[0].quantidade='abc'. Fix: wrap conferir in the same try, or use typed Pydantic models."
+}

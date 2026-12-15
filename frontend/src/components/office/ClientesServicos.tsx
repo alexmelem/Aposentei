@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { PedidoDocs } from "./crm/PedidoDocs";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -120,6 +121,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { client
                   </View>
                 )}
                 <FichaCliente cid={c.client_id} />
+                <PedidoDocs clientId={c.client_id} />
               </View>
             ) : null}
           </View>

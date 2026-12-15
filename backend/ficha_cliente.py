@@ -10,6 +10,8 @@ CHECKLIST = [
     ("ppp", "PPP (Perfil Profissiográfico)", False, "hard-hat"),
     ("ltcat", "LTCAT (Laudo Técnico)", False, "clipboard-alert-outline"),
     ("laudos", "Laudos médicos e exames", False, "folder-heart-outline"),
+    ("procuracao_ecac", "Procuração eletrônica (e-CAC)", False, "shield-key-outline"),
+    ("fiscal", "Notas fiscais e recibos (PDF e XML)", False, "receipt"),
 ]
 KINDS = {k for k, *_ in CHECKLIST}
 

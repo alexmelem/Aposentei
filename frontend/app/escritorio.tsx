@@ -31,6 +31,8 @@ import { DjenCalendario } from "@/src/components/office/DjenCalendario";
 import { SuporteIA } from "@/src/components/SuporteIA";
 import { FiscalResumo } from "@/src/components/office/FiscalResumo";
 import { AcbrConsole } from "@/src/components/office/AcbrConsole";
+import { NfeGuiada } from "@/src/components/office/NfeGuiada";
+import { FontesTema, OfficialBanner } from "@/src/components/OfficialNotice";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -251,19 +253,22 @@ export default function Escritorio() {
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}
             </View>
           ) : null}
+          {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
             onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
-            {d.office?.kind === "escritorio" ? <><FiscalResumo /><AcbrConsole /></> : null}
+            {d.office?.kind === "escritorio" ? <><FiscalResumo /><NfeGuiada /><AcbrConsole /><FontesTema tema="fiscal" testID="fin-fontes" /></> : null}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
           </> : null}
           {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
             <FiscalResumo />
+            <NfeGuiada />
             <GestaoCard key={`f-${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba || "nfse"} tipoInicial={gestIni?.tipo} fiscal />
             {d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
             <AcbrConsole />
+            <FontesTema tema="fiscal" testID="fiscal-fontes" />
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}

@@ -1,4 +1,6 @@
 import { PedidoOrgao } from "@/src/components/servico/PedidoOrgao";
+import { PixAutoQr } from "@/src/components/PixAutoQr";
+import { OfficialBanner } from "@/src/components/OfficialNotice";
 import { SemDocsAceite } from "@/src/components/servico/SemDocsAceite";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -57,6 +59,7 @@ type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean; 
 
 /** Serviço pago: primeiro o pagamento; confirmado, a página do serviço com o documento exigido para começar. */
 export default function Servico() {
+  const [pixAuto, setPixAuto] = useState<{ payload?: string; imagem?: string } | null>(null);
   const router = useRouter();
   const { slug = "" } = useLocalSearchParams<{ slug: string }>();
   const [pg, setPg] = useState<any>(null);
@@ -80,6 +83,7 @@ export default function Servico() {
     try {
       const r = await api<any>(`/servicos/${slug}/pedido`, { method: "POST", body: JSON.stringify({ forma, periodicidade: per }) });
       if (r.status === "pago") { setMsg({ ok: true, t: r.isento ? "Liberado sem custo (conta interna)." : "Serviço liberado." }); load(); return; }
+      if (r.pix_copia_cola) { setPixAuto({ payload: r.pix_copia_cola, imagem: r.pix_qr }); setMsg({ ok: true, t: "Pague o Pix abaixo e autorize no app do banco. As próximas mensalidades saem sozinhas." }); load(); return; }
       if (r.invoice_url) abrirPagamento(r.invoice_url);
       setMsg({ ok: true, t: r.invoice_url ? "Abrimos a página de pagamento. Quando o pagamento for confirmado, você envia os documentos aqui mesmo." : "Pedido registrado. A equipe envia o link de pagamento." });
       load();
@@ -137,6 +141,7 @@ export default function Servico() {
     <View style={s.root}>
       <ScreenHeader title={pg?.liberado ? "Seu serviço" : pg?.item && !(pg.item.preco_centavos || pg.item.preco_mensal_centavos) ? "Serviço gratuito" : "Contratar serviço"} />
       <ScrollView contentContainerStyle={s.scroll}>
+        <OfficialBanner testID="servico-official" />
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço não encontrado.</Text> : (<>
           <View style={s.card} testID="servico-resumo">
             <Text style={s.ato}>{item.ato}</Text>
@@ -202,6 +207,7 @@ export default function Servico() {
             {ped?.status === "pago" && preco && !ped?.isento ? <Pressable testID="servico-estorno" onPress={() => router.push("/estornos" as any)} style={s.link}><Text style={s.linkT}>{pg.estorno ? "Acompanhar estorno" : "Desistir ou pedir estorno"}</Text></Pressable> : null}
           </>) : aguardando ? (<>
             <Text style={s.lead} testID="servico-aguardando">Aguardando a confirmação do pagamento. Assim que for confirmado, esta tela mostra os documentos que o serviço pede.</Text>
+            <PixAutoQr payload={pixAuto?.payload || ped.pix_copia_cola} imagem={pixAuto?.imagem || ped.pix_qr} />
             {ped.invoice_url && compraNoApp() ? <Pressable testID="servico-abrir-pagamento" onPress={() => abrirPagamento(ped.invoice_url)} style={s.btn}><Text style={s.btnT}>Abrir a página de pagamento</Text></Pressable> : null}
             <Pressable testID="servico-conferir" onPress={load} style={s.link}><Text style={s.linkT}>Já paguei, conferir de novo</Text></Pressable>
           </>) : (<>
@@ -220,7 +226,7 @@ export default function Servico() {
               </Pressable>
             ) : assin && compraNoApp() ? <Text style={s.h2}>Como você quer pagar?</Text> : null}
             {pedeCpf ? <CpfNaHora onOk={() => pagar(pedeCpf)} testID="servico-cpf" /> : null}
-            {!gratis && assin && compraNoApp() && FORMAS.map(([f, t, d]) => (
+            {!gratis && assin && compraNoApp() && [["PIX_AUTOMATICO", "Pix Automático", "Autoriza uma vez; as mensalidades saem sozinhas"], ...FORMAS].map(([f, t, d]) => (
               <Pressable key={f} testID={`servico-forma-${f}`} disabled={busy} onPress={() => pagar(f)} accessibilityRole="button" style={({ pressed }) => [s.forma, pressed && { borderColor: colors.brandPrimary }]}>
                 <View style={{ flex: 1 }}><Text style={s.formaT}>{t}</Text><Text style={s.small}>{d}</Text></View>
                 <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />

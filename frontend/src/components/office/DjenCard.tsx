@@ -7,6 +7,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { cs } from "./crm/estilo";
+import { FontesTema } from "@/src/components/OfficialNotice";
 import { buscarDjenAgora, ligarDjenDiario, ultimaBuscaDjen } from "@/src/utils/djenTarefa";
 
 const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
@@ -85,6 +86,7 @@ export function DjenCard() {
           </>)}
         </View>
       ))}
+      <FontesTema tema="djen" testID="djen-fontes" />
     </View>
   );
 }

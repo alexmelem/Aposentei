@@ -10,6 +10,7 @@ import { CrmObrigacoes } from "./CrmObrigacoes";
 import { CrmRelatorios } from "./CrmRelatorios";
 import { PrazosCliente } from "./PrazosCliente";
 import { PortalLink } from "./PortalLink";
+import { PedidoDocs } from "./PedidoDocs";
 
 const TIPOS: [string, string][] = [["ligacao", "Ligação"], ["whatsapp", "WhatsApp"], ["email", "E-mail"], ["reuniao", "Reunião"], ["nota", "Anotação"]];
 const ABAS: [string, string][] = [["historico", "Histórico"], ["servicos", "Serviços"], ["tarefas", "Tarefas"]];
@@ -65,6 +66,7 @@ export function CrmClienteDetalhe({ cid, onFechar, onMudou }: { cid: string | nu
           </View>
         ) : null}
         <PortalLink clientId={c.client_id} />
+        <PedidoDocs clientId={c.client_id} />
         <Opcoes itens={abas.map(([k, l]) => [k, `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`])} valor={aba} onMudar={setAba} prefixo="crm-detalhe-aba" />
         {aba === "obrigacoes" ? <CrmObrigacoes key={`${c.area}-${c.tem_funcionarios}`} clientId={c.client_id} /> : null}
         {aba === "relatorio" ? <CrmRelatorios clientId={c.client_id} /> : null}

@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PixAutoQr } from "@/src/components/PixAutoQr";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -14,7 +15,7 @@ import { abrirPagamento } from "@/src/utils/pagamento";
 
 const brl = (v: number) => `R$ ${v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CICLOS: [string, string][] = [["mensal", "Mensal"], ["semestral", "Semestral −10%"], ["anual", "Anual −20%"]];
-const FORMAS: [string, string][] = [["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
+const FORMAS: [string, string][] = [["PIX_AUTOMATICO", "Pix Automático"], ["PIX", "Pix"], ["BOLETO", "Boleto"], ["CREDIT_CARD", "Cartão"]];
 
 /** Assinatura do consumidor: todos os serviços pagos do consumidor, com os mesmos descontos por ciclo dos profissionais. */
 function IlimitadoConsumidorTela() {
@@ -24,6 +25,7 @@ function IlimitadoConsumidorTela() {
   const [info, setInfo] = useState<any>(null);
   const [ciclo, setCiclo] = useState("anual");
   const [forma, setForma] = useState("PIX");
+  const [pixAuto, setPixAuto] = useState<{ payload?: string; imagem?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [servs, setServs] = useState<any[]>([]);
@@ -58,6 +60,7 @@ function IlimitadoConsumidorTela() {
     try {
       const r = await api<any>("/consumidor/ilimitado/pedido", { method: "POST", body: JSON.stringify({ plano, ciclo, forma }) });
       if (r.status === "pago") setMsg({ ok: true, t: "Assinatura ativada sem custo (conta interna)." });
+      else if (r.pix_copia_cola) { setPixAuto({ payload: r.pix_copia_cola, imagem: r.pix_qr }); setMsg({ ok: true, t: "Pague o Pix abaixo e autorize no app do banco. A assinatura começa quando o pagamento cair." }); }
       else if (r.invoice_url) { setMsg({ ok: true, t: "Abrimos a página de pagamento. A assinatura começa quando o pagamento cair." }); abrirPagamento(r.invoice_url); }
       else setMsg({ ok: true, t: "Pedido criado. A equipe envia o link de pagamento." });
       api<any>("/consumidor/ilimitado").then(setInfo).catch(() => {});
@@ -159,6 +162,7 @@ function IlimitadoConsumidorTela() {
             <Text style={s.d}>Renova sozinho a cada ciclo. Desistência em até 7 dias: valor integral de volta.</Text>
           </>)}
           {msg ? <Text testID="ilim-msg" style={[s.body, { color: msg.ok ? colors.success : colors.error }]}>{msg.t}</Text> : null}
+          <PixAutoQr payload={pixAuto?.payload || info?.pedido?.pix_copia_cola} imagem={pixAuto?.imagem || info?.pedido?.pix_qr} />
         </ScrollView>
       )}
     </View>

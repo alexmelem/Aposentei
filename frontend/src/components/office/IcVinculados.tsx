@@ -33,7 +33,7 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
   const jsonOk = (t?: string) => { try { const v = JSON.parse(t || "{}"); return !!v && typeof v === "object" && !Array.isArray(v); } catch { return false; } };
   const falta = (x: any) => (x.campos || []).some((c: any) => !(campos[c.id] || "").trim()) || (x.livre && !jsonOk(campos.__json)) || false;
   const [confIc, setConfIc] = useState(false);  // tela de conferência antes de transmitir declaração
-  const comPainel = (x: any) => !!(x.campos?.length || x.livre || x.tipo === "Declarar");
+  const comPainel = (x: any) => !!(x.campos?.length || x.livre || (x.tipo === "Declarar" || x.tipo === "Emitir"));
 
   const carregar = useCallback(() => { api<any>("/office/integra-contador/vinculados").then((r) => setVs(r.vinculados || [])).catch(() => setVs([])); }, []);
   useEffect(carregar, [carregar]);
@@ -136,26 +136,26 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
                         {x.livre ? (
                           <View style={{ width: "100%", gap: 4 }}>
                             <Text style={s.small}>Dados do pedido, no formato do serviço {x.nome.split(":")[0]} da documentação do Serpro. Deixe {"{}"} quando o serviço não pede dados.</Text>
-                            <TextInput testID={`ic-v-json-${x.id}`} value={campos.__json ?? "{}"} onChangeText={(t) => setCampos((o) => ({ ...o, __json: t }))} multiline autoCapitalize="none"
+                            <TextInput testID={`ic-v-json-${x.id}`} editable={!confIc} value={campos.__json ?? "{}"} onChangeText={(t) => setCampos((o) => ({ ...o, __json: t }))} multiline autoCapitalize="none"
                               style={[s.input, { minHeight: 96, textAlignVertical: "top", width: "100%" }]} />
                             {!jsonOk(campos.__json) ? <Text style={[s.small, { color: colors.error }]}>Os dados precisam estar entre chaves, no formato JSON.</Text> : null}
                           </View>
                         ) : null}
-                        {x.tipo === "Declarar" && confIc ? (
+                        {(x.tipo === "Declarar" || x.tipo === "Emitir") && confIc ? (
                           <View style={{ width: "100%", gap: 6 }} testID={`ic-v-conferencia-${x.id}`}>
                             <Text style={s.grupo}>Conferência</Text>
                             <Text style={s.small}>Cliente: {v.nome} · {x.nome}</Text>
-                            <Text style={[s.small, { fontFamily: "monospace" }]} selectable>{x.livre ? JSON.stringify(JSON.parse(campos.__json || "{}"), null, 2).slice(0, 2000) : (x.campos || []).map((c: any) => `${c.rotulo}: ${campos[c.id] || ""}`).join("\n")}</Text>
-                            <Text style={s.small}>A declaração transmitida só se corrige com retificadora.</Text>
+                            <Text style={[s.small, { fontFamily: "monospace" }]} selectable>{x.livre ? (jsonOk(campos.__json) ? JSON.stringify(JSON.parse(campos.__json || "{}"), null, 2).slice(0, 2000) : "Dados em formato inválido. Volte e corrija.") : (x.campos || []).map((c: any) => `${c.rotulo}: ${campos[c.id] || ""}`).join("\n")}</Text>
+                            <Text style={s.small}>{x.tipo === "Emitir" ? "Confira o período e os valores antes de gerar a guia." : "A declaração transmitida só se corrige com retificadora."}</Text>
                             <Pressable testID={`ic-v-confirmar-${x.id}`} onPress={() => { setConfIc(false); consultar(v.vinc_id, x.id, true); }} disabled={!!busy} style={s.btn}>
-                              <Text style={s.btnT}>Confirmar transmissão</Text>
+                              <Text style={s.btnT}>{x.tipo === "Emitir" ? "Confirmar emissão" : "Confirmar transmissão"}</Text>
                             </Pressable>
                             <Pressable testID={`ic-v-corrigir-${x.id}`} onPress={() => setConfIc(false)} style={{ minHeight: 44, justifyContent: "center" }}><Text style={s.small}>Voltar e corrigir</Text></Pressable>
                           </View>
                         ) : null}
-                        {!(x.tipo === "Declarar" && confIc) ? <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => (x.tipo === "Declarar" ? setConfIc(true) : pedir(v.vinc_id, x))} disabled={!!busy || falta(x)}
+                        {!((x.tipo === "Declarar" || x.tipo === "Emitir") && confIc) ? <Pressable testID={`ic-v-enviar-${x.id}`} onPress={() => ((x.tipo === "Declarar" || x.tipo === "Emitir") ? setConfIc(true) : pedir(v.vinc_id, x))} disabled={!!busy || falta(x)}
                           style={[s.btn, falta(x) && { opacity: 0.5 }]}>
-                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : x.tipo === "Declarar" ? "Transmitir" : "Enviar"}</Text>
+                          <Text style={s.btnT}>{confirma === `${v.vinc_id}-${x.id}` ? `Confirmar (${brl(0, x.tipo)})` : (x.tipo === "Declarar" || x.tipo === "Emitir") ? "Transmitir" : x.tipo === "Emitir" ? "Emitir" : "Enviar"}</Text>
                         </Pressable> : null}
                       </View>
                     ))}

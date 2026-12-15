@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { OfficialBanner } from "@/src/components/OfficialNotice";
 import { IcNoServico, temIcNoServico } from "@/src/components/office/IcNoServico";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { CorrecaoVinculos } from "@/src/components/servico/CorrecaoVinculos";
@@ -70,6 +71,7 @@ export default function EspacoServico() {
     <View style={s.root}>
       <ScreenHeader title={feito ? "Serviço liberado" : "Usar serviço"} />
       <ScrollView contentContainerStyle={s.scroll}>
+        <OfficialBanner testID="espaco-servico-official" />
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço indisponível neste espaço.</Text> : (<>
           <View style={s.card} testID="espaco-servico-resumo">
             <Text style={s.h1}>{pg.nome}</Text>

@@ -3256,6 +3256,19 @@ async def _billing_ready(user_id: str) -> tuple[dict, dict]:
     return u, adh
 
 
+_PIX_AUTO_FREQ = {"mensal": "MONTHLY", "semestral": "SEMIANNUALLY", "anual": "ANNUALLY"}
+
+
+async def _pix_automatico(cust: str, valor: float, periodicidade: str, ref: str, desc: str) -> dict:
+    """Pix Automático (Asaas): o cliente autoriza uma vez pelo app do banco ao pagar o 1º QR Code; os ciclos seguintes saem sozinhos."""
+    a = await _asaas("POST", "/pix/automatic/authorizations", {
+        "customerId": cust, "contractId": ref[:35], "frequency": _PIX_AUTO_FREQ.get(periodicidade, "MONTHLY"), "startDate": (now_utc() + timedelta(days=1)).date().isoformat(),
+        "value": round(valor, 2), "description": desc[:35], "paymentCreationMode": "SUBSCRIPTION", "retryPolicy": "ALLOW_THREE_IN_SEVEN_DAYS",
+        "immediateQrCode": {"expirationSeconds": 86400, "originalValue": round(valor, 2)}})
+    qr = a.get("immediateQrCode") or {}
+    return {"pix_auto_id": a.get("id"), "pix_auto_status": a.get("status"), "pix_copia_cola": qr.get("payload"), "pix_qr": qr.get("encodedImage"), "renovacao_automatica": True}
+
+
 async def _asaas_customer(u: dict) -> str:
     found = await _asaas("GET", "/customers", params={"cpfCnpj": u["cpf"]})
     if found.get("data"):
@@ -16308,6 +16321,32 @@ async def ic_vinculado_procuracao(vinc_id: str, ctx=Depends(office_ctx)):
     return {"procuracao": pr, "resumo": r["resumo"], "status_http": r["status_http"]}
 
 
+def _pdfs_b64(x) -> list:
+    """PDFs em base64 dentro da resposta do Serpro (guias, recibos, declarações)."""
+    achados = []
+    if isinstance(x, dict):
+        for v in x.values():
+            achados += _pdfs_b64(v)
+    elif isinstance(x, list):
+        for v in x:
+            achados += _pdfs_b64(v)
+    elif isinstance(x, str):
+        if x.startswith("JVBER") and len(x) > 200:
+            achados.append(x)
+        elif x[:1] in "{[":
+            with suppress(ValueError):
+                achados += _pdfs_b64(json.loads(x))
+    return achados
+
+
+async def _ic_pasta(ctx: dict, client_id: str, nome: str, r) -> None:
+    dia = datetime.now(TZ).strftime("%d-%m-%Y")
+    for i, b64 in enumerate(_pdfs_b64(r)[:5], 1):
+        with suppress(ValueError):
+            await _pasta_guardar(ctx["office_id"], client_id, f"{nome} {dia}" + (f" ({i})" if i > 1 else ""), base64.b64decode(b64), "application/pdf", ctx["user_id"])
+    await _pasta_guardar(ctx["office_id"], client_id, f"{nome} {dia} - recibo", json.dumps(r, ensure_ascii=False, default=str).encode(), "application/json", ctx["user_id"])
+
+
 class IcConsultaIn(BaseModel):
     servico: str
     dados: Dict[str, Any] = Field(default_factory=dict)
@@ -16319,11 +16358,15 @@ async def ic_vinculado_chamar(vinc_id: str, body: IcConsultaIn, ctx=Depends(offi
     _ic_contabil(ctx)
     if body.servico not in _ic.SERVICOS:
         raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Serviço inválido."})
-    if _ic.SERVICOS[body.servico]["tipo"] == "Declarar" and not body.confirmar:
-        raise HTTPException(status_code=409, detail={"codigo": "IC-09", "texto": "Confira os dados na tela de conferência e confirme a transmissão."})
+    if _ic.SERVICOS[body.servico]["tipo"] in ("Declarar", "Emitir") and not body.confirmar:
+        raise HTTPException(status_code=409, detail={"codigo": "IC-09", "texto": "Confira os dados na tela de conferência e confirme."})
     v = await _ic_vinc(ctx, vinc_id)
     est = await _ic_pronto(ctx)
     r = await _ic_executar(ctx, est, body.servico, v["documento"], body.dados, v)
+    sv = _ic.SERVICOS[body.servico]
+    if sv["tipo"] in ("Declarar", "Emitir") and v.get("client_id"):  # recibo, guia e declaração vão sozinhos para a pasta do cliente
+        with suppress(Exception):
+            await _ic_pasta(ctx, v["client_id"], sv["nome"], r)
     if body.servico == "caixa_postal" and r["status_http"] == 200:
         await db.integra_vinculados.update_one({"vinc_id": vinc_id}, {"$set": {"caixa_nova_em": None, "caixa_lida_em": now_utc()}})
     return r
@@ -18873,10 +18916,12 @@ import cobranca as _cob  # noqa: E402
 import catalogo as _cat  # noqa: E402
 from core import compat as _compat  # noqa: E402  fonte única do menu (Correção v3.0)
 from core import fiscal as _fiscal  # noqa: E402
+import nfe_guiada as _nfeg  # noqa: E402
+import pedido_docs as _pdoc  # noqa: E402
 
 
 class ServicoPedidoIn(BaseModel):
-    forma: str = Field(default="PIX", pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+    forma: str = Field(default="PIX", pattern=r"^(PIX|PIX_AUTOMATICO|BOLETO|CREDIT_CARD)$")
     periodicidade: str = Field(default="mensal", pattern=r"^(mensal|anual)$")
     grau: str = Field(default="primeiro_grau", pattern=r"^(primeiro_grau|segundo_grau)$")
 
@@ -18947,21 +18992,26 @@ async def servico_pedido(slug: str, body: ServicoPedidoIn, user=Depends(get_user
         if item.get("modelo") == "assinatura":  # renovação automática: a operadora gera a cobrança de cada ciclo
             if await db.servico_pedidos.find_one({"user_id": user["user_id"], "slug": slug, "status": "pago", "pago_ate": {"$gt": now_utc()}}, {"_id": 1}):
                 raise HTTPException(status_code=409, detail={"codigo": "SV-02", "texto": "Você já tem este acompanhamento ativo."})
-            sub = await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "cycle": "YEARLY" if body.periodicidade == "anual" else "MONTHLY",
+            if body.forma == "PIX_AUTOMATICO":
+                doc.update(await _pix_automatico(cust, cent / 100, body.periodicidade, f"servico:{pid}", f"Aposentei! {item['nome']}"))
+            sub = {} if body.forma == "PIX_AUTOMATICO" else await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "cycle": "YEARLY" if body.periodicidade == "anual" else "MONTHLY",
                                                           "nextDueDate": (now_utc() + timedelta(days=1)).date().isoformat(), "externalReference": f"servico:{pid}",
                                                           "description": f"Aposentei! - {item['nome']} ({body.periodicidade})", **await _rateio_split(user["user_id"])})
-            doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
+            if sub:
+                doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
             with suppress(Exception):
-                first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
+                first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0] if sub else None
                 if first:
                     doc.update({"payment_id": first.get("id"), "invoice_url": first.get("invoiceUrl")})
+        elif body.forma == "PIX_AUTOMATICO":
+            raise HTTPException(status_code=422, detail={"codigo": "PG-03", "texto": "Pix Automático vale para mensalidade. Para este serviço, escolha Pix."})
         else:
             pay = await _asaas("POST", "/payments", {"customer": cust, "billingType": body.forma, "value": round(cent / 100, 2), "externalReference": f"servico:{pid}", **await _rateio_split(user["user_id"]),
                                                      "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": f"Aposentei! - {item['nome']}"})
             doc.update({"payment_id": pay.get("id"), "invoice_url": pay.get("invoiceUrl")})
     except HTTPException as e:
         if e.status_code == 502:  # a operadora recusou: 502 seria trocado pela página do gateway; o cliente recebe o motivo e outra saída
-            pix = body.forma == "PIX" and "pix" in str(e.detail).lower()
+            pix = body.forma in ("PIX", "PIX_AUTOMATICO") and "pix" in str(e.detail).lower()
             raise HTTPException(status_code=422, detail={"codigo": "PG-02" if pix else "PG-01",
                                                          "texto": "O Pix está indisponível no momento. Escolha Boleto ou Cartão." if pix else "A operadora recusou o pagamento agora. Tente outra forma de pagamento."})
         raise
@@ -19099,7 +19149,7 @@ async def _aviso_creditos(user: dict, u: dict):
 class IlimPfIn(BaseModel):
     plano: str = Field(default="ilim_consumidor", pattern=r"^ilim_consumidor(_inter|_pro)?$")
     ciclo: str = Field(default="mensal", pattern=r"^(mensal|semestral|anual)$")
-    forma: str = Field(default="PIX", pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+    forma: str = Field(default="PIX", pattern=r"^(PIX|PIX_AUTOMATICO|BOLETO|CREDIT_CARD)$")
 
 
 @api.get("/consumidor/ilimitado")
@@ -19180,12 +19230,15 @@ async def ilim_pf_pedido(body: IlimPfIn, user=Depends(get_user)):
         raise HTTPException(status_code=422, detail="cpf_obrigatorio")
     try:
         cust = await _asaas_customer(user)
-        sub = await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": pc["total"], "cycle": _ASAAS_CICLO[body.ciclo],
+        if body.forma == "PIX_AUTOMATICO":
+            doc.update(await _pix_automatico(cust, pc["total"], body.ciclo, f"servico:{pid}", f"Aposentei! {nome_pl}"))
+        sub = {"id": None} if body.forma == "PIX_AUTOMATICO" else await _asaas("POST", "/subscriptions", {"customer": cust, "billingType": body.forma, "value": pc["total"], "cycle": _ASAAS_CICLO[body.ciclo],
                                                       "nextDueDate": (now_utc() + timedelta(days=1)).date().isoformat(), "externalReference": f"servico:{pid}",
                                                       "description": f"Aposentei! - {nome_pl} ({body.ciclo})", **await _rateio_split(user["user_id"])})
-        doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
+        if sub.get("id"):
+            doc.update({"subscription_id": sub.get("id"), "renovacao_automatica": True})
         with suppress(Exception):
-            first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0]
+            first = ((await _asaas("GET", f"/subscriptions/{sub['id']}/payments")).get("data") or [None])[0] if sub.get("id") else None
             if first:
                 doc.update({"payment_id": first.get("id"), "invoice_url": first.get("invoiceUrl")})
                 if desc:
@@ -19205,9 +19258,10 @@ CARENCIA_ASSINATURA = timedelta(days=5)  # tolerância depois do vencimento ante
 
 async def _assinatura_on_paid(p: dict) -> bool:
     """Cobrança de um ciclo da assinatura (Asaas subscription): estende o acesso até o próximo vencimento."""
-    if not p.get("subscription"):
+    aut = p.get("pixAutomaticAuthorizationId") or p.get("authorizationId") or ((p.get("pixAutomatic") or {}).get("authorizationId") if isinstance(p.get("pixAutomatic"), dict) else None)
+    if not p.get("subscription") and not aut:
         return False
-    o = await db.servico_pedidos.find_one({"subscription_id": p["subscription"]}, {"_id": 0})
+    o = await db.servico_pedidos.find_one({"subscription_id": p["subscription"]} if p.get("subscription") else {"pix_auto_id": aut}, {"_id": 0})
     if not o or o.get("encerrado_cobranca"):
         return bool(o)
     if any(x.get("payment_id") == p.get("id") for x in o.get("ciclos") or []):
@@ -23407,7 +23461,7 @@ async def servicos_pagar_juntos(body: PagarJuntosIn, user=Depends(get_user)):
                                                  "dueDate": (now_utc() + timedelta(days=3)).date().isoformat(), "description": "Aposentei! - " + "; ".join(p["nome"].split(" — ")[0] for p in peds)[:480]})
     except HTTPException as e:
         if e.status_code == 502:
-            pix = body.forma == "PIX" and "pix" in str(e.detail).lower()
+            pix = body.forma in ("PIX", "PIX_AUTOMATICO") and "pix" in str(e.detail).lower()
             raise HTTPException(status_code=422, detail={"codigo": "PG-02" if pix else "PG-01",
                                                          "texto": "O Pix está indisponível no momento. Escolha Boleto ou Cartão." if pix else "A operadora recusou o pagamento agora. Tente outra forma de pagamento."})
         raise
@@ -25938,6 +25992,8 @@ class NfEmitenteIn(BaseModel):
     uf: str = Field(pattern=r"^[A-Z]{2}$")
     cep: str = Field(pattern=r"^\d{8}$")
     client_id: Optional[str] = None  # contábil: empresa do cliente
+    ie: Optional[str] = Field(None, max_length=20)  # inscrição estadual (NF-e e NFC-e)
+    municipio: Optional[str] = Field(None, max_length=80)
 
 
 @api.get("/office/nfse/estado")
@@ -25975,6 +26031,7 @@ async def nf_emitente(body: NfEmitenteIn, ctx=Depends(office_ctx)):
             raise
     await db.nfse_emitentes.update_one({"office_id": ctx["office_id"], "cnpj": cnpj, "removido_em": None}, {"$set": {
         "nome": body.nome_razao_social, "regime": body.regime, "codigo_municipio": body.codigo_municipio, "uf": body.uf, "im": body.inscricao_municipal,
+        "logradouro": body.logradouro, "numero": body.numero, "bairro": body.bairro, "cep": body.cep, "ie": body.ie, "municipio": body.municipio,
         "client_id": body.client_id, "atualizado_em": now_utc()}, "$setOnInsert": {"emit_id": f"em_{uuid.uuid4().hex[:10]}", "certificado_ok": False, "config_ok": False,
                                                                                     "proximo_numero": 1, "criado_em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
     return {"ok": True}
@@ -26095,6 +26152,9 @@ async def nf_notas(atualizar: bool = False, ctx=Depends(office_ctx)):
             with suppress(HTTPException):
                 x = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}", motivo="consulta")
                 await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"status": x.get("status") or n["status"], "numero": x.get("numero"), "mensagens": _nf._msgs_doc(x)}})
+                if x.get("status") in ("concluido", "autorizado") and n.get("client_id") and not n.get("pasta_ok"):
+                    if await _acbr_pasta(ctx, "nfse", n["acbr_id"], n["client_id"], f"NFS-e {x.get('numero') or n.get('numero_dps')}"):
+                        await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"pasta_ok": True}})
     rows = await db.nfse_notas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("criado_em", -1).to_list(300)
     return {"notas": [_nf_out(n) for n in rows]}
 
@@ -26137,8 +26197,33 @@ def _acbr_emissor(corpo) -> set:
     return achados
 
 
+async def _pasta_guardar(office_id: str, client_id: str, nome: str, data: bytes, ct: str, por: str, kind: str = "fiscal", origem: str = "sistema") -> Optional[str]:
+    """Guarda um arquivo na pasta do cliente (ficha). Falha de armazenamento não derruba a operação fiscal."""
+    doc_id = f"ocd_{uuid.uuid4().hex[:12]}"
+    ext = {"application/pdf": "pdf", "application/xml": "xml", "application/json": "json", "text/plain": "txt", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}.get(ct, "bin")
+    try:
+        r = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/office/{office_id}/{client_id}/{doc_id}.{ext}", data, ct)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("pasta do cliente: falhou ao guardar %s (%s)", nome, e)
+        return None
+    await db.office_client_docs.insert_one({"office_id": office_id, "doc_id": doc_id, "client_id": client_id, "kind": kind, "filename": f"{nome}.{ext}", "storage_path": r["path"],
+                                            "content_type": ct, "size": len(data), "created_by": por, "origem": origem, "created_at": now_utc(), "deleted_at": None})
+    return doc_id
+
+
+async def _acbr_pasta(ctx: dict, tipo: str, doc_id: str, client_id: str, nome: str) -> bool:
+    """PDF e XML do documento autorizado vão sozinhos para a pasta do cliente."""
+    feitos = 0
+    for fim, ct in (("pdf", "application/pdf"), ("xml", "application/xml")):
+        with suppress(HTTPException):
+            data = await _nf_uso(ctx, "GET", f"/{tipo}/{doc_id}/{fim}", bruto=True, motivo="arquivo")
+            feitos += bool(await _pasta_guardar(ctx["office_id"], client_id, nome, data, ct, ctx["user_id"]))
+    return feitos == 2
+
+
 class AcbrExecIn(BaseModel):
     op: str = Field(max_length=120)
+    client_id: Optional[str] = Field(None, max_length=40)  # cliente da nota: PDF e XML vão para a pasta dele
     cnpj: Optional[str] = Field(None, max_length=18)  # emitente do espaço
     params: Dict[str, Any] = Field(default_factory=dict)  # caminho e consulta
     corpo: Optional[Any] = None
@@ -26194,6 +26279,8 @@ async def acbr_executar(b: AcbrExecIn, ctx=Depends(office_ctx)):
     if dfe and not (await db.acbr_docs.find_one({"office_id": ctx["office_id"], "id": str(dfe)}, {"_id": 1})
                     or await db.nfse_notas.find_one({"office_id": ctx["office_id"], "acbr_id": str(dfe)}, {"_id": 1})):
         raise HTTPException(status_code=404, detail={"codigo": "AC-04", "texto": "Documento não encontrado neste espaço."})
+    if b.client_id and not await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": b.client_id, "deleted_at": None}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail={"codigo": "AC-07", "texto": "Cliente não encontrado neste espaço."})
     emissao = b.op in _ACBR_EMISSAO
     if emissao:
         quem = _acbr_emissor(corpo)
@@ -26208,9 +26295,92 @@ async def acbr_executar(b: AcbrExecIn, ctx=Depends(office_ctx)):
         return {"arquivo_b64": base64.b64encode(r).decode(), "tipo": "application/pdf" if caminho.split("?")[0].endswith("/pdf") else "application/xml"}
     lista = (r.get("documentos") or r.get("notas") or (r.get("data") if any(p_["nome"] == "cpf_cnpj" for p_ in op["params"]) else None) or []) if isinstance(r, dict) else []
     novos = [x for x in ([r] + list(lista)) if isinstance(x, dict) and x.get("id")]  # listas filtradas pelo emitente do espaço também são do espaço
+    tipo = op["caminho"].split("/")[1]
     for x in novos:  # documentos criados passam a ser do espaço (consultas, PDF, cancelamento e eventos)
-        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(x["id"])}, {"$setOnInsert": {"op": b.op, "por": ctx["user_id"], "em": now_utc()}}, upsert=True)
+        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(x["id"])}, {"$setOnInsert": {"op": b.op, "tipo": tipo, "por": ctx["user_id"], "em": now_utc(),
+                                                                                                      **({"client_id": b.client_id} if emissao and b.client_id else {})}}, upsert=True)
+    # autorizado: PDF e XML vão sozinhos para a pasta do cliente da nota
+    for x in novos:
+        if str(x.get("status") or "").lower() in ("autorizado", "concluido"):
+            dd = await db.acbr_docs.find_one({"office_id": ctx["office_id"], "id": str(x["id"])}, {"_id": 0})
+            if dd and dd.get("client_id") and not dd.get("pasta_ok") and await _acbr_pasta(ctx, dd.get("tipo") or tipo, str(x["id"]), dd["client_id"], f"{(dd.get('tipo') or tipo).upper()} {x.get('numero') or x['id']}"):
+                await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(x["id"])}, {"$set": {"pasta_ok": True}})
     return {"resposta": r}
+
+
+class NfeGuiadaIn(BaseModel):
+    modelo: int = Field(55, ge=55, le=65)
+    cnpj: str = Field(max_length=18)
+    client_id: Optional[str] = Field(None, max_length=40)
+    form: Dict[str, Any]
+    confirmar: bool = False
+
+
+@api.post("/office/acbr/nfe-guiada")
+async def nfe_guiada(b: NfeGuiadaIn, ctx=Depends(office_ctx)):
+    """NF-e/NFC-e por formulário simples. Sem confirmar: devolve a conferência (avisos e resumo), sem gastar. Com confirmar: emite."""
+    _nf_perfil(ctx)
+    _no_apoio(ctx)
+    if b.modelo not in (55, 65):
+        raise HTTPException(status_code=422, detail={"codigo": "NG-01", "texto": "Escolha NF-e ou NFC-e."})
+    e = await _nf_emit(ctx, b.cnpj)
+    if (e.get("regime") or "simples") == "normal":
+        raise HTTPException(status_code=422, detail={"codigo": "NG-02", "texto": "O formulário guiado atende o Simples Nacional e o MEI. Para regime normal, use a NF-e em Todas as funções fiscais."})
+    faltam = [k for k in ("logradouro", "numero", "bairro", "cep", "uf", "codigo_municipio") if not e.get(k)]
+    if faltam:
+        raise HTTPException(status_code=422, detail={"codigo": "NG-03", "texto": "Complete o endereço da empresa emitente em Notas fiscais (cadastro da empresa) antes de emitir."})
+    try:
+        avisos = _nfeg.conferir(b.modelo, b.form)
+        previa = _nfeg.montar(b.modelo, e, int(e.get(f"prox_{b.modelo}") or 1), datetime.now(TZ).isoformat(timespec="seconds"), b.form, _nf.producao())
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=422, detail={"codigo": "NG-04", "texto": "Confira os campos do formulário."})
+    total = previa["infNFe"]["total"]["ICMSTot"]["vNF"]
+    if not b.confirmar or avisos:
+        return {"conferencia": True, "avisos": avisos, "total": total, "numero": previa["infNFe"]["ide"]["nNF"], "itens": len(previa["infNFe"]["det"])}
+    ee = await db.nfse_emitentes.find_one_and_update({"office_id": ctx["office_id"], "cnpj": e["cnpj"], "removido_em": None}, {"$inc": {f"prox_{b.modelo}": 1}},
+                                                     return_document=ReturnDocument.BEFORE, projection={"_id": 0})
+    corpo = _nfeg.montar(b.modelo, ee, int(ee.get(f"prox_{b.modelo}") or 1), datetime.now(TZ).isoformat(timespec="seconds"), b.form, _nf.producao())
+    out = await acbr_executar(AcbrExecIn(op="post:/nfe" if b.modelo == 55 else "post:/nfce", cnpj=e["cnpj"], corpo=corpo, confirmar=True, client_id=b.client_id), ctx)
+    rid = (out.get("resposta") or {}).get("id") if isinstance(out.get("resposta"), dict) else None
+    if rid:
+        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(rid)}, {"$set": {"form": b.form, "modelo": b.modelo}})
+    return {**out, "total": total}
+
+
+@api.get("/office/acbr/autopreencher")
+async def acbr_autopreencher(fonte: str, client_id: Optional[str] = None, ctx=Depends(office_ctx)):
+    """Sugestões para o formulário (só quando o usuário pede): cliente cadastrado, produtos do estoque ou a última nota do cliente."""
+    _nf_perfil(ctx)
+    if fonte == "cliente":
+        c = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": client_id or "", "deleted_at": None}, {"_id": 0})
+        if not c:
+            raise HTTPException(status_code=404, detail={"codigo": "AP-01", "texto": "Cliente não encontrado."})
+        end = c.get("endereco") or {}
+        return {"destinatario": {"nome": c.get("name") or c.get("nome") or "", "documento": c.get("cpf") or c.get("cnpj") or "", "email": c.get("email") or "",
+                                 **{k: end.get(k) or "" for k in ("logradouro", "numero", "bairro", "codigo_municipio", "municipio", "uf", "cep")}}}
+    if fonte == "estoque":
+        itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "item_id": 1, "nome": 1, "unidade": 1, "preco": 1, "ncm": 1, "cfop": 1}).sort("nome", 1).to_list(300)
+        return {"produtos": [{"codigo": i.get("item_id") or "", "descricao": i["nome"], "unidade": (i.get("unidade") or "UN").upper(), "valor_unitario": i.get("preco") or 0,
+                              "ncm": i.get("ncm") or "", "cfop": i.get("cfop") or "", "quantidade": 1} for i in itens]}
+    if fonte == "ultima":
+        d = await db.acbr_docs.find_one({"office_id": ctx["office_id"], "client_id": client_id or "", "form": {"$exists": True}}, {"_id": 0, "form": 1, "modelo": 1}, sort=[("em", -1)])
+        if not d:
+            raise HTTPException(status_code=404, detail={"codigo": "AP-02", "texto": "Ainda não há nota guiada deste cliente para repetir."})
+        return {**d["form"], "modelo": d.get("modelo")}
+    raise HTTPException(status_code=422, detail={"codigo": "AP-03", "texto": "Fonte inválida."})
+
+
+class XmlIn(BaseModel):
+    xml: str = Field(min_length=20, max_length=2_000_000)
+
+
+@api.post("/office/acbr/autopreencher/xml")
+async def acbr_autopreencher_xml(b: XmlIn, ctx=Depends(office_ctx)):
+    _nf_perfil(ctx)
+    try:
+        return _nfeg.ler_xml(b.xml)
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"codigo": "AP-04", "texto": "Não consegui ler esse XML. Envie o XML de uma NF-e (arquivo .xml da nota)."})
 
 
 class NfCancelIn(BaseModel):
@@ -26936,6 +27106,169 @@ async def portal_pagina(token: str, request: Request):
             f"<body><h1>{_esc(d['espaco'])}</h1><p>Olá, {_esc(d['nome'])}. Aqui você acompanha o andamento do seu atendimento.</p><h2>Andamento</h2><ul>{linhas}</ul>"
             "<p style='font-size:12px;color:#555'>Prazos e documentos são tratados diretamente com quem cuida do seu atendimento. Este link é pessoal e vale 30 dias.</p></body></html>")
     return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+class PedidoDocsIn(BaseModel):
+    kinds: List[str] = Field(min_length=1, max_length=12)
+    email: bool = True
+    procurador: Optional[str] = Field(None, max_length=18)  # CPF/CNPJ de quem recebe a procuração eletrônica
+
+
+@api.post("/office/clients/{cid}/pedido-docs")
+async def pedido_docs_criar(cid: str, b: PedidoDocsIn, ctx=Depends(office_ctx)):
+    """Pede documentos (e a procuração eletrônica) ao cliente: link com passo a passo, mensagem pronta para WhatsApp e e-mail."""
+    _no_apoio(ctx)
+    await _cliente_do_escritorio(cid, ctx)
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0}) or {}
+    off = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "name": 1, "cnpj": 1}) or {}
+    proc = _assist.so_dig(b.procurador or off.get("cnpj") or "")
+    if "procuracao_ecac" in b.kinds and len(proc) not in (11, 14):
+        raise HTTPException(status_code=422, detail={"codigo": "PD-02", "texto": "Informe o CPF ou CNPJ de quem vai receber a procuração eletrônica."})
+    itens = _pdoc.itens([k for k in dict.fromkeys(b.kinds)], proc, await _pdoc_opcoes(ctx))
+    if not itens:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-01", "texto": "Escolha o que pedir ao cliente."})
+    tok = _pdoc.novo_token()
+    await db.doc_pedidos.insert_one({"pedido_id": f"pd_{uuid.uuid4().hex[:10]}", "token": tok, "office_id": ctx["office_id"], "client_id": cid, "itens": itens,
+                                     "por": ctx["user_id"], "em": now_utc(), "expira_em": now_utc() + timedelta(days=_pdoc.DIAS), "cancelado_em": None})
+    url = f"{PUBLIC_BASE['url'] or ''}/api/pedido/{tok}"
+    nome = c.get("name") or c.get("nome") or ""
+    msg = _pdoc.texto_whatsapp(nome.split(" ")[0] if nome else "tudo bem", off.get("name") or "escritório", url, itens)
+    fone = _assist.so_dig(c.get("whatsapp") or c.get("contact") or "")
+    fone = ("55" + fone) if len(fone) in (10, 11) else fone
+    enviado = False
+    if b.email and c.get("email"):
+        html = (f"<p>Olá, {_esc(nome)}.</p><p>O {_esc(off.get('name') or 'escritório')} precisa de alguns documentos para seguir com o seu atendimento:</p><ul>"
+                + "".join(f"<li>{_esc(i['rotulo'])}</li>" for i in itens) + f"</ul><p><a href='{url}'>Abra este link</a> para ver o passo a passo e enviar os arquivos. O link vale {_pdoc.DIAS} dias.</p>")
+        enviado = bool(await send_email(to=c["email"], subject="Documentos para o seu atendimento", html=html, force=True))
+    return {"url": url, "whatsapp": f"https://wa.me/{fone}?text={quote(msg)}" if fone else f"https://wa.me/?text={quote(msg)}",
+            "mensagem": msg, "email_enviado": enviado, "email": c.get("email") or None}
+
+
+async def _pdoc_opcoes(ctx: dict) -> list:
+    mods = await db.doc_modelos.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0}).to_list(100)
+    return _pdoc.opcoes((ctx.get("office") or {}).get("kind") or "escritorio", mods)
+
+
+@api.get("/office/pedido-docs/modelos")
+async def pdoc_modelos(ctx=Depends(office_ctx)):
+    """O que este perfil costuma pedir ao cliente, com os modelos editados ou criados pelo espaço."""
+    return {"opcoes": await _pdoc_opcoes(ctx)}
+
+
+class PdocModeloIn(BaseModel):
+    rotulo: str = Field(min_length=2, max_length=80)
+    passos: List[str] = Field(min_length=1, max_length=12)
+    arquivo: bool = True
+
+
+@api.put("/office/pedido-docs/modelos/{kind}")
+async def pdoc_modelo_salvar(kind: str, b: PdocModeloIn, ctx=Depends(office_ctx)):
+    """Edita o modelo de um item ou cria um modelo novo (kind 'novo')."""
+    _no_apoio(ctx)
+    passos = [p.strip()[:400] for p in b.passos if p.strip()]
+    if not passos:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-03", "texto": "Escreva pelo menos um passo."})
+    if kind == "novo":
+        kind = f"m_{uuid.uuid4().hex[:8]}"
+    elif not re.fullmatch(r"[a-z_0-9]{2,30}", kind) or (kind not in _pdoc.PASSOS and not kind.startswith("m_")):
+        raise HTTPException(status_code=404, detail="modelo_inexistente")
+    arq = _pdoc.PASSOS[kind][2] if kind in _pdoc.PASSOS else b.arquivo
+    await db.doc_modelos.update_one({"office_id": ctx["office_id"], "kind": kind, "removido_em": None},
+                                    {"$set": {"rotulo": b.rotulo.strip(), "passos": passos, "arquivo": arq, "por": ctx["user_id"], "em": now_utc()}}, upsert=True)
+    return {"ok": True, "kind": kind}
+
+
+@api.delete("/office/pedido-docs/modelos/{kind}")
+async def pdoc_modelo_apagar(kind: str, ctx=Depends(office_ctx)):
+    """Volta ao texto padrão (item do perfil) ou retira o modelo próprio."""
+    _no_apoio(ctx)
+    r = await db.doc_modelos.update_one({"office_id": ctx["office_id"], "kind": kind, "removido_em": None}, {"$set": {"removido_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="modelo_inexistente")
+    return {"ok": True}
+
+
+@api.get("/office/clients/{cid}/pedidos")
+async def pedido_docs_lista(cid: str, ctx=Depends(office_ctx)):
+    await _cliente_do_escritorio(cid, ctx)
+    rows = await db.doc_pedidos.find({"office_id": ctx["office_id"], "client_id": cid, "cancelado_em": None}, {"_id": 0, "token": 0}).sort("em", -1).to_list(30)
+    return {"pedidos": rows}
+
+
+async def _pedido(token: str) -> dict:
+    p = await db.doc_pedidos.find_one({"token": token, "cancelado_em": None}, {"_id": 0})
+    if not p or _aware(p["expira_em"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_invalido_ou_expirado")
+    return p
+
+
+@api.get("/pedido/{token}")
+async def pedido_pagina(token: str):
+    p = await _pedido(token)
+    off = await db.offices.find_one({"office_id": p["office_id"]}, {"_id": 0, "name": 1}) or {}
+    marca = await _marca_publica(p["office_id"])
+    cor = (marca or {}).get("cor") or "#0E5E6F"
+    topo = (f"<img src='{marca['logo']}' alt='' style='max-height:56px'>" if marca and marca.get("logo") else "") if marca else (
+        "<div style='font-size:26px;font-weight:800;color:#0E5E6F'>Aposentei!</div>")
+    blocos = ""
+    for i in p["itens"]:
+        passos = "".join(f"<li>{_esc(x)}</li>" for x in i["passos"])
+        ok = "<p class='ok'>Recebido. Obrigado!</p>" if i.get("feito") else ""
+        acao = (f"<form method='post' action='/api/pedido/{token}/enviar' enctype='multipart/form-data'><input type='hidden' name='kind' value='{i['kind']}'>"
+                "<input type='file' name='file' accept='application/pdf,image/*' required><button>Enviar</button></form>") if i["arquivo"] else (
+                f"<form method='post' action='/api/pedido/{token}/feito'><input type='hidden' name='kind' value='{i['kind']}'><button>Já fiz</button></form>")
+        blocos += f"<section><h2>{_esc(i['rotulo'])}</h2><ol>{passos}</ol>{ok}{acao}</section>"
+    html = ("<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{_esc(off.get('name') or 'Documentos')}</title><style>body{{font-family:Arial,sans-serif;color:#13233F;max-width:640px;margin:0 auto;padding:20px;font-size:18px;line-height:1.5}}"
+            "section{border:1px solid #d5dcea;border-radius:12px;padding:16px;margin:16px 0}h1{font-size:24px}h2{font-size:20px;margin:0 0 8px}"
+            "button{display:block;width:100%;min-height:52px;margin-top:12px;border:0;border-radius:12px;background:" + cor + ";color:#fff;font-size:18px;font-weight:700}"
+            "input[type=file]{font-size:16px;margin-top:8px;width:100%}.ok{color:#1E6B47;font-weight:700}</style></head>"
+            f"<body>{topo}<h1>{_esc(off.get('name') or '')}</h1><p>Veja abaixo o passo a passo de cada documento. Pode enviar foto ou PDF, um de cada vez.</p>{blocos}"
+            "<p style='font-size:14px;color:#555'>Este link é pessoal. Os arquivos vão direto para quem cuida do seu atendimento.</p></body></html>")
+    return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+async def _pedido_aviso(p: dict, rotulo: str):
+    c = await db.office_clients.find_one({"office_id": p["office_id"], "client_id": p["client_id"]}, {"_id": 0, "name": 1, "nome": 1, "responsavel": 1}) or {}
+    with suppress(Exception):
+        await _notify(c.get("responsavel") or p["por"], "Documento recebido do cliente", f"{c.get('name') or c.get('nome') or 'O cliente'} enviou: {rotulo}. Está na ficha do cliente.")
+
+
+def _pedido_volta(token: str) -> Response:
+    return Response(status_code=303, headers={"Location": f"/api/pedido/{token}"})
+
+
+@api.post("/pedido/{token}/enviar")
+async def pedido_enviar(token: str, file: UploadFile = File(...), kind: str = Form(...)):
+    p = await _pedido(token)
+    it = next((i for i in p["itens"] if i["kind"] == kind and i["arquivo"]), None)
+    if not it:
+        raise HTTPException(status_code=422, detail="item_invalido")
+    data = await file.read()
+    if not data or len(data) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Envie um arquivo de até 20 MB.")
+    ct = ("application/pdf" if data[:4] == b"%PDF" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n"
+          else "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None)
+    if not ct:
+        raise HTTPException(status_code=415, detail="Envie uma foto (JPG, PNG) ou um PDF.")
+    if not await _pasta_guardar(p["office_id"], p["client_id"], it["rotulo"], data, ct, "cliente", kind=kind, origem="cliente"):
+        raise HTTPException(status_code=500, detail="Não foi possível guardar agora. Tente de novo.")
+    await db.doc_pedidos.update_one({"token": token, "itens.kind": kind}, {"$set": {"itens.$.feito": True, "itens.$.em": now_utc()}})
+    await _pedido_aviso(p, it["rotulo"])
+    return _pedido_volta(token)
+
+
+@api.post("/pedido/{token}/feito")
+async def pedido_feito(token: str, kind: str = Form(...)):
+    p = await _pedido(token)
+    it = next((i for i in p["itens"] if i["kind"] == kind and not i["arquivo"]), None)
+    if not it:
+        raise HTTPException(status_code=422, detail="item_invalido")
+    await db.doc_pedidos.update_one({"token": token, "itens.kind": kind}, {"$set": {"itens.$.feito": True, "itens.$.em": now_utc()}})
+    await _pasta_guardar(p["office_id"], p["client_id"], it["rotulo"] + " - cliente informou que concluiu", f"O cliente informou em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} que concluiu: {it['rotulo']}.".encode(),
+                         "text/plain", "cliente", kind=kind, origem="cliente")
+    await _pedido_aviso(p, it["rotulo"] + " (o cliente avisou que já fez)")
+    return _pedido_volta(token)
 
 
 class SuporteIn(BaseModel):

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { OfficialBanner } from "@/src/components/OfficialNotice";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -110,6 +111,7 @@ export default function EntrarPin() {
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.root}>
       <ScrollView contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <Logo size={44} horizontal />
+        <OfficialBanner testID="pin-official-banner" />
         <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{comSenha && modo !== "criar" ? { entrar: "Entrar com CPF e senha", pedir: "Esqueci a senha", confirmar: "Escolher uma senha nova", criar: "" }[modo] : TITULO[modo]}</Text>
         <Text style={s.lead}>{comSenha && modo !== "criar" ? LEAD_SENHA[modo] : LEAD[modo]}</Text>
         {modo === "entrar" ? (
