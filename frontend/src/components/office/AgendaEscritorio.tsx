@@ -6,6 +6,9 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { FolhaModal, OpcoesPilula, PassoTitulo, etapasEstilo as es } from "@/src/components/ui/Etapas";
 import { cs } from "./crm/estilo";
+import { CalendarioMes } from "@/src/components/ui/CalendarioMes";
+
+const HORAS = Array.from({ length: 23 }, (_, i) => `${String(7 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);  // 07:00 a 18:00
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const hojeIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
@@ -17,7 +20,9 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
   const [mes, setMes] = useState(hojeIso().slice(0, 7));
   const [d, setD] = useState<any>(null);
   const [novo, setNovo] = useState(false);
-  const [f, setF] = useState({ titulo: "", data: hojeIso(), hora: "09:00", duracao_min: 60, client_id: "", local: "" });
+  const [f, setF] = useState({ titulo: "", data: hojeIso(), hora: "09:00", duracao_min: 60, client_id: "", local: "", avisar: true });
+  const [mesCal, setMesCal] = useState(hojeIso().slice(0, 7));
+  const [aviso, setAviso] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -25,7 +30,8 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
   useEffect(() => { load(); }, [load]);
   const salvar = async () => {
     setBusy("salvar"); setErr(null);
-    try { await api("/office/agenda", { method: "POST", body: JSON.stringify({ ...f, client_id: f.client_id || null, local: f.local || null }) }); setNovo(false); setF({ ...f, titulo: "", local: "" }); setMes(f.data.slice(0, 7)); load(); }
+    try { const r = await api<any>("/office/agenda", { method: "POST", body: JSON.stringify({ ...f, client_id: f.client_id || null, local: f.local || null }) }); setNovo(false);
+      setAviso(r.avisado ? "Compromisso marcado. O cliente recebeu o aviso por e-mail." : f.client_id && f.avisar ? "Compromisso marcado. O cliente não tem e-mail cadastrado, então não foi avisado." : "Compromisso marcado."); setF({ ...f, titulo: "", local: "" }); setMes(f.data.slice(0, 7)); load(); }
     catch (e) { setErr(msgErro(e)); } finally { setBusy(null); }
   };
   const status = async (id: string, st: string) => { setBusy(id); try { await api(`/office/agenda/${id}/status`, { method: "PUT", body: JSON.stringify({ status: st }) }); load(); } catch (e) { setErr(msgErro(e)); } finally { setBusy(null); } };
@@ -53,7 +59,7 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
             <View key={a.ag_id} style={[cs.row, { gap: spacing.sm, padding: spacing.sm, borderRadius: 12, borderWidth: 1, borderColor: colors.border }]} testID={`agenda-${a.ag_id}`}>
               <Text style={[cs.t, { color: COR[a.status], minWidth: 52 }]}>{a.hora}</Text>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={[cs.t, a.status === "cancelado" && { textDecorationLine: "line-through" }]}>{a.titulo}</Text>
+                <Text style={[cs.t, { wordBreak: "break-word" } as any, a.status === "cancelado" && { textDecorationLine: "line-through" }]}>{a.titulo}{a.avisado ? " ✉" : ""}</Text>
                 <Text style={cs.p}>{[a.cliente, a.local, a.responsavel_nome].filter(Boolean).join(" · ") || "Sem cliente"}</Text>
               </View>
               {a.status === "marcado" ? (<>
@@ -68,7 +74,8 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
           ))}
         </View>
       ))}
-      <Pressable testID="agenda-novo" onPress={() => setNovo(true)} style={es.principal} accessibilityRole="button"><Text style={es.principalT}>Marcar compromisso</Text></Pressable>
+      {aviso ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]} testID="agenda-aviso">{aviso}</Text> : null}
+      <Pressable testID="agenda-novo" onPress={() => { setErr(null); setAviso(null); setNovo(true); }} style={es.principal} accessibilityRole="button"><Text style={es.principalT}>Marcar compromisso</Text></Pressable>
       <FolhaModal visivel={novo} titulo="Novo compromisso" onFechar={() => setNovo(false)} testID="agenda-folha">
         <PassoTitulo n={1}>O quê e com quem</PassoTitulo>
         <TextInput testID="agenda-titulo" value={f.titulo} onChangeText={(t) => setF({ ...f, titulo: t })} placeholder="Ex.: Atendimento inicial, reunião, retorno" placeholderTextColor={colors.muted} style={cs.input} />
@@ -79,10 +86,24 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
           </Pressable>
         ))}
         <PassoTitulo n={2}>Quando</PassoTitulo>
-        <TextInput testID="agenda-data" value={f.data} onChangeText={(t) => setF({ ...f, data: t })} placeholder="AAAA-MM-DD" placeholderTextColor={colors.muted} style={cs.input} />
-        <TextInput testID="agenda-hora" value={f.hora} onChangeText={(t) => setF({ ...f, hora: t })} placeholder="HH:MM" placeholderTextColor={colors.muted} style={cs.input} />
+        <CalendarioMes valor={f.data} mes={mesCal} onMes={setMesCal} onEscolher={(v) => setF({ ...f, data: v })} minimo={hojeIso()} />
+        <Text style={cs.label}>Horário</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+          {HORAS.map((h) => (
+            <Pressable key={h} testID={`agenda-hora-${h}`} onPress={() => setF({ ...f, hora: h })} accessibilityRole="radio" accessibilityState={{ selected: f.hora === h }}
+              style={[cs.chip, { minWidth: 72, minHeight: 48, alignItems: "center" }, f.hora === h && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
+              <Text style={[cs.chipT, f.hora === h && { color: colors.onBrandPrimary }]}>{h}</Text>
+            </Pressable>
+          ))}
+        </View>
         <OpcoesPilula testID="agenda-duracao" valor={f.duracao_min} onEscolher={(v) => setF({ ...f, duracao_min: v })} opcoes={[30, 60, 90].map((n) => ({ valor: n, titulo: `${n} min` }))} />
         <TextInput testID="agenda-local" value={f.local} onChangeText={(t) => setF({ ...f, local: t })} placeholder="Local ou link da chamada (opcional)" placeholderTextColor={colors.muted} style={cs.input} />
+        {f.client_id ? (
+          <Pressable testID="agenda-avisar" onPress={() => setF({ ...f, avisar: !f.avisar })} style={[cs.row, { minHeight: 48, gap: spacing.sm }]} accessibilityRole="checkbox" accessibilityState={{ checked: f.avisar }}>
+            <MaterialCommunityIcons name={f.avisar ? "checkbox-marked" : "checkbox-blank-outline"} size={26} color={colors.brandPrimary} />
+            <Text style={[cs.p, { flex: 1 }]}>Avisar o cliente por e-mail (data, hora e local)</Text>
+          </Pressable>
+        ) : null}
         {err ? <Text style={cs.err} testID="agenda-erro">{err}</Text> : null}
         <Pressable testID="agenda-salvar" disabled={busy === "salvar" || f.titulo.trim().length < 2} onPress={salvar} style={[es.principal, f.titulo.trim().length < 2 && { opacity: 0.5 }]} accessibilityRole="button">
           {busy === "salvar" ? <ActivityIndicator color={colors.onBrandPrimary} /> : null}

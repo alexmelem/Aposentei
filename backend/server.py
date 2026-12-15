@@ -19554,7 +19554,7 @@ async def servico_pedidos_meus(user=Depends(get_user)):
 def _perfil_servico(ctx: dict, slug: str) -> str:
     """Perfil do catálogo que cobra o serviço: o do espaço; se o serviço for de outro perfil, o catálogo dele (o crédito sai do mesmo espaço)."""
     proprio = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
-    if any(i["slug"] == slug for i in _cob.CATALOGO.get(proprio, [])):
+    if (proprio == "empresa" and slug in _cob.CREDITOS_EMPRESA) or any(i["slug"] == slug for i in _cob.CATALOGO.get(proprio, [])):
         return proprio
     return next((p for p in ("escritorio", "contabil", "empresa") if any(i["slug"] == slug for i in _cob.CATALOGO.get(p, []))), proprio)
 
@@ -28068,10 +28068,32 @@ class AgendaIn(BaseModel):
     local: Optional[str] = Field(None, max_length=200)
     obs: Optional[str] = Field(None, max_length=1000)
     responsavel: Optional[str] = None
+    avisar: bool = True  # e-mail ao cliente com data, hora e local
+
+
+async def _ag_avisar(ctx: dict, ag: dict, cancelado: bool = False) -> bool:
+    """Avisa o cliente do compromisso por e-mail (só se ele tiver e-mail cadastrado). Devolve se saiu."""
+    if not ag.get("client_id"):
+        return False
+    c = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": ag["client_id"]}, {"_id": 0, "name": 1, "email": 1})
+    if not c or not (c.get("email") or "").strip():
+        return False
+    off = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "name": 1}) or {}
+    mp = await _marca_publica(ctx["office_id"])
+    quando = f"{_br(ag['data'])} às {ag['hora']}"
+    with suppress(Exception):
+        eid = await send_email(to=c["email"].strip(), force=True, marca={"nome": mp["nome"], "cor": mp.get("cor")} if mp and mp.get("nome") else None,
+                               subject=f"{'Compromisso cancelado' if cancelado else 'Compromisso marcado'}: {quando}",
+                               html=f"<table role='presentation' width='100%'><tr><td style='padding:20px;font-family:Arial,sans-serif;font-size:16px;color:#13233F'>"
+                                    f"<p>Olá, {_esc(c.get('name') or '')}.</p><p>{_esc(off.get('name') or 'O escritório')} {'cancelou' if cancelado else 'marcou'} um compromisso com você:</p>"
+                                    f"<p><b>{_esc(ag['titulo'])}</b><br>{quando} · {ag.get('duracao_min', 60)} min" + (f"<br>Local: {_esc(ag['local'])}" if ag.get("local") else "") + "</p>"
+                                    + ("" if cancelado else "<p>Se não puder comparecer, responda a este e-mail ou fale com o escritório.</p>") + "</td></tr></table>")
+        return bool(eid)
+    return False
 
 
 def _ag_out(a: dict, clis: dict, nomes: dict) -> dict:
-    return {k: a.get(k) for k in ("ag_id", "titulo", "data", "hora", "duracao_min", "client_id", "local", "obs", "status", "responsavel")} | {
+    return {k: a.get(k) for k in ("ag_id", "titulo", "data", "hora", "duracao_min", "client_id", "local", "obs", "status", "responsavel")} | {"avisado": bool(a.get("avisado_em")),
         "cliente": clis.get(a.get("client_id")), "responsavel_nome": nomes.get(a.get("responsavel")), "data_br": _br(a["data"])}
 
 
@@ -28099,10 +28121,13 @@ async def agenda_criar(b: AgendaIn, ctx=Depends(office_ctx)):
     choque = await _ag_validar(ctx, b)
     if choque:
         raise HTTPException(status_code=409, detail={"codigo": "AG-02", "texto": f"Já existe um compromisso nesse horário: {choque['titulo']}."})
-    ag = {"ag_id": f"ag_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **b.model_dump(exclude={"data"}), "data": b.data.isoformat(),
+    ag = {"ag_id": f"ag_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **b.model_dump(exclude={"data", "avisar"}), "data": b.data.isoformat(),
           "responsavel": b.responsavel or ctx["user_id"], "status": "marcado", "por": ctx["user_id"], "criado_em": now_utc(), "removido_em": None}
     await db.office_agenda.insert_one(ag)
-    return {"ok": True, "ag_id": ag["ag_id"]}
+    avisado = await _ag_avisar(ctx, ag) if b.avisar else False
+    if avisado:
+        await db.office_agenda.update_one({"ag_id": ag["ag_id"]}, {"$set": {"avisado_em": now_utc()}})
+    return {"ok": True, "ag_id": ag["ag_id"], "avisado": avisado}
 
 
 class AgendaStatusIn(BaseModel):
@@ -28111,10 +28136,12 @@ class AgendaStatusIn(BaseModel):
 
 @api.put("/office/agenda/{ag_id}/status")
 async def agenda_status(ag_id: str, b: AgendaStatusIn, ctx=Depends(office_ctx)):
-    r = await db.office_agenda.update_one({"office_id": ctx["office_id"], "ag_id": ag_id, "removido_em": None}, {"$set": {"status": b.status, "status_por": ctx["user_id"], "status_em": now_utc()}})
-    if not r.matched_count:
+    ag = await db.office_agenda.find_one_and_update({"office_id": ctx["office_id"], "ag_id": ag_id, "removido_em": None}, {"$set": {"status": b.status, "status_por": ctx["user_id"], "status_em": now_utc()}},
+                                                   projection={"_id": 0}, return_document=ReturnDocument.BEFORE)
+    if not ag:
         raise HTTPException(status_code=404, detail="not_found")
-    return {"ok": True}
+    avisado = await _ag_avisar(ctx, ag, cancelado=True) if b.status == "cancelado" and ag.get("status") == "marcado" and ag.get("avisado_em") else False  # só avisa quem foi avisado da marcação
+    return {"ok": True, "avisado": avisado}
 
 
 @api.delete("/office/agenda/{ag_id}")

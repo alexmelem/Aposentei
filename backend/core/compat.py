@@ -41,6 +41,10 @@ def prateleira(perfil: str) -> list:
         saida.append({**{k: v for k, v in it.items() if not k.startswith("preco")}, **base,  # creditos da carga valem (o preco nao muda nesta correcao)
                       "slug": it["slug"], "ordem": it["ordem"], "destaque": it["destaque"], "medidor": it["medidor"], "nome": it["nome"], "descricao": it["descricao"] or base.get("descricao"), "etapa": it["etapa"],
                       "grupo": str(it["etapa"]) + ". " + it["ato"], "travado": motivo})
+    if perfil == "empresa":  # v6, Tabela 15: o cartão mostra o mesmo crédito que a cobrança usa
+        for x in saida:
+            if x["slug"] in _cob.CREDITOS_EMPRESA:
+                x["creditos"] = _cob.CREDITOS_EMPRESA[x["slug"]]
     saida.sort(key=lambda x: (x["etapa"], not x["destaque"], x["ordem"]))
     return _numerar(saida, perfil)
 # v6 (dez/2026), seção 18: a empresa tem quatro grupos próprios; as funções do espaço (notas, caixa, Receita) ficam num quinto

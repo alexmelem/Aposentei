@@ -341,11 +341,23 @@ for _lst_ in CATALOGO.values():  # ordem da tela = etapa de uso (1 a 6), destaqu
     _lst_.sort(key=lambda i: (i.get("etapa") or 9, not i.get("destaque"), i.get("ordem") or 0))
 
 
+CREDITOS_EMPRESA = {  # v6, Tabela 15 (a folha de pagamento é adicional mensal e não entra aqui)
+    "auditoria-exposicao": 3, "diagnostico-passivo": 4, "mapa-envelhecimento": 2, "mapa-tecnico-tempo-especial": 2,
+    "mapa-auto-infracao": 2, "tese-defensiva-auto": 3, "guia-orientacao-defesa": 3,
+    "conferencia-evento-folha": 2, "conferencia-retencao": 1, "simulacao-desoneracao": 2,
+    "conferencia-compensacao": 2, "planejamento-empresario": 2,
+}
+
+
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
     if servico == "crm-ia":  # CRM personalizado montado pela IA
         return 2
     if servico in ("integra-contador", "nfse"):  # pacotes de requisições (Serpro: integra_contador.REQ_POR_CREDITO; ACBr: nfse_acbr.USOS_POR_CREDITO)
         return 1
+    if perfil == "empresa" and servico in CREDITOS_EMPRESA:  # Especificação v6, Tabela 15: créditos próprios do perfil empresa
+        if any(i["slug"] == servico for i in CATALOGO.get("empresa", [])):
+            _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)
+        return CREDITOS_EMPRESA[servico]
     _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)  # valida (serviço existe, não está bloqueado nem provisório)
     return _S.credito(servico)  # única função de crédito: core/servicos.credito (1 se usa IA, 0 se não)
 
