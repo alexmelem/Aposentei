@@ -1,0 +1,42 @@
+{
+  "summary": "Iter 300 (Legal Design PDFs + eSocial auto-status + FGTS/Infosimples). Backend: 16/16 pass, 1 skipped (tempo especial: no ready tempo_especial doc in the DB to copy). The test file tests/test_iter_fgts_esocial_pdf_legal.py hits the public URL with fresh TEST_ CPF accounts that own contabil/empresa/escritorio spaces. PDFs from relatorio, conference, conference parecer, motor, revisao consumidor and pagamentos consumidor all return 200 application/pdf. Checked with pdftotext, each has the top line 'APOSENTEI! • LEGAL DESIGN & INTELIGÊNCIA PREVIDENCIÁRIA' and the footer 'APOSENTEI! Inteligência Previdenciária & Legal Design • Página 1 de N'. Rendering entrega_pdf page 1 to PNG shows the graphite top bar, gold rule, cream paper and white rounded cards. FGTS: escritorio gets 403 ES-01; no auth gets 401; FG-01 and FG-02 (for guias and guia_rapida) return 422; bad tipo/cnpj/periodo return 422; a space without a plan gets 402 PL-01; with a planted active plan the preview returns previa:true and configurado:false; confirmar returns 503 FG-03 with clear text and nothing is saved or charged; GET returns configurado:false. Document link flow with a planted TEST_ PDF: 200 application/pdf, wrong index 404, bad ticket 401. eSocial resumo returns 200 configurado:true for contabil and empresa, 403 for escritorio. A real read-only GET to eMensageria (certificados list) returns 403 with the clear text 'A proteção de acesso da eMensageria bloqueou o servidor…', not raw HTML (Cloudflare 'Just a moment' challenge). Critique alerts go only through _notify, which writes to db.notifications, so they stay inside the app. Frontend at 360px, contabil space, Fiscal tab: esocial-card shows the 10-minute auto-update and in-app alert text; fgts-card, fgts-nao-configurado, the fgts-tipo dropdown (bottom sheet with fgts-tipo-crf/guia_rapida/guias), the fgts-cnpj/periodo/login-cpf/login-senha fields (password input type) and disabled/enabled states (including invalid period 202613) all work. 'Conferir antes de consultar' shows fgts-conferencia, confirming shows fgts-erro with the 503 text, the fgts-res-* list renders and 'Abrir documento' opens a new tab. Nothing overflows horizontally (scrollWidth 360). Found 2 UI bugs (CNPJ paste truncation, button label wrapping) and some minor design and code-review notes.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/fgts/doc/{ticket}", "issue": "The response always sends 'Content-Security-Policy: sandbox', PDFs included. Chrome's built-in PDF viewer usually refuses to render a document served with CSP sandbox (blank or 'blocked' page). Apply sandbox only when tipo == 'html'. Not verifiable in headless; check manually in desktop Chrome."},
+      {"endpoint": "_es_atualizar (_ES_FINAL)", "issue": "The final-status test is a substring match on 'process'. A textual status like 'Em processamento' or 'Aguardando processamento' would be marked final and auto-polling would stop early. A numeric success status with no recibo is never marked final, so it gets polled for 7 days. Use exact status codes or full words such as 'processado'."},
+      {"endpoint": "emensageria.chamar", "issue": "Block detection needs the word 'challenge' in the body or headers. It works today (the 'Just a moment' challenge page), but a Cloudflare 1020 'Access denied' page may not contain 'challenge' and would show raw HTML (first 500 chars) as the error. Also treat 'cf-ray' plus an HTML content-type as a block."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FgtsCard fgts-cnpj / fgts-login-cpf", "issue": "maxLength (14 / 11) limits the raw typed or pasted text before so() strips the non-digits. Pasting the formatted CNPJ '12.345.678/0001-90' becomes '12345678000' (11 digits). That passes validation as a CPF, the confirmation screen shows the wrong document, and the CRF would be queried for a wrong CPF (Infosimples code 607 is billed to the Aposentei! account). Pasting a formatted CPF into fgts-login-cpf becomes 9 digits. Fix: remove maxLength and use so(t).slice(0,14) / slice(0,11), or set maxLength to 18 / 14. Reference: /app/frontend/src/components/office/FgtsCard.tsx:52,55", "testID": "fgts-cnpj", "priority": "MEDIUM"},
+      {"component": "fgts-consultar button label", "issue": "At 360px 'Conferir antes de consultar' wraps to 2 lines, left-aligned and flush against the button edges. es.principal has no paddingHorizontal and principalT has no textAlign:'center'. The busy label 'Consultando a Caixa (pode levar alguns minutos)' will wrap even more. Add paddingHorizontal: spacing.md, textAlign center and flexShrink:1, or shorten the label. Reference: /app/frontend/src/components/ui/Etapas.tsx:90-91, FgtsCard.tsx:62", "testID": "fgts-consultar", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Fiscal (360px)", "issues": ["The placeholders 'CNPJ ou CPF do empregador (só números)' (fgts-cnpj) and 'CNPJ raiz ou CPF do empregador' (esocial-ev-doc) are cut off at 360px. Shorten them, e.g. 'CNPJ ou CPF (só números)'.", "FgtsCard 'abrir' awaits the API before calling window.open, so Safari/iOS web popup blockers may block the new tab. Open the window synchronously and then set its location, or use Linking."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter_fgts_esocial_pdf_legal.py", "/app/backend/tests/scripts_iter_em_bloqueio_check.py", "/app/backend/tests/scripts_iter_entrega_pdf_check.py", "/app/backend/tests/scripts_iter_ui_fgts_setup.py", "/app/backend/tests/scripts_iter_fgts_doc_link.py", "/app/test_reports/pytest/pytest_iter_fgts.xml"],
+  "action_items": [
+    "FgtsCard: fix the maxLength-before-digit-strip truncation on fgts-cnpj and fgts-login-cpf. A pasted formatted CNPJ must not turn into an 11-digit CPF.",
+    "Etapas es.principal: add horizontal padding and centered, shrinkable text so long labels don't sit flush against the edges at 360px.",
+    "fgts_doc: send CSP sandbox only for HTML docs; check that the CRF PDF opens in desktop Chrome.",
+    "_ES_FINAL: replace the 'process' substring match with explicit final statuses.",
+    "Optional: broaden the Cloudflare block detection in emensageria.chamar beyond the word 'challenge'."
+  ],
+  "critical_code_review_comments": [
+    "fgts_consulta charges (_franquia_uso custo) only after the Infosimples 200 and the document downloads. Correct per the spec. Nothing is charged on preview or 503 (verified).",
+    "server.py is about 29.8k lines, far above the 700-line guideline. The new eSocial and FGTS routes should go in their own router module.",
+    "The office UI is web-only: X-Superficie 'app' gets 403 for office kinds by design, so FgtsCard's Linking.openURL native branch never runs."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter_fgts_esocial_pdf_legal.py (new)", "/app/backend/tests/scripts_iter_*.py (new helpers)"],
+  "success_rate": {"backend": "100% (16/16, 1 skipped)", "frontend": "90% (all requested flows work; 2 UI bugs)"},
+  "seed_data_creation": "Created TEST_ CPF accounts, TEST_ offices, planted subscriptions (TEST_iter:true), a conference, a motor copy, revisao/pagamentos docs and a fgts consulta/doc. All were deleted by id or office_id at the end. Real accounts and seed data were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "To get a contabil space in the UI: run python tests/scripts_iter_ui_fgts_setup.py setup, then POST /api/me/private-ack, POST /api/me/perfil-inicial {perfil:'contabil'} and POST /api/me/consentimento-ia {aceito:true} with the token (otherwise ack, perfil and AI-consent screens block /escritorio). Inject the token as localStorage 'inss_facil_token' = JSON.stringify(token), open /escritorio and tap office-tab-Fiscal. fgts-tipo-* options appear only after tapping fgts-tipo (bottom sheet). Run cleanup afterwards. INFOSIMPLES_TOKEN is not set yet (503 is expected). eMensageria is blocked by Cloudflare from the server IP (403 is expected).",
+  "rca_of_issue": "CNPJ truncation: TextInput maxLength applies to the raw input value (HTML maxlength on web, native maxLength on iOS/Android) before onChangeText strips the non-digits, so formatted input loses digits."
+}

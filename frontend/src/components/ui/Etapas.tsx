@@ -87,8 +87,8 @@ export const etapasEstilo = StyleSheet.create({
   bloco: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceTertiary },
   blocoT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   small: { fontSize: 16, color: colors.muted, lineHeight: 21 },
-  principal: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 56, borderRadius: radius.md, backgroundColor: colors.brandPrimary },
-  principalT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
+  principal: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 56, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: colors.brandPrimary },
+  principalT: { flexShrink: 1, textAlign: "center", fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
   secundario: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 52, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   secundarioT: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary },
 });

@@ -37,7 +37,8 @@ def mundo():
     server.app.dependency_overrides.pop(server.office_ctx, None)
     async def limpa():
         for v in ids.values():
-            for c in ("em_cadastros", "em_eventos"):
+            await server.db.notifications.delete_many({"user_id": v["user_id"]})
+            for c in ("em_cadastros", "em_eventos", "fgts_consultas", "fgts_docs"):
                 await server.db[c].delete_many({"office_id": v["office_id"]})  # só os registros TEST_ criados aqui
     run(limpa())
 
@@ -87,7 +88,36 @@ def test_fluxo(mundo, monkeypatch):
     assert r["em_id"] == "99" and chamadas[-1][2]["sync"] is False and chamadas[-1][2]["evento_xml"] == "<eSocial/>"
     assert run(req("GET", "/api/office/esocial/eventos/99", b)).status_code == 404  # outro espaço não vê
     s = run(req("GET", "/api/office/esocial/eventos/99", a)).json()
-    assert s["status"] == 3 and any("CPF inválido" in m for m in s["mensagens"])
+    assert s["status"] == 3 and any("CPF inválido" in m for m in s["mensagens"]) and s["final"] is True
+    run(req("GET", "/api/office/esocial/eventos/99", a))  # atualizar de novo não repete o aviso
+    avisos = run(server.db.notifications.find({"user_id": a["user_id"]}, {"_id": 0}).to_list(10))
+    assert len(avisos) == 1 and "crítica" in avisos[0]["title"]
+
+
+def test_fgts(mundo, monkeypatch):
+    import infosimples as info
+    chamadas = []
+    async def falso(servico, vals):
+        chamadas.append((servico, vals))
+        if vals.get("cnpj") == "11111111000191":
+            raise info.ErroInfo(422, "A Caixa não encontrou dados para o que foi informado.", 612)
+        return {"code": 200, "data": [{"situacao": "REGULAR", "razao_social": "ACME"}], "site_receipts": []}
+    monkeypatch.setattr(info, "consultar", falso)
+    a, b, c = mundo["a"], mundo["b"], mundo["c"]
+    assert run(req("POST", "/api/office/fgts/consultas", c, {"tipo": "crf", "cnpj": "12345678000190"})).status_code == 403
+    assert run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "crf"})).json()["detail"]["codigo"] == "FG-01"
+    assert run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "guias"})).json()["detail"]["codigo"] == "FG-02"
+    p = run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "crf", "cnpj": "12345678000190"})).json()
+    assert p["previa"] is True and not chamadas  # conferência não consulta
+    r = run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "crf", "cnpj": "12345678000190", "confirmar": True})).json()
+    assert r["resultado"]["situacao"] == "REGULAR" and chamadas[-1][1]["cnpj"] == "12345678000190"
+    e = run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "crf", "cnpj": "11111111000191", "confirmar": True}))
+    assert e.status_code == 422 and "não encontrou" in e.json()["detail"]["texto"]
+    r = run(req("POST", "/api/office/fgts/consultas", a, {"tipo": "guia_rapida", "login_cpf": "52998224725", "login_senha": "segredo", "periodo": "202612", "confirmar": True})).json()
+    assert r["ok"] and "segredo" not in str(run(server.db.fgts_consultas.find({"office_id": a["office_id"]}, {"_id": 0}).to_list(10)))  # senha nunca guardada
+    assert len(run(req("GET", "/api/office/fgts/consultas", a)).json()["consultas"]) == 2
+    assert run(req("GET", "/api/office/fgts/consultas", b)).json()["consultas"] == []  # outro espaço não vê
+    assert run(req("GET", f"/api/office/fgts/consultas/{r['cid']}/doc/0", a)).status_code == 404
 
 
 def test_erro_do_servidor_aparece(mundo, monkeypatch):

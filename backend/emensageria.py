@@ -27,6 +27,14 @@ def tenant() -> str:
     return t
 
 
+def destino() -> tuple[str, dict]:
+    """Direto na eMensageria ou, se configurado, pelo repasse com IP no Brasil (scripts/djen_relay.py, rota /em)."""
+    url = (os.environ.get("EMENSAGERIA_RELAY_URL") or "").strip().rstrip("/")
+    if url.startswith("https://"):
+        return url + "/em", {"X-Relay-Token": os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""}
+    return BASE, {}
+
+
 class ErroEm(Exception):
     def __init__(self, status: int, dados: Any):
         self.status, self.dados = status, dados
@@ -78,10 +86,11 @@ def mensagens(d: Any, status: int) -> list[str]:
 async def chamar(db, metodo: str, caminho: str, json: dict | None = None, params: dict | None = None) -> Any:
     """Só para o destino oficial; sem seguir redirecionamento (o token não vai para outro endereço)."""
     tk = await token_atual(db)
+    base, extra = destino()
     try:
-        async with httpx.AsyncClient(base_url=BASE, timeout=60, follow_redirects=False) as c:
+        async with httpx.AsyncClient(base_url=base, timeout=60, follow_redirects=False) as c:
             r = await c.request(metodo, caminho, json=json, params=params,
-                                headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+                                headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0", "Accept": "application/json", **extra})
     except httpx.TimeoutException:
         raise ErroEm(504, {"detail": "A eMensageria não respondeu a tempo. O resultado não foi confirmado: confira a lista antes de enviar de novo."})
     except httpx.HTTPError:
@@ -89,8 +98,9 @@ async def chamar(db, metodo: str, caminho: str, json: dict | None = None, params
     try:
         dados = r.json()
     except ValueError:
-        dados = {"detail": (r.text or "")[:500] or f"HTTP {r.status_code} sem conteúdo"}
-    if r.status_code in (403, 503) and "challenge" in (r.text or "")[:3000].lower() + r.headers.get("server", "").lower() + ("cloudflare" if "cf-ray" in r.headers else ""):
+        dados = {"detail": f"A eMensageria respondeu HTTP {r.status_code} sem dados legíveis."} if "<" in (r.text or "")[:200] else {"detail": (r.text or "")[:500] or f"HTTP {r.status_code} sem conteúdo"}
+    html = "html" in r.headers.get("content-type", "").lower() or (r.text or "").lstrip()[:15].lower().startswith(("<!doctype", "<html"))
+    if r.status_code in (403, 503) and ("cf-ray" in r.headers or "challenge" in (r.text or "")[:3000].lower() or html):
         # Proteção anti-robô da eMensageria barrou o servidor (a chave nem chegou a ser conferida)
         raise ErroEm(r.status_code, {"detail": "A proteção de acesso da eMensageria bloqueou o servidor do Aposentei!. Peça à eMensageria a liberação do acesso da API para o servidor (não é erro do seu token)."})
     if r.status_code >= 400 or 300 <= r.status_code < 400:
@@ -106,8 +116,9 @@ async def renovar(db) -> dict:
     """POST refresh sem corpo; o novo token vai cifrado para o banco (o anterior vale até previous_token_valid_until)."""
     async with _lock:
         tk = await token_atual(db)
-        async with httpx.AsyncClient(base_url=BASE, timeout=60, follow_redirects=False) as c:
-            r = await c.post(f"/api-token-auth/{tenant()}/{ambiente()}/refresh/", headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0"})
+        base, extra = destino()
+        async with httpx.AsyncClient(base_url=base, timeout=60, follow_redirects=False) as c:
+            r = await c.post(f"/api-token-auth/{tenant()}/{ambiente()}/refresh/", headers={"Authorization": f"Token {tk}", "User-Agent": "Mozilla/5.0", **extra})
         try:
             dados = r.json()
         except ValueError:

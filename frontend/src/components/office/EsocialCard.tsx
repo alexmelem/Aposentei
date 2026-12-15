@@ -8,15 +8,15 @@ import { etapasEstilo as es } from "@/src/components/ui/Etapas";
 import { base64 } from "./CertificadoIc";
 import { cs } from "./crm/estilo";
 
-type Erro = { texto: string; erros?: string[] } | null;
-const lerErro = (e: any): Erro => {  // api() joga Error com o detail em JSON na mensagem
+export type Erro = { texto: string; erros?: string[] } | null;
+export const lerErro = (e: any): Erro => {  // api() joga Error com o detail em JSON na mensagem
   const m = String(e?.message || "");
   try { const d = JSON.parse(m); if (d && typeof d === "object") return { texto: d.texto || "A eMensageria recusou a operação.", erros: d.erros }; } catch { /* texto simples */ }
   return { texto: m || "Falha de conexão. O resultado não foi confirmado." };
 };
 
 /** Erros do servidor ficam na tela, como texto, até a pessoa corrigir ou dispensar. */
-function CaixaErro({ erro, onDispensar, testID }: { erro: Erro; onDispensar: () => void; testID: string }) {
+export function CaixaErro({ erro, onDispensar, testID }: { erro: Erro; onDispensar: () => void; testID: string }) {
   if (!erro) return null;
   return (
     <View style={[es.bloco, { borderColor: colors.error }]} testID={testID} accessibilityLiveRegion="polite">
@@ -60,7 +60,7 @@ export function EsocialCard() {
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="esocial-card">
       <Text style={cs.nome}>eSocial (eMensageria)</Text>
-      <Text style={cs.p}>Ambiente: {d.ambiente === "producao" ? "produção" : "produção restrita (testes)"}. 1 crédito libera 20 eventos.</Text>
+      <Text style={cs.p}>Ambiente: {d.ambiente === "producao" ? "produção" : "produção restrita (testes)"}. 1 crédito libera 20 eventos. O status dos eventos se atualiza sozinho a cada 10 minutos; se vier crítica, você recebe um aviso no app.</Text>
       <SeletorVista testID="esocial-ver" valor={vista} onEscolher={(v) => { setVista(v); setPrevia(null); }} opcoes={[
         { valor: "eventos", titulo: "Eventos enviados e novo envio", testID: "esocial-ver-eventos" },
         { valor: "certificados", titulo: `Certificados (${d.certificados.length})`, testID: "esocial-ver-certificados" },
@@ -92,13 +92,14 @@ export function EsocialCard() {
           <View key={x.em_id} style={es.bloco} testID={`esocial-ev-${x.em_id}`}>
             <Text style={es.blocoT}>{x.evento} · {x.nrinsc} · {x.status || (x.pendente ? "na fila" : "enviado")}</Text>
             {x.recibo ? <Text style={es.small}>Recibo: {x.recibo}</Text> : null}
+            {x.mensagens?.length ? <Text style={[es.small, { color: colors.error, fontWeight: "800" }]} testID={`esocial-ev-critica-${x.em_id}`}>Crítica do eSocial: corrija e envie de novo</Text> : null}
             {(x.mensagens || []).map((m: string, i: number) => <Text key={i} style={[es.small, { color: colors.error }]}>• {m}</Text>)}
             <Pressable onPress={() => rodar(async () => { await api(`/office/esocial/eventos/${x.em_id}`); })} style={{ minHeight: 44, justifyContent: "center" }} testID={`esocial-ev-atualizar-${x.em_id}`}><Text style={[es.small, { fontWeight: "800", color: colors.brandPrimary }]}>Atualizar status</Text></Pressable>
           </View>
         ))}
         <Text style={cs.label}>Novo envio</Text>
         {inp(ev.evento, (t) => { setEv({ ...ev, evento: t.toLowerCase() }); setPrevia(null); }, "Evento (ex.: s2200)", "esocial-ev-tipo", { autoCapitalize: "none" })}
-        {inp(ev.nrinsc, (t) => { setEv({ ...ev, nrinsc: so(t) }); setPrevia(null); }, "CNPJ raiz ou CPF do empregador", "esocial-ev-doc", { keyboardType: "number-pad" })}
+        {inp(ev.nrinsc, (t) => { setEv({ ...ev, nrinsc: so(t) }); setPrevia(null); }, "CNPJ raiz ou CPF", "esocial-ev-doc", { keyboardType: "number-pad" })}
         <TextInput testID="esocial-ev-xml" value={ev.xml} onChangeText={(t) => { setEv({ ...ev, xml: t }); setPrevia(null); }} placeholder="Cole aqui o XML do evento" placeholderTextColor={colors.muted} multiline style={[cs.input, { minHeight: 120, textAlignVertical: "top" }]} />
         {previa ? <View style={es.bloco} testID="esocial-conferencia"><Text style={es.blocoT}>Conferência</Text><Text style={es.small}>{previa.evento} · empregador {previa.nrinsc} · {previa.ambiente === "producao" ? "produção" : "produção restrita"} · {previa.creditos}</Text></View> : null}
         {btn(previa ? "Confirmar envio" : "Conferir antes de enviar", () => rodar(async () => {

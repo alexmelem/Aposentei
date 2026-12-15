@@ -150,3 +150,11 @@ def test_bloqueio_antirrobo_vira_mensagem_clara():
     with pytest.raises(em.ErroEm) as e:
         run(em.chamar(FakeDb(), "GET", "/c/"))
     assert "proteção de acesso" in e.value.dados["detail"] and "<html" not in e.value.dados["detail"]
+
+
+def test_destino_pelo_repasse(monkeypatch):
+    monkeypatch.setenv("EMENSAGERIA_RELAY_URL", "https://vps.exemplo/")
+    monkeypatch.setenv("EMENSAGERIA_RELAY_TOKEN", "x")
+    assert em.destino() == ("https://vps.exemplo/em", {"X-Relay-Token": "x"})
+    monkeypatch.setenv("EMENSAGERIA_RELAY_URL", "http://inseguro")
+    assert em.destino() == (em.BASE, {})

@@ -28064,7 +28064,7 @@ import emensageria as _em  # noqa: E402
 
 def _em_perfil(ctx: dict):
     if ctx["office"].get("kind") not in ("contabil", "empresa"):
-        raise HTTPException(status_code=403, detail={"codigo": "ES-01", "texto": "O eSocial fica disponível para contabilidade e empresa."})
+        raise HTTPException(status_code=403, detail={"codigo": "ES-01", "texto": "Esta função fica disponível para contabilidade e empresa."})
     if ctx.get("role") == "apoio":
         raise HTTPException(status_code=403, detail={"codigo": "ES-02", "texto": "Seu papel não permite esta operação."})
 
@@ -28181,11 +28181,44 @@ async def es_evento_status(em_id: str, ctx=Depends(office_ctx)):
     _em_perfil(ctx)
     if not await db.em_eventos.find_one({"office_id": ctx["office_id"], "em_id": em_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail={"codigo": "ES-08", "texto": "Evento não encontrado neste espaço."})
+    return await _es_atualizar(ctx["office_id"], em_id)
+
+
+_ES_FINAL = ("processado", "sucesso", "aceit", "erro", "rejeit", "cancelad", "excluid")  # "em processamento" não é final
+
+
+async def _es_atualizar(office_id: str, em_id: str) -> dict:
+    """Busca o status real; na primeira vez que aparece crítica, avisa dentro do app quem enviou o evento."""
     r = await _em_api("GET", _em.esocial(f"eventos/{em_id}/"))
     ev = r.get("event", r) if isinstance(r, dict) else {}
     crit = _em.mensagens({k: ev.get(k) for k in ("ocorrencias", "mensagem_erro", "impedimento_processamento") if ev.get(k)}, 200) if any(ev.get(k) for k in ("ocorrencias", "mensagem_erro", "impedimento_processamento")) else []
-    await db.em_eventos.update_one({"office_id": ctx["office_id"], "em_id": em_id}, {"$set": {"status": ev.get("status"), "recibo": ev.get("recibo") or ev.get("nrrecibo"), "mensagens": crit, "atualizado_em": now_utc()}})
-    return {"status": ev.get("status"), "recibo": ev.get("recibo") or ev.get("nrrecibo"), "mensagens": crit}
+    recibo = ev.get("recibo") or ev.get("nrrecibo")
+    final = bool(recibo or crit or any(w in str(ev.get("status") or "").lower() for w in _ES_FINAL))
+    antes = await db.em_eventos.find_one_and_update({"office_id": office_id, "em_id": em_id}, {"$set": {"status": ev.get("status"), "recibo": recibo, "mensagens": crit, "final": final, "atualizado_em": now_utc()}},
+                                                   projection={"_id": 0, "mensagens": 1, "por": 1, "evento": 1, "nrinsc": 1, "avisado": 1})
+    if crit and antes and not antes.get("avisado"):
+        await db.em_eventos.update_one({"office_id": office_id, "em_id": em_id}, {"$set": {"avisado": True}})
+        if antes.get("por"):
+            await _notify(antes["por"], f"eSocial: crítica no evento {antes.get('evento') or ''}",
+                          f"O eSocial devolveu {len(crit)} crítica(s) para {antes.get('nrinsc') or ''}: {crit[0][:180]}", kind="alerta", url="/escritorio", botao="Ver o evento")
+    return {"status": ev.get("status"), "recibo": recibo, "mensagens": crit, "final": final}
+
+
+async def _es_status_loop():
+    """A cada 10 minutos atualiza sozinho os eventos ainda sem resultado (até 7 dias após o envio)."""
+    while True:
+        await asyncio.sleep(600)
+        with suppress(Exception):
+            corte = now_utc() - timedelta(days=7)
+            async for e in db.em_eventos.find({"final": {"$ne": True}, "em": {"$gte": corte}}, {"_id": 0, "office_id": 1, "em_id": 1}).limit(50):
+                with suppress(Exception):
+                    await _es_atualizar(e["office_id"], e["em_id"])
+
+
+@app.on_event("startup")
+async def _start_es_status():
+    if os.environ.get("EMENSAGERIA_TENANT_SLUG"):
+        asyncio.create_task(_es_status_loop())
 
 
 @api.get("/admin/esocial/saldo")
@@ -28202,6 +28235,91 @@ async def es_renovar(user=Depends(require_admin)):
         return await _em.renovar(db)
     except _em.ErroEm as e:
         raise HTTPException(status_code=502 if e.status not in (401, 409, 429) else e.status, detail={"codigo": "ES-09", "texto": _em.mensagens(e.dados, e.status)[0]})
+
+
+# ---------------------------------------------------------------- FGTS pela Infosimples (conta única do Aposentei!; cada espaço só vê as próprias consultas)
+import infosimples as _info  # noqa: E402
+
+
+class FgtsIn(BaseModel):
+    tipo: str = Field(pattern=r"^(crf|guia_rapida|guias)$")
+    cnpj: Optional[str] = Field(None, pattern=r"^\d{11}$|^\d{14}$")  # CRF: CNPJ ou CPF; guias: CNPJ representado (procuração)
+    periodo: Optional[str] = Field(None, pattern=r"^\d{4}(0[1-9]|1[0-2])$")
+    login_cpf: Optional[str] = Field(None, pattern=r"^\d{11}$")
+    login_senha: Optional[str] = Field(None, min_length=1, max_length=200)  # só nesta consulta; nunca é guardada
+    confirmar: bool = False
+
+
+@api.post("/office/fgts/consultas")
+async def fgts_consulta(b: FgtsIn, ctx=Depends(office_ctx)):
+    """Sem confirmar: só confere os dados e o crédito (nada é consultado nem cobrado). Com confirmar: consulta e cobra 1 uso se a Caixa responder."""
+    _em_perfil(ctx)
+    if b.tipo == "crf" and not b.cnpj:
+        raise HTTPException(status_code=422, detail={"codigo": "FG-01", "texto": "Informe o CNPJ (ou CPF) do empregador."})
+    if b.tipo != "crf" and not (b.login_cpf and b.login_senha):
+        raise HTTPException(status_code=422, detail={"codigo": "FG-02", "texto": "Para as guias do FGTS Digital, informe o CPF e a senha do gov.br de quem tem acesso à empresa."})
+    await _franquia_uso(ctx, "notas", so_conferir=True)
+    await _fiscal_conferir(ctx, "emissao-nfse", _cf.CUSTO["infosimples"])
+    if not b.confirmar:
+        return {"previa": True, "tipo": b.tipo, "configurado": _info.configurado(), "creditos": "1 crédito libera 20 consultas"}
+    if b.tipo == "crf":
+        vals = {("cnpj" if len(b.cnpj) == 14 else "cpf"): b.cnpj, "preferencia_emissao": "2via", "aceita_resultado_parcial": "1"}
+    else:
+        vals = {"representado": b.cnpj, "periodo": b.periodo, "login_cpf": b.login_cpf, "login_senha": b.login_senha}
+    try:
+        body = await _info.consultar(b.tipo, vals)
+    except _info.ErroInfo as e:
+        raise HTTPException(status_code=e.status, detail={"codigo": "FG-03", "texto": e.texto, "code": e.code})
+    res = _info.resumo(b.tipo, body)
+    docs = []
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as c:  # o link da Infosimples vence em 7 dias: o PDF fica guardado aqui
+        for u in res.pop("documentos"):
+            with suppress(Exception):
+                if u.startswith("https://"):
+                    rr = await c.get(u)
+                    if rr.status_code == 200 and len(rr.content) < 6_000_000:
+                        docs.append({"tipo": "pdf" if rr.content[:4] == b"%PDF" else "html", "dados": rr.content})
+    cid = f"fg_{uuid.uuid4().hex[:12]}"
+    await _franquia_uso(ctx, "notas", custo=_cf.CUSTO["infosimples"])
+    doc = {"office_id": ctx["office_id"], "cid": cid, "tipo": b.tipo, "alvo": b.cnpj or "", "periodo": b.periodo or "", "resultado": res, "n_docs": len(docs),
+           "por": ctx["user_id"], "created_at": now_utc()}
+    await db.fgts_consultas.insert_one(dict(doc))
+    for i, d in enumerate(docs):
+        await db.fgts_docs.insert_one({"office_id": ctx["office_id"], "cid": cid, "i": i, "tipo": d["tipo"], "dados": d["dados"], "created_at": now_utc()})
+    doc.pop("_id", None)
+    return {"ok": True, **{**doc, "created_at": _iso(doc["created_at"])}}
+
+
+@api.get("/office/fgts/consultas")
+async def fgts_lista(ctx=Depends(office_ctx)):
+    _em_perfil(ctx)
+    out = await db.fgts_consultas.find({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 0}).sort("created_at", DESCENDING).to_list(30)
+    return {"configurado": _info.configurado(), "consultas": [{**x, "created_at": _iso(x.get("created_at"))} for x in out]}
+
+
+@api.get("/office/fgts/consultas/{cid}/doc/{i}")
+async def fgts_doc_link(cid: str, i: int, ctx=Depends(office_ctx)):
+    """Link de uso curto (5 minutos) para abrir o documento sem levar a sessão na URL."""
+    _em_perfil(ctx)
+    if not await db.fgts_docs.find_one({"office_id": ctx["office_id"], "cid": cid, "i": i}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail={"codigo": "FG-04", "texto": "Documento não encontrado neste espaço."})
+    t = jwt.encode({"c": cid, "i": i, "o": ctx["office_id"], "aud": "fgts_doc", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/fgts/doc/{t}"}
+
+
+@api.get("/fgts/doc/{ticket}")
+async def fgts_doc(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="fgts_doc")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "FG-05", "texto": "Link vencido. Abra o documento de novo pelo app."})
+    cid, i = t["c"], t["i"]
+    d = await db.fgts_docs.find_one({"office_id": t["o"], "cid": cid, "i": i}, {"_id": 0, "tipo": 1, "dados": 1})
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "FG-04", "texto": "Documento não encontrado neste espaço."})
+    pdf = d["tipo"] == "pdf"
+    return Response(content=bytes(d["dados"]), media_type="application/pdf" if pdf else "text/html; charset=utf-8",
+                    headers={"Content-Disposition": f'inline; filename="fgts-{cid}-{i + 1}.{"pdf" if pdf else "html"}"', **({} if pdf else {"Content-Security-Policy": "sandbox"})})
 
 
 # ---------------------------------------------------------------- Agenda do escritório (v6, seção 24): compromissos do espaço com os próprios clientes
@@ -28476,8 +28594,13 @@ class RelEnvioIn(BaseModel):
 async def _crm_rel_pdf(ctx: dict, r: dict, v: str) -> bytes:
     marca, nome = await _marca_ctx(ctx)
     titulo = ("Relatório de acompanhamento" if v == "cliente" else "Acompanhamento interno") + f" — {r['cliente']['nome']}"
-    return await run_in_threadpool(_render_pdf, titulo, _rot.paragrafos(r, v) + ["", f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} por {nome or 'escritório'}."],
-                                   None, "Uso interno do escritório" if v == "escritorio" else "", marca)
+    pars = [x for x in _rot.paragrafos(r, v) if str(x).strip()]
+    rel = {"titulo": titulo, "secoes": [{"titulo": "Acompanhamento do período", "paragrafos": pars}],
+           "aviso": f"Emitido em {datetime.now(TZ).strftime('%d/%m/%Y %H:%M')} por {nome or 'escritório'}." + (" Uso interno do escritório." if v == "escritorio" else "")}
+    try:
+        return await run_in_threadpool(lambda: _pdf_modelo(rel, cliente=r["cliente"]["nome"], marca=marca, faixa="Relatório de acompanhamento"))
+    except Exception:
+        return await run_in_threadpool(_render_pdf, titulo, pars, None, "Uso interno do escritório" if v == "escritorio" else "", marca)
 
 
 async def _wa_destino(ctx: dict, cid: str) -> tuple:

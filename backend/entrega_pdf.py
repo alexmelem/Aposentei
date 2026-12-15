@@ -54,6 +54,17 @@ def blocos_de(ferramenta: str, r: dict) -> list:
 
 
 def gerar(escritorio: str, titulo: str, aviso: str, blocos: list, rodape: dict, logo: bytes = None, cor: str = None) -> bytes:
+    """Modelo Legal Design (o mesmo dos relatórios); o simples fica só como reserva."""
+    try:
+        import relatorio_pdf as _rel
+        return _rel.gerar({"titulo": titulo, "aviso": aviso, "sem_ficha": True, "secoes": [{"titulo": sub, "paragrafos": [str(x) for x in linhas]} for sub, linhas in blocos]},
+                          logo_png=logo, nome_marca=escritorio or "Aposentei!", faixa="Relatório técnico", emissao=str(rodape.get("data") or ""),
+                          extra=f"Versão {rodape.get('versao')} · base normativa {rodape.get('base')} · código de integridade: {rodape.get('hash')}")
+    except Exception:  # noqa: BLE001
+        return _gerar_simples(escritorio, titulo, aviso, blocos, rodape, logo, cor)
+
+
+def _gerar_simples(escritorio: str, titulo: str, aviso: str, blocos: list, rodape: dict, logo: bytes = None, cor: str = None) -> bytes:
     cor = cor or COR_PADRAO
     buf = BytesIO()
     st = getSampleStyleSheet()
