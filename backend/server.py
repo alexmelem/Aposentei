@@ -26525,10 +26525,24 @@ async def djen_del(numero: str, uf: str, ctx=Depends(office_ctx)):
     return {"ok": True}
 
 
+async def _djen_avisar(office_id: str, novas: list):
+    """Aviso no app (sininho) para quem trabalha no espaço assim que chegam publicações novas do DJEN."""
+    if not novas:
+        return
+    prim = novas[0]
+    titulo = f"{len(novas)} publicação(ões) nova(s) no DJEN" if len(novas) > 1 else f"Nova {(prim.get('tipo') or 'publicação').lower()} no DJEN"
+    corpo = (f"Processo {prim.get('processo') or '—'} · {prim.get('tribunal') or ''}" + (f" e mais {len(novas) - 1}" if len(novas) > 1 else "")
+             + ". Confira e crie o prazo no Início.")
+    async for m in db.office_members.find({"office_id": office_id, "status": "ativo", "role": {"$ne": "apoio"}}, {"_id": 0, "user_id": 1}):
+        with suppress(Exception):
+            await _notify(m["user_id"], titulo, corpo, "alerta", url="/escritorio")
+
+
 async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
     ate = datetime.now(TZ).date()
     de = ate - timedelta(days=max(0, dias - 1))
     novas, falha, met = 0, "", {"requisicoes": 0}
+    lista_novas: list = []
     async for o in db.djen_oabs.find({"office_id": office_id, "ativa": True}, {"_id": 0}):
         try:
             pubs, m = await _djen.coletar(_djen.Oab(o["numero"], o["uf"]), de, ate)
@@ -26543,8 +26557,11 @@ async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
             d = {k: getattr(p, k) for k in _djen.Publicacao.__dataclass_fields__}
             d["disponibilizacao"] = p.disponibilizacao.isoformat()
             r = await db.djen_publicacoes.update_one({"office_id": office_id, "id": p.id}, {"$setOnInsert": {**d, "office_id": office_id, "em": now_utc(), "prazo_criado": False}}, upsert=True)
-            novas += bool(r.upserted_id)
+            if r.upserted_id:
+                novas += 1
+                lista_novas.append(d)
     await db.djen_coletas.insert_one({"office_id": office_id, "em": now_utc(), "novas": novas, "falha": falha, **met})
+    await _djen_avisar(office_id, lista_novas)
     return {"novas": novas, "falha": falha, **met}
 
 
@@ -26570,7 +26587,7 @@ async def djen_sincronizar(b: DjenSyncIn, ctx=Depends(office_ctx)):
     oab = _djen.Oab(_djen.normalizar_oab(b.numero), b.uf.upper())
     if not await db.djen_oabs.find_one({"office_id": ctx["office_id"], "numero": oab.numero, "uf": oab.uf, "ativa": True}, {"_id": 1}):
         raise HTTPException(status_code=404, detail={"codigo": "DJEN-05", "texto": "Esta OAB não está no monitoramento do espaço."})
-    novas = 0
+    novas, lista_novas = 0, []
     for bruto in b.itens:
         p = _djen._item(bruto, oab)
         if not p or not p.id:
@@ -26579,8 +26596,11 @@ async def djen_sincronizar(b: DjenSyncIn, ctx=Depends(office_ctx)):
         d["disponibilizacao"] = p.disponibilizacao.isoformat()
         d["texto"] = d["texto"][:20000]
         r = await db.djen_publicacoes.update_one({"office_id": ctx["office_id"], "id": p.id}, {"$setOnInsert": {**d, "office_id": ctx["office_id"], "em": now_utc(), "prazo_criado": False, "origem": "aparelho"}}, upsert=True)
-        novas += bool(r.upserted_id)
+        if r.upserted_id:
+            novas += 1
+            lista_novas.append(d)
     await db.djen_coletas.insert_one({"office_id": ctx["office_id"], "em": now_utc(), "novas": novas, "falha": "", "origem": "aparelho", "recebidas": len(b.itens)})
+    await _djen_avisar(ctx["office_id"], lista_novas)
     return {"novas": novas, "recebidas": len(b.itens)}
 
 

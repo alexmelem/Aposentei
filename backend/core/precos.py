@@ -83,6 +83,9 @@ def preco(perfil: str, codigo: str, ciclo: str = "mensal") -> dict:
     }
 # Tabela final de preços (dez/2026, aprovada pelo dono): o contábil recebe franquia de IA. Valores fechados, cabem no orçamento de custo.
 FRANQUIA_TABELA = {
+    ("escritorio", "basico"): {"leituras": 8},  # escritório com a mesma franquia de IA do contábil (dez/2026)
+    ("escritorio", "inter"): {"leituras": 30},
+    ("escritorio", "pro"): {"leituras": 60},
     ("contabil", "basico"): {"leituras": 8, "notas": 38, "declaracoes": 4},
     ("contabil", "inter"): {"leituras": 30, "notas": 77, "declaracoes": 9},
     ("contabil", "pro"): {"leituras": 60, "notas": 137, "declaracoes": 17},
