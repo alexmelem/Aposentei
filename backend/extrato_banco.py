@@ -85,8 +85,12 @@ def ler(nome: str, conteudo: bytes) -> list:
     """Movimentos {data, valor (+ entrada / - saída), descricao, chave} do extrato."""
     t = _txt(conteudo)
     movs = _ofx(t) if ("<OFX" in t.upper() or "<STMTTRN>" in t.upper() or nome.lower().endswith(".ofx")) else _csv(t)
+    vistos: dict = {}
     for m in movs:
         base = m["fitid"] or f"{m['data']}|{m['valor']:.2f}|{m['descricao']}"
+        vistos[base] = vistos.get(base, 0) + 1  # dois pagamentos iguais no mesmo dia são movimentos diferentes
+        if not m["fitid"]:
+            base += f"|{vistos[base]}"
         m["chave"] = hashlib.sha256(base.encode()).hexdigest()[:24]
     return movs
 

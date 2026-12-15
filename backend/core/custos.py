@@ -12,20 +12,23 @@ class CustoFixo:
     confirmado: bool = False
     obs: str = ""
 FIXOS = (
-    CustoFixo("hostinger", "VPS Hostinger (regiao Brasil)", brl("0"), False,
-              "obrigatorio regiao BR: DJEN devolve 403 fora do Brasil"),
+    CustoFixo("hostinger", "VPS Hostinger (região Brasil)", brl("0"), False,
+              "obrigatória no Brasil: o DJEN recusa servidores de fora"),
     CustoFixo("gemini", "Assinatura Gemini", brl("0"), False,
-              "se for cobranca por token, mover para precos.CUSTO['ia']"),
+              "assinatura fixa mensal"),
     CustoFixo("adapta", "Assinatura Adapta", brl("0"), False, ""),
     CustoFixo("emergent", "Assinatura Emergent", brl("0"), False, ""),
-    CustoFixo("dominio_email", "Dominio e e-mail transacional", brl("0"), False, ""),
+    CustoFixo("dominio_email", "Domínio e e-mail transacional", brl("0"), False, ""),
     CustoFixo("lojas", "Apple Developer e Google Play", brl("0"), False, "anual dividido por 12"),
-    CustoFixo("contador", "Contabilidade do proprio negocio", brl("0"), False, ""),
+    CustoFixo("contador", "Contabilidade do próprio negócio", brl("0"), False, ""),
 )
-def fixo_total() -> Decimal:
-    return brl(sum(c.valor for c in FIXOS if c.confirmado))
-def fixo_pendente() -> list:
-    return [c.chave for c in FIXOS if not c.confirmado]
+def fixo_total(fixos=None) -> Decimal:
+    return brl(sum(c.valor for c in (fixos or FIXOS) if c.confirmado))
+def fixo_pendente(fixos=None) -> list:
+    return [c.chave for c in (fixos or FIXOS) if not c.confirmado]
+def com_valores(salvos: dict) -> tuple:
+    """FIXOS com os valores que o dono preencheu no painel de apoio ({chave: {valor, confirmado}})."""
+    return tuple(CustoFixo(c.chave, c.rotulo, brl((salvos.get(c.chave) or {}).get("valor", c.valor)), bool((salvos.get(c.chave) or {}).get("confirmado", c.confirmado)), c.obs) for c in FIXOS)
 def ticket_medio(mix: dict) -> Decimal:
     total = sum(mix.values())
     if abs(total - Decimal("1")) > Decimal("0.0001"):
@@ -35,14 +38,14 @@ def custo_medio(mix: dict) -> Decimal:
     return brl(sum(P.plano(p, c).orcamento * f for (p, c), f in mix.items()))
 def margem_contribuicao(mix: dict) -> Decimal:
     return brl(ticket_medio(mix) - custo_medio(mix))
-def equilibrio(mix: dict) -> dict:
+def equilibrio(mix: dict, fixos=None) -> dict:
     m = margem_contribuicao(mix)
-    fixo = fixo_total()
+    fixo = fixo_total(fixos)
     if m <= 0:
         raise ValueError("margem_negativa")
     clientes = int((fixo / m).to_integral_value(rounding="ROUND_CEILING"))
     return {"fixo_confirmado": fixo, "margem_contribuicao": m,
-            "clientes_para_empatar": clientes, "pendentes": fixo_pendente(),
+            "clientes_para_empatar": clientes, "pendentes": fixo_pendente(fixos),
             "receita_no_equilibrio": brl(ticket_medio(mix) * clientes)}
 TABELA_TOKENS = {
     "gemini-flash": (Decimal("0.375"), Decimal("1.50")),

@@ -26096,6 +26096,97 @@ async def gest_lanc_editar(lid: str, b: LancPatch, ctx=Depends(office_ctx)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Conciliação bancária (extrato OFX/CSV → contas pagas e recebidas)
+import extrato_banco as _xb  # noqa: E402
+
+
+def _mov_out(m: dict) -> dict:
+    return {k: m.get(k) for k in ("chave", "data", "valor", "descricao", "status", "lanc_id", "candidatos")}
+
+
+@api.post("/office/gestao/extrato")
+async def gest_extrato(file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Lê o extrato e marca sozinho como paga/recebida a conta em aberto de mesmo valor com vencimento próximo, quando só existe uma.
+    Com mais de uma possível, pede a escolha; sem nenhuma, oferece lançar já pago. O mesmo movimento nunca conta duas vezes."""
+    _no_apoio(ctx)
+    raw = await file.read()
+    if len(raw) > 3 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail={"codigo": "EX-01", "texto": "Extrato grande demais (até 3 MB). Exporte só o período do mês."})
+    movs = _xb.ler(file.filename or "", raw)
+    if not movs:
+        raise HTTPException(status_code=422, detail={"codigo": "EX-02", "texto": "Não encontrei movimentos. Exporte o extrato do banco em OFX (recomendado) ou CSV com data, descrição e valor."})
+    abertos = await db.gestao_lanc.find({"office_id": ctx["office_id"], "removido_em": None, "pago_em": None}, {"_id": 0, "lanc_id": 1, "tipo": 1, "valor": 1, "vencimento": 1, "descricao": 1}).to_list(5000)
+    with suppress(Exception):
+        await db.gestao_extrato.create_index([("office_id", ASCENDING), ("chave", ASCENDING)], unique=True, name="extrato_unico")
+    out = {"lidos": len(movs), "conciliados": [], "duvidas": [], "sem_par": [], "repetidos": 0}
+    usados: set = set()
+    for m in movs:
+        try:  # índice único (office_id, chave): duas importações ao mesmo tempo não duplicam
+            await db.gestao_extrato.insert_one({"office_id": ctx["office_id"], "chave": m["chave"], "status": "lendo"})
+        except DuplicateKeyError:
+            out["repetidos"] += 1
+            continue
+        cand = [c for c in _xb.candidatos(m, abertos) if c["lanc_id"] not in usados]
+        doc = {"office_id": ctx["office_id"], "chave": m["chave"], "data": m["data"].isoformat(), "valor": m["valor"], "descricao": m["descricao"], "em": now_utc(), "por": ctx["user_id"]}
+        if len(cand) == 1:
+            usados.add(cand[0]["lanc_id"])
+            await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": cand[0]["lanc_id"], "pago_em": None}, {"$set": {"pago_em": doc["data"], "conciliado": m["chave"]}})
+            doc.update(status="conciliado", lanc_id=cand[0]["lanc_id"], candidatos=[{"lanc_id": cand[0]["lanc_id"], "descricao": cand[0]["descricao"], "vencimento": cand[0]["vencimento"]}])
+            out["conciliados"].append(doc)
+        elif cand:
+            doc.update(status="duvida", lanc_id=None, candidatos=[{"lanc_id": c["lanc_id"], "descricao": c["descricao"], "vencimento": c["vencimento"]} for c in cand[:5]])
+            out["duvidas"].append(doc)
+        else:
+            doc.update(status="sem_par", lanc_id=None, candidatos=[])
+            out["sem_par"].append(doc)
+        await db.gestao_extrato.update_one({"office_id": ctx["office_id"], "chave": m["chave"]}, {"$set": dict(doc)})
+    for k in ("conciliados", "duvidas", "sem_par"):
+        out[k] = [_mov_out(x) for x in out[k]]
+    return out
+
+
+@api.get("/office/gestao/extrato")
+async def gest_extrato_pend(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    itens = await db.gestao_extrato.find({"office_id": ctx["office_id"], "status": {"$in": ["duvida", "sem_par"]}}, {"_id": 0}).sort("data", -1).to_list(300)
+    return {"pendentes": [_mov_out(x) for x in itens]}
+
+
+class ExtConfIn(BaseModel):
+    chave: str = Field(min_length=6, max_length=40)
+    lanc_id: Optional[str] = Field(None, max_length=40)  # sem lanc_id: lança a conta já paga com a descrição do extrato
+    ignorar: bool = False
+
+
+@api.post("/office/gestao/extrato/resolver")
+async def gest_extrato_resolver(b: ExtConfIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    m = await db.gestao_extrato.find_one({"office_id": ctx["office_id"], "chave": b.chave, "status": {"$in": ["duvida", "sem_par"]}}, {"_id": 0})
+    if not m:
+        raise HTTPException(status_code=404, detail="not_found")
+    pend = {"office_id": ctx["office_id"], "chave": b.chave, "status": {"$in": ["duvida", "sem_par"]}}
+    if b.ignorar:
+        await db.gestao_extrato.update_one(pend, {"$set": {"status": "ignorado"}})
+        return {"ok": True, "status": "ignorado"}
+    trava = await db.gestao_extrato.update_one(pend, {"$set": {"status": "resolvendo"}})  # toque duplo não cria duas contas
+    if not trava.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    if b.lanc_id:
+        r = await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": b.lanc_id, "removido_em": None, "pago_em": None,
+                                             "tipo": "receber" if m["valor"] > 0 else "pagar", "valor": {"$gte": abs(m["valor"]) - 0.01, "$lte": abs(m["valor"]) + 0.01}},
+                                            {"$set": {"pago_em": m["data"], "conciliado": b.chave}})
+        if not r.matched_count:
+            await db.gestao_extrato.update_one({"office_id": ctx["office_id"], "chave": b.chave}, {"$set": {"status": m["status"]}})
+            raise HTTPException(status_code=409, detail={"codigo": "EX-03", "texto": "Essa conta já foi marcada como paga ou foi excluída."})
+        lid = b.lanc_id
+    else:
+        lid = await _gest_lanc(ctx, LancIn(tipo="receber" if m["valor"] > 0 else "pagar", descricao=(m["descricao"] or "Movimento do extrato")[:200].ljust(2, "."),
+                                           valor=abs(m["valor"]), vencimento=date.fromisoformat(m["data"]), categoria="extrato", pago=True), origem="extrato")
+        await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": lid}, {"$set": {"pago_em": m["data"], "conciliado": b.chave}})
+    await db.gestao_extrato.update_one({"office_id": ctx["office_id"], "chave": b.chave}, {"$set": {"status": "conciliado", "lanc_id": lid}})
+    return {"ok": True, "status": "conciliado", "lanc_id": lid}
+
+
 def _so_empresa(ctx: dict):
     if ((ctx.get("office") or {}).get("kind") or "") != "empresa":
         raise HTTPException(status_code=403, detail={"codigo": "GE-01", "texto": "Função do perfil Empresa."})
@@ -26393,7 +26484,7 @@ async def _plano_codigo(ctx: dict) -> str:
 class DjenOabIn(BaseModel):
     numero: str = Field(min_length=3, max_length=12)
     uf: str = Field(min_length=2, max_length=2)
-    apelido: str = Field("", max_length=80)
+    apelido: str = Field("", max_length=80)  # nome do advogado como sai no diário (2ª busca, por nome)
 
 
 @api.get("/office/djen")
@@ -26464,6 +26555,39 @@ async def djen_coletar_ja(ctx=Depends(office_ctx)):
     if r["falha"] and not r["novas"]:
         raise HTTPException(status_code=424, detail={"codigo": "DJEN-02", "texto": r["falha"]})
     return r
+
+
+class DjenSyncIn(BaseModel):
+    numero: str = Field(min_length=3, max_length=12)
+    uf: str = Field(min_length=2, max_length=2)
+    itens: list[dict] = Field(max_length=2000)
+
+
+@api.post("/office/djen/sincronizar")
+async def djen_sincronizar(b: DjenSyncIn, ctx=Depends(office_ctx)):
+    """Recebe as publicações que o aparelho do usuário (no Brasil) consultou no DJEN; limpa o texto, guarda no espaço e não repete."""
+    _no_apoio(ctx)
+    oab = _djen.Oab(_djen.normalizar_oab(b.numero), b.uf.upper())
+    if not await db.djen_oabs.find_one({"office_id": ctx["office_id"], "numero": oab.numero, "uf": oab.uf, "ativa": True}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail={"codigo": "DJEN-05", "texto": "Esta OAB não está no monitoramento do espaço."})
+    novas = 0
+    for bruto in b.itens:
+        p = _djen._item(bruto, oab)
+        if not p or not p.id:
+            continue
+        d = {k: getattr(p, k) for k in _djen.Publicacao.__dataclass_fields__}
+        d["disponibilizacao"] = p.disponibilizacao.isoformat()
+        d["texto"] = d["texto"][:20000]
+        r = await db.djen_publicacoes.update_one({"office_id": ctx["office_id"], "id": p.id}, {"$setOnInsert": {**d, "office_id": ctx["office_id"], "em": now_utc(), "prazo_criado": False, "origem": "aparelho"}}, upsert=True)
+        novas += bool(r.upserted_id)
+    await db.djen_coletas.insert_one({"office_id": ctx["office_id"], "em": now_utc(), "novas": novas, "falha": "", "origem": "aparelho", "recebidas": len(b.itens)})
+    return {"novas": novas, "recebidas": len(b.itens)}
+
+
+@api.get("/djen/relay-instalar")
+async def djen_relay_instalar():
+    """Script público de instalação do repasse do DJEN na VPS do Brasil (não contém senha: a senha é gerada na própria VPS)."""
+    return Response(content=(ROOT_DIR / "scripts" / "instalar_relay_djen.sh").read_text(encoding="utf-8"), media_type="text/x-shellscript")
 
 
 @api.get("/office/djen/publicacoes")
@@ -26579,6 +26703,54 @@ async def suporte_ia(b: SuporteIn, user=Depends(get_user)):
 
 ACBR_LIMITE_PADRAO = 50  # créditos ACBr (1 crédito = 1 nota emitida/cancelada)
 ACBR_CONSOLE = "https://console.acbr.api.br"
+
+
+# ---------------------------------------------------------------- Apoio: custos fixos reais e ponto de equilíbrio (core/custos)
+import core.custos as _custos  # noqa: E402
+
+
+async def _custos_estado() -> dict:
+    salvos = ((await db.app_settings.find_one({"key": "custos_fixos"}, {"_id": 0})) or {}).get("itens") or {}
+    fixos = _custos.com_valores(salvos)
+    cont: dict = {}
+    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa"}, {"_id": 0, "plano": 1}):
+        pl = _cob.ILIMITADOS.get(sb.get("plano") or "") or {}
+        if pl.get("codigo"):
+            cont[(pl["kind"], pl["codigo"])] = cont.get((pl["kind"], pl["codigo"]), 0) + 1
+    total = sum(cont.values())
+    real = bool(total)
+    mix = {k: Decimal(v) / Decimal(total) for k, v in cont.items()} if real else {("escritorio", "basico"): Decimal("1")}
+    if real:  # acerta o arredondamento para somar 1
+        k0 = next(iter(mix))
+        mix[k0] += Decimal("1") - sum(mix.values())
+    eq = _custos.equilibrio(mix, fixos)
+    return {"itens": [{"chave": c.chave, "rotulo": c.rotulo, "valor": float(c.valor), "confirmado": c.confirmado, "obs": c.obs} for c in fixos],
+            "fixo_confirmado": float(eq["fixo_confirmado"]), "margem_contribuicao": float(eq["margem_contribuicao"]), "clientes_para_empatar": eq["clientes_para_empatar"],
+            "receita_no_equilibrio": float(eq["receita_no_equilibrio"]), "pendentes": eq["pendentes"], "assinantes": total, "mix_real": real,
+            "ticket_medio": float(_custos.ticket_medio(mix)), "custo_medio": float(_custos.custo_medio(mix))}
+
+
+@api.get("/admin/custos-fixos")
+async def admin_custos(admin=Depends(require_admin)):
+    return await _custos_estado()
+
+
+class CustoFixoIn(BaseModel):
+    chave: str = Field(max_length=40)
+    valor: float = Field(ge=0, le=1_000_000)
+    confirmado: bool = True
+
+
+class CustosFixosIn(BaseModel):
+    itens: list[CustoFixoIn] = Field(max_length=30)
+
+
+@api.put("/admin/custos-fixos")
+async def admin_custos_salvar(b: CustosFixosIn, admin=Depends(require_admin)):
+    validas = {c.chave for c in _custos.FIXOS}
+    itens = {i.chave: {"valor": str(_precos.q(i.valor)), "confirmado": i.confirmado} for i in b.itens if i.chave in validas}
+    await db.app_settings.update_one({"key": "custos_fixos"}, {"$set": {"itens": itens, "por": admin["user_id"], "em": now_utc()}}, upsert=True)
+    return await _custos_estado()
 
 
 async def _acbr_cota_checar(esgotou: bool = False) -> dict:

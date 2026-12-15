@@ -15,7 +15,7 @@ API = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/") + "/api"
 import iter169_seed as seed  # noqa: E402
 
 OUT = "/tmp/ui286.json"
-COLS = ("gestao_lanc", "gestao_notas_rec", "gestao_estoque", "gestao_mov", "office_clients", "office_obrigacoes", "office_crm_contatos", "office_crm_tarefas",
+COLS = ("gestao_extrato", "gestao_lanc", "gestao_notas_rec", "gestao_estoque", "gestao_mov", "office_clients", "office_obrigacoes", "office_crm_contatos", "office_crm_tarefas",
         "office_cases", "office_folha", "office_funcionarios", "nfse_emitentes", "nfse_pacote", "nfse_log", "folha_empresas", "folha_funcionarios", "folha_competencias", "folha_eventos", "folha_links", "gestao_envios", "djen_oabs", "djen_coletas", "djen_publicacoes", "portal_acessos")
 
 

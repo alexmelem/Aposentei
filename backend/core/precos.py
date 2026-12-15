@@ -38,7 +38,7 @@ PLANOS = tuple(
 POR_CHAVE = {(p.perfil, p.codigo): p for p in PLANOS}
 MIX = {
     "escritorio": (("ia", Decimal("1.00")),),
-    "contabil": (("declaracao", Decimal("0.45")), ("nota", Decimal("0.55"))),
+    "contabil": (("ia", Decimal("0.31")), ("declaracao", Decimal("0.31")), ("nota", Decimal("0.38"))),  # tabela final dez/2026
     "empresa": (("ia", Decimal("0.30")), ("declaracao", Decimal("0.15")), ("nota", Decimal("0.55"))),
 }
 CUSTO = {
@@ -81,7 +81,16 @@ def preco(perfil: str, codigo: str, ciclo: str = "mensal") -> dict:
         "franquia": franquia(perfil, codigo), "orcamento": p.orcamento,
         "custo_pct": p.custo_pct, "margem_pct": p.margem_pct,
     }
+# Tabela final de preços (dez/2026, aprovada pelo dono): o contábil recebe franquia de IA. Valores fechados, cabem no orçamento de custo.
+FRANQUIA_TABELA = {
+    ("contabil", "basico"): {"leituras": 8, "notas": 38, "declaracoes": 4},
+    ("contabil", "inter"): {"leituras": 30, "notas": 77, "declaracoes": 9},
+    ("contabil", "pro"): {"leituras": 60, "notas": 137, "declaracoes": 17},
+    ("contabil", "volume"): {"leituras": 100, "notas": 330, "declaracoes": 42},
+}
 def franquia(perfil: str, codigo: str) -> dict:
+    if (perfil, codigo) in FRANQUIA_TABELA:
+        return dict(FRANQUIA_TABELA[(perfil, codigo)])
     orc = plano(perfil, codigo).orcamento
     saida = {}
     for tipo, peso in MIX[perfil]:

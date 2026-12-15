@@ -177,3 +177,11 @@
 - Suporte IA: POST /api/suporte/ia {pergunta}; escala assunto de caso; teto 30/dia.
 - Frontend: barra do Meu escritório sem "Conta" (botão Ajustes no topo, testID office-ajustes); CRM com 3 abas (crm-aba-funil, crm-aba-acompanhamento, crm-aba-canais) e subabas (crm-sub-*, crm-canal-*); botão crm-novo-lead/crm-nova-tarefa no topo (sem flutuante); Painel e Relatórios no Início (crm-inicio); DjenCard (djen-card) no Início do escritório; SuporteIA (suporte-ia) em Ajustes; PortalLink (portal-link-gerar) na ficha do cliente; ExcluirEspaco sem X-Office-Id.
 - Testes antigos do modelo de pacote de usos marcados skip. test_gestao_lembrar_uma_vez falha só perto da meia-noite UTC (HOJE do teste em UTC vs servidor em Brasília).
+
+## Iteration 293 (main agent) — conciliação bancária, envio automático do caixa, DJEN via repasse, custos fixos, franquia final do contábil
+- POST /api/office/gestao/extrato (multipart file OFX/CSV; EX-01 413 >3MB; EX-02 422 sem movimentos): marca sozinho a conta única de mesmo valor e vencimento de -45 a +10 dias; dúvidas e sem par ficam em GET /api/office/gestao/extrato; POST /api/office/gestao/extrato/resolver {chave, lanc_id?|ignorar?} (sem lanc_id lança já pago; EX-03 409 se a conta já foi paga). Reimportar não repete (chave = FITID ou hash).
+- Frontend: Gestão > Financeiro card Conciliacao (testIDs conciliacao, conciliacao-importar, conciliacao-resumo, conc-{chave}-{lanc_id}, conc-{chave}-lancar, conc-{chave}-ignorar)
+- Envio automático: PUT /api/office/gestao/contador {email, auto}; Switch caixa-pdf-auto no card do relatório; rotina _caixa_auto_mensal no dia 1 (mês anterior), trava por mês, avisa o dono.
+- DJEN: core/djen usa DJEN_RELAY_URL + DJEN_RELAY_TOKEN (cabeçalho X-Relay-Token) quando existir; scripts/djen_relay.py para a VPS no Brasil. Usuário ainda não tem VPS.
+- Admin: GET/PUT /api/admin/custos-fixos (require_admin) com ponto de equilíbrio pelo mix real de assinaturas; card CustosFixos (custos-fixos, custo-{chave}, custo-{chave}-ok, custos-salvar, custos-equilibrio) em Admin > Ajustes.
+- Franquia final do contábil (tabela do dono): IA 8/30/60/100, notas 38/77/137/330, declarações 4/9/17/42 (core/precos.FRANQUIA_TABELA).

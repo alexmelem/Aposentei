@@ -7,6 +7,7 @@ import { cs, money } from "./crm/estilo";
 import { Opcoes } from "./crm/Folha";
 import { NfseCard } from "./NfseCard";
 import { RelatorioCaixa } from "./RelatorioCaixa";
+import { Conciliacao } from "./Conciliacao";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
@@ -68,6 +69,7 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
         </View>
       ))}
       <Text style={cs.p}>Notas emitidas entram sozinhas em “a receber”; notas de fornecedor lançadas entram em “a pagar”. Você recebe aviso na véspera e no atraso.</Text>
+      <Conciliacao onMudou={load} />
       {empresa ? <RelatorioCaixa mes={d.mes} /> : null}
     </View>
   );

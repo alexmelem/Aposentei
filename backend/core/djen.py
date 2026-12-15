@@ -8,8 +8,17 @@ from core import precos as P
 import os
 # API pública do CNJ (Swagger cnj/pcp 1.0.0): GET /api/v1/comunicacao (consulta, sem login) e GET /api/v1/comunicacao/{hash}/certidao.
 # POST /api/v1/login, POST e DELETE /api/v1/comunicacao são só para tribunais que publicam: o app não usa.
-HOST = os.environ.get("DJEN_HOST", "https://comunicaapi.pje.jus.br")
+# Servidor no Brasil: DJEN_RELAY_URL aponta para o repasse (scripts/djen_relay.py) rodando numa máquina com IP brasileiro;
+# DJEN_RELAY_TOKEN é a senha combinada entre o app e o repasse. Sem eles, chama o CNJ direto.
+HOST = (os.environ.get("DJEN_RELAY_URL") or os.environ.get("DJEN_HOST") or "https://comunicaapi.pje.jus.br").rstrip("/")
 BASE = HOST + "/api/v1/comunicacao"
+
+
+def _cab() -> dict:
+    h = {"Accept": "application/json"}
+    if os.environ.get("DJEN_RELAY_TOKEN"):
+        h["X-Relay-Token"] = os.environ["DJEN_RELAY_TOKEN"]
+    return h
 SUFIXOS_OAB = ("", "-O", "-A", "-N", "-B", "-S", "-E")
 PAGINA_MAX = 50
 COUNT_TETO = 9500
@@ -20,7 +29,8 @@ _QUALQUER_TAG = re.compile(r"<[^>]+>")
 def sanitizar(html: str) -> str:
     """Publicacao e HTML de dezenas de tribunais: tratar como hostil.
     Remover class e style evita UI redressing com CSS utilitario global."""
-    t = _TAG_PERIGOSA.sub(" ", html or "")
+    t = re.sub(r"<(script|style|iframe|object)\b[^>]*>.*?</\1\s*>", " ", html or "", flags=re.I | re.S)  # some com o conteúdo
+    t = _TAG_PERIGOSA.sub(" ", t)
     t = _ATRIBUTO.sub("", t)
     t = _QUALQUER_TAG.sub(" ", t)
     return re.sub(r"\s+", " ", t).strip()
@@ -65,7 +75,7 @@ def _item(bruto: dict, oab: Oab):
 
 
 def certidao_url(hash_: str) -> str:
-    return f"{BASE}/{hash_}/certidao" if hash_ else ""
+    return f"https://comunicaapi.pje.jus.br/api/v1/comunicacao/{hash_}/certidao" if hash_ else ""  # certidão: link público do CNJ (abre no navegador do usuário, no Brasil)
 
 
 async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) -> dict:
@@ -79,7 +89,7 @@ async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) 
         if espera:
             await asyncio.sleep(espera)
         try:
-            r = await cli.get(BASE, params=params, headers={"Accept": "application/json"}, timeout=30)
+            r = await cli.get(BASE, params=params, headers=_cab(), timeout=30)
         except httpx.HTTPError:
             continue
         if r.status_code == 403:

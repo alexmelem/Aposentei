@@ -7,6 +7,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { cs } from "./crm/estilo";
+import { consultarDjenBrasil, janelaBrasilia } from "@/src/utils/djen";
 
 const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
 const isoDe = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -15,7 +16,7 @@ const isoDe = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
 export function DjenCard() {
   const [d, setD] = useState<any>(null);
   const [pubs, setPubs] = useState<any[]>([]);
-  const [oab, setOab] = useState({ numero: "", uf: "" });
+  const [oab, setOab] = useState({ numero: "", uf: "", apelido: "" });
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [venc, setVenc] = useState<Record<string, string>>({});
@@ -47,11 +48,23 @@ export function DjenCard() {
           <TextInput testID="djen-oab-numero" value={oab.numero} onChangeText={(v) => setOab({ ...oab, numero: v })} placeholder="Número da OAB" keyboardType="number-pad" placeholderTextColor={colors.muted} style={[cs.input, { flex: 2 }]} />
           <TextInput testID="djen-oab-uf" value={oab.uf} onChangeText={(v) => setOab({ ...oab, uf: v.toUpperCase().slice(0, 2) })} placeholder="UF" autoCapitalize="characters" placeholderTextColor={colors.muted} style={[cs.input, { flex: 1 }]} />
         </View>
+        <TextInput testID="djen-oab-nome" value={oab.apelido} onChangeText={(v) => setOab({ ...oab, apelido: v })} placeholder="Nome do advogado como sai no diário (opcional)" placeholderTextColor={colors.muted} style={cs.input} />
         <BotaoAcao testID="djen-oab-salvar" icon="plus-circle-outline" title="Monitorar esta OAB" disabled={oab.numero.length < 3 || oab.uf.length !== 2} loading={busy === "add"}
-          onPress={() => run("add", async () => { await api("/office/djen/oabs", { method: "POST", body: JSON.stringify(oab) }); setOab({ numero: "", uf: "" }); return "OAB incluída no monitoramento."; })} />
+          onPress={() => run("add", async () => { await api("/office/djen/oabs", { method: "POST", body: JSON.stringify(oab) }); setOab({ numero: "", uf: "", apelido: "" }); return "OAB incluída no monitoramento."; })} />
       </>) : null}
       {d.ativas ? <BotaoAcao testID="djen-coletar" icon="refresh" title="Buscar publicações agora" loading={busy === "col"}
-        onPress={() => run("col", async () => { const r = await api<any>("/office/djen/coletar", { method: "POST" }); return `${r.novas} publicação(ões) nova(s).`; })} /> : null}
+        onPress={() => run("col", async () => {
+          // consulta feita deste aparelho (no Brasil): OAB + UF e nome, todos os tribunais, últimos 7 dias; o servidor guarda sem repetir
+          const jan = janelaBrasilia(7);
+          let novas = 0, lidas = 0;
+          for (const o of d.oabs) {
+            const itens = await consultarDjenBrasil({ numeroOab: o.numero, ufOab: o.uf, nomeAdvogado: o.apelido || undefined, ...jan });
+            lidas += itens.length;
+            const r = await api<any>("/office/djen/sincronizar", { method: "POST", body: JSON.stringify({ numero: o.numero, uf: o.uf, itens }) });
+            novas += r.novas;
+          }
+          return `${lidas} publicação(ões) encontrada(s) nos últimos 7 dias; ${novas} nova(s).`;
+        })} /> : null}
       {msg ? <Text testID="djen-msg" style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700", textAlign: "center" }]}>{msg.t}</Text> : null}
       {pubs.map((p) => (
         <View key={p.id} style={[cs.card, { gap: spacing.xs }]} testID={`djen-pub-${p.id}`}>

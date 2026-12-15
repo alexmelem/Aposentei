@@ -24,7 +24,7 @@ def cat(perfil):
 
 
 # ---- Catálogo / preços
-@pytest.mark.parametrize("perfil,leituras", [("escritorio", [25, 65, 122]), ("empresa", [7, 19, 36, 75]), ("contabil", [0, 0, 0, 0])])
+@pytest.mark.parametrize("perfil,leituras", [("escritorio", [25, 65, 122]), ("empresa", [7, 19, 36, 75]), ("contabil", [8, 30, 60, 100])])
 def test_catalogo_planos(perfil, leituras):
     d = cat(perfil)
     pl = d["planos"]
