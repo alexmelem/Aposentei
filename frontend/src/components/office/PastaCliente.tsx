@@ -47,7 +47,8 @@ export function PastaCliente({ cid, docs, cliente }: { cid: string; docs: Doc[];
   const [filtro, setFiltro] = useState<Filtro>("todos");
   const mesDe = (d: Doc) => d.mes || (d.enviado_em ? new Date(d.enviado_em).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }).slice(0, 7) : "sem data");
   const meses = Array.from(new Set(docs.map(mesDe))).sort().reverse();
-  const [escolhido, setMes] = useState<string | null>(null);
+  const [escolhido, setEscolhido] = useState<string | null>(null);
+  const setMes = (m: string) => { setEscolhido(m); setFiltro("todos"); };  // ao trocar o mês, volta para Todos
   const mes = escolhido && meses.includes(escolhido) ? escolhido : meses[0] || null;  // acompanha a lista quando os documentos mudam
   const i = mes ? meses.indexOf(mes) : -1;
   const doMes = docs.filter((d) => mesDe(d) === mes);
@@ -75,15 +76,21 @@ export function PastaCliente({ cid, docs, cliente }: { cid: string; docs: Doc[];
           <Text style={s.nome} numberOfLines={2}>{cliente || "Cliente"}</Text>
           <Text style={s.small}>{docs.length} arquivo(s) na pasta</Text>
         </View>
-        <Pressable onPress={() => setComp(true)} style={s.comp} testID="pasta-compartilhar-abrir" accessibilityRole="button">
-          <MaterialCommunityIcons name="share-variant" size={22} color={colors.brandPrimary} />
-          <Text style={s.compT}>Compartilhar</Text>
-        </Pressable>
       </View>
+      <Pressable onPress={() => setComp(true)} style={s.comp} testID="pasta-compartilhar-abrir" accessibilityRole="button">
+        <MaterialCommunityIcons name="share-variant" size={22} color={colors.brandPrimary} />
+        <Text style={s.compT}>Compartilhar a pasta</Text>
+      </Pressable>
       <PastaCompartilhar cid={cid} nomeMes={nomeMes} visivel={comp} onFechar={() => setComp(false)} />
       {erro ? <Text style={[s.small, { color: colors.error, fontWeight: "700" }]} testID="pasta-erro">{erro}</Text> : null}
 
-      {!docs.length ? <Text style={s.small}>Nenhum documento ainda. Envie pelo checklist abaixo ou peça ao cliente.</Text> : (<>
+      {!docs.length ? (
+        <View style={s.vazio} testID="pasta-vazia">
+          <MaterialCommunityIcons name="folder-open-outline" size={36} color={colors.muted} />
+          <Text style={s.nome}>Nenhum documento ainda</Text>
+          <Text style={s.small}>Envie pelo checklist abaixo ou peça ao cliente em “Pedir documentos”.</Text>
+        </View>
+      ) : (<>
         <View style={s.mesNav}>
           <Pressable onPress={() => setMes(meses[i + 1])} disabled={i >= meses.length - 1} style={[s.seta, i >= meses.length - 1 && { opacity: 0.3 }]} testID="pasta-mes-anterior" accessibilityRole="button" accessibilityLabel="Mês anterior">
             <MaterialCommunityIcons name="chevron-left" size={34} color={colors.brandPrimary} />
@@ -106,7 +113,7 @@ export function PastaCliente({ cid, docs, cliente }: { cid: string; docs: Doc[];
           const pendente = !d.fiscal && !d.lido;
           return (
             <View key={d.doc_id} style={s.item} testID={`pasta-${d.fiscal ? "fiscal" : "doc"}-${d.doc_id}`}>
-              <View style={[s.tipo, { backgroundColor: cor }]}><MaterialCommunityIcons name={ic as any} size={30} color={colors.onBrandPrimary} /></View>
+              <View style={[s.tipo, { backgroundColor: cor }]}><MaterialCommunityIcons name={ic as any} size={26} color={colors.onBrandPrimary} /></View>
               <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                   <Text style={[s.nome, { flexShrink: 1, wordBreak: "break-word" } as any]} numberOfLines={3}>{titulo(d)}</Text>
@@ -118,15 +125,21 @@ export function PastaCliente({ cid, docs, cliente }: { cid: string; docs: Doc[];
                 </Text>
                 {!d.fiscal && d.origem !== "Ficha do cliente" ? <Text style={s.small} numberOfLines={1}>{d.origem}</Text> : null}
               </View>
-              {d.baixavel ? (["a", "b"] as const).map((k) => (
+              {d.baixavel ? <View style={{ gap: spacing.xs }}>{(["a", "b"] as const).map((k) => (
                 <Pressable key={k} onPress={() => abrir(d, k === "b")} disabled={!!abrindo} style={s.redondo} testID={`pasta-${k === "b" ? "baixar" : "abrir"}-${d.doc_id}`}
                   accessibilityRole="button" accessibilityLabel={`${k === "b" ? "Baixar" : "Abrir"} ${d.arquivo}`}>
                   {abrindo === `${d.doc_id}-${k}` ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name={k === "b" ? "download" : "eye"} size={24} color={colors.brandPrimary} />}
                 </Pressable>
-              )) : null}
+              ))}</View> : null}
             </View>
           );
-        }) : <Text style={s.small}>Nada deste tipo neste mês.</Text>}
+        }) : (
+          <View style={s.vazio} testID="pasta-vazio-mes">
+            <MaterialCommunityIcons name="folder-open-outline" size={36} color={colors.muted} />
+            <Text style={s.nome}>Nenhum documento deste tipo neste mês</Text>
+            <Text style={s.small}>Toque em Todos ou troque o mês nas setas.</Text>
+          </View>
+        )}
         <Text style={s.resumo} testID="pasta-resumo-mes">{doMes.length} documento(s){naoLidos ? ` · ${naoLidos} ainda não lido(s)` : ""}</Text>
       </>)}
     </View>
@@ -140,9 +153,9 @@ const s = StyleSheet.create({
   avatar: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
   avatarT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
   nome: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
-  small: { fontSize: 15, color: colors.muted, lineHeight: 21 },
-  comp: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary },
-  compT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  small: { fontSize: 16, color: colors.muted, lineHeight: 21 },
+  comp: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 52, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary },
+  compT: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary },
   mesNav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   seta: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   mesT: { flex: 1, textAlign: "center", fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
@@ -151,8 +164,9 @@ const s = StyleSheet.create({
   filtroOn: { backgroundColor: colors.brandPrimary },
   filtroT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  tipo: { width: 52, height: 52, borderRadius: radius.sm, alignItems: "center", justifyContent: "center" },
+  tipo: { width: 44, height: 44, borderRadius: radius.sm, alignItems: "center", justifyContent: "center" },
   ponto: { width: 12, height: 12, borderRadius: 6 },
   redondo: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
+  vazio: { alignItems: "center", gap: spacing.xs, padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceTertiary },
   resumo: { textAlign: "center", padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceTertiary, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
 });

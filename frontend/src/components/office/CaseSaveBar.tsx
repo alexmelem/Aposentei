@@ -52,7 +52,7 @@ export function CaseSaveBar({ office, ferramenta, entrada, disabled }: { office:
       ) : (
         <View style={s.wrap}>{cases.slice(0, 40).map((c) => (
           <Pressable key={c.case_id} testID={`save-case-${c.case_id}`} accessibilityRole="button" onPress={() => setCid(c.case_id)} style={[s.chip, cid === c.case_id && s.chipOn]}>
-            <Text style={[s.chipT, cid === c.case_id && { color: colors.onBrandPrimary }]} numberOfLines={1}>{c.title}</Text>
+            <Text style={[s.chipT, cid === c.case_id && { color: colors.onBrandPrimary }]} numberOfLines={3}>{c.title}</Text>
           </Pressable>
         ))}</View>
       )}
@@ -76,7 +76,7 @@ const s = StyleSheet.create({
   label: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
   small: { fontSize: fontSize.sm, color: colors.muted },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: { flexGrow: 1, minHeight: 44, paddingHorizontal: spacing.sm, alignItems: "center", borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chip: { flexGrow: 1, minHeight: 44, paddingHorizontal: spacing.sm, alignItems: "center", borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, justifyContent: "center", maxWidth: "100%", paddingVertical: spacing.xs },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

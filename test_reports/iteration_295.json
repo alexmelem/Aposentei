@@ -1,0 +1,45 @@
+{
+  "summary": "Frontend-only test of the 'Guia de telas' redesign on the web bundle (/api/web) at 390x844 and 360x780. I tested three roles: the law office owner (test_owner_desat) and two throwaway accounts I created, TEST_ contábil and TEST_ empresa, each with a TEST_ client; the contábil client also got two TEST_ fiscal docs. PASS: navy ScreenHeader (rgb 36,57,107, 64px, back arrow, title on one line, office-ajustes with aria-label 'Ajustes'). PASS: barra-inferior with 4 areas for escritório (Início/Atendimento/Serviços/Financeiro) and contábil (Início/Serviços/Clientes/Fiscal). PASS: office-subabas only appears under Atendimento/Clientes, and the area stays aria-selected while switching CRM/Clientes/Casos. PASS: the contábil sub-selector shows 'Cadastro' instead of repeating 'Clientes'. PASS: scrolled to the bottom of Início and Serviços, the scroll view ends exactly at the top of the bar (711=711 at 360), so nothing is hidden. PASS: no bar or segmented label is clipped at 360. PASS: empty-state blocks pasta-vazia and pasta-vazio-mes have icon + title + hint. PASS: the Compartilhar sheet always shows the 'Links ativos' heading, with pasta-links-vazio when there are no links. PASS: /help and /espaco-servico/* use the navy header. Guide violations found are listed below. No red screens. No console errors from my runs.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ScreenHeader title", "issue": "At 360px 'Minha contabilidade' is cut to 'Minha contabilida…' (22px/800, scrollWidth 211 > clientWidth 208; numberOfLines=1). The guide asks for the title on one line with no cut text. Fix: shrink the title font (e.g. 20px), use adjustsFontSizeToFit with minimumFontScale 0.85, or shorten the title to 'Contabilidade'.", "testID": "header-back", "priority": "MEDIUM"},
+      {"component": "Empresa bottom bar", "issue": "AREAS.empresa has 5 entries and BarraInferior slices to 4, so 'Financeiro' (Gestão) disappears from the bar. Opening Gestão from Visão Geral (e.g. Despesa) leaves no area highlighted (aria-selected none), and there is no bar path back to Financeiro. Decide where Financeiro lives for empresa (inside Fiscal or Início as a sub-section) and keep 4 areas in the definition.", "testID": "barra-inferior", "priority": "MEDIUM"},
+      {"component": "PastaCliente filter after month change", "issue": "Picking 'Notas' and then going to a month without notes shows pasta-vazio-mes, but the 'Notas' pill is no longer rendered (filters only list categories that exist in that month), so no pill is selected (Todos and Guias are both aria-checked=false). Reset filtro to 'todos' when the month changes, or keep the active pill visible.", "testID": "pasta-filtro-notas", "priority": "MEDIUM"},
+      {"component": "PastaCliente header at 360", "issue": "The client name is truncated ('TEST_ Client…', 76px wide, numberOfLines=2) and '2 arquivo(s) na pasta' wraps to 3 lines, because the 'Compartilhar' outline button takes about half the row. Move Compartilhar to its own row below, or make it icon-only.", "testID": "pasta-compartilhar-abrir", "priority": "LOW"},
+      {"component": "CaseSaveBar case chips (service screen)", "issue": "The case choice pill 'Previdenciário · 0010423-88.2024.5.…' is cut by an ellipsis (numberOfLines={1}). The guide forbids cut text on choices/actions. Reference: src/components/office/CaseSaveBar.tsx:55", "testID": "case chips", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Atendimento/Clientes > CRM", "issues": ["Below the top segmented control (Cadastro/CRM/Casos), CrmEscritorio renders a second tab row with AbasTopo (Funil/Acompanhamento/Canais). That makes 3 navigation levels (bar + segment + pills), against the guide's 'ONE section selector row'. Consider making Funil/Acompanhamento/Canais content sections or a single in-content selector without the Segmentado above (CrmEscritorio.tsx, CrmClienteDetalhe.tsx).", "The 'Personalizar o CRM com a IA' button uses an emoji (✨) instead of an icon."]},
+      {"screen": "/fontes, /planos, /(auth)/ajuda", "issues": ["These screens do not use ScreenHeader: /fontes shows a white '← Voltar' text header instead of the navy bar (seen in the screenshot). planos.tsx and (auth)/ajuda.tsx have their own back buttons too (code inspection)."]},
+      {"screen": "Escritório (all areas)", "issues": ["Segmented labels are 14px and bottom bar labels are 13px. That is OK for nav chrome, but below the guide's 16px if it applies to them. The segment widths are uneven (CRM 83px vs Clientes 138px at 360) because flexGrow follows the label length.", "The active bottom-bar item adds a 3px underline under its label, which pushes its icon about 4px higher than the inactive ones (icon y=729 vs 735 at 360). Reserve the underline space on every item (transparent when inactive) so the icons line up.", "In Ajustes (tab Conta) no bottom-bar area is highlighted and the header title stays 'Meu escritório'. The user gets no context that they are in Ajustes. Consider the title 'Ajustes' or a context line.", "Casos: 'Verificar integridade' is a large primary-size outline button and 'Checar conflito' is small, both inside the same card. This gives two competing actions per case."]},
+      {"screen": "Escritório > Ajustes (team list)", "issues": ["A long member e-mail is cut in the middle with an ellipsis ('membro.com.email.bem.c omprido.para.teste@ex…'). Let it wrap fully."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter295.py"],
+  "action_items": [
+    "Make the ScreenHeader title fit at 360 ('Minha contabilidade' is cut): smaller font, adjustsFontSizeToFit, or a shorter title.",
+    "Empresa: reduce AREAS.empresa to 4 areas and choose where Financeiro/Gestão lives, so the bar always highlights the current area.",
+    "PastaCliente: reset the filter to 'todos' when the month changes (or keep the active pill rendered), so a selected pill is always visible.",
+    "PastaCliente header: move 'Compartilhar' to its own row (or make it icon-only) so the client name is not truncated at 360.",
+    "CaseSaveBar.tsx:55: remove numberOfLines={1} on the case chips, or allow 2 lines.",
+    "CRM: avoid a second tab row (AbasTopo Funil/Acompanhamento/Canais) under the top Segmentado.",
+    "Migrate /fontes, /planos and /(auth)/ajuda to ScreenHeader for the navy bar.",
+    "Rename one of the two 'pasta-resumo-mes' testIDs (PastaCliente summary text vs PastaCompartilhar OpcoesPilula). They can collide when the client has an e-mail and the sheet is open."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx:51 AREAS.empresa defines 5 areas while BarraInferior.tsx:13 silently slices to 4. The silent truncation hides a nav area.",
+    "escritorio.tsx:307: the bottom-bar testIDs use the first sub-tab (office-tab-CRM for Atendimento, office-tab-Gestão for Financeiro, office-tab-Carteira for Início). This works, but office-area-{nome} would be clearer.",
+    "Duplicate testID 'pasta-resumo-mes' in PastaCliente.tsx:142 and PastaCompartilhar.tsx:83.",
+    "escritorio.tsx is 340 lines with many inline tab branches. It is still OK, but consider splitting each area into its own component.",
+    "Every file change under backend/tests triggers a uvicorn WatchFiles reload of the backend (seen in backend.err.log). This is harmless but can make tests flaky while files are being edited."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter295.py (new helper: setup/cleanup TEST_ contábil and empresa accounts with one TEST_ client each)"],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "~80% (all requested flows work; 5 UI bugs and several guide violations listed)"},
+  "seed_data_creation": "Created TEST_ Iter295 contábil and empresa users, offices and clients with ui_setup_iter295.py, plus 2 TEST_doc295a/b fiscal docs in office_client_docs. All deleted by id/office_id (verified count 0). No seed or user data was changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use the web bundle at {EXPO_PUBLIC_BACKEND_URL}/api/web/escritorio. Token: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The owner token comes from POST /api/auth/login (field session_token). Use 'python ui_setup_iter295.py setup|cleanup' (writes /tmp/ui295.json) for contábil/empresa accounts with an active CRM trial. To exercise pasta-vazio-mes, insert office_client_docs {doc_id, office_id, client_id, kind:'fiscal', filename, size, created_at (datetime), deleted_at:None} in 2 months, pick a filter that exists only in the newest month, then press pasta-mes-anterior. Bottom-bar testIDs: escritório office-tab-Carteira/CRM/Serviços/Gestão; contábil office-tab-Carteira/Serviços/Clientes/Fiscal. Sub-selector items: office-sub-*. /admin redirects office owners to /escritorio. The browser tool rewrites screenshot paths containing '/' expressions, so use simple names."
+}

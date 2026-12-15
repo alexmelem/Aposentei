@@ -10,7 +10,8 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
-import { AbasTopo, Segmentado } from "@/src/components/ui/Abas";
+import { Segmentado } from "@/src/components/ui/Abas";
+import { BarraInferior } from "@/src/components/BarraInferior";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -47,14 +48,13 @@ type Aba = (typeof TABS)[number];
 const AREAS: Record<string, [string, string, Aba[]][]> = {
   escritorio: [["Início", "home-outline", ["Carteira"]], ["Atendimento", "account-group-outline", ["CRM", "Clientes", "Casos"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Financeiro", "cash-multiple", ["Gestão"]]],
   contabil: [["Início", "home-outline", ["Carteira"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]]],
-  empresa: [["Início", "home-outline", ["Carteira"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]], ["Financeiro", "cash-multiple", ["Gestão"]]],
+  empresa: [["Início", "home-outline", ["Carteira", "Gestão"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]]],  // guia: Financeiro como aba de Início
 };
-const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos" };
+const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos", Carteira: "Visão geral", "Gestão": "Financeiro" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
 export default function Escritorio() {
-  const insets = useSafeAreaInsets();
   const [mine, setMine] = useState<any[] | null>(null);
   const [d, setD] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -140,25 +140,19 @@ export default function Escritorio() {
     </>
   );
 
+  const areas = (AREAS[d?.office?.kind] || AREAS.escritorio).filter(([, , ts]) => d?.role !== "apoio" || !ts.some((t) => t === "Gestão" || t === "Fiscal"));
+  const atual = areas.find(([, , ts]) => ts.includes(tab));
+  const subs = atual && atual[2].length > 1 ? atual[2] : null;
+  const subRotulo = (t: string) => (t === atual?.[0] ? "Cadastro" : SUB_LABEL[t]);  // a subseção nunca repete o nome da área
   return (
     <View style={styles.root}>
       <ScreenHeader title={(d?.office?.kind || perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (d?.office?.kind || perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)/profile" as any)}
         acao={tab === "Conta" ? { texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }
           : { texto: "Ajustes", icone: "account-cog-outline", testID: "office-ajustes", onPress: () => setTab("Conta") }} />
-      {d && !faltaEspaco ? (
+      {d && !faltaEspaco && (subs || tab === "Casos") ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
-            {(() => {
-              const areas = (AREAS[d?.office?.kind] || AREAS.escritorio).filter(([, , ts]) => d?.role !== "apoio" || !ts.some((t) => t === "Gestão" || t === "Fiscal"));
-              const atual = areas.find(([, , ts]) => ts.includes(tab));
-              const abas = <AbasTopo abas={areas.map(([nome, , ts]) => ({ valor: nome, titulo: nome, testID: `office-tab-${ts[0]}` }))} valor={atual?.[0]}
-                onEscolher={(nome) => setTab(areas.find(([n]) => n === nome)![2][0])} />;
-              const subs = atual && atual[2].length > 1 ? atual[2] : null;
-              return <View style={{ flex: 1, gap: spacing.sm, paddingBottom: spacing.sm }}>
-                {abas}
-                {subs ? <Segmentado testID="office-subabas" abas={subs.map((t) => ({ valor: t, titulo: SUB_LABEL[t], testID: `office-sub-${t}` }))} valor={tab} onEscolher={setTab} /> : null}
-              </View>;  // modelo: abas do mesmo tamanho em uma linha; subabas em controle segmentado
-            })()}
+            {subs ? <Segmentado testID="office-subabas" abas={subs.map((t) => ({ valor: t, titulo: subRotulo(t), testID: `office-sub-${t}` }))} valor={tab} onEscolher={setTab} /> : null}
             {tab === "Casos" ? <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
               <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
@@ -166,7 +160,7 @@ export default function Escritorio() {
           </View>
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
+      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {msg ? <Text testID="office-msg" style={[styles.t, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         {assento ? (
           <View style={styles.card} testID="office-assento-bloqueado">
@@ -310,6 +304,8 @@ export default function Escritorio() {
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
+      {d && !faltaEspaco ? <BarraInferior areas={areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))} ativa={atual?.[0]}
+        aoTrocar={(nome) => setTab(areas.find(([n]) => n === nome)![2][0])} /> : null}
     </View>
   );
 }
@@ -320,7 +316,7 @@ const styles = StyleSheet.create({
   caseIcon: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   bar: { borderBottomWidth: 1, borderBottomColor: colors.divider, backgroundColor: colors.surface },
-  barIn: { width: "100%", maxWidth: 1800, alignSelf: "center", paddingHorizontal: spacing.md, paddingTop: spacing.sm, gap: spacing.sm },
+  barIn: { width: "100%", maxWidth: 1800, alignSelf: "center", paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.sm },
   search: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceTertiary },
   searchIn: { flex: 1, minHeight: 44, fontSize: fontSize.sm, color: colors.onSurface },
   tabs: { flexDirection: "row", gap: spacing.xs, paddingBottom: spacing.sm },

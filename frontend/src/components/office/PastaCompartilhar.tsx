@@ -55,7 +55,8 @@ export function PastaCompartilhar({ cid, nomeMes, visivel, onFechar }: { cid: st
         </Pressable>
         {aviso("link")}
 
-        {d.links.length ? <PassoTitulo>Links ativos</PassoTitulo> : null}
+        <PassoTitulo>Links ativos</PassoTitulo>
+        {!d.links.length && !d.erro ? <Text style={es.small} testID="pasta-links-vazio">Nenhum link ativo. Escolha acima e toque em “Criar e enviar link”.</Text> : null}
         {d.links.map((l) => (
           <View key={l.token} style={[es.bloco, { flexDirection: "row", alignItems: "center" }]} testID={`pasta-link-${l.token}`}>
             <View style={{ flex: 1, gap: 2 }}>
@@ -79,7 +80,7 @@ export function PastaCompartilhar({ cid, nomeMes, visivel, onFechar }: { cid: st
           </View>
           {d.tem_email || !d.erro ? <Text style={es.small}>{d.tem_email ? "Todo começo de mês o cliente recebe um e-mail com as notas, guias e recibos do mês anterior, com um link seguro para baixar cada um." : d.erro ? "" : "Cadastre o e-mail do cliente para ligar o resumo mensal."}</Text> : null}
           {d.tem_email ? (<>
-            <OpcoesPilula testID="pasta-resumo-mes" valor={passado} onEscolher={setPassado} opcoes={[{ valor: true, titulo: "Mês passado" }, { valor: false, titulo: "Este mês" }]} />
+            <OpcoesPilula testID="pasta-resumo-periodo" valor={passado} onEscolher={setPassado} opcoes={[{ valor: true, titulo: "Mês passado" }, { valor: false, titulo: "Este mês" }]} />
             <Pressable disabled={!!busy} style={es.secundario} testID="pasta-resumo-agora" accessibilityRole="button"
               onPress={() => rodar("agora", async () => { const r = await api<any>(`/office/clients/${cid}/pasta/resumo/enviar`, { method: "POST", body: JSON.stringify(passado ? {} : { mes: mesAtual() }) }); return `E-mail enviado com ${r.arquivos} arquivo(s) de ${nomeMes(r.mes)}.`; })}>
               {busy === "agora" ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="email-fast-outline" size={22} color={colors.brandPrimary} />}

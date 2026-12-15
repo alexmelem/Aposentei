@@ -31,7 +31,7 @@ export function Segmentado<T extends string>({ abas, valor, onEscolher, testID }
         return (
           <Pressable key={a.valor} testID={a.testID} onPress={() => onEscolher(a.valor)} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on}
             style={[s.segI, { flexGrow: a.titulo.length + 4 }, i > 0 && s.segSep, on && s.pilOn]}>
-            <Text style={[s.pilT, on && s.on]} numberOfLines={2}>{a.titulo}</Text>
+            <Text style={[s.pilT, s.segT, on && s.on]} numberOfLines={2}>{a.titulo}</Text>
           </Pressable>
         );
       })}
@@ -47,5 +47,6 @@ const s = StyleSheet.create({
   on: { color: colors.onBrandPrimary },
   seg: { flexDirection: "row", borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary, overflow: "hidden", backgroundColor: colors.surface },
   segI: { flexBasis: 0, minHeight: 52, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  segT: { fontSize: 16 },
   segSep: { borderLeftWidth: 1.5, borderLeftColor: colors.brandPrimary },
 });

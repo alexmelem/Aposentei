@@ -1,20 +1,18 @@
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { OFFICIAL_SOURCES } from "@/src/components/OfficialNotice";
 import { DISCLAIMER_URL } from "@/src/components/AiNotice";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 
 /** Aviso legal (app não oficial) + lista das fontes oficiais do governo usadas nas informações do app. */
 export default function Fontes() {
   const insets = useSafeAreaInsets();
   return (
-    <ScrollView style={styles.root} contentContainerStyle={{ padding: spacing.md, paddingTop: insets.top + spacing.md, paddingBottom: insets.bottom + spacing.xxl, gap: spacing.md }} testID="fontes-screen">
-      <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))} style={styles.back} accessibilityRole="button" testID="fontes-back">
-        <MaterialCommunityIcons name="arrow-left" size={24} color={colors.onSurface} />
-        <Text style={styles.backT}>Voltar</Text>
-      </Pressable>
+    <View style={styles.root}>
+    <ScreenHeader title="Fontes oficiais" />
+    <ScrollView style={styles.root} contentContainerStyle={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.xxl, gap: spacing.md }} testID="fontes-screen">
       <Text style={styles.h1}>Aviso legal e fontes oficiais</Text>
 
       <View style={styles.warn} testID="fontes-disclaimer">
@@ -47,6 +45,7 @@ export default function Fontes() {
       ))}
       <Text style={styles.note}>Telefone oficial do INSS: 135 (ligação gratuita de telefone fixo).</Text>
     </ScrollView>
+    </View>
   );
 }
 

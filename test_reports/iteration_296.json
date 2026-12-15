@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend retest of the iter295 'Guia de telas' fixes, run on the web bundle (/api/web) at 360x780, with 390x844 also checked for the law office. Accounts: the law owner (test_owner_desat) plus TEST_ contábil and empresa accounts from ui_setup_iter295.py, with extra TEST_ data from ui_extra_iter296.py. 6 of 7 items PASS, 1 FAIL. PASS: the contábil title 'Minha contabilidade' is 20px and fits on one line at 360 (scrollWidth 208 = clientWidth 208). PASS: empresa bar is Início/Serviços/Clientes/Fiscal; Início shows 'Visão geral | Financeiro' (office-sub-Carteira / office-sub-Gestão, 16px, 52px tall); Financeiro opens the GestaoCard and Início stays aria-selected. PASS: Pasta do cliente resets the filter to Todos when the month changes, in both directions (notas→anterior→todos; recibos→proximo→todos). The client name is not truncated (242px, no overflow), and pasta-compartilhar-abrir sits on its own full-width 52px row. PASS: the sheet uses pasta-resumo-periodo-true/false, the toggle works (checked state follows the tap), and pasta-resumo-mes appears only in PastaCliente. PASS: /fontes uses the navy ScreenHeader (rgb 36,57,107, 64px) with header-back (48x48) and title 'Fontes oficiais'. PASS: all bottom-bar icons sit at the same top (717 at 360, 781 at 390), active or not, and no bar label is cut. PASS (regression): law office bar Início/Atendimento/Serviços/Financeiro; under Atendimento, CRM/Clientes/Casos switching keeps Atendimento aria-selected; office-search shows only on Casos; no horizontal overflow at 360 or 390. FAIL: CaseSaveBar chips. Long case titles are not ellipsized now, but they no longer wrap either: the chip grows to its text width (784px inside a 294px container) and the text runs past the card edge. No red screens, no page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CaseSaveBar case chips", "issue": "At 360, a long case title (for example 'Atendimento de Maria Aparecida dos Santos ...') makes the chip 784px wide in a 294px container, so the text overflows and is clipped at the card edge. Any title longer than about 32 characters overflows. Cause: chip has flexGrow:1 but no maxWidth, so in a flexWrap row it takes its intrinsic text width. Verified in the DOM: adding maxWidth '100%' makes the chip 294px and the text wraps to 3 lines (then ellipsis), as intended. Reference: /app/frontend/src/components/office/CaseSaveBar.tsx:79", "testID": "save-case-{case_id}", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CaseSaveBar", "issues": ["When the chip text wraps, it has no vertical padding and touches the top and bottom borders. Add paddingVertical: spacing.xs and textAlign: 'center'."]},
+      {"screen": "Pasta do cliente (360)", "issues": ["File cards: with the 52px icon and two 48px round buttons, the title column is only about 90px wide, so names break mid-word ('NFe_TEST / _novembr / o · XML'). Consider putting the open and download buttons under the text at narrow widths."]},
+      {"screen": "BarraInferior", "issues": ["Area labels are 13px, below the guide's 16px minimum for text (BarraInferior.tsx:30). Mentioned for the main agent to decide."]},
+      {"screen": "Empresa Início > Financeiro", "issues": ["Under the 'Visão geral | Financeiro' sub-selector, GestaoCard adds its own internal tab row (Financeiro / Notas lançadas / ...). This is a second tab row, the same pattern as the known CRM issue, and 'Financeiro' appears twice."]},
+      {"screen": "/fontes", "issues": ["Header title 'Fontes oficiais' is repeated almost verbatim by the H1 'Aviso legal e fontes oficiais' (minor)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter295.py", "/app/backend/tests/ui_extra_iter296.py"],
+  "action_items": [
+    "CaseSaveBar.tsx:79: add maxWidth: '100%' to s.chip (plus paddingVertical: spacing.xs, and textAlign: 'center' on chipT) so long case titles wrap to up to 3 lines inside the card.",
+    "Optional: give the PastaCliente file-card title more width at 360; review the 13px bottom-bar labels against the 16px rule; consider removing GestaoCard's internal tab row under empresa Financeiro."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx:11 imports useSafeAreaInsets but never uses it.",
+    "fontes.tsx: styles.back and styles.backT are no longer used since the switch to ScreenHeader; styles.root is applied to both the wrapper View and the ScrollView."
+  ],
+  "updated_files": ["/app/backend/tests/ui_extra_iter296.py (new test helper only; no app code changed)"],
+  "success_rate": {"backend": "N/A", "frontend": "86% (6/7 retest items pass; CaseSaveBar fails)"},
+  "seed_data_creation": "TEST_ contábil and empresa accounts and offices, 2 TEST_ clients (one with email delivered@resend.dev, set directly in the DB), 3 TEST_ fiscal docs and 2 TEST_ cases. All removed with ui_setup_iter295.py cleanup. No emails were sent.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web bundle: {EXPO_PUBLIC_BACKEND_URL}/api/web/<route>. Token: localStorage 'inss_facil_token' = JSON string. Run 'python ui_setup_iter295.py setup', then 'python ui_extra_iter296.py' (adds docs in 2 months, 2 empresa cases including a long title, owner token to /tmp/ui295.json). To reach CaseSaveBar: /office-empresa?office=<empresa oid>, then tap empresa-nao-sei until empresa-entrega appears. The PastaCompartilhar resumo block only renders when office_clients.email is set (not 'contact'). Cleanup: 'python ui_setup_iter295.py cleanup'.",
+  "rca_of_issue": "CaseSaveBar: removing numberOfLines=1 alone is not enough. In a row with flexWrap, a Pressable with flexGrow:1 and no width limit sizes to its unwrapped text, so the Text never gets a narrower width to wrap into. A maxWidth: '100%' (or flexShrink: 1 with minWidth: 0) on the chip fixes it."
+}
