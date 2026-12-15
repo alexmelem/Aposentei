@@ -43,7 +43,7 @@ export function ServicosEspaco({ servicos, wide, onAbrirOutro }: { servicos: Ser
                     </View>
                   </View>
                   <View style={s.meta}>
-                    {x.pode ? <Text style={s.pill}>{x.creditos ? `${x.creditos} crédito${x.creditos > 1 ? "s" : ""} de IA` : "Sem gastar crédito"}</Text> : <Text style={[s.pill, s.pillOff]}>Indisponível</Text>}
+                    {x.pode ? <Text style={s.pill}>{x.creditos ? `${x.creditos} crédito${x.creditos > 1 ? "s" : ""} de IA` : "Sem gastar crédito"}</Text> : <Text style={[s.pill, s.pillOff]}>{(x as any).travado ? "Travado" : "Indisponível"}</Text>}
                     {x.descricao ? (
                       <Pressable testID={`servico-info-${x.slug}`} onPress={() => setAberto(info ? null : x.slug)} style={s.info} accessibilityRole="button" accessibilityState={{ expanded: info }}>
                         <MaterialCommunityIcons name="lightbulb-on-outline" size={16} color={colors.brandPrimary} />

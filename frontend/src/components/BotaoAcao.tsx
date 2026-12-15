@@ -24,7 +24,7 @@ export function BotaoAcao({ title, onPress, disabled, loading, testID, icon = "c
 
 const s = StyleSheet.create({
   wrap: { width: "100%", alignItems: "center", marginTop: spacing.xs },
-  btn: { width: "100%", maxWidth: 420, minHeight: 56, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm,
+  btn: { width: "100%", minHeight: 56, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.sm,
     paddingHorizontal: spacing.lg, borderRadius: radius.md, elevation: 2, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
 });

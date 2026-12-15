@@ -1,0 +1,134 @@
+from __future__ import annotations
+import asyncio
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+import httpx
+from core import precos as P
+import os
+# API pública do CNJ (Swagger cnj/pcp 1.0.0): GET /api/v1/comunicacao (consulta, sem login) e GET /api/v1/comunicacao/{hash}/certidao.
+# POST /api/v1/login, POST e DELETE /api/v1/comunicacao são só para tribunais que publicam: o app não usa.
+HOST = os.environ.get("DJEN_HOST", "https://comunicaapi.pje.jus.br")
+BASE = HOST + "/api/v1/comunicacao"
+SUFIXOS_OAB = ("", "-O", "-A", "-N", "-B", "-S", "-E")
+PAGINA_MAX = 50
+COUNT_TETO = 9500
+BACKOFF = (1, 2, 4, 8)
+_TAG_PERIGOSA = re.compile(r"<\s*/?\s*(script|style|iframe|object|embed|link|meta)\b[^>]*>", re.I)
+_ATRIBUTO = re.compile(r"\s(class|style|id|on\w+)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", re.I)
+_QUALQUER_TAG = re.compile(r"<[^>]+>")
+def sanitizar(html: str) -> str:
+    """Publicacao e HTML de dezenas de tribunais: tratar como hostil.
+    Remover class e style evita UI redressing com CSS utilitario global."""
+    t = _TAG_PERIGOSA.sub(" ", html or "")
+    t = _ATRIBUTO.sub("", t)
+    t = _QUALQUER_TAG.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+def normalizar_oab(numero: str) -> str:
+    return re.sub(r"\D", "", numero or "")
+@dataclass(frozen=True)
+class Oab:
+    numero: str
+    uf: str
+    def variantes(self) -> tuple:
+        n = normalizar_oab(self.numero)
+        return tuple(n + s for s in SUFIXOS_OAB)
+@dataclass(frozen=True)
+class Publicacao:
+    id: str
+    processo: str
+    tribunal: str
+    orgao: str
+    tipo: str
+    disponibilizacao: date
+    texto: str
+    oab: str
+    uf: str
+    link: str = ""
+    hash: str = ""
+def _item(bruto: dict, oab: Oab):
+    """Campos da resposta oficial: id, data_disponibilizacao, siglaTribunal, tipoComunicacao, nomeOrgao, texto, numero_processo, link, hash."""
+    try:
+        dia = bruto.get("data_disponibilizacao") or bruto.get("datadisponibilizacao") or bruto.get("dataDisponibilizacao")
+        return Publicacao(
+            id=str(bruto.get("id") or ""),
+            processo=str(bruto.get("numeroprocessocommascara") or bruto.get("numero_processo") or ""),
+            tribunal=str(bruto.get("siglaTribunal") or ""),
+            orgao=str(bruto.get("nomeOrgao") or ""),
+            tipo=str(bruto.get("tipoComunicacao") or ""),
+            disponibilizacao=date.fromisoformat(str(dia)[:10]),
+            texto=sanitizar(str(bruto.get("texto") or "")),
+            oab=oab.numero, uf=oab.uf,
+            link=str(bruto.get("link") or ""), hash=str(bruto.get("hash") or ""))
+    except (ValueError, TypeError):
+        return None
+
+
+def certidao_url(hash_: str) -> str:
+    return f"{BASE}/{hash_}/certidao" if hash_ else ""
+
+
+async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) -> dict:
+    params = {
+        "numeroOab": sufixo, "ufOab": oab.uf,
+        "dataDisponibilizacaoInicio": de.isoformat(),
+        "dataDisponibilizacaoFim": ate.isoformat(),
+        "pagina": pagina, "itensPorPagina": PAGINA_MAX,
+    }
+    for espera in (0,) + BACKOFF:
+        if espera:
+            await asyncio.sleep(espera)
+        try:
+            r = await cli.get(BASE, params=params, headers={"Accept": "application/json"}, timeout=30)
+        except httpx.HTTPError:
+            continue
+        if r.status_code == 403:
+            raise PermissionError("djen_geo_bloqueado: execute de IP brasileiro")
+        if r.status_code >= 500:
+            continue
+        if r.status_code == 200:
+            return r.json()
+    raise ConnectionError("djen_indisponivel")
+async def coletar(oab: Oab, de: date, ate: date) -> tuple:
+    vistos = {}
+    metricas = {"requisicoes": 0, "paginas_vazias": 0, "particionado": 0}
+    async with httpx.AsyncClient() as cli:
+        for sufixo in oab.variantes():
+            dia = de
+            while dia <= ate:
+                pagina = 1
+                while True:
+                    j = await _pagina(cli, oab, dia, dia, pagina, sufixo)
+                    metricas["requisicoes"] += 1
+                    count = int(j.get("count") or 0)
+                    itens = j.get("items") or []
+                    if count > COUNT_TETO:
+                        metricas["particionado"] += 1
+                        break
+                    if not itens:
+                        if pagina == 1:
+                            metricas["paginas_vazias"] += 1
+                        elif pagina * PAGINA_MAX < count:
+                            continue
+                        break
+                    for bruto in itens:
+                        p = _item(bruto, oab)
+                        if p and p.id:
+                            vistos[p.id] = p
+                    if pagina * PAGINA_MAX >= count:
+                        break
+                    pagina += 1
+                dia += timedelta(days=1)
+    return list(vistos.values()), metricas
+def pode_monitorar(plano: str, ativas: int, nova: bool = True) -> dict:
+    limite = P.oabs_do_plano(plano)
+    total = ativas + (1 if nova else 0)
+    excedente = max(0, total - limite)
+    return {"permitido": total <= limite, "ativas": ativas, "limite": limite,
+            "excedente": excedente, "valor_excedente": P.q(P.OAB_EXTRA * excedente)}
+def prazo_sugerido(pub: Publicacao, dias_uteis: int = 15) -> date:
+    d, n = pub.disponibilizacao, 0
+    while n < dias_uteis:
+        d += timedelta(days=1)
+        n += d.weekday() < 5
+    return d

@@ -104,8 +104,8 @@ function PlanosTela() {
           <Text style={styles.h1} accessibilityRole="header">Escolha seu plano</Text>
         </View>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
-        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês (não acumulam).{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
-        <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário e no Pró. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>
+        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito da franquia do mês (não acumula): veja o número em cada plano. Notas fiscais e declarações também têm franquia; acima dela, o excedente nunca passa do valor do plano seguinte.{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
+        <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário, no Pró e no Volume. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>
         <CodigoIndicacao />
         {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} adicional={marcaPreco} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
 

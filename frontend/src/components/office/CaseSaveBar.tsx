@@ -76,7 +76,7 @@ const s = StyleSheet.create({
   label: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
   small: { fontSize: fontSize.sm, color: colors.muted },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
-  chip: { minHeight: 44, maxWidth: 220, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
+  chip: { flexGrow: 1, minHeight: 44, paddingHorizontal: spacing.sm, alignItems: "center", borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   btn: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

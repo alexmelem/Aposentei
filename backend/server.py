@@ -14019,6 +14019,28 @@ async def espaco_ativo(body: EspacoAtivoIn, req: Request, user=Depends(get_user)
     return {"ok": True, "office_id": body.office_id}
 
 
+_esp_permitido_base = _esp.servico_permitido
+
+
+def _servico_permitido_v1(kind: str, slug: str, cnpj=None, oab=None) -> dict:
+    """Trava do registro único (core/servicos.TRAVAS) antes da regra do espaço: o serviço aparece travado, com motivo e o papel exigido."""
+    from core import servicos as _sv
+    motivo = _sv.TRAVAS.get(slug, {}).get(kind)
+    if motivo:
+        return {"pode": False, "codigo": "TR-SV", "travado": True, "motivo": motivo, "papel_exigido": "Responsável técnico (advogado com OAB)",
+                "texto": f"Serviço travado neste perfil: {motivo}. Peça a um advogado responsável técnico ou use um espaço de escritório."}
+    return _esp_permitido_base(kind, slug, cnpj, oab)
+
+
+_esp.servico_permitido = _servico_permitido_v1
+
+
+def _etapa_de(slug: str) -> dict:
+    from core import servicos as _sv
+    s_ = _sv.POR_SLUG.get(slug)
+    return {"etapa": s_.etapa, "etapa_nome": f"{s_.etapa}. {s_.etapa_nome}"} if s_ else {"etapa": 9, "etapa_nome": "Outros"}
+
+
 @api.get("/espaco/servicos")
 async def espaco_servicos(ctx=Depends(office_ctx)):
     """Catálogo do espaço resolvido na sessão, cada serviço com a trava já aplicada (pode ou recusa com texto TR)."""
@@ -14033,7 +14055,8 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
         tr = _esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)  # trava primeiro: o "nome" curto dela não sobrepõe o nome do catálogo
         proprios.append({**tr, "slug": x["slug"], "nome": (prat.get(x["slug"]) or {}).get("nome") or x["nome"], "ordem": int(x["ordem"] or 0) + (1000 if tr.get("outro_perfil") else 0),
                          "descricao": (prat.get(x["slug"]) or {}).get("descricao"), "creditos": await _espaco_custo(ctx, x["slug"]),  # o mesmo custo da página do serviço e da cobrança
-                         "grupo": GRUPO_OUTRO.get(tr.get("outro_perfil")) or (prat.get(x["slug"]) or {}).get("grupo")})
+                         **_etapa_de(x["slug"]), "destaque": x["slug"] in _srv.DESTAQUES.get(kind, ()),
+                         "grupo": GRUPO_OUTRO.get(tr.get("outro_perfil")) or _etapa_de(x["slug"])["etapa_nome"]})
     # dez/2026: serviços dos outros perfis, usados no mesmo espaço (sem criar outra empresa ou escritório)
     vistos, outros = {x["slug"] for x in proprios}, []
     for x in _esp.SERVICOS:
@@ -14044,8 +14067,9 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
         tr = _esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)
         if tr.get("pode"):
             outros.append({**tr, "slug": x["slug"], "nome": it.get("nome") or x["nome"], "ordem": 1000 + int(x["ordem"] or 0), "descricao": it.get("descricao"),
-                           "creditos": await _espaco_custo(ctx, x["slug"]), "grupo": GRUPO_OUTRO.get(x["perfil_catalogo"], "De outro perfil"), "outro_perfil": x["perfil_catalogo"]})
-    return {"kind": kind, "servicos": proprios + outros}
+                           "creditos": await _espaco_custo(ctx, x["slug"]), "grupo": GRUPO_OUTRO.get(x["perfil_catalogo"], "De outro perfil"), "outro_perfil": x["perfil_catalogo"], **_etapa_de(x["slug"])})
+    proprios.sort(key=lambda i: (i["etapa"], not i.get("destaque"), i["ordem"]))  # ordem de uso: etapas 1 a 6, destaques primeiro
+    return {"kind": kind, "servicos": proprios + outros, "etapas": [{"numero": n, "nome": nm} for n, nm in _srv.ETAPAS]}
 
 
 @api.get("/espaco/servico/{slug}")
@@ -16105,12 +16129,8 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
         vinc = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "documento": _ic.so_digitos(contribuinte), "removido_em": None}, {"_id": 0, "vinc_id": 1, "client_id": 1}) or {}
     cobra = sv["tipo"] in _ic.REQ_POR_CREDITO and not ctx.get("isento")
     quem = ctx.get("cobra_office_id") or ctx["office_id"]
-    if cobra:  # sem saldo para o próximo crédito, não chama o Serpro
-        pend = (await db.integra_contador_pacote.find_one({"office_id": quem, "tipo": sv["tipo"]}, {"_id": 0, "pendentes": 1}) or {}).get("pendentes", 0)
-        if pend == 0 and (await _cob.saldo(db, quem))["total"] < 1:
-            sub = await db.subscriptions.find_one({"office_id": quem, "ilimitado": True, "status": "ativa"}, {"_id": 1})
-            if not sub:
-                raise HTTPException(status_code=402, detail={"codigo": "IC-15", "texto": "Sem créditos para consultar o Serpro. Compre créditos para continuar."})
+    if cobra:  # sem assinatura, não chama o Serpro
+        await _franquia_uso(ctx, "declaracoes", so_conferir=True)
     tok = await _ic_token_procurador(ctx["office_id"], est["cnpj_autor"])
     try:
         r = await run_in_threadpool(_ic.chamar, sv["tipo"], est["cnpj_autor"], contribuinte, sv, dados, tok)
@@ -16125,12 +16145,7 @@ async def _ic_executar(ctx: dict, est: dict, servico: str, contribuinte: str, da
     creditos = 0
     if r["status_http"] == 200 and cobra:  # créditos do plano: 1 crédito abre um pacote de N requisições do mesmo tipo
         mes = datetime.now(TZ).strftime("%Y-%m")
-        pk = await db.integra_contador_pacote.find_one_and_update({"office_id": quem, "tipo": sv["tipo"], "pendentes": {"$gt": 0}}, {"$inc": {"pendentes": -1}})
-        if not pk:
-            with suppress(_cob.SaldoInsuficiente, _cob.LimiteUso, _cob.Bloqueado):
-                await _cob.consumir(db, quem, f"ic:{uuid.uuid4().hex}", "integra-contador", False, False, ctx["user_id"], "contabil")
-                creditos = 1
-            await db.integra_contador_pacote.update_one({"office_id": quem, "tipo": sv["tipo"]}, {"$set": {"pendentes": _ic.REQ_POR_CREDITO[sv["tipo"]] - 1}}, upsert=True)
+        await _franquia_uso(ctx, "declaracoes")  # franquia de declarações do plano; acima dela, excedente na fatura
         await db.integra_contador_cobranca.insert_one({"office_id": ctx["office_id"], "mes": mes, "tipo": sv["tipo"], "servico": servico, "valor_centavos": 0, "creditos": creditos,
                                                        "fatura_id": "creditos", "contribuinte": _ic.so_digitos(contribuinte)[-4:], "user_id": ctx["user_id"], "em": now_utc()})
     return {**r, "resumo": _ic.resumo(r), "creditos_usados": creditos}
@@ -18996,9 +19011,9 @@ async def _ilim_pf_plano(user_id: str) -> Optional[str]:
 def _pf_creditos(item: dict) -> int:
     """Crédito do serviço na assinatura do consumidor = preço avulso em reais (o maior serviço do catálogo vale o seu preço em créditos).
     Serviço só de cálculo (sem IA) não gasta crédito."""
-    if item.get("slug") in _cob.SEM_IA or not (item.get("preco_centavos") or item.get("preco_mensal_centavos")):
+    if item.get("slug") not in _srv.POR_SLUG or not (item.get("preco_centavos") or item.get("preco_mensal_centavos")):
         return 0
-    return 1  # v4: 1 crédito por serviço que usa IA
+    return _srv.credito(item["slug"])
 
 
 async def _ilim_pf_uso(user_id: str) -> dict:
@@ -21702,7 +21717,7 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         if pl not in _cob.LIMITE_MES or body.pacote_usos not in [x["creditos"] for x in _cob.pacotes_uso(pl)]:
             raise HTTPException(status_code=400, detail="pacote_usos_invalido")
         itens.append({"tipo": "pacote_usos", "codigo": "pacote_usos", "descricao": f"Pacote de {body.pacote_usos} créditos adicionais de IA",
-                      "valor": _cob.PACOTES_IA[body.pacote_usos], "usos": body.pacote_usos})
+                      "valor": _cob.valor_pacote(pl, body.pacote_usos), "usos": body.pacote_usos})
     if not body.plano:
         itens = [dict(i, valor=_cob.preco_assento_extra(plano_precos)) if i["codigo"] == "assento" else i for i in itens]
     elif not ctx.get("isento") and (not sub.get("ilimitado") or sub.get("status") != "ativa" or sub.get("cancelada_em")):
@@ -21779,7 +21794,7 @@ async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optio
     if not off:
         return None
     mensal = s.get("periodicidade") == "mensal"
-    plano = _cob.plano_renovacao(s["plano"])  # assinatura antiga: renova já na nova (o valor antigo vale até o fim do ciclo pago)
+    plano = s.get("subir_para") or _cob.plano_renovacao(s["plano"])  # teto: o uso alcançou o plano seguinte → renova nele  # assinatura antiga: renova já na nova (o valor antigo vale até o fim do ciclo pago)
     if plano not in _cob.ILIMITADOS:
         plano = None
     per = s["periodicidade"] if s.get("periodicidade") in _cob.CICLOS else "mensal"  # ciclo antigo (trimestral) renova no mensal
@@ -22003,17 +22018,8 @@ async def _texts_cleanup_once():
 
 # ---------------------------------------------------------------- Motores dos serviços (contador, empresa, conferências do advogado, imposto e contribuição)
 import motores as _mot  # noqa: E402
+from core import servicos as _srv  # noqa: E402
 
-_cob.SEM_IA.update(_mot.MOTOR_DE)  # motores de cálculo não usam IA: liberados na assinatura
-for _itens_ in _cob.CATALOGO.values():  # as tabelas mostram 0 crédito também para esses serviços (mesma regra da cobrança)
-    for _it_ in _itens_:
-        if isinstance(_it_, dict) and _it_.get("slug") in _cob.SEM_IA and _it_.get("creditos") is not None:
-            _it_["creditos"] = 0
-            if _it_.get("creditos_reaproveitamento") is not None:
-                _it_["creditos_reaproveitamento"] = 0
-for _lst in _cob.CATALOGO.values():
-    for _it in _lst:
-        _it["usa_ia"] = _it["slug"] not in _cob.SEM_IA  # a tela mostra "liberado na assinatura" ou "usa créditos de IA"
 for _sl in _mot.MOTOR_DE:  # o crédito sai quando o resultado é gerado (mesma entrada não cobra duas vezes)
     FERRAMENTA_SLUG[f"motor:{_sl}"] = {k: _sl for k in ("escritorio", "contabil", "empresa") if any(i["slug"] == _sl for i in _cob.CATALOGO.get(k, []))}
 CORRELATOS.update({"planejamento-empresario": ["simulacao-beneficio", "guia-contribuicao-atraso"], "isencao-ir-doenca-grave": ["revisao-beneficio", "restituicao-teto"], "restituicao-teto": ["guia-contribuicao-atraso", "simulacao-beneficio"],
@@ -25439,11 +25445,11 @@ async def _crm_cobrar(ctx: dict, n: int) -> Optional[str]:
         raise HTTPException(status_code=402, detail="saldo_insuficiente")
 
 
-CRM_PLANOS_NIVEL = ("_inter", "_pro")  # dez/2026: o CRM vem incluído (sem custo) só nas assinaturas Intermediário e Pró
+CRM_PLANOS_NIVEL = ("_inter", "_pro", "_volume")  # o CRM vem incluído (sem custo) nas assinaturas Intermediário, Pró e Volume
 
 
 async def _crm_plano(ctx: dict) -> tuple:
-    """(liberado, nome do nível): CRM incluso no Intermediário e no Pró; conta interna (isenta) sempre liberada."""
+    """(liberado, nome do nível): CRM incluso no Intermediário, no Pró e no Volume; conta interna (isenta) sempre liberada."""
     if ctx.get("isento"):
         return True, "Conta interna"
     sub = await db.subscriptions.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "status": "ativa"},  # cancelada vale até o fim do ciclo pago
@@ -25511,7 +25517,7 @@ async def crm_teste(ctx=Depends(office_ctx)):
 
 
 async def crm_ctx(ctx=Depends(office_ctx)) -> dict:
-    """CRM só no Intermediário e no Pró (incluído, sem custo); os serviços com IA dentro do CRM continuam gastando crédito."""
+    """CRM só no Intermediário, no Pró e no Volume (incluído, sem custo); os serviços com IA dentro do CRM continuam gastando crédito."""
     ok, _ = await _crm_plano(ctx)
     if not ok:
         raise HTTPException(status_code=402, detail="crm_plano")
@@ -25771,14 +25777,38 @@ def _nf_perfil(ctx: dict):
         raise HTTPException(status_code=503, detail={"codigo": "NF-09", "texto": "A emissão de notas ainda não está ligada na plataforma."})
 
 
+async def _franquia_uso(ctx: dict, unidade: str, so_conferir: bool = False) -> dict:
+    """Medidor da franquia do plano (core/precos): notas e declarações do mês. Dentro da franquia não cobra; acima, lança o excedente
+    na fatura (R$ 0,99 por nota, R$ 3,90 por declaração) com o teto: a conta nunca passa do plano seguinte; ao alcançá-lo, sobe de plano."""
+    quem = ctx.get("cobra_office_id") or ctx["office_id"]
+    if ctx.get("isento"):
+        return {"isento": True}
+    sub = await db.subscriptions.find_one({"office_id": quem, "ilimitado": True, "status": "ativa"}, {"_id": 0, "plano": 1, "user_id": 1}) or {}
+    pl = _cob.ILIMITADOS.get(sub.get("plano") or "") or {}
+    if not pl.get("codigo"):
+        raise HTTPException(status_code=402, detail={"codigo": "PL-01", "texto": "Esta função faz parte da assinatura. Assine um plano para continuar."})
+    if so_conferir:
+        return {"ok": True}
+    perfil, codigo, mes = pl["kind"], pl["codigo"], datetime.now(TZ).strftime("%Y-%m")
+    antes = await db.franquia_mes.find_one_and_update({"office_id": quem, "mes": mes}, {"$inc": {unidade: 1}}, upsert=True, return_document=ReturnDocument.BEFORE) or {}
+    old = {k: int(antes.get(k) or 0) for k in ("notas", "declaracoes", "leituras")}
+    new = {**old, unidade: old[unidade] + 1}
+    c0, c1 = _precos.cobranca_desde(perfil, codigo, old), _precos.cobranca_desde(perfil, codigo, new)
+    a_mais = _precos.q(c1["cobranca"] - c0["cobranca"])
+    if a_mais > 0:
+        await _cob.lancar(db, quem, mes, "excedente", f"Excedente da franquia: 1 {'nota fiscal' if unidade == 'notas' else 'declaração/guia'} acima do plano", float(a_mais),
+                          f"exc:{quem}:{mes}:{unidade}:{new[unidade]}")
+    if c1["subiu"] and not c0["subiu"]:
+        await db.subscriptions.update_one({"office_id": quem}, {"$set": {"subir_para": f"{[b for b, k in _cob.BASE_KIND.items() if k == perfil][0]}{_cob.SUFIXO[c1['plano']]}", "subir_em": now_utc()}})
+        if sub.get("user_id"):
+            with suppress(Exception):
+                await _notify(sub["user_id"], "Seu plano vai subir", f"O uso deste mês alcançou o valor do plano {_cob.NOME_NIVEL[c1['plano']]}. Você paga no máximo esse valor e ganha a franquia maior na renovação.", "info", url="/escritorio")
+    return {"dentro": a_mais <= 0, "excedente": float(a_mais), "mes": mes, **new}
+
+
 async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = None, bruto: bool = False, motivo: str = ""):
     """Toda chamada à ACBr é um uso (R$ 0,48): sem pacote aberto e sem saldo, não chama. 1 crédito abre 20 usos."""
-    quem = ctx.get("cobra_office_id") or ctx["office_id"]
-    cobra = not ctx.get("isento")
-    if cobra:
-        pend = (await db.nfse_pacote.find_one({"office_id": quem}, {"_id": 0, "pendentes": 1}) or {}).get("pendentes", 0)
-        if pend == 0 and (await _cob.saldo(db, quem))["total"] < 1 and not await db.subscriptions.find_one({"office_id": quem, "ilimitado": True, "status": "ativa"}, {"_id": 1}):
-            raise HTTPException(status_code=402, detail={"codigo": "NF-01", "texto": "Sem créditos para usar a emissão de notas. Compre créditos para continuar."})
+    await _franquia_uso(ctx, "notas", so_conferir=True)  # sem assinatura, não chama a ACBr
     try:
         r = await _nf.chamar(metodo, caminho, json, bruto)
     except _nf.AcbrErro as e:
@@ -25795,16 +25825,9 @@ async def _nf_uso(ctx: dict, metodo: str, caminho: str, json: Optional[dict] = N
                             detail={"codigo": "NF-02", "texto": "A prefeitura/ACBr recusou: " + ("; ".join(e.mensagens) or f"erro {e.status}"), "acbr_status": e.status})
     except httpx.HTTPError:
         raise HTTPException(status_code=502, detail={"codigo": "NF-03", "texto": "A emissão de notas não respondeu agora. Tente de novo em instantes."})
+    uso = await _franquia_uso(ctx, "notas")
     creditos = 0
-    if cobra:
-        pk = await db.nfse_pacote.find_one_and_update({"office_id": quem, "pendentes": {"$gt": 0}}, {"$inc": {"pendentes": -1}})
-        if not pk:
-            with suppress(_cob.SaldoInsuficiente, _cob.LimiteUso, _cob.Bloqueado):
-                await _cob.consumir(db, quem, f"nfse:{uuid.uuid4().hex}", "nfse", False, False, ctx.get("user_id"), (ctx.get("office") or {}).get("kind") or "empresa")
-                creditos = 1
-            if creditos:  # só abre o pacote de usos se o crédito foi mesmo cobrado
-                await db.nfse_pacote.update_one({"office_id": quem}, {"$set": {"pendentes": _nf.USOS_POR_CREDITO - 1}}, upsert=True)
-    await db.nfse_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id"), "uso": motivo, "status": 200, "creditos": creditos, "em": now_utc()})
+    await db.nfse_log.insert_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id"), "uso": motivo, "status": 200, "creditos": creditos, "excedente": uso.get("excedente", 0), "em": now_utc()})
     return r
 
 
@@ -26240,17 +26263,23 @@ import caixa_pdf as _cxpdf  # noqa: E402
 
 class ContadorIn(BaseModel):
     email: str = Field("", max_length=200)
+    auto: Optional[bool] = None  # envio sozinho no dia 1 (relatório do mês que fechou)
 
 
 @api.put("/office/gestao/contador")
 async def gest_contador(b: ContadorIn, ctx=Depends(office_ctx)):
-    """E-mail do contador da empresa (recebe o relatório do caixa). Vazio apaga."""
+    """E-mail do contador da empresa (recebe o relatório do caixa) e o envio automático do dia 1. Vazio apaga."""
     _so_empresa(ctx)
     _no_apoio(ctx)
     e = b.email.strip().lower()
     if e and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", e):
         raise HTTPException(status_code=422, detail={"codigo": "CX-01", "texto": "Digite um e-mail válido do contador."})
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"gestao_cfg.contador_email": e}})
+    upd = {"gestao_cfg.contador_email": e}
+    if b.auto is not None:
+        upd["gestao_cfg.contador_auto"] = bool(b.auto and e)
+    elif not e:
+        upd["gestao_cfg.contador_auto"] = False
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": upd})
     return {"ok": True}
 
 
@@ -26307,18 +26336,245 @@ async def gest_caixa_enviar(b: CaixaMesIn, request: Request, ctx=Depends(office_
     mes = _caixa_mes(b)
     if await db.gestao_envios.find_one({"office_id": ctx["office_id"], "tipo": "caixa_pdf", "mes": mes, "para": para, "em": {"$gte": now_utc() - timedelta(minutes=2)}}, {"_id": 1}):
         raise HTTPException(status_code=429, detail={"codigo": "CX-04", "texto": "Este relatório acabou de ser enviado ao contador. Aguarde 2 minutos para enviar de novo."})
-    base = PUBLIC_BASE["url"] or str(request.base_url).rstrip("/")
-    url = f"{base}/api/office/gestao/caixa-pdf/{_caixa_ticket(ctx, mes, 30)}"
-    nome = (ctx.get("office") or {}).get("name") or "Empresa"
-    eu = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1, "name": 1}) or {}
+    eu = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1}) or {}
+    if not await _caixa_enviar(ctx["office"], mes, PUBLIC_BASE["url"] or str(request.base_url).rstrip("/"), eu.get("email"), ctx["user_id"]):
+        raise HTTPException(status_code=424, detail={"codigo": "CX-03", "texto": "O e-mail não saiu agora. Tente de novo em instantes ou use Compartilhar."})
+    return {"ok": True, "para": para, "mes": mes}
+
+
+async def _caixa_enviar(off: dict, mes: str, base: str, reply_to: Optional[str], por: str, auto: bool = False) -> bool:
+    para = (off.get("gestao_cfg") or {}).get("contador_email")
+    url = f"{base}/api/office/gestao/caixa-pdf/{_caixa_ticket(off, mes, 30)}"
+    nome = off.get("name") or "Empresa"
     html = (f"<div style='font-family:Arial,sans-serif;color:#13233F'><h2 style='color:#1F3A68'>Relatório do caixa — {_esc(_cxpdf.mes_txt(mes))}</h2>"
-            f"<p>{_esc(nome)} enviou o relatório do caixa do mês: resumo, lançamentos, contas em atraso e notas de fornecedor lançadas.</p>"
+            f"<p>{_esc(nome)} {'enviou automaticamente, no fechamento do mês,' if auto else 'enviou'} o relatório do caixa: resumo, lançamentos, contas em atraso e notas de fornecedor lançadas.</p>"
             f"<p style='margin:20px 0'><a href='{url}' style='background:#1F5FD6;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold'>Abrir o PDF do caixa</a></p>"
             "<p style='font-size:12px;color:#555'>O link vale por 30 dias e sempre traz os números atualizados do mês.</p></div>")
-    if not await send_email(to=para, subject=f"Relatório do caixa {_cxpdf.mes_txt(mes)} — {nome}", html=html, reply_to=eu.get("email") or None):
-        raise HTTPException(status_code=424, detail={"codigo": "CX-03", "texto": "O e-mail não saiu agora. Tente de novo em instantes ou use Compartilhar."})
-    await db.gestao_envios.insert_one({"office_id": ctx["office_id"], "tipo": "caixa_pdf", "mes": mes, "para": para, "por": ctx["user_id"], "em": now_utc()})
-    return {"ok": True, "para": para, "mes": mes}
+    if not await send_email(to=para, subject=f"Relatório do caixa {_cxpdf.mes_txt(mes)} — {nome}", html=html, reply_to=reply_to or None):
+        return False
+    await db.gestao_envios.insert_one({"office_id": off["office_id"], "tipo": "caixa_pdf", "mes": mes, "para": para, "por": por, "auto": auto, "em": now_utc()})
+    return True
+
+
+async def _caixa_auto_mensal():
+    """Dia 1 (horário de Brasília): manda sozinho ao contador o relatório do mês que fechou, para cada empresa que ligou o envio automático."""
+    h = datetime.now(TZ).date()
+    if h.day != 1 or not PUBLIC_BASE["url"]:
+        return
+    mes = (h - timedelta(days=1)).strftime("%Y-%m")
+    async for off in db.offices.find({"kind": "empresa", "active": True, "gestao_cfg.contador_auto": True, "gestao_cfg.contador_email": {"$nin": [None, ""]}}, {"_id": 0}):
+        trava = await db.gestao_envios.update_one({"office_id": off["office_id"], "tipo": "caixa_auto", "mes": mes}, {"$setOnInsert": {"em": now_utc()}}, upsert=True)
+        if not trava.upserted_id:
+            continue  # já tentado neste fechamento
+        ok = False
+        with suppress(Exception):
+            dono = await db.users.find_one({"user_id": off.get("owner_user_id")}, {"_id": 0, "email": 1}) or {}
+            ok = await _caixa_enviar(off, mes, PUBLIC_BASE["url"], dono.get("email"), "auto", auto=True)
+        if off.get("owner_user_id"):
+            with suppress(Exception):
+                await _notify(off["owner_user_id"], "Relatório do caixa " + ("enviado" if ok else "não enviado"),
+                              f"O relatório de {_cxpdf.mes_txt(mes)} {'foi enviado sozinho para ' + off['gestao_cfg']['contador_email'] if ok else 'não saiu por e-mail. Abra Gestão > Financeiro e toque em Enviar ao contador.'}.",
+                              "info" if ok else "alerta", url="/escritorio")
+
+
+# ---------------------------------------------------------------- DJEN (API pública do CNJ), portal do cliente e suporte por IA (especificação v1.0)
+import core.djen as _djen  # noqa: E402
+from core import precos as _precos  # noqa: E402
+import core.portal as _portal  # noqa: E402
+import core.suporte as _sup  # noqa: E402
+UFS_BR = frozenset("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split())
+
+
+async def _plano_codigo(ctx: dict) -> str:
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "plano": 1}) or {}
+    return (_cob.ILIMITADOS.get(sub.get("plano") or "") or {}).get("codigo") or "basico"
+
+
+class DjenOabIn(BaseModel):
+    numero: str = Field(min_length=3, max_length=12)
+    uf: str = Field(min_length=2, max_length=2)
+    apelido: str = Field("", max_length=80)
+
+
+@api.get("/office/djen")
+async def djen_estado(ctx=Depends(office_ctx)):
+    oabs = await db.djen_oabs.find({"office_id": ctx["office_id"], "ativa": True}, {"_id": 0, "office_id": 0}).to_list(100)
+    plano = await _plano_codigo(ctx)
+    ult = await db.djen_coletas.find_one({"office_id": ctx["office_id"]}, {"_id": 0}, sort=[("em", -1)]) or {}
+    return {"oabs": oabs, "limite": _djen.P.oabs_do_plano(plano), "ativas": len(oabs), "plano": plano, "oab_extra": float(_djen.P.OAB_EXTRA),
+            "ultima_coleta": _aware(ult["em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M") if ult.get("em") else "", "ultima_falha": ult.get("falha") or "",
+            "aviso": "Este painel não substitui a consulta oficial ao DJEN."}
+
+
+@api.post("/office/djen/oabs")
+async def djen_add(b: DjenOabIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    if (ctx.get("office") or {}).get("kind") != "escritorio":
+        raise HTTPException(status_code=403, detail={"codigo": "DJEN-04", "texto": "O monitoramento do DJEN por OAB é do espaço de escritório de advocacia."})
+    oab = _djen.Oab(_djen.normalizar_oab(b.numero), b.uf.upper())
+    if not oab.numero or oab.uf not in UFS_BR:
+        raise HTTPException(status_code=422, detail={"codigo": "DJEN-03", "texto": "Confira o número da OAB e a UF."})
+    ja = await db.djen_oabs.find_one({"office_id": ctx["office_id"], "numero": oab.numero, "uf": oab.uf, "ativa": True}, {"_id": 1})
+    if not ja:
+        ativas = await db.djen_oabs.count_documents({"office_id": ctx["office_id"], "ativa": True})
+        chk = _djen.pode_monitorar(await _plano_codigo(ctx), ativas)
+        if not chk["permitido"]:
+            raise HTTPException(status_code=402, detail={"codigo": "DJEN-01", "texto": f"Seu plano monitora {chk['limite']} OAB(s). Suba de plano ou fale com o suporte para ampliar (R$ 29,90 por OAB)."})
+    await db.djen_oabs.update_one({"office_id": ctx["office_id"], "numero": oab.numero, "uf": oab.uf},
+                                  {"$set": {"apelido": b.apelido.strip(), "ativa": True, "em": now_utc()}}, upsert=True)
+    return {"ok": True, "numero": oab.numero, "uf": oab.uf}
+
+
+@api.delete("/office/djen/oabs/{numero}/{uf}")
+async def djen_del(numero: str, uf: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    r = await db.djen_oabs.update_one({"office_id": ctx["office_id"], "numero": _djen.normalizar_oab(numero), "uf": uf.upper()}, {"$set": {"ativa": False}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
+    ate = datetime.now(TZ).date()
+    de = ate - timedelta(days=max(0, dias - 1))
+    novas, falha, met = 0, "", {"requisicoes": 0}
+    async for o in db.djen_oabs.find({"office_id": office_id, "ativa": True}, {"_id": 0}):
+        try:
+            pubs, m = await _djen.coletar(_djen.Oab(o["numero"], o["uf"]), de, ate)
+        except PermissionError:
+            falha = "O DJEN só responde a servidores no Brasil. A coleta automática fica ativa quando o servidor do app estiver no Brasil."
+            break
+        except ConnectionError:
+            falha = "O DJEN não respondeu agora. Tentamos de novo na próxima coleta."
+            continue
+        met["requisicoes"] += m["requisicoes"]
+        for p in pubs:
+            d = {k: getattr(p, k) for k in _djen.Publicacao.__dataclass_fields__}
+            d["disponibilizacao"] = p.disponibilizacao.isoformat()
+            r = await db.djen_publicacoes.update_one({"office_id": office_id, "id": p.id}, {"$setOnInsert": {**d, "office_id": office_id, "em": now_utc(), "prazo_criado": False}}, upsert=True)
+            novas += bool(r.upserted_id)
+    await db.djen_coletas.insert_one({"office_id": office_id, "em": now_utc(), "novas": novas, "falha": falha, **met})
+    return {"novas": novas, "falha": falha, **met}
+
+
+@api.post("/office/djen/coletar")
+async def djen_coletar_ja(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    r = await _djen_coletar(ctx["office_id"])
+    if r["falha"] and not r["novas"]:
+        raise HTTPException(status_code=424, detail={"codigo": "DJEN-02", "texto": r["falha"]})
+    return r
+
+
+@api.get("/office/djen/publicacoes")
+async def djen_pubs(dias: int = 15, ctx=Depends(office_ctx)):
+    ate = datetime.now(TZ).date()
+    de = ate - timedelta(days=min(max(dias, 1), 90))
+    itens = await db.djen_publicacoes.find({"office_id": ctx["office_id"], "disponibilizacao": {"$gte": de.isoformat(), "$lte": ate.isoformat()}},
+                                           {"_id": 0, "office_id": 0}).sort("disponibilizacao", -1).to_list(300)
+    for i in itens:
+        i["certidao"] = _djen.certidao_url(i.get("hash") or "")
+        i["prazo_sugerido"] = _djen.prazo_sugerido(_djen.Publicacao(**{k: (date.fromisoformat(i[k]) if k == "disponibilizacao" else i.get(k, "")) for k in _djen.Publicacao.__dataclass_fields__})).isoformat()
+    return {"publicacoes": itens, "de": de.isoformat(), "ate": ate.isoformat()}
+
+
+class DjenPrazoIn(BaseModel):
+    publicacao_id: str = Field(min_length=1, max_length=40)
+    vence: date  # o advogado confere e confirma a data (nunca automático)
+
+
+@api.post("/office/djen/prazo")
+async def djen_prazo(b: DjenPrazoIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    pub = await db.djen_publicacoes.find_one({"office_id": ctx["office_id"], "id": b.publicacao_id}, {"_id": 0})
+    if not pub:
+        raise HTTPException(status_code=404, detail="not_found")
+    tid = f"tf_{uuid.uuid4().hex[:12]}"
+    await db.office_crm_tarefas.insert_one(_repo(ctx).doc({"tarefa_id": tid, "titulo": f"Prazo DJEN — {pub.get('processo') or pub['id']}"[:150], "categoria": "prazo",
+                                                           "client_id": None, "processo": (pub.get("processo") or "")[:60], "responsavel": ctx["user_id"],
+                                                           "prazo": datetime.combine(b.vence, datetime.min.time().replace(hour=12), tzinfo=TZ).astimezone(timezone.utc),
+                                                           "lembrete_email": True, "feito": False, "avisado_em": None, "origem": "djen", "publicacao_id": pub["id"],
+                                                           "created_by": ctx["user_id"], "created_at": now_utc()}))
+    await db.djen_publicacoes.update_one({"office_id": ctx["office_id"], "id": pub["id"]}, {"$set": {"prazo_criado": True}})
+    return {"ok": True, "tarefa_id": tid}
+
+
+async def _djen_rotina():
+    """Coleta diária (uma vez por dia por espaço). Prazo nunca é criado sozinho: o advogado confirma."""
+    h = datetime.now(TZ).date().isoformat()
+    for oid in await db.djen_oabs.distinct("office_id", {"ativa": True}):
+        trava = await db.djen_coletas.update_one({"office_id": oid, "dia": h, "tipo": "rotina"}, {"$setOnInsert": {"em_rotina": now_utc()}}, upsert=True)
+        if trava.upserted_id:
+            with suppress(Exception):
+                await _djen_coletar(oid)
+
+
+@api.post("/office/portal/link/{client_id}")
+async def portal_link(client_id: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    c = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": client_id, "deleted_at": None}, {"_id": 0, "nome": 1, "name": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"url": f"/api/portal/{_portal.emitir(client_id, ctx['office_id'])}", "expira_dias": _portal.DIAS, "cliente": c.get("nome") or c.get("name") or ""}
+
+
+async def _portal_dados(token: str, request: Request) -> dict:
+    try:
+        client_id, office_id = _portal.abrir(token)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="link_invalido_ou_expirado")
+    c = await db.office_clients.find_one({"office_id": office_id, "client_id": client_id, "deleted_at": None}, {"_id": 0})
+    off = await db.offices.find_one({"office_id": office_id, "active": True}, {"_id": 0, "name": 1})
+    if not c or not off:
+        raise HTTPException(status_code=404, detail="not_found")
+    casos = await db.office_cases.find({"office_id": office_id, "client_id": client_id, "deleted_at": None}, {"_id": 0, "titulo": 1, "title": 1, "status": 1, "etapa": 1, "updated_at": 1}).to_list(50)
+    await db.portal_acessos.insert_one({"office_id": office_id, "client_id": client_id, "em": now_utc(), "ip": (request.client.host if request.client else "")})
+    return _portal.recortar({"nome": c.get("nome") or c.get("name") or "", "status": c.get("etapa") or c.get("status") or "",
+                             "etapas": [{"titulo": k.get("titulo") or k.get("title") or "Caso", "status": k.get("status") or k.get("etapa") or ""} for k in casos],
+                             "documentos": [], "mensagens": []}) | {"espaco": off.get("name") or ""}  # sem prazo processual no portal (v1)
+
+
+@api.get("/portal/{token}/dados")
+async def portal_dados(token: str, request: Request):
+    return await _portal_dados(token, request)
+
+
+@api.get("/portal/{token}")
+async def portal_pagina(token: str, request: Request):
+    d = await _portal_dados(token, request)
+    linhas = "".join(f"<li><b>{_esc(e['titulo'])}</b><br><span>{_esc(e['status'] or 'Em andamento')}</span></li>" for e in d.get("etapas") or []) or "<li>Nenhum caso aberto no momento.</li>"
+    html = (f"<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>{_esc(d['espaco'])} — acompanhamento</title>"
+            "<style>body{font-family:Arial,sans-serif;color:#13233F;max-width:640px;margin:0 auto;padding:24px;line-height:1.5}h1{font-size:22px}li{margin:12px 0;padding:12px;border:1px solid #d5dcea;border-radius:10px;list-style:none}ul{padding:0}span{color:#555}</style></head>"
+            f"<body><h1>{_esc(d['espaco'])}</h1><p>Olá, {_esc(d['nome'])}. Aqui você acompanha o andamento do seu atendimento.</p><h2>Andamento</h2><ul>{linhas}</ul>"
+            "<p style='font-size:12px;color:#555'>Prazos e documentos são tratados diretamente com quem cuida do seu atendimento. Este link é pessoal e vale 30 dias.</p></body></html>")
+    return Response(content=html, media_type="text/html", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+class SuporteIn(BaseModel):
+    pergunta: str = Field(min_length=2, max_length=1500)
+
+
+@api.post("/suporte/ia")
+async def suporte_ia(b: SuporteIn, user=Depends(get_user)):
+    dia = datetime.now(TZ).date().isoformat()
+    reg = await db.suporte_ia.find_one({"user_id": user["user_id"], "dia": dia}, {"_id": 0}) or {}
+    ses = _sup.Sessao(user["user_id"], int(reg.get("mensagens") or 0), float(reg.get("custo") or 0))
+    mapa = ("Mapa do app (use para orientar): Meu escritório tem as abas Início, CRM (Funil, Acompanhamento, Canais), Clientes, Casos, Serviços, Gestão e Equipe; "
+            "Ajustes fica no botão Ajustes no topo. Caixa, contas a pagar e a receber: Gestão > Financeiro. Notas fiscais (NFS-e): Gestão > Notas fiscais, no perfil Empresa e no contábil. "
+            "Estoque e Impostos: Gestão, no perfil Empresa. DJEN por OAB: Início, no perfil escritório de advocacia. Portal do cliente: CRM > ficha do cliente > Link do portal. "
+            "Planos e créditos: Ajustes > Assinatura e cobrança.")
+    if ses.permite()[0] and re.search(r"\b(como|onde)\b.*\b(app|tela|aba|bot[aã]o|cadastr|vejo|encontro|configur)", b.pergunta.lower()) and not re.search(r"meu (caso|cliente|recurso|processo)|quanto vou|prescre|decad", b.pergunta.lower()):
+        texto = await _llm_send(_sup.SISTEMA + " " + mapa, b.pergunta[:1500], fast=True, finalidade="suporte")  # dúvida de uso do app (ex.: onde vejo os prazos): responde sem escalar
+        ses.mensagens += 1
+        ses.custo += 0.02
+        r = {"resposta": texto[:1200], "escalar": False, "motivo": ""}
+    else:
+        r = None
+    if r is None:
+        r = await _sup.responder(b.pergunta, ses, lambda sis, txt, fast: _llm_send(sis + " " + mapa, txt, fast=fast, finalidade="suporte"))
+    await db.suporte_ia.update_one({"user_id": user["user_id"], "dia": dia}, {"$set": {"mensagens": ses.mensagens, "custo": ses.custo},
+                                                                               "$push": {"log": {"p": b.pergunta[:300], "escalar": r["escalar"], "motivo": r["motivo"], "em": now_utc()}}}, upsert=True)
+    return {**r, "restantes": max(0, _sup.TETO_MENSAGENS_DIA - ses.mensagens)}
 
 
 ACBR_LIMITE_PADRAO = 50  # créditos ACBr (1 crédito = 1 nota emitida/cancelada)
@@ -27621,6 +27877,10 @@ async def _crm_lembretes_loop():
             await _gestao_lembrar()
         with suppress(Exception):
             await _acbr_cota_checar()
+        with suppress(Exception):
+            await _caixa_auto_mensal()
+        with suppress(Exception):
+            await _djen_rotina()
         with suppress(Exception):
             await _crm_fechamento_mensal()
         await asyncio.sleep(1800)

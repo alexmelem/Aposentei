@@ -16,44 +16,71 @@ import { CrmRotinas } from "./CrmRotinas";
 import { CrmRelatorios } from "./CrmRelatorios";
 import { CrmPersonalizar } from "./CrmPersonalizar";
 import { cs, TERMOS_PADRAO } from "./estilo";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
 
-type Fab = (a: { label: string; onPress: () => void } | null) => void;
+type FabA = { label: string; onPress: () => void } | null;
 
-/** CRM do espaço: funil, tarefas e (na versão web) a caixa do WhatsApp. Incluído nos planos Intermediário e Pró. */
-export function CrmEscritorio({ wide, onFab }: { wide: boolean; onFab?: Fab }) {
+/** CRM do espaço em três abas (especificação v1.0): Funil, Acompanhamento e Canais. Painel e relatórios ficam no Início. */
+export function CrmEscritorio({ wide }: { wide: boolean }) {
   const [aba, setAba] = useState("funil");
+  const [sub, setSub] = useState("tarefas");
+  const [canal, setCanal] = useState("whatsapp");
+  const [fab, setFab] = useState<FabA>(null);  // ação principal da aba (Novo cliente / Nova tarefa), no topo, sem botão flutuante
   const [t, setT] = useState(TERMOS_PADRAO);  // nomes do modelo do perfil (escritório, contábil ou empresa)
   const [estado, setEstado] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const [rk, setRk] = useState(0);
   const load = useCallback(() => api<any>("/office/crm/estado").then((r) => { setEstado(r); setErr(null); }).catch((e) => setErr(msgErro(e))), []);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (!estado?.ativo || !["funil", "tarefas"].includes(aba)) onFab?.(null); }, [estado, aba, onFab]);
+  const onFab = useCallback((a: FabA) => setFab(a), []);
   const contabil = estado?.tipo === "contabil";
-  const CONT: Record<string, [string, string]> = { obrigacoes: ["Obrigações do mês", "Por cliente, pelo regime e porte"], agenda: ["Vencimentos", "O que vence e o que já venceu"],
-    rotinas: ["Rotinas mensais", "Tarefas que se repetem todo mês"], relatorios: ["Relatórios", "Atos realizados e pendências de cada cliente"] };
-
-  const abas: [string, string][] = [["funil", t.pessoas], ...(contabil ? [["obrigacoes", "Obrigações do mês"], ["agenda", "Vencimentos"]] as [string, string][] : []), ["tarefas", "Tarefas e prazos"],
-    ...(contabil ? [["rotinas", "Rotinas"], ["relatorios", "Relatórios"]] as [string, string][] : []), ...(Platform.OS === "web" ? [["whatsapp", "WhatsApp"] as [string, string]] : []), ...(Platform.OS === "web" && estado?.pode ? [["disparo", "Disparo em massa"] as [string, string]] : []), ...(estado?.pode ? [["painel", "Painel"] as [string, string]] : [])];
-  const titulo = CONT[aba]?.[0] || (aba === "funil" ? t.titulo_funil : aba === "tarefas" ? t.titulo_tarefas : aba === "painel" ? "Painel do funil" : aba === "disparo" ? "Disparo em massa" : "Conversas do WhatsApp");
-  const sub = CONT[aba]?.[1] || (aba === "funil" ? t.sub_funil : aba === "tarefas" ? t.sub_tarefas : aba === "painel" ? "Entradas, contratações e valores por mês" : aba === "disparo" ? "Uma mensagem pelo WhatsApp para as etapas escolhidas" : "Responda e cadastre a partir da conversa");
+  const web = Platform.OS === "web";
+  const abas: [string, string][] = [["funil", "Funil"], ["acompanhamento", "Acompanhamento"], ["canais", "Canais"]];
+  const subs: [string, string][] = [["tarefas", "Tarefas e prazos"], ...(contabil ? [["obrigacoes", "Obrigações do mês"], ["agenda", "Vencimentos"], ["rotinas", "Rotinas"]] as [string, string][] : [])];
+  const canais: [string, string][] = [["whatsapp", "WhatsApp"], ...(estado?.pode ? [["disparo", "Disparo em massa"] as [string, string]] : [])];
+  const HEAD: Record<string, [string, string]> = {
+    funil: [t.titulo_funil, t.sub_funil],
+    acompanhamento: ["Acompanhamento", contabil ? "Tarefas, obrigações do mês, vencimentos e rotinas" : t.sub_tarefas],
+    canais: ["Canais", "Conversas do WhatsApp e disparo para as etapas escolhidas"],
+  };
+  const mostraFab = fab && (aba === "funil" || (aba === "acompanhamento" && sub === "tarefas"));
   return (
     <View style={{ gap: spacing.md }} testID="crm-escritorio">
       <View style={cs.head}>
-        <Text style={cs.headT}>{titulo}</Text>
-        <Text style={cs.headS}>{sub}</Text>
+        <Text style={cs.headT}>{HEAD[aba][0]}</Text>
+        <Text style={cs.headS}>{HEAD[aba][1]}</Text>
       </View>
       {!estado ? (err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />) : !estado.ativo ? (
         <CrmAtivacao estado={estado} onMudou={load} />
       ) : <>
-        {aba !== "whatsapp" ? <CrmAtivacao estado={estado} onMudou={load} /> : null}
+        {aba !== "canais" ? <CrmAtivacao estado={estado} onMudou={load} /> : null}
+        <Opcoes itens={abas} valor={aba} onMudar={(v) => { setFab(null); setAba(v); }} prefixo="crm-aba" />
+        {mostraFab ? <BotaoAcao testID={fab!.label === "Nova tarefa" ? "crm-nova-tarefa" : "crm-novo-lead"} icon="plus-circle-outline" title={fab!.label} onPress={fab!.onPress} /> : null}
         {aba === "funil" && estado?.pode ? <CrmPersonalizar onMudou={() => setRk((k) => k + 1)} /> : null}
-        <Opcoes itens={abas} valor={aba} onMudar={setAba} prefixo="crm-aba" />
+        {aba === "acompanhamento" && subs.length > 1 ? <Opcoes itens={subs} valor={sub} onMudar={(v) => { setFab(null); setSub(v); }} prefixo="crm-sub" /> : null}
+        {aba === "canais" ? <Opcoes itens={canais} valor={canal} onMudar={setCanal} prefixo="crm-canal" /> : null}
         {aba === "funil" ? <CrmFunil key={rk} wide={wide} onFab={onFab} onTermos={setT} />
-          : aba === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} />
-          : aba === "obrigacoes" ? <CrmObrigacoes /> : aba === "agenda" ? <CrmAgenda /> : aba === "rotinas" ? <CrmRotinas /> : aba === "relatorios" ? <CrmRelatorios />
-          : aba === "painel" ? <CrmPainel wide={wide} /> : aba === "disparo" ? <CrmDisparo /> : <CrmWhatsApp wide={wide} />}
+          : aba === "acompanhamento" ? (sub === "tarefas" ? <CrmTarefas wide={wide} onFab={onFab} onTermos={setT} /> : sub === "obrigacoes" ? <CrmObrigacoes /> : sub === "agenda" ? <CrmAgenda /> : <CrmRotinas />)
+          : !web ? <Text style={cs.p} testID="crm-canais-web">O WhatsApp e o disparo em massa funcionam na versão do navegador (computador). Abra o Aposentei! no navegador para usar.</Text>
+          : canal === "disparo" ? <CrmDisparo /> : <CrmWhatsApp wide={wide} />}
       </>}
+    </View>
+  );
+}
+
+/** Início: painel do funil e relatórios do CRM (saíram do CRM para a área Início). */
+export function CrmInicio({ wide }: { wide: boolean }) {
+  const [estado, setEstado] = useState<any>(null);
+  useEffect(() => { api<any>("/office/crm/estado").then(setEstado).catch(() => setEstado(null)); }, []);
+  if (!estado?.ativo || !estado?.pode) return null;
+  return (
+    <View style={{ gap: spacing.md }} testID="crm-inicio">
+      <View style={cs.head}><Text style={cs.headT}>Painel do funil</Text><Text style={cs.headS}>Entradas, contratações e valores por mês</Text></View>
+      <CrmPainel wide={wide} />
+      {estado.tipo === "contabil" ? <>
+        <View style={cs.head}><Text style={cs.headT}>Relatórios</Text><Text style={cs.headS}>Atos realizados e pendências de cada cliente</Text></View>
+        <CrmRelatorios />
+      </> : null}
     </View>
   );
 }

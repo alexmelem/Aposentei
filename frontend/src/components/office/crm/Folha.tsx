@@ -50,11 +50,12 @@ export function Opcoes({ itens, valor, onMudar, prefixo }: { itens: [string, str
     <View style={op.grade}>
       {itens.map(([k, l]) => {
         const on = valor === k, ic = iconeDe(l);
+        const palavra = Math.max(...l.split(/\s+/).map((w) => w.length));  // a maior palavra cabe inteira (não quebra no meio)
         return (
           <Pressable key={k} testID={`${prefixo}-${k}`} onPress={() => onMudar(k)} accessibilityRole="radio" accessibilityState={{ selected: on }}
-            style={({ pressed }) => [op.balao, on && op.balaoOn, pressed && { opacity: 0.75 }]}>
+            style={({ pressed }) => [op.balao, { minWidth: Math.min(340, palavra * 11.5 + 48) }, on && op.balaoOn, pressed && { opacity: 0.75 }]}>
             {ic ? <MaterialCommunityIcons name={ic as any} size={22} color={on ? colors.brandPrimary : colors.muted} /> : null}
-            <Text style={[op.t, on && op.tOn]} numberOfLines={3}>{l}</Text>
+            <Text style={[op.t, on && op.tOn]}>{l}</Text>
             {on ? <View style={op.marca}><MaterialCommunityIcons name="check" size={12} color={colors.onBrandPrimary} /></View> : null}
           </Pressable>
         );
@@ -65,7 +66,7 @@ export function Opcoes({ itens, valor, onMudar, prefixo }: { itens: [string, str
 
 const op = StyleSheet.create({
   grade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  balao: { flexGrow: 1, flexBasis: 96, maxWidth: 220, minHeight: 72, alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm,
+  balao: { flexGrow: 1, flexBasis: 96, minHeight: 72, alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm,
     borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   balaoOn: { borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   t: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, textAlign: "center" },

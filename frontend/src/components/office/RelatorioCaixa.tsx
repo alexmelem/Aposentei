@@ -50,7 +50,7 @@ export function RelatorioCaixa({ mes }: { mes: string }) {
       <BotaoAcao testID="caixa-pdf-enviar" icon="email-fast-outline" title="Enviar ao contador" disabled={!valido} loading={busy === "email"} onPress={enviar} />
       <View style={{ alignItems: "center" }}>
         <Pressable testID="caixa-pdf-compartilhar" onPress={compartilhar} disabled={!!busy} accessibilityRole="button"
-          style={({ pressed }) => [cs.chip, { flexDirection: "row", alignItems: "center", gap: spacing.xs, minWidth: 220, maxWidth: 420, width: "100%", justifyContent: "center", borderColor: colors.brandPrimary, borderWidth: 2, minHeight: 52 }, (pressed || busy === "share") && { opacity: 0.6 }]}>
+          style={({ pressed }) => [cs.chip, { flexDirection: "row", alignItems: "center", gap: spacing.xs, minWidth: 220, width: "100%", justifyContent: "center", borderColor: colors.brandPrimary, borderWidth: 2, minHeight: 52 }, (pressed || busy === "share") && { opacity: 0.6 }]}>
           <MaterialCommunityIcons name="share-variant-outline" size={20} color={colors.brandPrimary} />
           <Text style={[cs.chipT, { color: colors.brandPrimary }]} numberOfLines={1}>{busy === "share" ? "Preparando…" : "Compartilhar PDF"}</Text>
         </Pressable>

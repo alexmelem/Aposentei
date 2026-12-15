@@ -65,14 +65,14 @@ export function CrmTarefas({ wide, onFab, onTermos }: { wide: boolean; onFab?: (
         <MaterialCommunityIcons name="bell-alert-outline" size={24} color={colors.error} />
         <Text style={[cs.t, { flex: 1, color: colors.error, fontWeight: "700" }]}>{[d.atrasadas ? `${d.atrasadas} atrasada(s)` : "", d.hoje ? `${d.hoje} vence(m) hoje` : ""].filter(Boolean).join(" · ")}</Text>
       </View> : null}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={cs.tabs}>
+      <View style={cs.tabs}>
         {[{ key: "todas", label: "Todas", count: abertas }, ...d.categorias].map((c: any) => (
           <Pressable key={c.key} testID={`crm-cat-${c.key}`} onPress={() => setCat(c.key)} style={[cs.tab, cat === c.key && cs.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: cat === c.key }}>
             <Text style={[cs.tabT, cat === c.key && cs.tabTOn]}>{c.label}</Text>
             <View style={[cs.count, cat === c.key && cs.countOn]}><Text style={cs.countT}>{c.count}</Text></View>
           </Pressable>
         ))}
-      </ScrollView>
+      </View>
       <Opcoes itens={[["abertas", "Em aberto"], ["feitas", "Concluídas"]]} valor={verFeitas ? "feitas" : "abertas"} onMudar={(v) => setVerFeitas(v === "feitas")} prefixo="crm-tarefas-ver" />
       {err ? <Text style={cs.err}>{err}</Text> : null}
       <View style={wide ? { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm } : { gap: spacing.sm }}>

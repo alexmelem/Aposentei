@@ -1,0 +1,72 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, Text, TextInput, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { msgErro } from "@/src/utils/erro";
+import { BotaoAcao } from "@/src/components/BotaoAcao";
+import { cs } from "./crm/estilo";
+
+const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
+const isoDe = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
+
+/** DJEN (Diário de Justiça Eletrônico, API pública do CNJ): OABs monitoradas, publicações e prazo criado só com a confirmação do advogado. */
+export function DjenCard() {
+  const [d, setD] = useState<any>(null);
+  const [pubs, setPubs] = useState<any[]>([]);
+  const [oab, setOab] = useState({ numero: "", uf: "" });
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [busy, setBusy] = useState("");
+  const [venc, setVenc] = useState<Record<string, string>>({});
+  const load = useCallback(() => Promise.all([api<any>("/office/djen"), api<any>("/office/djen/publicacoes")])
+    .then(([a, b]) => { setD(a); setPubs(b.publicacoes); }).catch((e) => setMsg({ ok: false, t: msgErro(e) })), []);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+  const run = async (k: string, f: () => Promise<string>) => {
+    setBusy(k); setMsg(null);
+    try { setMsg({ ok: true, t: await f() }); await load(); } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(""); }
+  };
+  if (!d) return msg ? <Text style={cs.err}>{msg.t}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
+  return (
+    <View style={[cs.card, { gap: spacing.sm }]} testID="djen-card">
+      <View style={cs.row}>
+        <MaterialCommunityIcons name="gavel" size={24} color={colors.brandPrimary} />
+        <Text style={[cs.nome, { flex: 1 }]}>Publicações do DJEN</Text>
+      </View>
+      <Text style={cs.p}>Monitoramos as intimações e citações das OABs do escritório. Seu plano inclui {d.limite} OAB(s); {d.ativas} em uso. {d.aviso}</Text>
+      {d.ultima_falha ? <Text style={[cs.p, { color: colors.error }]} testID="djen-falha">{d.ultima_falha}</Text> : null}
+      {d.oabs.map((o: any) => (
+        <View key={`${o.numero}${o.uf}`} style={[cs.row, { justifyContent: "space-between" }]}>
+          <Text style={cs.p}>OAB {o.numero}/{o.uf}{o.apelido ? ` · ${o.apelido}` : ""}</Text>
+          <Pressable testID={`djen-del-${o.numero}`} onPress={() => run("del", async () => { await api(`/office/djen/oabs/${o.numero}/${o.uf}`, { method: "DELETE" }); return "OAB retirada do monitoramento."; })}
+            style={[cs.chip, { minHeight: 44, justifyContent: "center" }]} accessibilityRole="button"><Text style={cs.chipT}>Retirar</Text></Pressable>
+        </View>
+      ))}
+      {d.ativas < d.limite ? (<>
+        <View style={cs.row}>
+          <TextInput testID="djen-oab-numero" value={oab.numero} onChangeText={(v) => setOab({ ...oab, numero: v })} placeholder="Número da OAB" keyboardType="number-pad" placeholderTextColor={colors.muted} style={[cs.input, { flex: 2 }]} />
+          <TextInput testID="djen-oab-uf" value={oab.uf} onChangeText={(v) => setOab({ ...oab, uf: v.toUpperCase().slice(0, 2) })} placeholder="UF" autoCapitalize="characters" placeholderTextColor={colors.muted} style={[cs.input, { flex: 1 }]} />
+        </View>
+        <BotaoAcao testID="djen-oab-salvar" icon="plus-circle-outline" title="Monitorar esta OAB" disabled={oab.numero.length < 3 || oab.uf.length !== 2} loading={busy === "add"}
+          onPress={() => run("add", async () => { await api("/office/djen/oabs", { method: "POST", body: JSON.stringify(oab) }); setOab({ numero: "", uf: "" }); return "OAB incluída no monitoramento."; })} />
+      </>) : null}
+      {d.ativas ? <BotaoAcao testID="djen-coletar" icon="refresh" title="Buscar publicações agora" loading={busy === "col"}
+        onPress={() => run("col", async () => { const r = await api<any>("/office/djen/coletar", { method: "POST" }); return `${r.novas} publicação(ões) nova(s).`; })} /> : null}
+      {msg ? <Text testID="djen-msg" style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700", textAlign: "center" }]}>{msg.t}</Text> : null}
+      {pubs.map((p) => (
+        <View key={p.id} style={[cs.card, { gap: spacing.xs }]} testID={`djen-pub-${p.id}`}>
+          <Text style={cs.nome}>{p.tipo || "Comunicação"} · {p.tribunal} · {br(p.disponibilizacao)}</Text>
+          <Text style={cs.p}>Processo {p.processo}{p.orgao ? ` · ${p.orgao}` : ""}</Text>
+          <Text style={cs.p} numberOfLines={4}>{p.texto}</Text>
+          {p.certidao ? <Pressable onPress={() => Linking.openURL(p.certidao)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="link"><Text style={[cs.p, { color: colors.brandPrimary, fontWeight: "700" }]}>Ver certidão oficial</Text></Pressable> : null}
+          {p.prazo_criado ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]}>Prazo já criado nas tarefas.</Text> : (<>
+            <Text style={cs.label}>Confira e confirme o vencimento (sugestão: 15 dias úteis)</Text>
+            <TextInput testID={`djen-venc-${p.id}`} value={venc[p.id] ?? br(p.prazo_sugerido)} onChangeText={(v) => setVenc({ ...venc, [p.id]: v })} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} style={cs.input} />
+            <BotaoAcao testID={`djen-prazo-${p.id}`} icon="calendar-check-outline" title="Criar prazo nas tarefas" disabled={!isoDe(venc[p.id] ?? br(p.prazo_sugerido))} loading={busy === p.id}
+              onPress={() => run(p.id, async () => { await api("/office/djen/prazo", { method: "POST", body: JSON.stringify({ publicacao_id: p.id, vence: isoDe(venc[p.id] ?? br(p.prazo_sugerido)) }) }); return "Prazo criado em CRM > Acompanhamento."; })} />
+          </>)}
+        </View>
+      ))}
+    </View>
+  );
+}

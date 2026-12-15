@@ -31,11 +31,22 @@ IA_FRANQUIA = 150
 CREDITO_AVULSO = 9.98  # v4: preço de 1 crédito nos pacotes adicionais (5 por R$ 49,90)
 # dez/2026 (v3): todos os perfis com as mesmas três assinaturas — Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês
 # (anual = tabela × 12 × 0,80). Uso de IA limitado por créditos, com pacote adicional. No Pró, marca própria e peças adicionais já vêm incluídas.
-NIVEIS = (("", "Básico", 479.04, 1, 1), ("_inter", "Intermediário", 1439.04, 3, 3), ("_pro", "Pró", 2207.04, 5, 5))  # sufixo, nome, anual, x créditos, assentos
+# dez/2026 (especificação v1.0): planos profissionais vêm de core/precos.py (autoridade única de preço); o consumidor segue na tabela própria
+from core import precos as _P  # noqa: E402
+from core import servicos as _S  # noqa: E402
+NIVEIS = (("", "Básico", 479.04, 1, 1), ("_inter", "Intermediário", 1439.04, 3, 3), ("_pro", "Pró", 2207.04, 5, 5))  # consumidor: sufixo, nome, anual, x créditos, assentos
 BASE_KIND = {"ilim_consumidor": "consumidor", "ilim_escritorio": "escritorio", "ilim_contador": "contabil", "ilim_empresa": "empresa"}
-ILIMITADOS = {f"{b}{suf}": {"nome": f"Assinatura {nome}", "nivel": nome, "assentos": 1 if k == "consumidor" else ass, "anual": anual,
-                             "assento_extra": 0.0 if k == "consumidor" else 49.90, "kind": k, "multiplo": m}
-              for b, k in BASE_KIND.items() for suf, nome, anual, m, ass in NIVEIS}
+SUFIXO = {"basico": "", "inter": "_inter", "pro": "_pro", "volume": "_volume"}
+NOME_NIVEL = {"basico": "Básico", "inter": "Intermediário", "pro": "Pró", "volume": "Volume"}
+ILIMITADOS = {f"ilim_consumidor{suf}": {"nome": f"Assinatura {nome}", "nivel": nome, "assentos": 1, "anual": anual, "assento_extra": 0.0, "kind": "consumidor", "multiplo": m}
+              for suf, nome, anual, m, ass in NIVEIS}
+for _b, _k in BASE_KIND.items():
+    if _k == "consumidor":
+        continue
+    for _pl in _P.degraus(_k):
+        ILIMITADOS[f"{_b}{SUFIXO[_pl.codigo]}"] = {"nome": f"Assinatura {NOME_NIVEL[_pl.codigo]}", "nivel": NOME_NIVEL[_pl.codigo], "assentos": _pl.assentos,
+                                                  "anual": float(_P.preco(_k, _pl.codigo, "anual")["total"]), "assento_extra": float(_P.ASSENTO_EXTRA), "kind": _k,
+                                                  "codigo": _pl.codigo, "franquia": _P.franquia(_k, _pl.codigo), "oabs": _P.oabs_do_plano(_pl.codigo)}
 # assinatura antiga: quem já paga segue no valor até o fim do ciclo; na renovação passa para a nova (com aviso)
 ILIMITADOS["ilim_advogado"] = {"nome": "Assinatura Advogado (antiga)", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio", "legado": True, "multiplo": 1}
 LEGADO_PARA = {"ilim_advogado": "ilim_escritorio", **{k: "ilim_escritorio" for k in ("escritorio", "pro", "multi")}}
@@ -47,7 +58,7 @@ def plano_renovacao(plano: Optional[str]) -> Optional[str]:
 
 
 def eh_pro(plano: Optional[str]) -> bool:
-    return bool(plano) and plano.endswith("_pro") and plano in ILIMITADOS
+    return bool(plano) and (plano.endswith("_pro") or plano.endswith("_volume")) and plano in ILIMITADOS
 CICLOS = {"mensal": (1, 0), "semestral": (6, 10), "anual": (12, 20)}  # dez/2026: semestral −10% e anual −20% como incentivo para ciclos longos
 CICLOS_ANTIGOS = {"trimestral": (3, 10)}  # só para quem já paga trimestral: na renovação passa para o mensal
 _ciclo = lambda c: CICLOS.get(c) or CICLOS_ANTIGOS[c]  # meses e desconto (%) sobre o preço de tabela
@@ -61,13 +72,15 @@ _C = Decimal("0.01")
 
 
 def preco_uso(plano: str) -> float:
+    if ILIMITADOS.get(plano, {}).get("codigo"):  # profissional: o uso além da franquia é o excedente de IA de core/precos
+        return float(_P.EXCEDENTE["ia"])
     return round(tabela_mensal(plano) / LIMITE_MES[plano], 2)
 
 
 def pacotes_uso(plano: Optional[str]) -> list:
     if plano not in LIMITE_MES:
         return []
-    return [{"creditos": n, "usos": n, "valor": v} for n, v in PACOTES_IA.items()]
+    return [{"creditos": n, "usos": n, "valor": valor_pacote(plano, n)} for n in PACOTES_IA]
 
 
 def inicio_mes(t: Optional[datetime] = None) -> datetime:
@@ -196,7 +209,7 @@ def aplicar_precos(p: dict) -> None:
     pacotes = {int(n): _valor(v, 0.01) for n, v in (p.get("pacotes_ia") or {}).items() if int(n) in PACOTES_IA}
     for nome, m in planos.items():
         for pl in ILIMITADOS.values():
-            if pl.get("nivel") == nome and not pl.get("legado"):
+            if pl.get("nivel") == nome and not pl.get("legado") and not pl.get("codigo"):  # profissional: só core/precos define preço
                 pl["anual"] = round(m * 12 * 0.8, 2)  # tabela_mensal() devolve exatamente o mensal informado
     if extra is not None:
         for pl in ILIMITADOS.values():
@@ -205,7 +218,7 @@ def aplicar_precos(p: dict) -> None:
         TAXAS["assento"] = (TAXAS["assento"][0], extra)
     for k, v in extras.items():
         TAXAS[k] = (TAXAS[k][0], v)
-    PACOTES_IA.update(pacotes)
+    PACOTES_IA.update(pacotes)  # só o consumidor; o profissional segue o excedente de core/precos
 import catalogo as _cat  # noqa: E402
 CATALOGO = _cat.carregar()
 ATO_NOVO = {"Projetar o resultado": "Planejar a aposentadoria", "Agir": "Pedir e recorrer"}  # dez/2026: nomes mais claros dos grupos
@@ -220,8 +233,14 @@ MAIOR_KIND = {"consumidor": MAIOR_PF, **{k: max((int(i.get("creditos") or 0) for
 # dez/2026 (v4): sem compra avulsa. Todas as contas: Básico 5, Intermediário 10 e Pró 20 créditos de IA por mês (não acumulam);
 # cada serviço que usa IA gasta 1 crédito; serviço só de cálculo não gasta.
 CREDITOS_NIVEL = {"Básico": 5, "Intermediário": 10, "Pró": 20}
-LIMITE_MES.update({k: CREDITOS_NIVEL.get(p.get("nivel") or "", 5) for k, p in ILIMITADOS.items()})
-PACOTES_IA = {5: 49.90, 10: 99.80, 20: 199.60}  # pacote adicional de créditos de IA, igual para todas as contas (vale no mês da compra)
+# profissional: créditos de IA do mês = leituras da franquia do plano (core/precos.franquia); consumidor segue 5/10/20
+LIMITE_MES.update({k: (p["franquia"].get("leituras", 0) if p.get("franquia") is not None else CREDITOS_NIVEL.get(p.get("nivel") or "", 5)) for k, p in ILIMITADOS.items()})
+PACOTES_IA = {5: 49.90, 10: 99.80, 20: 199.60}  # consumidor: pacote adicional de créditos de IA (vale no mês da compra)
+PACOTES_PROF = {n: float(_P.q(_P.EXCEDENTE["ia"] * n)) for n in (5, 10, 20)}  # profissional: excedente de IA de core/precos (R$ 3,60 por leitura)
+
+
+def valor_pacote(plano: Optional[str], n: int) -> float:
+    return (PACOTES_PROF if (ILIMITADOS.get(plano or "") or {}).get("codigo") else PACOTES_IA)[n]
 PACOTES_PF = (MAIOR_PF, 2 * MAIOR_PF, 3 * MAIOR_PF)
 DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
 for _it in CATALOGO.get("consumidor", []):
@@ -304,17 +323,22 @@ def validar_escada() -> list:
     return erros
 
 
-# serviços só de cálculo (sem IA): liberados na assinatura, não gastam crédito; a leitura de documento por IA gasta à parte
-SEM_IA = {"simulacao-aposentadoria", "requerimento-beneficio", "requerimento-beneficio-cliente", "requerimento-beneficio-trabalhador", "bpc-loas", "auxilio-acidente", "simulacao-aposentadoria-trabalhador", "simulacao-beneficio", "folha-pagamento", "diagnostico-caso", "acompanhamento-caso"}
 CUSTO_LEITURA_IA = 1
-# as tabelas mostram o crédito que de fato é cobrado: 1 por serviço com IA, 0 nos serviços só de cálculo (o valor antigo do CSV fica em creditos_tabela_antiga)
+# crédito de cada serviço = core/servicos.credito(slug) (derivado de usa_ia); o valor antigo do CSV fica em creditos_tabela_antiga
 for _perfil, _itens in CATALOGO.items():
     for _it in _itens:
-        if isinstance(_it, dict) and _it.get("slug") and _it.get("creditos") is not None:
-            _it["creditos_tabela_antiga"] = _it["creditos"]
-            _it["creditos"] = 0 if _it["slug"] in SEM_IA else 1
+        if isinstance(_it, dict) and _it.get("slug") in _S.POR_SLUG:
+            _it["creditos_tabela_antiga"] = _it.get("creditos")
+            _it["usa_ia"] = _S.obter(_it["slug"]).usa_ia
+            _it["etapa"] = _S.obter(_it["slug"]).etapa
+            _it["ato"] = _S.obter(_it["slug"]).etapa_nome  # seção da tela = etapa de uso (1 Entender o caso … 6 Fechar o financeiro)
+            _it["destaque"] = _it["slug"] in _S.DESTAQUES.get(_perfil, ())
+            if _it.get("creditos") is not None:
+                _it["creditos"] = _S.credito(_it["slug"])
             if _it.get("creditos_reaproveitamento") is not None:
-                _it["creditos_reaproveitamento"] = _it["creditos"]
+                _it["creditos_reaproveitamento"] = _it.get("creditos") or 0
+for _lst_ in CATALOGO.values():  # ordem da tela = etapa de uso (1 a 6), destaques primeiro dentro da etapa
+    _lst_.sort(key=lambda i: (i.get("etapa") or 9, not i.get("destaque"), i.get("ordem") or 0))
 
 
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
@@ -323,7 +347,7 @@ def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", f
     if servico in ("integra-contador", "nfse"):  # pacotes de requisições (Serpro: integra_contador.REQ_POR_CREDITO; ACBr: nfse_acbr.USOS_POR_CREDITO)
         return 1
     _cat.consumir_credito(CATALOGO, perfil, servico, reaproveita, funcoes)  # valida (serviço existe, não está bloqueado nem provisório)
-    return 0 if servico in SEM_IA else 1  # v4: 1 crédito por serviço que usa IA
+    return _S.credito(servico)  # única função de crédito: core/servicos.credito (1 se usa IA, 0 se não)
 
 
 async def ensure_indexes(db):
@@ -406,7 +430,7 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
         prev = await db.consumos.find_one({"office_id": office_id, "key": key}, {"_id": 0})
         if prev:
             return _out(prev, True)
-        if servico in SEM_IA:  # só cálculo: liberado na assinatura, não conta no uso de IA
+        if servico in _S.POR_SLUG and not _S.obter(servico).usa_ia:  # só cálculo: liberado na assinatura, não conta no uso de IA
             n = 0
         lim = LIMITE_MES.get(sub.get("plano"), 0)
         usados = await creditos_usados_mes(db, office_id)
@@ -569,7 +593,7 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
             upd["folha"] = {"ativa": True, "desde": (sub.get("folha") or {}).get("desde") or t}
         if any(it["codigo"] == "marca_propria" for it in o["itens"]):
             upd["marca_propria"] = True
-        await db.subscriptions.update_one({"office_id": oid}, {"$set": upd}, upsert=True)
+        await db.subscriptions.update_one({"office_id": oid}, {"$set": upd, **({"$unset": {"subir_para": "", "subir_em": ""}} if plano and plano.get("ilimitado") else {})}, upsert=True)
     return o
 
 

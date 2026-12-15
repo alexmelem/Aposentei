@@ -13,7 +13,7 @@ export function CrmPersonalizar({ onMudou }: { onMudou: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const run = async (f: () => Promise<any>, ok: string) => { setBusy(true); setErr(null); try { await f(); setMsg(ok); onMudou(); } catch (e) { setErr(msgErro(e)); } finally { setBusy(false); } };
-  if (!aberto) return <Pressable testID="crm-ia-abrir" onPress={() => setAberto(true)} style={[cs.chip, { alignSelf: "flex-start" }]}><Text style={cs.chipT}>✨ Personalizar o CRM com a IA</Text></Pressable>;
+  if (!aberto) return <Pressable testID="crm-ia-abrir" onPress={() => setAberto(true)} style={[cs.chip, { alignSelf: "stretch" }]}><Text style={cs.chipT}>✨ Personalizar o CRM com a IA</Text></Pressable>;
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="crm-ia">
       <Text style={cs.label}>Descreva o seu negócio e como você atende</Text>

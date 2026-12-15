@@ -37,7 +37,7 @@ export function CrmAtivacao({ estado, onMudou }: { estado: any; onMudou: () => v
     return (
       <View style={[cs.row, { flexWrap: "wrap" }]} testID="crm-teste">
         <MaterialCommunityIcons name="timer-sand" size={20} color={colors.warning} />
-        <Text style={[cs.p, { flex: 1, minWidth: 180 }]}>Teste grátis do CRM até {ate.toLocaleDateString("pt-BR")} ({dias} dia{dias === 1 ? "" : "s"}). Depois, o CRM fica no Intermediário e no Pró.</Text>
+        <Text style={[cs.p, { flex: 1, minWidth: 180 }]}>Teste grátis do CRM até {ate.toLocaleDateString("pt-BR")} ({dias} dia{dias === 1 ? "" : "s"}). Depois, o CRM fica no Intermediário, no Pró e no Volume.</Text>
         {estado.pode ? <Pressable testID="crm-teste-subir" onPress={subir} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button">
           <Text style={[cs.p, { color: colors.brandPrimary, fontWeight: "700", textDecorationLine: "underline" }]}>Mudar para o Intermediário</Text>
         </Pressable> : null}
@@ -56,7 +56,7 @@ export function CrmAtivacao({ estado, onMudou }: { estado: any; onMudou: () => v
     <View style={[cs.card, { gap: spacing.sm }]} testID="crm-ativar-card">
       <View style={cs.row}>
         <MaterialCommunityIcons name="view-column-outline" size={28} color={colors.warning} />
-        <Text style={cs.nome}>CRM nos planos Intermediário e Pró</Text>
+        <Text style={cs.nome}>CRM nos planos Intermediário, Pró e Volume</Text>
       </View>
       <Text style={cs.t}>Funil de clientes, tarefas com lembrete, histórico de contatos e caixa do WhatsApp para toda a equipe.</Text>
       <Text style={cs.p}>Já vem incluído, sem custo, nas assinaturas <Text style={cs.b}>Intermediário</Text> e <Text style={cs.b}>Pró</Text>. Os serviços com IA dentro do CRM gastam crédito.</Text>

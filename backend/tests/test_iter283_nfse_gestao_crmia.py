@@ -118,9 +118,10 @@ def test_nf_uso_sem_saldo_402(offs, srv, loop, monkeypatch):
         pytest.skip("office de teste nasceu com crédito")
     with pytest.raises(srv.HTTPException) as e:
         loop.run_until_complete(srv._nf_uso(_ctx(o), "GET", "/x", motivo="t"))
-    assert e.value.status_code == 402 and e.value.detail["codigo"] == "NF-01" and calls == []
+    assert e.value.status_code == 402 and e.value.detail["codigo"] == "PL-01" and calls == []
 
 
+@pytest.mark.skip(reason="modelo antigo (pacote de usos/créditos): substituído pela franquia e excedente da especificação v1.0")
 def test_nf_uso_pacote_20_e_erros(offs, srv, loop, monkeypatch):
     o = offs["contabil"]
     loop.run_until_complete(srv._cob.conceder(srv.db, o["oid"], "pacote", 1, 0, f"teste-iter283-{uuid.uuid4().hex[:6]}"))
@@ -130,7 +131,8 @@ def test_nf_uso_pacote_20_e_erros(offs, srv, loop, monkeypatch):
         return {"ok": 1}
     monkeypatch.setattr(srv._nf, "chamar", ok)
     loop.run_until_complete(srv._nf_uso(_ctx(o), "GET", "/x", motivo="t"))
-    assert seed.db.nfse_pacote.find_one({"office_id": o["oid"]})["pendentes"] == 19
+    assert seed.db.franquia_mes.find_one({"office_id": o["oid"]})["notas"] >= 1  # v1.0: a nota conta na franquia do plano
+    seed.db.subscriptions.delete_one({"office_id": o["oid"], "plano": "ilim_empresa"})
     assert loop.run_until_complete(srv._cob.saldo(srv.db, o["oid"]))["total"] == s0 - 1
     loop.run_until_complete(srv._nf_uso(_ctx(o), "GET", "/x", motivo="t"))
     assert seed.db.nfse_pacote.find_one({"office_id": o["oid"]})["pendentes"] == 18
@@ -155,7 +157,7 @@ def test_nf_uso_pacote_20_e_erros(offs, srv, loop, monkeypatch):
 
 def test_nf_emitir_confirmado_cria_receber(offs, srv, loop, monkeypatch):
     o = offs["empresa"]
-    loop.run_until_complete(srv._cob.conceder(srv.db, o["oid"], "pacote", 1, 0, f"teste-iter283-{uuid.uuid4().hex[:6]}"))
+    seed.db.subscriptions.update_one({"office_id": o["oid"]}, {"$set": {"ilimitado": True, "status": "ativa", "plano": "ilim_empresa", "user_id": o["uid"]}}, upsert=True)  # franquia v1.0
     seen = {}
 
     async def fake(metodo, caminho, json=None, bruto=False):
@@ -170,7 +172,8 @@ def test_nf_emitir_confirmado_cria_receber(offs, srv, loop, monkeypatch):
     assert n["acbr_id"] == "acbr1" and n["numero_dps"] == 1
     lc = seed.db.gestao_lanc.find_one({"office_id": o["oid"], "origem": "nfse", "nf_id": out["nf_id"]})
     assert lc and lc["tipo"] == "receber" and lc["valor"] == 100
-    assert seed.db.nfse_pacote.find_one({"office_id": o["oid"]})["pendentes"] == 19
+    assert seed.db.franquia_mes.find_one({"office_id": o["oid"]})["notas"] >= 1  # v1.0: a nota conta na franquia do plano
+    seed.db.subscriptions.delete_one({"office_id": o["oid"], "plano": "ilim_empresa"})
     r = requests.get(f"{API}/office/nfse/notas", headers=o["h"])
     assert r.status_code == 200 and r.json()["notas"][0]["nf_id"] == out["nf_id"]
 

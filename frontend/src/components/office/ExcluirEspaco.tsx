@@ -13,7 +13,7 @@ export function ExcluirEspaco({ officeId }: { officeId: string }) {
   const excluir = async () => {
     setBusy(true); setMsg("");
     try {
-      await api("/office/excluir", { method: "POST", body: JSON.stringify({ confirmar: txt }), headers: { "X-Office-Id": officeId } });
+      await api("/office/excluir", { method: "POST", body: JSON.stringify({ confirmar: txt }) });
       if (Platform.OS === "web") window.alert("Espaço excluído."); else Alert.alert("Pronto", "Espaço excluído.");
       router.replace("/(tabs)/profile" as any);
     } catch (e: any) {

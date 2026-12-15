@@ -25,7 +25,9 @@ import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
 import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 import { compraNoApp } from "@/src/utils/compras";
-import { CrmEscritorio } from "@/src/components/office/crm/CrmEscritorio";
+import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscritorio";
+import { DjenCard } from "@/src/components/office/DjenCard";
+import { SuporteIA } from "@/src/components/SuporteIA";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -34,7 +36,7 @@ const ERR: Record<string, string> = {
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
 const TABS = ["Carteira", "CRM", "Gestão", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
-const TAB_LABEL: Record<string, string> = { Carteira: "Início" };
+const TAB_LABEL: Record<string, string> = { Carteira: "Início", Conta: "Ajustes" };
 const TAB_ICON: Record<string, string> = { Carteira: "home-outline", CRM: "view-column-outline", Clientes: "account-group-outline", Casos: "folder-account-outline", "Serviços": "toolbox-outline", Equipe: "account-tie-outline", Conta: "cog-outline", "Gestão": "briefcase-outline" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
@@ -75,7 +77,6 @@ export default function Escritorio() {
   const oh = (id: string | null) => (id ? { headers: { "X-Office-Id": id } } : {});
 
   const [assento, setAssento] = useState<string | null>(null);
-  const [crmFab, setCrmFab] = useState<{ label: string; onPress: () => void } | null>(null);
   const [gestIni, setGestIni] = useState<{ aba: string; tipo?: string; k: number } | null>(null);
   const load = useCallback(async () => {
     setAssento(null);
@@ -121,7 +122,8 @@ export default function Escritorio() {
   return (
     <View style={styles.root}>
       <ScreenHeader title={(d?.office?.kind || perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (d?.office?.kind || perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)/profile" as any)}
-        acao={{ texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }} />
+        acao={tab === "Conta" ? { texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }
+          : { texto: "Ajustes", icone: "account-cog-outline", testID: "office-ajustes", onPress: () => setTab("Conta") }} />
       {d && !faltaEspaco ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
@@ -130,19 +132,19 @@ export default function Escritorio() {
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
             </View> : null}
             {(() => {
-              const abas = TABS.filter((t) => t !== "Gestão" || d?.role !== "apoio").map((t) => (
-                <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, tab === t && styles.tabOn]}>
+              const abas = TABS.filter((t) => t !== "Conta" && (t !== "Gestão" || d?.role !== "apoio")).map((t) => (
+                <Pressable key={t} testID={`office-tab-${t}`} onPress={() => setTab(t)} accessibilityRole="tab" accessibilityState={{ selected: tab === t }} style={[styles.tab, { flexGrow: 1, justifyContent: "center", minWidth: (TAB_LABEL[t] || t).length * 9 + 56 }, tab === t && styles.tabOn]}>
                   <MaterialCommunityIcons name={TAB_ICON[t] as any} size={18} color={tab === t ? colors.onBrandPrimary : colors.muted} />
                   <Text style={[styles.tabT, tab === t && styles.tabTOn]}>{TAB_LABEL[t] || t}</Text>
                 </Pressable>
               ));
               // abas em uma linha só, deslizando para o lado (pílulas com ícone)
-              return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={styles.tabs}>{abas}</ScrollView>;
+              return <View style={[styles.tabs, { flex: 1, flexWrap: "wrap" }]}>{abas}</View>;  // web e celular: as abas dividem a linha inteira (quebram de linha, nunca a palavra)
             })()}
           </View>
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl + (tab === "CRM" ? 96 : 0), width: "100%", maxWidth: 1800, alignSelf: "center" }}>
+      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {msg ? <Text testID="office-msg" style={[styles.t, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         {assento ? (
           <View style={styles.card} testID="office-assento-bloqueado">
@@ -199,7 +201,7 @@ export default function Escritorio() {
             </>) : null}
           </View> : null}
           {compraNoApp() && tab === "Conta" && cur ? <Pressable testID="office-open-plans" style={styles.planLink} onPress={() => router.push({ pathname: "/planos", params: { office: cur } } as any)} accessibilityRole="button">
-            <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Escritório, Pro e Multi, com crédito mensal</Text></View>
+            <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Básico, Intermediário, Pró e Volume, com franquia mensal</Text></View>
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
@@ -207,6 +209,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" && d.office?.kind === "contabil" ? <IntegraContadorCard owner={owner} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} onNome={load} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
+          {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
           {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
@@ -223,7 +226,9 @@ export default function Escritorio() {
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
             onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} /> : null}
-          {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} onFab={setCrmFab} /> : null}
+          {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
+          {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
+          {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <DjenCard /> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={cases.length} clients={clients} onCadastrar={() => setNovoCli(true)}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
@@ -272,22 +277,12 @@ export default function Escritorio() {
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
-      {tab === "CRM" && crmFab ? (  // botão flutuante do CRM (Novo cliente / Nova tarefa), como no modelo
-        <Pressable testID={crmFab.label === "Nova tarefa" ? "crm-nova-tarefa" : "crm-novo-lead"} onPress={crmFab.onPress} accessibilityRole="button"
-          style={[styles.fab, { bottom: insets.bottom + spacing.md }]}>
-          <MaterialCommunityIcons name="plus" size={22} color={colors.accent} />
-          <Text style={styles.fabT}>{crmFab.label}</Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  fab: { position: "absolute", right: spacing.md, flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 52, paddingHorizontal: spacing.lg, borderRadius: 999,
-    backgroundColor: colors.surfaceInverse, borderWidth: 2, borderColor: colors.accent, elevation: 6, shadowColor: "#000", shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
-  fabT: { fontSize: fontSize.base, fontWeight: "800", color: colors.accent },
   caseCard: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   caseIcon: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

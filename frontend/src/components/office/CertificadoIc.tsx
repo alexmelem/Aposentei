@@ -68,7 +68,7 @@ const s = StyleSheet.create({
   small: { fontSize: 14, lineHeight: 20, color: colors.muted },
   linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, alignItems: "center" },
   input: { flexGrow: 1, flexBasis: 160, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.background },
-  out: { minHeight: 48, borderWidth: 1, borderColor: colors.brandPrimary, borderRadius: radius.md, paddingHorizontal: spacing.md, justifyContent: "center", maxWidth: 220 },
+  out: { minHeight: 48, borderWidth: 1, borderColor: colors.brandPrimary, borderRadius: radius.md, paddingHorizontal: spacing.md, justifyContent: "center", alignItems: "center", flexGrow: 1 },
   outT: { fontSize: 14, fontWeight: "700", color: colors.brandPrimary },
   btn: { minHeight: 48, paddingHorizontal: spacing.lg, borderRadius: radius.md, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },

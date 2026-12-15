@@ -1,0 +1,44 @@
+{
+  "summary": "Retest of the iter286 fixes. Backend: 32/32 after my fix (13 new tests in test_iter287_reteste.py plus 19 from iter286). Before the fix, POST /api/suporte/ia with 'onde vejo os prazos no app?' returned 500 (UnboundLocalError on 'mapa'). I fixed it by moving the definition above the shortcut. It now returns escalar=false, and 'qual o prazo do meu recurso?' returns escalar=true. Working: TR-SV lock (contábil list, detail and /usar 403); grouping by stage in all three space types; CRM included in the Volume plan (crm/estado ativo=true, nivel=Volume); DJEN-04 in contábil and empresa, while the escritório still works; texts in /planos and Ajustes. UI at 390px: locked card with 'Travado' badge and reason, 6 stage groups, portal-link-gerar opens the portal in all 3 space types. STILL FAILING: Opcoes balloons break words in the middle ('Obrigaçõe|s do mês', 'Vencimento|s', and 'WhatsAp|p' in the client record). No deprecated packages were checked in this iteration (out of scope).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/suporte/ia", "issue": "FIXED BY T1: 500 UnboundLocalError ('mapa' used at the start of the app-usage shortcut before it was assigned). Any 'como/onde ... app/tela/aba/vejo' question crashed.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/suporte/ia", "issue": "The app-usage shortcut does not check _sup.TETO_MENSAGENS_DIA (30). With mensagens=30 it still answered via LLM and went to 31 (restantes=0, escalar=false). The other path correctly returns motivo=limite_dia. Check ses.mensagens >= TETO before calling _llm_send."},
+      {"endpoint": "GET /api/office/crm/estado", "issue": "The 'planos' field still returns ['Intermediário','Pró'] for contábil/empresa, even though Volume includes CRM."},
+      {"endpoint": "GET /api/espaco/servicos (contábil)", "issue": "acao-justica is also in TRAVAS for contábil (detail returns TR-SV) but is HIDDEN from the list, because the 'outros' loop only adds items with pode=true. It does not appear as a locked card with its reason."},
+      {"endpoint": "GET /api/catalogo?perfil=contabil", "issue": "limite_mes=0 in all contábil plans, so /planos shows '0 créditos de IA por mês, para usar em qualquer serviço', but contábil services cost 1 credit. This contradicts the planos-uso-justo text. Confirm the business rule."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Opcoes (crm/Folha.tsx:53-58)", "issue": "At 390px the CRM Acompanhamento subtabs break words: 'Obrigações do mês' (w=113) is shown as 'Obrigaçõe/s do mês' and 'Vencimentos' (w=122) as 'Vencimento/s'. In the client record ('Registrar contato'), 'WhatsApp' is broken as 'WhatsAp/p'. The minWidth formula palavra*8.5+28 is too small for bold 14px text with padding, and flexGrow spreads 3 items in a row of 358px. Suggestion: factor ~10-11 px/char, or flexBasis ~45% (2 per row), or wordBreak keep-all on web.", "testID": "crm-sub-obrigacoes, crm-sub-agenda", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM (CrmAtivacao.tsx:40,59) / utils/erro.ts:14 / ComparativoPlanos", "issues": ["The texts 'Depois, o CRM fica no Intermediário e no Pró', 'CRM nos planos Intermediário e Pró' and the crm_plano error message do not mention Volume (contábil/empresa)."]},
+      {"screen": "/planos Compare os planos", "issues": ["The 'Interme-diário' header is hyphenated and the prices 'R$ 149,90' wrap onto 2 lines at 390px."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter287_reteste.py", "/app/backend/tests/test_iter286_precos_djen_portal_suporte.py", "/app/test_reports/pytest/pytest_iter287.xml"],
+  "action_items": [
+    "Fix the word breaks in the Opcoes balloons (Folha.tsx): 'Obrigações do mês', 'Vencimentos', 'WhatsApp' at 390px.",
+    "suporte_ia: apply the daily cap (TETO_MENSAGENS_DIA) to the app-usage shortcut as well.",
+    "Include 'Volume' in crm/estado.planos and in the texts of CrmAtivacao.tsx, erro.ts:14 and ComparativoPlanos (when the space type has Volume).",
+    "Show acao-justica as a locked card in contábil (do not hide items that have a TRAVAS entry in the 'outros' loop).",
+    "Check the contábil limite_mes=0 (UI text says '0 créditos de IA por mês')."
+  ],
+  "critical_code_review_comments": [
+    "server.py has >28k lines (way above 700). New logic should go into the core/* modules.",
+    "suporte_ia: the app-usage regex shortcut duplicates the cost/message logic of _sup.responder (cost 0.02 is hardcoded). Better to move it into core/suporte.responder."
+  ],
+  "updated_files": ["/app/backend/server.py (suporte_ia: 'mapa' definition moved above where it is first used)", "/app/backend/tests/test_iter287_reteste.py (new)"],
+  "success_rate": {"backend": "100% (32/32) after the T1 fix; 31/32 before", "frontend": "~85% (Serviços/locked card/stages, portal in 3 space types, planos/Ajustes OK; balloons still break words)"},
+  "seed_data_creation": "TEST_ accounts via ui_setup_iter286.py setup, plus 3 TEST_ Ficha clients and a temporary Volume subscription (TEST_iter287). Everything removed (cleanup + suporte_ia by user_id + subscription by flag).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter286.py setup. Token: localStorage['inss_facil_token']=JSON.stringify(tok), then open /escritorio. Tabs: office-tab-Serviços / office-tab-CRM. Groups: servicos-grupo-N (only the first one is open). The CRM record opens from crm-cliente-<cid>. Balloons: crm-aba-acompanhamento, then crm-sub-*. To measure word breaks, use Range.getClientRects per word. Cleanup: ui_setup cleanup + delete suporte_ia by user_id.",
+  "rca_of_issue": "suporte_ia 500: in iter286 the 'if re.search(...)' block that uses 'mapa' was inserted BEFORE the line 'mapa = (...)'. Python treats mapa as a local variable, so it raises UnboundLocalError. Repro: POST /api/suporte/ia {pergunta:'onde vejo os prazos no app?'}. Mitigation applied: define mapa right after creating the Sessao."
+}

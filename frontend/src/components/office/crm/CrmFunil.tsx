@@ -52,14 +52,14 @@ export function CrmFunil({ wide, onFab, onTermos }: { wide: boolean; onFab?: (a:
           </Pressable>
         ))}
       </View> : null}
-      {!busca ? <ScrollView key={funil} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={cs.tabs}>
+      {!busca ? <View key={funil} style={cs.tabs}>
         {d.funis.find((f: any) => f.key === funil).etapas.map((e: any) => (
           <Pressable key={e.key} testID={`crm-etapa-${e.key}`} onPress={() => setEtapa(e.key)} style={[cs.tab, etapa === e.key && cs.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: etapa === e.key }}>
             <Text style={[cs.tabT, etapa === e.key && cs.tabTOn]}>{e.label}</Text>
             <View style={[cs.count, etapa === e.key && cs.countOn]}><Text style={cs.countT}>{e.count}</Text></View>
           </Pressable>
         ))}
-      </ScrollView> : null}
+      </View> : null}
       {!d.ve_tudo ? <Text style={cs.p}>Você vê os clientes atribuídos a você.</Text> : null}
       {err ? <Text style={cs.err}>{err}</Text> : null}
       <View style={wide ? { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm } : { gap: spacing.sm }}>

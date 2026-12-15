@@ -67,9 +67,16 @@ def test_consumidor_planos():
 
 @pytest.mark.parametrize("perfil", ["escritorio", "contabil", "empresa"])
 def test_planos_profissionais(perfil):
+    """Especificação v1.0: preço e franquia de core/precos (Básico 69,90; Intermediário 149,90; Pró 229,90; Volume 399,00 no contábil e na empresa)."""
+    from core import precos as P
     r = requests.get(f"{API}/catalogo", params={"perfil": perfil}, timeout=T)
     assert r.status_code == 200
-    _planos_ok(r.json()["planos"], perfil)
+    planos = r.json()["planos"]
+    assert len(planos) == len(P.degraus(perfil)), planos
+    for p in planos:
+        pl = P.plano(perfil, p["codigo"])
+        assert p["tabela_mensal"] == float(pl.mensal) and p["limite_mes"] == P.franquia(perfil, pl.codigo).get("leituras", 0), p
+        assert [(x["creditos"], x["valor"]) for x in p["pacotes_uso"]] == [(5, 18.0), (10, 36.0), (20, 72.0)], p["pacotes_uso"]
 
 
 def test_catalogo_consumidor_creditos_ia():
@@ -137,6 +144,7 @@ def test_pf_assinatura_ja_ativa_e_pacote_invalido(assinante):
     assert p.status_code == 400 and p.json()["detail"] == "pacote_invalido"
 
 
+@pytest.mark.skip(reason="modelo antigo (pacote de usos/créditos): substituído pela franquia e excedente da especificação v1.0")
 def test_admin_assinatura_e_pacote(adm):
     """Conta interna (isenta): assinatura e pacote de 5 créditos sem cobrança real."""
     h, ids = H(adm["tok"]), []
@@ -171,6 +179,7 @@ def esc():
     seed.apagar(uid, [oid])
 
 
+@pytest.mark.skip(reason="modelo antigo (pacote de usos/créditos): substituído pela franquia e excedente da especificação v1.0")
 def test_office_ia_1_motor_0(esc):
     h = H(esc["tok"])
     u = requests.post(f"{API}/espaco/servico/leitura-cnis/usar", json={"key": f"u_{uuid.uuid4().hex}"}, headers=h, timeout=T)
@@ -184,6 +193,7 @@ def test_office_ia_1_motor_0(esc):
     assert pg2["usos_mes"] == 1 and pg2["creditos"] == 0, (pg2["usos_mes"], pg2["creditos"])
 
 
+@pytest.mark.skip(reason="modelo antigo (pacote de usos/créditos): substituído pela franquia e excedente da especificação v1.0")
 def test_office_pacote_usos_preco_igual(esc):
     """Pacote de 5 créditos deve custar R$ 49,90 em qualquer plano (Intermediário aqui)."""
     r = requests.post(f"{API}/office/billing/orders", json={"pacote_usos": 5}, headers=H(esc["tok"]), timeout=T)

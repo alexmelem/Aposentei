@@ -1,0 +1,50 @@
+{
+  "summary": "Testes de backend (19/19 novos em test_iter286 + regressão: test_registro_servicos 22/22, iter283+285 30/31, a única falha é test_gestao_lembrar_uma_vez, que depende do horário perto da meia-noite UTC) e de UI com Playwright em 390x844 e 1920x1080 em contas TEST_ escritorio/empresa/contabil. Funcionam: catálogo e preços (69,90/149,90/229,90 e Volume 399 em contábil/empresa, limite_mes 25/65/122, 7/19/36/75 e 0, pacotes 5/10/20 a R$18/36/72, etapa/ato/destaque); rotas DJEN (422 DJEN-03, 402 DJEN-01, 424 DJEN-02, DELETE, 404 de prazo); portal (link, HTML, JSON sem prazos, 403 para token inválido, 404 para cliente de outro espaço, token recusado em /auth/me); suporte IA (pergunta de caso escala; 'como emito nota' é respondida e o contador de restantes cai); 402 PL-01 na NFS-e sem assinatura; Ajustes no topo sem aba Conta; 3 abas do CRM; Novo cliente no topo sem botão flutuante; subabas do contábil; Canais; crm-inicio; card DJEN no Início; preços na tela /planos. Falham: (1) o link do portal só aparece na ficha de cliente do CONTÁBIL, não aparece para escritório nem empresa; (2) a aba Serviços NÃO se organiza pelas etapas e o peca-judicial-recurso no contábil NÃO aparece travado (pode=true, com 'Usar o serviço'); (3) o plano Volume não inclui CRM; (4) há textos antigos na tela de planos e em Ajustes.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/espaco/servico/peca-judicial-recurso e GET /api/espaco/servicos (contábil)", "issue": "Devolvem pode=true, outro_perfil=escritorio, grupo 'Do escritório de advocacia'. A trava core/servicos.TRAVAS['peca-judicial-recurso']['contabil'] ('ato privativo de advogado, Lei 8.906/1994, art. 1') não é aplicada. Fora o uso de POR_SLUG/credito, server.py não chama core/servicos.pode()/abrir(). O espaço contábil consegue usar uma peça judicial.", "priority": "HIGH"},
+      {"endpoint": "CRM_PLANOS_NIVEL (server.py:25424)", "issue": "Vale só ('_inter','_pro'), então quem assina o Volume (R$ 399, o plano mais caro) fica sem CRM. Na tabela de /planos, o CRM aparece como NÃO incluído no Volume, e marca própria/peças aparecem pagas à parte no Volume, mas incluídas no Pró.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servicos", "issue": "Os itens não têm etapa/ato: o campo 'grupo' ainda traz os grupos antigos (Folha e contribuição, Risco e passivo, Leitura e conferência...), então a UI não consegue agrupar pelas etapas."},
+      {"endpoint": "POST /api/suporte/ia", "issue": "O texto do 'mapa do app' é o mesmo para todos os perfis: para o escritório, a IA manda em 'Gestão > Notas fiscais (NFS-e)', mas a NFS-e é só para empresa/contábil (_nf_perfil). Além disso, a palavra 'prazo' sozinha faz escalar perguntas de uso do app (ex.: 'qual o prazo para emitir a nota?')."},
+      {"endpoint": "GET /api/portal/{token}", "issue": "O texto fixo diz 'tratados diretamente com o escritório' mesmo quando o espaço é contábil ou empresa."},
+      {"endpoint": "DJEN /office/djen*", "issue": "Não há trava de perfil: os espaços contábil e empresa também conseguem cadastrar OAB pela API (a UI só mostra o card para o escritório)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmClienteDetalhe.tsx:65", "issue": "O <PortalLink> fica dentro do bloco {contabil ? ... : null}, então a ficha de cliente do escritório e da empresa não tem portal-link-gerar. Confirmado na UI: no escritório, portal-link-gerar count=0; no contábil, count=1 e abre /api/portal/<token> numa nova aba, com o HTML certo.", "testID": "portal-link-gerar", "priority": "HIGH"},
+      {"component": "ServicosEspaco.tsx (aba Serviços)", "issue": "As seções não seguem as etapas (Entender o caso, Conferir a prova, Calcular, Pedir e recorrer, Entregar, Fechar o financeiro): aparecem os grupos antigos. No contábil, o peca-judicial-recurso aparece com 'Usar o serviço' e sem motivo de trava.", "testID": "servico-peca-judicial-recurso", "priority": "HIGH"},
+      {"component": "app/planos.tsx:107", "issue": "Texto fixo antigo: 'Cada serviço que usa IA gasta 1 crédito: Básico 5, Intermediário 10 e Pró 20 por mês'. Não bate com a tabela (escritório 25/65/122, empresa 7/19/36/75, contábil 0).", "testID": "planos-uso-justo", "priority": "MEDIUM"},
+      {"component": "app/escritorio.tsx:204", "issue": "O link Planos em Ajustes ainda diz 'Escritório, Pro e Multi, com crédito mensal' (nomes de plano antigos).", "testID": "office-open-plans", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM 390px", "issues": ["Os botões das abas e subabas quebram a palavra no meio: 'Acompanh/amento' (crm-aba-acompanhamento), 'Obrigaçõe/s do mês', 'Venciment/os' (crm-sub-*). Usar rótulos mais curtos, ou largura flexível/rolagem horizontal."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter286_precos_djen_portal_suporte.py", "/app/backend/tests/ui_setup_iter286.py", "/app/test_reports/pytest/pytest_iter286.xml"],
+  "action_items": [
+    "Tirar o <PortalLink clientId={c.client_id} /> de dentro do bloco do contábil em CrmClienteDetalhe.tsx, para aparecer em todos os perfis (principalmente o escritório).",
+    "Aplicar core/servicos.TRAVAS em /espaco/servicos e /espaco/servico/{slug} (e na rota de uso): o peca-judicial-recurso no contábil deve vir pode=false com o motivo, e a UI deve mostrar o cartão travado com o motivo.",
+    "Mandar etapa/ato em /espaco/servicos e agrupar o ServicosEspaco pelas 6 etapas.",
+    "Incluir '_volume' em CRM_PLANOS_NIVEL e conferir os adicionais incluídos (marca/peças) no Volume, na tabela de /planos.",
+    "Atualizar o texto em planos.tsx:107 para usar limite_mes de cada plano, e trocar o subtítulo de office-open-plans em escritorio.tsx:204.",
+    "Rótulos das abas e subabas do CRM a 390px (palavras quebradas).",
+    "Opcional: mapa do suporte IA conforme o perfil; deixar o gatilho 'prazo' mais específico; texto do portal conforme o tipo de espaço."
+  ],
+  "critical_code_review_comments": [
+    "core/servicos.py (TRAVAS, abrir, pode, destaques) quase não é usado pelo server: os itens do catálogo trazem etapa/ato/destaque, mas a vitrine do espaço continua no modelo antigo (_esp.servico_permitido).",
+    "_plano_codigo (DJEN) usa o plano mesmo quando a assinatura não está ativa (não filtra status=ativa, ao contrário de _franquia_uso).",
+    "server.py tem mais de 28 mil linhas: a área nova (DJEN/portal/suporte) deveria ficar num router separado."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter286_precos_djen_portal_suporte.py (novo)", "/app/backend/tests/ui_setup_iter286.py (novo; cópia do 284 com escritório e coleções do DJEN/portal na limpeza)"],
+  "success_rate": {"backend": "100% (19/19 novos; regressão 52/53, a falha depende da hora)", "frontend": "~75% (portal no escritório, Serviços por etapas/trava, textos antigos)"},
+  "seed_data_creation": "3 contas TEST_ Iter286 (escritorio/empresa/contabil) criadas com ui_setup_iter286.py setup e apagadas com cleanup; registros suporte_ia dessas contas também apagados. Nenhum dado de produção foi alterado.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "flaky_tests": ["tests/test_iter283_nfse_gestao_crmia.py::test_gestao_lembrar_uma_vez: falha perto da meia-noite UTC (rodou às 00:23 UTC)"],
+  "context_for_next_testing_agent": "Rodar: python tests/ui_setup_iter286.py setup (grava /tmp/ui286.json com escritorio/empresa/contabil). Token: localStorage['inss_facil_token']=JSON.stringify(tok) e abrir /escritorio. Para a ficha, criar cliente via POST /api/office/clients; o cartão é crm-cliente-<client_id>. O portal-link-gerar abre um popup (usar context.expect_page). A coleta do DJEN sempre volta 424 DJEN-02 (servidor fora do Brasil). Terminar com cleanup e apagar suporte_ia por user_id."
+}

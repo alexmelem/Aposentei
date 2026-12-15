@@ -165,3 +165,15 @@
 - POST /api/office/gestao/caixa-pdf/enviar {mes?}: e-mail ao contador com link (30 dias); CX-02 409 sem e-mail; CX-03 424 se o provedor recusar. Para teste use delivered@resend.dev
 - Frontend: Gestão > Financeiro (só empresa) card RelatorioCaixa (testIDs caixa-pdf, caixa-pdf-email, caixa-pdf-enviar, caixa-pdf-compartilhar, caixa-pdf-msg)
 - CRM: botão "Personalizar o CRM com a IA" (crm-ia-abrir) agora fica acima das abas do CRM para o botão flutuante "Novo cliente" não cobri-lo
+
+## Iteration 290 (main agent) — Especificação v1.0 (APOSENTEI_ESPECIFICACAO_CONSTRUTOR.docx), fases 0,1,2,4,5,6 + DJEN pela API oficial
+- backend/core/: precos.py (autoridade única de preço), custos.py, servicos.py (registro com etapas 1-6, destaques, travas; slugs ajustados aos do app), compat.py, crm.py, djen.py (campos da API oficial CNJ pcp 1.0.0), portal.py, suporte.py, motores/lacunas.py; tests/test_registro_servicos.py (22 passam); scripts/export_catalogo.py -> frontend/src/servicos.generated.ts
+- Correções no código do documento: excedente_de usava chaves erradas; converter_especial usava min (fator 2,33 para 25 anos); contábil/empresa sem etapa 1 (entrou mapa-envelhecimento)
+- Cobrança trocada para todos: planos profissionais 69,90/149,90/229,90 e Volume 399,00 (contábil/empresa) via core/precos; anual -20%, semestral -10%; créditos de IA do mês = leituras da franquia (escritório 25/65/122; empresa 7/19/36/75; contábil 0); pacote de IA profissional = R$ 3,60 por leitura; consumidor inalterado. Crédito por serviço = core/servicos.credito (SEM_IA removido).
+- Notas (ACBr) e declarações (Integra Contador): medidor db.franquia_mes; acima da franquia lança excedente em invoice_lines (R$ 0,99 / R$ 3,90) com teto (cobranca_desde): ao alcançar o plano seguinte marca subscriptions.subir_para e renova nele. Sem assinatura ativa: 402 PL-01.
+- Catálogo: itens com etapa, ato = nome da etapa, destaque, ordenados por etapa.
+- DJEN: GET/POST/DELETE /api/office/djen..., POST /api/office/djen/coletar (424 DJEN-02: servidor fora do Brasil, 403 do CNJ), GET /api/office/djen/publicacoes, POST /api/office/djen/prazo {publicacao_id, vence} (prazo só com confirmação). Limite de OABs por plano (DJEN-01 402).
+- Portal: POST /api/office/portal/link/{client_id}; GET /api/portal/{token} (HTML) e /dados (JSON); sem prazos; acessos em portal_acessos.
+- Suporte IA: POST /api/suporte/ia {pergunta}; escala assunto de caso; teto 30/dia.
+- Frontend: barra do Meu escritório sem "Conta" (botão Ajustes no topo, testID office-ajustes); CRM com 3 abas (crm-aba-funil, crm-aba-acompanhamento, crm-aba-canais) e subabas (crm-sub-*, crm-canal-*); botão crm-novo-lead/crm-nova-tarefa no topo (sem flutuante); Painel e Relatórios no Início (crm-inicio); DjenCard (djen-card) no Início do escritório; SuporteIA (suporte-ia) em Ajustes; PortalLink (portal-link-gerar) na ficha do cliente; ExcluirEspaco sem X-Office-Id.
+- Testes antigos do modelo de pacote de usos marcados skip. test_gestao_lembrar_uma_vez falha só perto da meia-noite UTC (HOJE do teste em UTC vs servidor em Brasília).
