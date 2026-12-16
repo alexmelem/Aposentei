@@ -20261,20 +20261,24 @@ async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_use
     await _pago(user, slug)
     kinds = [d["kind"] for d in _mot.esquema(_motor_de(slug))["documentos"]]
     docs, vistos = [], set()
+    VARIOS = {"informe_rendimentos": 4, "declaracao_ir": 1} if _motor_de(slug) == "isencao_ir" else {}  # laudo + 4 informes + 1 declaração = 6 arquivos (limite da leitura)  # um informe por ano: lê todos (até 5 anos)
+    n_kind = {}
     async for d in db.documents.find({"user_id": user["user_id"], "kind": {"$in": kinds}, "deleted_at": None, "problema": {"$ne": "ilegivel"}},
                                      {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "storage_path": 1, "content_type": 1}).sort("created_at", DESCENDING).limit(30):
-        if d["kind"] not in vistos and d.get("storage_path"):
+        n_kind[d["kind"]] = n_kind.get(d["kind"], 0) + 1
+        if d.get("storage_path") and (d["kind"] not in vistos or n_kind[d["kind"]] <= VARIOS.get(d["kind"], 1)):
             vistos.add(d["kind"])
             docs.append(d)
     if not docs:
         return {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds}
-    ids = sorted(d["doc_id"] for d in docs[:6])
+    docs = sorted(docs, key=lambda d: kinds.index(d["kind"]) if d["kind"] in kinds else 99)[:6]  # a ordem do esquema põe o laudo antes dos informes
+    ids = sorted(d["doc_id"] for d in docs)
     v_esq = _hashlib.sha256(_mot.prompt_leitura(_motor_de(slug)).encode()).hexdigest()[:12]  # mudou o formulário: lê de novo
     prev = await db.motor_autos.find_one({"user_id": user["user_id"], "slug": slug, "docs": ids, "v": v_esq}, {"_id": 0, "r": 1})
     if prev and not (tentar and prev["r"].get("erro")):  # mesmos documentos: reaproveita a leitura (ou a falha, até o cliente pedir nova tentativa)
         return prev["r"]
     arqs = []
-    for d in docs[:6]:
+    for d in docs:
         b, ct = await run_in_threadpool(_get_object_sync, d["storage_path"])
         arqs.append((b, d.get("content_type") or ct))
     try:
@@ -20285,7 +20289,7 @@ async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_use
         falha = {"usados": [], "dados": {}, "conferencia": [], "faltam": kinds, "erro": "leitura_falhou"}
         await db.motor_autos.update_one({"user_id": user["user_id"], "slug": slug}, {"$set": {"docs": ids, "v": v_esq, "r": falha, "em": now_utc()}}, upsert=True)
         return falha
-    r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs[:6]], "faltam": [k for k in kinds if k not in vistos]}
+    r = {**r, "usados": [d.get("filename") or d["kind"] for d in docs], "faltam": [k for k in kinds if k not in vistos]}
     campos = {c["id"] for c in _mot.esquema(_motor_de(slug)).get("campos") or []}
     if "media_80" in campos and not (r.get("dados") or {}).get("media_80"):  # cliente direto: a média dos 80% maiores sai sozinha do CNIS enviado
         with suppress(Exception):
@@ -26313,7 +26317,9 @@ def _sal_melhor_data(per, nasc, rp, m100, m80, ref, piso, teto, cats, extra, mes
     prim = next((x for x in serie if x["valor"]), None)
     return {"serie": serie[::3] + ([serie[-1]] if (len(serie) - 1) % 3 else []), "melhor": melhor, "hoje": hoje_v, "primeira": prim,
             "fim_simulacao": f"{_sim._add(ref, meses_max).month:02d}/{_sim._add(ref, meses_max).year}",
-            "nota": "Continuando a contribuir com a mesma média, o valor só aumenta: a data mais alta costuma ser o fim dos 5 anos simulados. Veja em quantos meses a espera se paga; o teto e a tábua do IBGE ficam os de hoje. O ganho por mês de espera precisa compensar os meses sem receber."}
+            "recomendacao": (("agora" if (not melhor or not melhor.get("compensa_em_meses") or melhor["compensa_em_meses"] > 120) else melhor["mes"]) if hoje_v
+                             else (prim["mes"] if prim else None)),  # quem ainda não cumpre: a primeira data possível
+            "nota": f"Simulação até {_sim._add(ref, meses_max).month:02d}/{_sim._add(ref, meses_max).year}, continuando a contribuir com a mesma média: o valor só aumenta, então a data mais alta costuma ser o fim. Se a espera leva mais de 10 anos de benefício para se pagar, a recomendação é pedir agora; o teto e a tábua do IBGE ficam os de hoje. O ganho por mês de espera precisa compensar os meses sem receber."}
 
 
 def _pensao_duracao(per: dict, ref) -> str:
@@ -26559,6 +26565,65 @@ async def caso_salarios_link(caso_id: str, user=Depends(get_user)):
     dc = await _caso_dono(caso_id, user)
     t = jwt.encode({"c": caso_id, "k": dc["chave"], "aud": "sal_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
     return {"url": f"/api/salarios/pdf/{t}"}
+
+
+@api.post("/casos/{caso_id}/salarios/carta-link")
+async def caso_salarios_carta_link(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": dc.get("user_id"), "aud": "sal_carta", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/salarios/carta/{t}"}
+
+
+@api.get("/salarios/carta/{ticket}")
+async def caso_salarios_carta(ticket: str):
+    """Carta em linguagem simples ao cliente: a melhor regra, o valor estimado e a melhor data do pedido."""
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="sal_carta")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "SC-05", "texto": "Link vencido. Gere a carta de novo."})
+    dc = {"chave": t["k"], "caso_id": t["c"], "user_id": t.get("u"), **({"office_id": t["k"][2:]} if t["k"].startswith("o:") else {})}
+    o, brl = await _sal_saida(dc), _mot._brl
+    b = o["beneficios"]
+    ok = sorted([x for x in b["itens"] if x["cumpre"]], key=lambda x: -(x["valor"] or 0))
+    md = (b.get("melhor_data") or {}).get("melhor")
+    hoje_v = (b.get("melhor_data") or {}).get("hoje")
+    prim = (b.get("melhor_data") or {}).get("primeira")
+    par = []
+    if ok:
+        m = ok[0]
+        par.append(f"Pelo que analisamos, você já pode se aposentar. A regra que paga mais hoje é: {m['regra']}. O valor estimado é de {brl(m['valor'])} por mês.")
+        if len(ok) > 1:
+            par.append("Outras regras que você também cumpre: " + "; ".join(f"{x['regra']} ({brl(x['valor'])})" for x in ok[1:4]) + ".")
+    elif prim:
+        par.append(f"Hoje você ainda não cumpre os requisitos de nenhuma regra. Continuando a contribuir, a primeira chance é em {prim['mes']}, com valor estimado de {brl(prim['valor'] or 0)} por mês.")
+    else:
+        par.append("Com as informações de hoje, você ainda não cumpre os requisitos de nenhuma regra nos próximos 5 anos. Vamos revisar seus períodos e documentos.")
+    rec = (b.get("melhor_data") or {}).get("recomendacao")
+    if md and hoje_v and md["espera_meses"] > 0 and md.get("ganho_mensal"):
+        par.append(f"Se continuar contribuindo, o valor sobe cerca de {brl(md['ganho_mensal'] / max(1, md['espera_meses']))} a cada mês de espera. Esperar até {md['mes']} daria {brl(md['valor'])}"
+                   + (f", mas os meses sem receber só se pagam depois de {md['compensa_em_meses']} meses de benefício" if md.get("compensa_em_meses") else "") + ".")
+        par.append("Nossa orientação: pedir agora, porque a espera demora demais para se pagar." if rec == "agora" else
+                   f"Nossa orientação: se puder continuar trabalhando, esperar até {rec} aumenta o valor e a espera se paga em pouco tempo; se precisar da renda já, pode pedir agora.")
+    elif ok:
+        par.append("Nossa orientação: fazer o pedido agora.")
+    par.append("Antes do pedido, confira com a gente o seu CNIS (extrato do INSS) e separe documento com foto, CPF e carteiras de trabalho.")
+    nome, assina = "", "Equipe Aposentei!"
+    if dc.get("office_id"):
+        c_ = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (c_ or {}).get("client_id")}, {"_id": 0, "name": 1, "nome": 1}) if c_ else None
+        of = await db.offices.find_one({"office_id": dc["office_id"]}, {"_id": 0, "name": 1})
+        nome, assina = (cl or {}).get("name") or (cl or {}).get("nome") or "", (of or {}).get("name") or assina
+    elif dc.get("user_id"):
+        u_ = await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "name": 1})
+        nome = (u_ or {}).get("name") or ""
+    quando = "Agora" if ok and (rec == "agora" or not (md and md["espera_meses"] > 0)) else (rec if ok and rec else (prim["mes"] if prim else "—"))
+    import carta_pdf as _carta
+    pdf = await run_in_threadpool(lambda: _carta.gerar(str(nome).split(" ")[0] if nome else "", datetime.now(TZ).strftime("%d/%m/%Y"),
+                                                       [("Melhor regra hoje", ok[0]["regra"] if ok else "Ainda não cumpre"), ("Valor estimado por mês", brl(ok[0]["valor"]) if ok else "—"),
+                                                        ("Melhor data do pedido", quando)], par,
+                                                       "Valores estimados com os salários e períodos informados, antes de descontos. O valor definitivo é calculado pelo INSS na concessão.",
+                                                       assina, _logo_bytes()))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta-aposentadoria.pdf"'})
 
 
 @api.get("/salarios/pdf/{ticket}")

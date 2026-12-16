@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="16" time="31.646" timestamp="2026-12-16T22:24:58.239943+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_carta_cumpre" time="2.200"><failure message="AssertionError: assert ('Carta ao cliente' in 'CARTA AO CLIENTE: SUA APOSENTADORIA\nTITULAR / SEGURADO:\n—\nCPF:\nnão informado\nData de emissão:\n16/12/2026\n01 • ...12/2026\nAPOSENTEI! Inteligência Previdenciária &amp; Legal Design • Página 2 de 2 • Carta ao cliente: sua aposentadoria\n' and 'já pode se aposentar' in 'CARTA AO CLIENTE: SUA APOSENTADORIA\nTITULAR / SEGURADO:\n—\nCPF:\nnão informado\nData de emissão:\n16/12/2026\n01 • ...12/2026\nAPOSENTEI! Inteligência Previdenciária &amp; Legal Design...&#10;[truncated; full report in element text]">s = &lt;requests.sessions.Session object at 0xfda214c10d50&gt;
+
+    def test_carta_cumpre(s):
+        j = _cenario(s, "1958-03-01", P1("1985-01-01", "2024-12-31"), L1("07/1994", "12/2024"))
+        melhor = [x for x in j["beneficios"]["itens"] if x.get("melhor")][0]
+        t = _carta_txt(s)
+        print(t[:1500])
+&gt;       assert "Carta ao cliente" in t and "já pode se aposentar" in t
+E       AssertionError: assert ('Carta ao cliente' in 'CARTA AO CLIENTE: SUA APOSENTADORIA\nTITULAR / SEGURADO:\n—\nCPF:\nnão informado\nData de emissão:\n16/12/2026\n01 • ...12/2026\nAPOSENTEI! Inteligência Previdenciária &amp; Legal Design • Página 2 de 2 • Carta ao cliente: sua aposentadoria\n' and 'já pode se aposentar' in 'CARTA AO CLIENTE: SUA APOSENTADORIA\nTITULAR / SEGURADO:\n—\nCPF:\nnão informado\nData de emissão:\n16/12/2026\n01 • ...12/2026\nAPOSENTEI! Inteligência Previdenciária &amp; Legal Design • Página 2 de 2 • Carta ao cliente: sua aposentadoria\n')
+
+tests/test_iter319_carta_isencao_restituicao.py:71: AssertionError</failure></testcase><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_carta_nao_cumpre" time="1.358" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_carta_nada_em_5_anos" time="1.134" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_carta_link_invalido_e_sem_auth" time="0.264" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_carta_ticket_do_pdf_nao_vale" time="0.523" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_restituicao_so_competencias_com_2_vinculos" time="0.081"><failure message="AssertionError: assert 422 == 200&#10; +  where 422 = &lt;Response [422]&gt;.status_code&#10; +    where &lt;Response [422]&gt; = put('https://inss-facil-1--5mquyybl.preview.emergentagent.com/api/casos/meu-caso/periodos', json={'sexo': 'M', 'nascimento': '1970-01-01', 'periodos': [{'pid': 'p1', 'inicio': '2010-01-01', 'fim': '', 'empresa': 'TEST_Alfa'}, {'pid': 'p2', 'inicio': '2026-08-01', 'fim': '2026-10-28', 'empresa': 'TEST_Beta'}]}, timeout=60)&#10;[+1 more line; full report in element text]">s = &lt;requests.sessions.Session object at 0xfda214c10d50&gt;
+
+    def test_restituicao_so_competencias_com_2_vinculos(s):
+        hoje = date.today()
+        ms = [((hoje.year * 12 + hoje.month - 1 - k) // 12, (hoje.year * 12 + hoje.month - 1 - k) % 12 + 1) for k in (4, 3, 2)]
+        de, ate = f"{ms[0][1]:02d}/{ms[0][0]}", f"{ms[2][1]:02d}/{ms[2][0]}"
+        per = [{"pid": "p1", "inicio": "2010-01-01", "fim": "", "empresa": "TEST_Alfa"},
+               {"pid": "p2", "inicio": f"{ms[0][0]}-{ms[0][1]:02d}-01", "fim": f"{ms[2][0]}-{ms[2][1]:02d}-28", "empresa": "TEST_Beta"}]
+&gt;       _cenario(s, "1970-01-01", per, [{"de": "01/2012", "ate": f"{hoje.month:02d}/{hoje.year}", "valor": 7000, "empresa": "TEST_Alfa", "vinculo": "p1"},
+                                        {"de": de, "ate": ate, "valor": 3000, "empresa": "TEST_Beta", "vinculo": "p2"}])
+
+tests/test_iter319_carta_isencao_restituicao.py:111: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+s = &lt;requests.sessions.Session object at 0xfda214c10d50&gt;, nasc = '1970-01-01'
+periodos = [{'pid': 'p1', 'inicio': '2010-01-01', 'fim': '', 'empresa': 'TEST_Alfa'}, {'pid': 'p2', 'inicio': '2026-08-01', 'fim': '2026-10-28', 'empresa': 'TEST_Beta'}]
+lotes = [{'de': '01/2012', 'ate': '12/2026', 'valor': 7000, 'empresa': 'TEST_Alfa', ...}, {'de': '08/2026', 'ate': '10/2026', 'valor': 3000, 'empresa': 'TEST_Beta', ...}]
+sexo = 'M'
+
+    def _cenario(s, nasc, periodos, lotes, sexo="M"):
+&gt;       assert s.put(f"{U}/periodos", json={"sexo": sexo, "nascimento": nasc, "periodos": periodos}, timeout=60).status_code == 200
+E       AssertionError: assert 422 == 200
+E        +  where 422 = &lt;Response [422]&gt;.status_code
+E        +    where &lt;Response [422]&gt; = put('https://inss-facil-1--5mquyybl.preview.emergentagent.com/api/casos/meu-caso/periodos', json={'sexo': 'M', 'nascimento': '1970-01-01', 'periodos': [{'pid': 'p1', 'inicio': '2010-01-01', 'fim': '', 'empresa': 'TEST_Alfa'}, {'pid': 'p2', 'inicio': '2026-08-01', 'fim': '2026-10-28', 'empresa': 'TEST_Beta'}]}, timeout=60)
+E        +      where put = &lt;requests.sessions.Session object at 0xfda214c10d50&gt;.put
+
+tests/test_iter319_carta_isencao_restituicao.py:42: AssertionError</failure></testcase><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_restituicao_fora_de_60_meses" time="1.247" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_sugerir_nao_troca_nascimento_sexo" time="1.343" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_sc10[2020-02-31]" time="0.094" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_sc10[2099-01-01]" time="0.088" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_sc10[2023-13-01]" time="0.086" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_melhor_data_nada_cumprido" time="0.744" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_melhor_data_nota_fim" time="0.799"><failure message="AssertionError: assert ('12/2031' and '12/2031' in 'Continuando a contribuir com a mesma média, o valor só aumenta: a data mais alta costuma ser o fim dos 5 anos simulad... se paga; o teto e a tábua do IBGE ficam os de hoje. O ganho por mês de espera precisa compensar os meses sem receber.')&#10; +  where '12/2031' = &lt;built-in method get of dict object at 0xfda2143539c0&gt;('fim_simulacao')&#10;[+1 more line; full report in element text]">s = &lt;requests.sessions.Session object at 0xfda214c10d50&gt;
+
+    def test_melhor_data_nota_fim(s):
+        j = _cenario(s, "1958-03-01", P1("1985-01-01", "2024-12-31"), L1("07/1994", "12/2024"))
+        md = j["beneficios"]["melhor_data"]
+        print(md["nota"], md.get("fim_simulacao"))
+&gt;       assert md.get("fim_simulacao") and md["fim_simulacao"] in md["nota"]
+E       AssertionError: assert ('12/2031' and '12/2031' in 'Continuando a contribuir com a mesma média, o valor só aumenta: a data mais alta costuma ser o fim dos 5 anos simulad... se paga; o teto e a tábua do IBGE ficam os de hoje. O ganho por mês de espera precisa compensar os meses sem receber.')
+E        +  where '12/2031' = &lt;built-in method get of dict object at 0xfda2143539c0&gt;('fim_simulacao')
+E        +    where &lt;built-in method get of dict object at 0xfda2143539c0&gt; = {'serie': [{'mes': '12/2026', 'valor': 3214.91, 'regra': 'Pedágio de 50%'}, {'mes': '03/2027', 'valor': 3382.23, 'regr...ra_meses': 60, ...}, 'hoje': 3214.91, 'primeira': {'mes': '12/2026', 'valor': 3214.91, 'regra': 'Pedágio de 50%'}, ...}.get
+
+tests/test_iter319_carta_isencao_restituicao.py:157: AssertionError</failure></testcase><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_isencao_auto_usa_todos_informes" time="18.896" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_isencao_auto_mesmos_docs_reaproveita" time="0.080" /><testcase classname="tests.test_iter319_carta_isencao_restituicao" name="test_isencao_auto_muitos_documentos" time="2.495"><failure message="AssertionError: com 8 documentos a leitura falha (limite de 6 em _motor_ler): {'usados': [], 'dados': {}, 'conferencia': [], 'faltam': ['laudo', 'informe_rendimentos', 'declaracao_ir'], 'erro': 'leitura_falhou'}&#10;assert (200 == 200 and not 'leitura_falhou')&#10; +  where 200 = &lt;Response [200]&gt;.status_code&#10; +  and   'leitura_falhou' = &lt;built-in method get of dict object at 0xfda216a11200&gt;('erro')&#10;[+1 more line; full report in element text]">s = &lt;requests.sessions.Session object at 0xfda214c10d50&gt;
+
+    def test_isencao_auto_muitos_documentos(s):
+        for a in (2019, 2020, 2021, 2022):
+            _up(s, "informe_rendimentos", f"TEST_informe_{a}.pdf", INF.format(a=a, r="40.000,00", i="2.000,00"))
+        for a in (2023, 2024):
+            _up(s, "declaracao_ir", f"TEST_declaracao_{a}.pdf", f"DECLARACAO DE AJUSTE ANUAL - EXERCICIO {a + 1} ANO-CALENDARIO {a}\nRendimentos tributaveis: R$ 50.000,00")
+        r = s.post(f"{BASE}/api/motores/{SLUG}/auto", timeout=180)
+        j = r.json()
+        print(r.status_code, json.dumps(j, ensure_ascii=False)[:800])
+&gt;       assert r.status_code == 200 and not j.get("erro"), f"com 8 documentos a leitura falha (limite de 6 em _motor_ler): {j}"
+E       AssertionError: com 8 documentos a leitura falha (limite de 6 em _motor_ler): {'usados': [], 'dados': {}, 'conferencia': [], 'faltam': ['laudo', 'informe_rendimentos', 'declaracao_ir'], 'erro': 'leitura_falhou'}
+E       assert (200 == 200 and not 'leitura_falhou')
+E        +  where 200 = &lt;Response [200]&gt;.status_code
+E        +  and   'leitura_falhou' = &lt;built-in method get of dict object at 0xfda216a11200&gt;('erro')
+E        +    where &lt;built-in method get of dict object at 0xfda216a11200&gt; = {'usados': [], 'dados': {}, 'conferencia': [], 'faltam': ['laudo', 'informe_rendimentos', 'declaracao_ir'], ...}.get
+
+tests/test_iter319_carta_isencao_restituicao.py:212: AssertionError</failure></testcase></testsuite></testsuites>

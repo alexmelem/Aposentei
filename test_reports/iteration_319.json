@@ -1,0 +1,47 @@
+{
+  "summary": "Iter319: tested the client letter (carta), the IR exemption autofill that reads every income statement (informe), and the iter318 fixes. Backend: the new file passes 14/16, iter318 passes 17/17 and test_salarios passes 6/6. What works: the letter returns a 200 PDF; a bad link or a ticket from the other PDF gets 401 SC-05; without auth gets 401; someone who does not qualify sees the first date; someone with nothing in 5 years sees that message. The IR autofill with 2 informes (2023 and 2024) plus a medical report (laudo) lists all 3 files and reads both years by AI, and the same files are not read again. The restitution suggestion returns only the months with 2 jobs (6 rows, not 170), each with its employer, and ignores months older than 60. Suggest does not replace a birth date or sex already filled. SC-10 works for 2020-02-31, 2099 and month 13. In the browser at 390px, the best-date series has 6 chips in a horizontal scroll with no page overflow and disappears when nothing qualifies. Spouse field labels show. The autofill notice lists no source twice. Layout at 1920 is fine. Problems found: (1) HIGH: the IR autofill fails when the person has many files (5 informes + 2 declarations + laudo = 8, but the reader takes at most 6). (2) An SC-10 error after tapping the spouse button shows about 9500px above, out of view. (3) The employer is not shown on the restitution screen (the table has no column for it). (4) The letter uses the technical report layout (no client name, 'AUDITORIA TÉCNICA' and 'CONFERIDO' labels, text repeated, almost blank page 2). (5) The best-date note does not show the end month (fim_simulacao), and the screen does not use it.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/motores/isencao-ir-doenca-grave/auto", "issue": "The server picks up to 5 informes + 2 declarations + the laudo (docs[:8]), but _motor_ler rejects more than 6 files (413 MO-04). The auto route catches that error and saves {erro:'leitura_falhou', usados:[]}. So anyone with 6 or more of these files never gets the autofill, and because the result is saved, it keeps failing until the person asks to try again. Reproduced: 6 informes + 2 declarations + 1 laudo gives erro leitura_falhou (test_isencao_auto_muitos_documentos). server.py: the line VARIOS={'informe_rendimentos':5,'declaracao_ir':2} and docs=docs[:8], against the len(arquivos)>6 check in _motor_ler.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/salarios/carta/{ticket}", "issue": "The letter is built with _relpdf.gerar, the technical report layout. The PDF shows 'TITULAR / SEGURADO: —' and 'CPF: não informado' (no client name), plus '01 • PAINEL EXECUTIVO', 'AUDITORIA TÉCNICA 5 OK • 0 PEND. pontos conferidos nos documentos' and '02 • AUDITORIA VISUAL DE PROVAS & FUNDAMENTAÇÃO LEGAL'. Every paragraph sits in an Item/Situação table with a 'CONFERIDO' badge and appears twice (shortened in one column, full in the next). Page 2 has only the footer. This is not a simple letter, and 'conferido nos documentos' is misleading."},
+      {"endpoint": "GET /api/salarios/carta/{ticket}", "issue": "For someone who already qualifies, 'Melhor data do pedido' shows melhor.mes, which is always the end of the simulation (12/2031, a 60-month wait, because the value only goes up), even when the wait takes 130 months to pay off. The headline looks like advice to wait 5 years, while the text says it depends. Decide whether the headline should be 'Agora' or 'depende', or consider the payback time."},
+      {"endpoint": "GET /api/casos/{id}/salarios (beneficios.melhor_data.nota)", "issue": "The note is fixed text ('...o fim dos 5 anos simulados') and does not include the date in fim_simulacao (12/2031). The frontend never reads fim_simulacao."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Spouse fields (Salários > Outros benefícios)", "issue": "The error from 'Calcular duração da pensão' (SC-10 or a bad format) goes to erroDib, which shows as sal-dib-erro next to the DIB field at the top. Measured: the error was at y=-9068 while the button was at y=486, so the user sees nothing happen. Show the error next to the spouse fields. SalariosContribuicao.tsx:138 and 304-306", "testID": "sal-conj-salvar", "priority": "MEDIUM"},
+      {"component": "MotorServico, restituicao-teto table", "issue": "sugerir returns 'vinculo' (the employer) on each row, but the restituicao_teto table has no vinculo column (motores.py:1260 only has competencia, tipo, remuneracao, descontado and aliquota). The 6 rows look like 3 pairs of the same month with nothing saying which employer is which.", "testID": "servico-motor-linha-0", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/servico/requerimento-beneficio", "issues": ["The notice repeats '(informe a DIB em Salários de contribuição)' twice (once for the 100% average and once for the 80% one). No source repeats, but the text is long."]},
+      {"screen": "/salarios", "issues": ["sal-carta and sal-relatorio use window.open after an await. Safari and iOS web may block that as a popup. In the test it worked once window.open was stubbed."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter319_carta_isencao_restituicao.py", "/app/backend/tests/adhoc_iter319_carta_dump.py", "/app/backend/tests/adhoc_iter319_cenario.py", "/app/test_reports/pytest/pytest_iter319.xml"],
+  "action_items": [
+    "motor_auto_consumidor (isencao_ir): keep the files within the 6 the reader accepts, for example 4 informes + 1 declaration + the laudo, or read them in batches. Make sure the laudo always gets in.",
+    "Carta: use a letter layout (no audit or 'CONFERIDO' table, no repeated text). Put the client's name in it (and the CPF if there is one), and remove the blank page 2.",
+    "Carta: review the 'Melhor data do pedido' headline when melhor.mes is just the end of the simulation and the wait takes longer to pay off than it gains.",
+    "Spouse fields: show erroDib or SC-10 next to sal-conj-salvar.",
+    "restituicao_teto table: add a 'Vínculo/empresa' column so the vinculo returned by sugerir shows.",
+    "melhor_data.nota: put in the date from fim_simulacao."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 28.3k lines (way over the 700-line limit).",
+    "The auto route saves the failure in motor_autos. With 413, the same files always fail until tentar=1, and even then they still go over 6.",
+    "motor_auto_consumidor sorts and takes at most 30 documents of all kinds. If the person has many recent files of other kinds, the laudo can be left out (minor).",
+    "MotorServico sugerir effect (lines 66-67): the server no longer returns nascimento or sexo once the field is filled, so if the effect runs again with the autofilled values in dados, the frontend wipes those fields ('deixou de valer'). Today it only runs again when chaveSug changes, which is safe for requerimento-beneficio, but it is fragile."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter319_carta_isencao_restituicao.py", "/app/backend/tests/adhoc_iter319_carta_dump.py", "/app/backend/tests/adhoc_iter319_cenario.py"],
+  "success_rate": {"backend": "88% (14/16 new; iter318 17/17; test_salarios 6/6)", "frontend": "80% (best-date series, letter button, spouse labels, restitution prefill and notice OK; SC-10 error out of view and employer column missing)"},
+  "seed_data_creation": "A new TEST_ consumer (ui_setup_iter317) with 9 TEST_ documents and 3 planted servico_pedidos. Everything was deleted by id at the end, along with the user (limpar).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter317.py, then pytest -n 0 tests/test_iter319_carta_isencao_restituicao.py (it plants and cleans its own pedido and documents). test_salarios.py needs PYTHONPATH=/app/backend. PDF text comes out in UPPERCASE in the headings. The UI login is /pin with the CPF from /tmp/ui317.json and PIN 4826. The IR autofill makes a real AI read (1 credit; about 20s).",
+  "rca_of_issue": "IR autofill: VARIOS lets in up to 5+2+1 = 8 files, but _motor_ler has a fixed limit of 6 (len(arquivos)>6 gives 413). Reproduce: 6 informes + 2 declarations + 1 laudo, then POST /auto, which returns erro leitura_falhou. Fix: lower the limits or read in batches."
+}

@@ -1261,7 +1261,7 @@ ESQUEMAS = {
                          "campos": [{"id": "situacao_receita", "rotulo": "Situação na Receita", "tipo": "opcao", "opcoes": [{"v": "normal", "r": "Ainda não pedi ou sem pendência"}, {"v": "malha", "r": "Pedido com pendência"}, {"v": "intimacao", "r": "Recebi intimação ou exigência"}]},
                                      {"se": {"situacao_receita": ["malha", "intimacao"]}, "id": "prazo_exigencia", "rotulo": "Prazo para responder (se houver)", "tipo": "data"}],
                          "tabela": [_comp_f, {"id": "tipo", "rotulo": "Tipo", "tipo": "opcao", "opcoes": [{"v": "empregado", "r": "Empregado"}, {"v": "contribuinte", "r": "Contribuinte individual"}]},
-                                    {"id": "remuneracao", "rotulo": "Remuneração", "tipo": "moeda"}, {"id": "descontado", "rotulo": "INSS descontado/pago", "tipo": "moeda"},
+                                    {"id": "vinculo", "rotulo": "Empregador", "tipo": "texto"}, {"id": "remuneracao", "rotulo": "Remuneração", "tipo": "moeda"}, {"id": "descontado", "rotulo": "INSS descontado/pago", "tipo": "moeda"},
                                     {"id": "aliquota", "rotulo": "Alíquota CI (20 ou 11)", "tipo": "numero"}], "docs": ["contracheques", "guias"]},
     "guia_atraso": {"intro": "Escolha a categoria e as competências em atraso; sai a guia preenchida e o passo a passo para pagar.",
                     "campos": [{"id": "categoria", "rotulo": "Categoria", "tipo": "opcao", "opcoes": [{"v": k, "r": v[1]} for k, v in CATEGORIAS.items()]},

@@ -1,0 +1,26 @@
+{
+  "summary": "Iter320, a short retest of iter319. All 6 fixes pass. The new test file test_iter320 passes 5/5. test_iter319 passes 16/16, after one old check was updated for the new letter. test_salarios passes 7/7. (1) IR exemption autofill with 1 laudo + 6 informes + 2 declarations: returns 200 with no erro, uses 6 files (the laudo, the 4 most recent informes, 1 declaration) and reads the years 2021-2024. (2) At 390px, saving 31/02/2020 shows sal-conj-erro ('Nascimento do cônjuge inexistente ou no futuro') right under the spouse fields, about 116px below the input. (3) Restitution: the Empregador column (l0-vinculo) is filled by sugerir (TEST_Alfa/TEST_Beta on the 6 rows). (4) The letter is 1 page, with no AUDITORIA, CONFERIDO or PAINEL EXECUTIVO, no repeated sentence, 'Olá, TEST_.', a box with the rule, the value and 'Melhor data do pedido: Agora' (payback 130 months), signed 'Equipe Aposentei!'. (5) recomendacao='agora' in the API, and sal-recomendacao shows 'Recomendação: pedir agora'. (6) The note says 'Simulação até 12/2031' (= fim_simulacao). The Carta button opens the tab first and then loads /api/salarios/carta/{ticket} in it. No horizontal overflow at 390px.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "POST /api/motores/isencao-ir-doenca-grave/auto", "issue": "With more than 4 informes, the oldest (by upload date, not by calendar year) are left out without notice: 'faltam' says nothing and the screen does not say that 2019/2020 were not read. The comment on the VARIOS line is also out of date ('lê todos (até 5 anos)')."},
+    {"endpoint": "GET /api/casos/meu-caso/salarios (melhor_data.recomendacao)", "issue": "For someone who does not qualify today, recomendacao returns melhor.mes (e.g. 02/2031) and the screen shows 'Recomendação: esperar até 02/2031', while the first chance is 06/2028. The letter uses 'primeira' correctly. Decide whether the screen should show this for someone who does not qualify."}
+  ]},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [
+    {"screen": "salarios, melhor data", "issues": ["Under 'Recomendação: pedir agora', the 'Maior valor em 12/2031...' box keeps the green 'ok' style, so it looks like advice to wait. Consider a neutral style when recomendacao is 'agora'."]}
+  ], "react_native_issues": []},
+  "test_report_links": ["/app/backend/tests/test_iter320_carta_isencao_reteste.py", "/app/backend/tests/adhoc_iter320_ui_cenario.py", "/app/test_reports/pytest/pytest_iter320.xml"],
+  "action_items": [
+    "Optional: tell the user when informes were left out of the IR autofill (more than 4), or pick by calendar year instead of upload date.",
+    "Optional: for someone who does not qualify, hide sal-recomendacao or show the first date.",
+    "Optional: use a neutral style for the 'Maior valor' box when recomendacao is 'agora'."
+  ],
+  "critical_code_review_comments": [
+    "In carta_pdf.gerar, the name, rule names and office name go into reportlab Paragraph without escaping. An office or client name with '<' or '&' can break the PDF (500). Escape them with xml.sax.saxutils.escape."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter320_carta_isencao_reteste.py", "/app/backend/tests/adhoc_iter320_ui_cenario.py", "/app/backend/tests/test_iter319_carta_isencao_restituicao.py (old 'CARTA AO CLIENTE' check replaced with 'SUA APOSENTADORIA')"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "TEST_ consumer from ui_setup_iter317 plus TEST_ pedidos and documents. All removed by id at the end (ui_setup_iter317 limpar).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "python tests/ui_setup_iter317.py, then pytest -n 0 tests/test_iter320_carta_isencao_reteste.py (1 real AI read, about 20s). For the UI: python tests/adhoc_iter320_ui_cenario.py (qualifies + 2 jobs in recent months + a paid restituicao-teto pedido), log in at /pin with the CPF from /tmp/ui317.json and PIN 4826. Clean up: adhoc_iter320_ui_cenario.py limpar, then ui_setup_iter317.py limpar.",
+  "rca_of_issue": ""
+}

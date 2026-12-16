@@ -100,3 +100,10 @@ def test_beneficios_e_melhor(tok):
     assert idade["cumpre"] and idade["coeficiente"] == 70.0 and b["melhor"]  # 25 anos: 60% + 2% x 5
     assert sum(1 for x in b["itens"] if x["melhor"]) == 1
     assert run(req("POST", f"{u}/salarios/importar-cnis", tok)).status_code == 404
+
+
+def test_carta_ao_cliente(tok):
+    link = run(req("POST", "/api/casos/meu-caso/salarios/carta-link", tok)).json()["url"]
+    pdf = run(req("GET", link, tok))
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    assert run(req("GET", "/api/salarios/carta/invalido", tok)).status_code == 401
