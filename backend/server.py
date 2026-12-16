@@ -20256,15 +20256,27 @@ async def _medias_do_cnis(user_id: str) -> dict:
 
 
 @api.post("/motores/{slug}/auto")
-async def motor_auto_consumidor(slug: str, tentar: int = 0, user=Depends(get_user)):
+async def motor_auto_consumidor(slug: str, tentar: int = 0, docs_escolhidos: str = Query("", alias="docs", max_length=400), user=Depends(get_user)):
     """Autopreenchimento com os documentos que o cliente já enviou em Meus documentos (o mais recente de cada tipo pedido)."""
     await _pago(user, slug)
     kinds = [d["kind"] for d in _mot.esquema(_motor_de(slug))["documentos"]]
     docs, vistos = [], set()
-    VARIOS = {"informe_rendimentos": 4, "declaracao_ir": 1} if _motor_de(slug) == "isencao_ir" else {}  # laudo + 4 informes + 1 declaração = 6 arquivos (limite da leitura)  # um informe por ano: lê todos (até 5 anos)
+    VARIOS = {"informe_rendimentos": 4, "declaracao_ir": 1} if _motor_de(slug) == "isencao_ir" else {}  # laudo + 4 informes + 1 declaração = 6 arquivos (limite da leitura)
     n_kind = {}
+    escolha = [x for x in docs_escolhidos.split(",") if x][:4]
+    if VARIOS:  # mais de 4 informes: a pessoa escolhe quais anos ler
+        infs = await db.documents.find({"user_id": user["user_id"], "kind": "informe_rendimentos", "deleted_at": None, "problema": {"$ne": "ilegivel"}},
+                                       {"_id": 0, "doc_id": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(30)
+        if len(infs) > 4 and not escolha:
+            def ano(x):
+                m_ = re.search(r"(20\d{2})", x.get("filename") or "")
+                return int(m_.group(1)) if m_ else (_aware(x["created_at"]).year - 1 if x.get("created_at") else None)
+            return {"usados": [], "dados": {}, "conferencia": [], "faltam": [], "limite": 4,
+                    "escolha": [{"doc_id": x["doc_id"], "filename": x.get("filename") or "informe", "ano": ano(x)} for x in infs]}
     async for d in db.documents.find({"user_id": user["user_id"], "kind": {"$in": kinds}, "deleted_at": None, "problema": {"$ne": "ilegivel"}},
                                      {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "storage_path": 1, "content_type": 1}).sort("created_at", DESCENDING).limit(30):
+        if escolha and d["kind"] == "informe_rendimentos" and d["doc_id"] not in escolha:
+            continue  # informe que a pessoa não escolheu
         n_kind[d["kind"]] = n_kind.get(d["kind"], 0) + 1
         if d.get("storage_path") and (d["kind"] not in vistos or n_kind[d["kind"]] <= VARIOS.get(d["kind"], 1)):
             vistos.add(d["kind"])
@@ -26565,6 +26577,100 @@ async def caso_salarios_link(caso_id: str, user=Depends(get_user)):
     dc = await _caso_dono(caso_id, user)
     t = jwt.encode({"c": caso_id, "k": dc["chave"], "aud": "sal_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
     return {"url": f"/api/salarios/pdf/{t}"}
+
+
+_SERVICO_MEU_INSS = [("Idade urbana", "Aposentadoria por Idade Urbana"), ("Híbrida", "Aposentadoria por Idade Híbrida"), ("Rural", "Aposentadoria por Idade Rural"),
+                     ("Professor", "Aposentadoria por Tempo de Contribuição de Professor"), ("Especial", "Aposentadoria Especial"),
+                     ("Pessoa com deficiência por tempo", "Aposentadoria por Tempo de Contribuição da Pessoa com Deficiência"),
+                     ("Pessoa com deficiência por idade", "Aposentadoria por Idade da Pessoa com Deficiência")]
+
+
+def _pedido_guiado(melhor: Optional[str], quando: str, per: dict) -> dict:
+    """Passo a passo do pedido no Meu INSS para a regra recomendada (o pedido é feito pelo próprio segurado ou procurador)."""
+    m_ = (melhor or "").lower()
+    if "deficiência" in m_:
+        serv = _SERVICO_MEU_INSS[5][1] if "tempo" in m_ else _SERVICO_MEU_INSS[6][1]
+    elif "especial" in m_:
+        serv = "Aposentadoria Especial"
+    elif "professor" in m_:
+        serv = _SERVICO_MEU_INSS[3][1]
+    else:
+        serv = next((n for k, n in _SERVICO_MEU_INSS if melhor and melhor.startswith(k)), "Aposentadoria por Tempo de Contribuição")
+    tem_esp = any(p.get("tipo") == "especial" for p in per.get("periodos") or [])
+    docs = ["Documento com foto e CPF", "Carteiras de trabalho (todas as páginas com contratos)", "Extrato do CNIS atualizado"]
+    if "especial" in m_ or tem_esp:
+        docs += ["PPP (Perfil Profissiográfico Previdenciário) de cada empresa", "LTCAT, se a empresa forneceu"]
+    if "professor" in m_:
+        docs += ["Declaração da escola com o tempo em sala de aula (magistério)"]
+    if melhor and ("Rural" in melhor or "Híbrida" in melhor):
+        docs += ["Autodeclaração do segurado especial (rural)", "Provas do trabalho rural: notas de produtor, ITR, contrato de arrendamento, ficha do sindicato"]
+    if melhor and "deficiência" in melhor:
+        docs += ["Laudos e exames que mostrem a deficiência e desde quando (haverá avaliação médica e social)"]
+    if any(p.get("ajustado") or p.get("origem") == "manual" for p in per.get("periodos") or []):
+        docs += ["Provas dos períodos que não estão certos no CNIS (holerites, rescisão, declaração da empresa)"]
+    passos = [
+        {"titulo": "Escolha a data", "texto": ("Ainda não há regra cumprida: complete os períodos e salários antes de pedir." if quando in ("—", "", None)
+                                               else f"Faça o pedido {'agora' if quando == 'Agora' else 'a partir de ' + quando}.") + " A data do pedido é a data em que o benefício começa a contar."},
+        {"titulo": "Entre no Meu INSS", "texto": "Acesse meu.inss.gov.br ou o app Meu INSS e entre com a conta gov.br (CPF e senha)."},
+        {"titulo": "Novo pedido", "texto": f"Toque em \"Pedidos\" > \"Novo pedido\" e busque: \"{serv}\"."},
+        {"titulo": "Confira os dados", "texto": "Confira o endereço, telefone e e-mail; o INSS avisa por eles. Responda as perguntas sobre os períodos."},
+        {"titulo": "Anexe os documentos", "texto": "Anexe em PDF ou foto nítida: " + "; ".join(docs) + "."},
+        {"titulo": "Acompanhe", "texto": "Guarde o número do protocolo. Acompanhe em \"Consultar pedidos\" e responda exigências em até 30 dias."},
+    ]
+    return {"servico": serv, "passos": passos, "documentos": docs}
+
+
+@api.get("/casos/{caso_id}/painel")
+async def caso_painel(caso_id: str, user=Depends(get_user)):
+    """Resumo do caso: tempo, salários, melhor regra, benefícios, melhor data e passo a passo do pedido."""
+    dc = await _caso_dono(caso_id, user)
+    per = await _per_carregar(dc)
+    rp = _per_resumo(per)
+    o = await _sal_saida(dc)
+    b = o["beneficios"]
+    ok = sorted([x for x in b["itens"] if x["cumpre"]], key=lambda x: -(x["valor"] or 0))
+    md = b.get("melhor_data") or {}
+    rec = md.get("recomendacao")
+    quando = "Agora" if ok and (rec == "agora" or not rec) else (rec or "—")
+    return {"tempo": rp["tempo"], "idade": rp.get("idade"), "ec103": rp.get("ec103"), "carencia": o["resumo"]["com_contribuicao"],
+            "salarios": {"competencias": o["resumo"]["competencias"], "media": (o["correcao"] or o["resumo"])["media"], "corrigida": bool(o["correcao"]), "dib": o["dib"]},
+            "melhor": ok[0] if ok else None, "cumpridas": ok[:5], "quando": quando, "melhor_data": md.get("melhor"), "primeira": md.get("primeira"),
+            "outros": b.get("outros") or [], "pedido": _pedido_guiado(ok[0]["regra"] if ok else None, quando, per),
+            "pendencias": ([] if per.get("nascimento") else ["Informe o nascimento em Tempo de contribuição"]) + ([] if per.get("sexo") in ("F", "M") else ["Informe o sexo em Tempo de contribuição"])
+                          + ([] if o["resumo"]["competencias"] else ["Lance os salários ou importe o CNIS"]) + ([] if o["dib"] else ["Informe a DIB para corrigir os salários"])}
+
+
+class CartaEnviarIn(BaseModel):
+    canal: str = Field(pattern=r"^(email|whatsapp)$")
+    destino: str = Field(min_length=5, max_length=120)
+
+
+@api.post("/casos/{caso_id}/salarios/carta-enviar")
+async def caso_salarios_carta_enviar(caso_id: str, b: CartaEnviarIn, req: Request, user=Depends(get_user)):
+    """Envia a carta ao cliente: por e-mail (de verdade) ou devolve o link do WhatsApp com a mensagem pronta. O link da carta vale 7 dias."""
+    dc = await _caso_dono(caso_id, user)
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": dc.get("user_id"), "aud": "sal_carta", "exp": datetime.now(timezone.utc) + timedelta(days=7)}, JWT_SECRET, algorithm="HS256")
+    link = f"{_public_base(req)}/api/salarios/carta/{t}"
+    msg = f"Olá! Segue a análise da sua aposentadoria, com a melhor regra, o valor estimado e a melhor data do pedido: {link} (o link vale 7 dias)."
+    if b.canal == "whatsapp":
+        num = re.sub(r"\D", "", b.destino)
+        if len(num) < 10:
+            raise HTTPException(status_code=422, detail={"codigo": "CT-01", "texto": "Informe o WhatsApp com DDD."})
+        num = num if num.startswith("55") and len(num) >= 12 else "55" + num
+        return {"ok": True, "canal": "whatsapp", "url": f"https://wa.me/{num}?text={quote(msg)}"}
+    em = b.destino.strip().lower()
+    if await db.audit_log.count_documents({"action": "carta_enviada", "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
+        raise HTTPException(status_code=429, detail={"codigo": "CT-04", "texto": "Limite de 20 cartas por e-mail por dia. Use o WhatsApp ou tente amanhã."})
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
+        raise HTTPException(status_code=422, detail={"codigo": "CT-02", "texto": "Informe um e-mail válido."})
+    rid = await send_email(to=em, subject="Sua aposentadoria: melhor regra, valor e data do pedido",
+                           html=f"<p>Olá!</p><p>Preparamos a análise da sua aposentadoria, com a melhor regra, o valor estimado e a melhor data do pedido.</p>"
+                                f"<p><a href='{link}' style='background:#1F3A68;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none'>Abrir a carta</a></p>"
+                                f"<p style='color:#666;font-size:12px'>O link vale 7 dias.</p>", force=True)
+    if not rid:
+        raise HTTPException(status_code=502, detail={"codigo": "CT-03", "texto": "Não foi possível enviar o e-mail agora. Tente de novo ou use o WhatsApp."})
+    await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "canal": "email", "at": now_utc()})
+    return {"ok": True, "canal": "email", "email_id": rid}
 
 
 @api.post("/casos/{caso_id}/salarios/carta-link")

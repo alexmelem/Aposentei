@@ -4302,6 +4302,14 @@ export function AposenteiTelaServicosTrilha({
             >
               <Text style={styles.btnPeriodosTxt}>Salários de contribuição: mês a mês e em lote →</Text>
             </Pressable>
+            <Pressable
+              testID="trilha-abrir-painel"
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: "/painel-caso", params: { caso: casoId } } as never)}
+              style={styles.btnPeriodos}
+            >
+              <Text style={styles.btnPeriodosTxt}>Painel do caso: resumo e pedido guiado no Meu INSS →</Text>
+            </Pressable>
             {casoId !== "meu-caso" ? (
               <IntegraNaTrilha casoId={casoId} codigo={resolverCodigoBackendServico(servicoAtual)} />
             ) : null}

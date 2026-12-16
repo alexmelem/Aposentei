@@ -113,10 +113,14 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
     setConf(j);
   };
 
-  const auto = async (tentar = false) => {
+  const [escolhaInf, setEscolhaInf] = useState<{ itens: { doc_id: string; filename: string; ano: number | null }[]; sel: string[] } | null>(null);
+  const auto = async (tentar = false, docsSel: string[] = []) => {
     setBusy("ler"); setErr(null);
     try {
-      const j = await api<any>(`/motores/${slug}/auto${tentar ? "?tentar=1" : ""}`, { method: "POST" });
+      const q = [tentar ? "tentar=1" : "", docsSel.length ? `docs=${docsSel.join(",")}` : ""].filter(Boolean).join("&");
+      const j = await api<any>(`/motores/${slug}/auto${q ? `?${q}` : ""}`, { method: "POST" });
+      if (j.escolha?.length) { setEscolhaInf({ itens: j.escolha, sel: j.escolha.slice(0, j.limite || 4).map((x: any) => x.doc_id) }); setErr(`Você enviou ${j.escolha.length} informes de rendimentos: escolha até 4 anos no quadro abaixo, antes de calcular.`); return; }
+      setEscolhaInf(null);
       if (j.usados?.length) aplicar(j);
       else if (j.erro) setErr("Não conseguimos ler os seus documentos agora. Toque em \"Usar meus documentos já enviados\" para tentar de novo, envie uma foto mais nítida ou preencha à mão.");
       else setConf({ vazio: true, faltam: j.faltam });
@@ -300,6 +304,24 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
             if (esq.tabela && r.linhas.length) setLinhas((l) => (l.some((x) => Object.values(x).some((v) => String(v ?? "").trim())) ? l : r.linhas.map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v == null ? "" : String(v)])))));
           }}
           onAplicar={(campo, valor, linha) => (linha != null ? setLinhas((l) => l.map((x, j) => (j === linha ? { ...x, [campo]: valor } : x))) : setDados((d) => ({ ...d, [campo]: valor })))} />
+      ) : null}
+      {escolhaInf ? (
+        <View testID={`${testID}-escolha-informes`} style={{ gap: 8, padding: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.warning, backgroundColor: colors.surface }}>
+          <Text style={{ fontWeight: "800", color: colors.onSurface }}>Você enviou {escolhaInf.itens.length} informes de rendimentos. Escolha até 4 anos para ler:</Text>
+          {escolhaInf.itens.map((x) => {
+            const on = escolhaInf.sel.includes(x.doc_id);
+            return (
+              <Pressable key={x.doc_id} testID={`${testID}-informe-${x.doc_id}`} accessibilityRole="checkbox" accessibilityState={{ checked: on }} aria-checked={on} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8 }}
+                onPress={() => setEscolhaInf({ ...escolhaInf, sel: on ? escolhaInf.sel.filter((k) => k !== x.doc_id) : escolhaInf.sel.length < 4 ? [...escolhaInf.sel, x.doc_id] : escolhaInf.sel })}>
+                <Text style={{ fontSize: 18, color: on ? colors.brandPrimary : colors.muted }}>{on ? "☑" : "☐"}</Text>
+                <Text style={{ color: colors.onSurface, flexShrink: 1 }}>{x.ano ? `${x.ano} · ` : ""}{x.filename}</Text>
+              </Pressable>
+            );
+          })}
+          <Pressable testID={`${testID}-ler-informes`} disabled={!escolhaInf.sel.length} onPress={() => auto(false, escolhaInf.sel)} style={{ minHeight: 48, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandPrimary, opacity: escolhaInf.sel.length ? 1 : 0.5 }}>
+            <Text style={{ color: colors.onBrandPrimary, fontWeight: "800" }}>Ler os {escolhaInf.sel.length} escolhidos</Text>
+          </Pressable>
+        </View>
       ) : null}
       {Object.keys(sug).length ? (
         <Text testID={`${testID}-indices-auto`} style={{ fontSize: 13, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: 8, borderRadius: 8, overflow: "hidden" }}>

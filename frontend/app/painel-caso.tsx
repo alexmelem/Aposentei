@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { brl } from "@/src/components/SalariosContribuicao";
+
+type Ben = { regra: string; valor: number | null; fundamento: string };
+type Painel = {
+  tempo: { texto: string }; carencia: number; salarios: { competencias: number; media: number; corrigida: boolean; dib: string };
+  melhor: Ben | null; cumpridas: Ben[]; quando: string; primeira: { mes: string; valor: number | null } | null;
+  outros: { beneficio: string; valor: number; cumpre: boolean; duracao?: string }[];
+  pedido: { servico: string; passos: { titulo: string; texto: string }[] }; pendencias: string[];
+};
+
+/** Painel do caso: tempo, salários, melhor regra, benefícios, melhor data e o passo a passo do pedido no Meu INSS. */
+export default function PainelCaso() {
+  const { caso } = useLocalSearchParams<{ caso?: string }>();
+  const id = caso || "meu-caso";
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [d, setD] = useState<Painel | null>(null);
+  const [erro, setErro] = useState("");
+  useEffect(() => { api<Painel>(`/casos/${encodeURIComponent(id)}/painel`).then(setD).catch((e) => setErro(String(e?.message || e))); }, [id]);
+  const ir = (p: string) => router.push({ pathname: p, params: { caso: id } } as never);
+  return (
+    <View style={[s.tela, { paddingTop: insets.top }]}>
+      <View style={s.topo}>
+        <Pressable onPress={() => router.back()} style={s.voltar} accessibilityRole="button" accessibilityLabel="Voltar" testID="painel-voltar"><Text style={s.voltarT}>←</Text></Pressable>
+        <Text style={s.t}>Painel do caso</Text>
+      </View>
+      <ScrollView contentContainerStyle={[s.wrap, { paddingBottom: insets.bottom + spacing.xl }]}>
+        {!d ? (erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />) : (
+          <>
+            {d.pendencias.length ? <Text style={s.dica} testID="painel-pendencias">💡 Para um resultado completo: {d.pendencias.join("; ")}.</Text> : null}
+            <View style={[s.card, s.destaque]} testID="painel-melhor">
+              <Text style={s.cardT}>Melhor regra hoje</Text>
+              <Text style={s.cardV}>{d.melhor ? d.melhor.regra : "Ainda não cumpre nenhuma regra"}</Text>
+              <Text style={s.p}>{d.melhor ? `${brl(d.melhor.valor || 0)} por mês · pedir: ${d.quando}` : d.primeira ? `Primeira chance em ${d.primeira.mes}: ${brl(d.primeira.valor || 0)}` : "Revise os períodos e os salários."}</Text>
+            </View>
+            <View style={s.linha}>
+              <Pressable style={[s.card, s.cardLinha]} onPress={() => ir("/periodos")} testID="painel-tempo"><Text style={s.cardT}>Tempo de contribuição</Text><Text style={s.val}>{d.tempo.texto}</Text><Text style={s.p}>{d.carencia} contribuições · abrir →</Text></Pressable>
+              <Pressable style={[s.card, s.cardLinha]} onPress={() => ir("/salarios")} testID="painel-salarios"><Text style={s.cardT}>Salários</Text><Text style={s.val}>{brl(d.salarios.media)}</Text><Text style={s.p}>{d.salarios.competencias} competências · {d.salarios.corrigida ? "média corrigida" : "sem correção"} · abrir →</Text></Pressable>
+            </View>
+            {d.cumpridas.length > 1 ? (
+              <View style={s.card} testID="painel-cumpridas">
+                <Text style={s.cardT}>Regras cumpridas</Text>
+                {d.cumpridas.map((x) => <Text key={x.regra} style={s.item}>✓ {x.regra}: {brl(x.valor || 0)}</Text>)}
+              </View>
+            ) : null}
+            <View style={s.card} testID="painel-outros">
+              <Text style={s.cardT}>Outros benefícios</Text>
+              {d.outros.map((o) => <Text key={o.beneficio} style={s.item}>{o.cumpre ? "✓" : "○"} {o.beneficio}: {brl(o.valor)}{o.duracao ? ` · ${o.duracao}` : ""}</Text>)}
+            </View>
+            <View style={s.card} testID="painel-pedido">
+              <Text style={s.cardT}>Pedido guiado no Meu INSS</Text>
+              <Text style={s.val}>{d.pedido.servico}</Text>
+              {d.pedido.passos.map((p, i) => (
+                <View key={p.titulo} style={s.passo} testID={`painel-passo-${i + 1}`}>
+                  <Text style={s.num}>{i + 1}</Text>
+                  <View style={{ flex: 1 }}><Text style={s.lab}>{p.titulo}</Text><Text style={s.p}>{p.texto}</Text></View>
+                </View>
+              ))}
+              <Pressable style={s.bt} onPress={() => Linking.openURL("https://meu.inss.gov.br")} testID="painel-meu-inss" accessibilityRole="link"><Text style={s.btT}>Abrir o Meu INSS</Text></Pressable>
+            </View>
+          </>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  tela: { flex: 1, backgroundColor: colors.surfaceSecondary },
+  topo: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, minHeight: 56, backgroundColor: colors.brandPrimary },
+  voltar: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  voltarT: { fontSize: fontSize.xl, color: colors.onBrandPrimary, fontWeight: "800" },
+  t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
+  wrap: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 960, alignSelf: "center" },
+  linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
+  cardLinha: { flexGrow: 1, flexBasis: 280 },
+  card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  destaque: { borderColor: colors.success, borderWidth: 2 },
+  cardT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
+  cardV: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  val: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  p: { fontSize: fontSize.sm, color: colors.muted },
+  item: { fontSize: fontSize.sm, color: colors.onSurface, paddingVertical: 2 },
+  lab: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  passo: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", paddingVertical: spacing.xs },
+  num: { width: 28, height: 28, borderRadius: 14, textAlign: "center", lineHeight: 28, fontWeight: "800", color: colors.onBrandPrimary, backgroundColor: colors.brandPrimary, overflow: "hidden" },
+  bt: { minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.brandPrimary, marginTop: spacing.sm },
+  btT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
+  dica: { fontSize: fontSize.sm, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: spacing.sm, borderRadius: radius.md, overflow: "hidden" },
+  erro: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },
+});

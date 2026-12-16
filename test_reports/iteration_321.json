@@ -1,0 +1,46 @@
+{
+  "summary": "Iter321: painel do caso, pedido guiado, carta por WhatsApp/e-mail e escolha de informes na isenção IR. Backend 11/12 passaram (1 skip: o cenário especial deu 'Direito adquirido' como melhor regra). Quebrado: o pedido guiado da PcD por tempo cai no serviço genérico. UI OK: as rotas funcionam (trilha-abrir-painel, painel-tempo e painel-salarios), WhatsApp abre wa.me/55..., o e-mail para delivered@resend.dev mostra a confirmação e a escolha de informes está certa (padrão 4, limite 4, ler 2 -> só os 2 + laudo + declaração). Problemas na tela: os cards do painel têm altura fixa de 280px em 390 e em 1920 (o card do pedido corta os passos 3-6); a mensagem 'undefined' aparece quando o destino tem menos de 5 caracteres; e o passo 1 diz 'a partir de —' quando nenhuma regra é cumprida. Nenhum pacote obsoleto (expo-av, expo-barcode-scanner, expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/casos/{id}/painel (_pedido_guiado)", "issue": "O nome da regra PcD é 'Pessoa com deficiência {grau} por tempo', mas a chave em _SERVICO_MEU_INSS é 'Pessoa com deficiência por tempo'. Como o código usa startswith, não casa e o serviço sai 'Aposentadoria por Tempo de Contribuição' em vez de 'Aposentadoria por Tempo de Contribuição da Pessoa com Deficiência'. Referência: server.py:26584/26590 e 25902.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/painel (_pedido_guiado)", "issue": "Quando a melhor regra é de direito adquirido ('Direito adquirido: especial de 25 anos (regra antiga)', 'regra 86/96'...), o documento PPP não é pedido e o serviço fica genérico, mesmo com períodos tipo=especial. O teste 'Especial' em melhor diferencia maiúsculas. Sugestão: pedir PPP quando algum período for tipo especial e mapear 'Direito adquirido: especial' para Aposentadoria Especial."},
+      {"endpoint": "GET /api/casos/{id}/painel", "issue": "Sem regra cumprida, quando='—' e o passo 1 diz 'Faça o pedido a partir de —.'. Deveria usar primeira.mes ou um texto do tipo 'quando cumprir os requisitos'. Referência: server.py:26603/26624."},
+      {"endpoint": "POST /api/casos/{id}/salarios/carta-enviar", "issue": "Com destino de menos de 5 caracteres, o Field(min_length=5) devolve o 422 padrão do pydantic (detail em lista), não CT-01/CT-02. A UI mostra 'undefined'."},
+      {"endpoint": "POST /api/casos/{id}/salarios/carta-enviar (email)", "issue": "Funciona: 200 {ok, canal} e subject/html extras são ignorados. Porém: (a) o destinatário vem da requisição e o envio usa send_email(force=True), então qualquer consumidor logado pode mandar e-mails para endereços arbitrários, sem limite por usuário nesta rota; (b) a resposta não traz email_id."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "painel-caso.tsx s.card", "issue": "flexBasis:280 com flexGrow:1 vale para todos os cards, mas na coluna do ScrollView vira ALTURA. painel-melhor, painel-cumpridas, painel-outros e painel-pedido ficam com 280px fixos (sobra muito espaço) em 390 e em 1920. No card do pedido, os passos 3-6 transbordam para fora da borda. Correção: usar flexBasis 280 só nos filhos de s.linha (ex.: estilo cardLinha) ou trocar por minWidth.", "testID": "painel-pedido", "priority": "HIGH"},
+      {"component": "SalariosContribuicao envio", "issue": "Com destino curto (ex.: '123'), sal-enviar-msg mostra 'undefined': o erroTxt faz JSON.parse do detail em lista do pydantic e lê .texto inexistente. Referência: SalariosContribuicao.tsx:33.", "testID": "sal-enviar-msg", "priority": "MEDIUM"},
+      {"component": "SalariosContribuicao sal-enviar-ok", "issue": "Não há estado de carregando nem trava durante o envio (busy não é ativado). Toques repetidos podem mandar o e-mail mais de uma vez.", "testID": "sal-enviar-ok", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "MotorServico escolha de informes", "issues": ["A caixa servico-motor-escolha-informes aparece no fim do formulário, perto de 'Ver resultado', longe do auto-box. Como a leitura automática roda ao abrir a tela, no celular o usuário pode não ver o aviso.", "As caixas de seleção (role checkbox) não expõem aria-checked no web (accessibilityState não é aplicado)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter321_painel_carta_enviar_isencao.py", "/app/backend/tests/ui_setup_iter321_isencao.py", "/app/test_reports/pytest/iter321.xml"],
+  "action_items": [
+    "Corrigir o mapeamento do serviço PcD por tempo em _pedido_guiado (ex.: casar com 'Pessoa com deficiência' + 'por tempo'/'por idade').",
+    "painel-caso.tsx: tirar flexBasis:280 dos cards em coluna (usar só dentro de s.linha) para acabar com a altura fixa de 280 e o corte do card de pedido guiado.",
+    "carta-enviar: tratar destino curto com CT-01/CT-02 (remover min_length ou validar à mão) e/ou fazer o erroTxt lidar com detail em lista.",
+    "Passo 1 do pedido sem regra cumprida: não mostrar 'a partir de —'.",
+    "Pedir PPP / serviço Especial também quando a melhor regra for 'Direito adquirido: especial...' ou houver períodos especiais.",
+    "Opcional: limite de envios por usuário em carta-enviar (e-mail), estado busy no botão Enviar e email_id na resposta."
+  ],
+  "critical_code_review_comments": [
+    "_SERVICO_MEU_INSS usa startswith com chaves que não batem com os nomes reais das regras PcD.",
+    "Rota de e-mail aceita um destinatário qualquer vindo do corpo, com force=True: risco de abuso/spam (ainda que o link seja só a carta do próprio caso)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter321_painel_carta_enviar_isencao.py (novo)", "/app/backend/tests/ui_setup_iter321_isencao.py (novo)"],
+  "success_rate": {"backend": "92% (11/12 executados, 1 skip)", "frontend": "85% (fluxos funcionam; layout do painel e mensagem 'undefined' com falha)"},
+  "seed_data_creation": "2 consumidores TEST_ (ui_setup_iter317 iter321/iter321b), 7 docs por rodada e pedido pago TEST_. Tudo removido pelos ids (limpar). 2 e-mails enviados só para delivered@resend.dev.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode: python tests/ui_setup_iter317.py iter321 && pytest -n 0 tests/test_iter321_painel_carta_enviar_isencao.py; limpar: python tests/ui_setup_iter317.py limpar iter321. UI: localStorage inss_facil_token = JSON.stringify(token); a trilha precisa de ?caso=meu-caso. Isenção UI: python tests/ui_setup_iter321_isencao.py (e 'limpar').",
+  "rca_of_issue": "'undefined' no envio: o pydantic min_length=5 gera 422 com detail em lista; erroTxt => JSON.parse(...).texto = undefined. Altura do painel: na coluna, flexBasis de RN-web é eixo vertical."
+}

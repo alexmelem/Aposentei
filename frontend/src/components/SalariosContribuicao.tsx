@@ -30,7 +30,14 @@ const num = (t: string) => {  // aceita 1.500,50 · 1500,50 · 1500.50
 };
 const mesk = (t: string) => t.replace(/\D/g, "").slice(0, 6).replace(/^(\d{2})(\d)/, "$1/$2");
 const chave = (c: string) => `${c.slice(3)}${c.slice(0, 2)}`;
-const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return String(e?.message || "Não foi possível salvar."); } };
+const erroTxt = (e: any) => {
+  try {
+    const j = JSON.parse(String(e?.message));
+    if (j?.texto) return String(j.texto);
+    if (Array.isArray(j) || Array.isArray(j?.detail)) return "Confira o que foi digitado: algum campo está curto ou inválido.";
+  } catch { /* mensagem simples */ }
+  return String(e?.message || "Não foi possível salvar.");
+};
 const ENTRADA: Record<string, string> = { documento: "Base CNIS / documento", manual: "Ajuste manual", lote: "Lote / intervalo", colado: "Planilha colada", minimo: "Salário mínimo autorizado" };
 const REGRA_CURTA: [string, string][] = [["ec103", "Após a Reforma (100%)"], ["direito_adquirido", "Direito adquirido (80% maiores)"], ["pcd", "Pessoa com deficiência"], ["rural", "Rural"]];
 
@@ -54,6 +61,9 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
   const [erroDib, setErroDib] = useState("");
   const [conj, setConj] = useState<{ nasc: string; uniao: string } | null>(null);
   const [erroConj, setErroConj] = useState("");
+  const [envio, setEnvio] = useState<{ canal: "whatsapp" | "email"; destino: string } | null>(null);
+  const [envioMsg, setEnvioMsg] = useState("");
+  const [enviando, setEnviando] = useState(false);
   const url = `/casos/${encodeURIComponent(casoId)}/salarios`;
   useEffect(() => { api<Dados>(url).then(setD).catch((e) => setErro(erroTxt(e))); }, [url]);
   const rodar = useCallback(async (p: Promise<Dados>, msg: (x: Dados) => string = () => "") => {
@@ -243,6 +253,29 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
       {d.lote?.anos.length ? <Text style={s.info} testID="sal-anos">Reajuste por ano: {d.lote.anos.map((a) => `${a.ano}: ${brl(a.valor)}${a.minimo ? ` (mínimo ${brl(a.minimo)})` : ""}`).join(" · ")}</Text> : null}
       <Pressable onPress={() => relatorio()} disabled={busy} testID="sal-relatorio" accessibilityRole="button" style={s.relat}><Text style={s.relatT}>📄 Gerar relatório de salários</Text></Pressable>
       <Pressable onPress={() => relatorio("carta-link")} disabled={busy} testID="sal-carta" accessibilityRole="button" style={[s.ac, { borderColor: colors.success, minHeight: 52 }]}><Text style={[s.acT, { color: colors.success }]}>✉️ Carta ao cliente: melhor regra, valor e data</Text></Pressable>
+      <View style={s.linhaOp}>
+        {(["whatsapp", "email"] as const).map((c) => (
+          <Pressable key={c} onPress={() => { setEnvio({ canal: c, destino: envio?.canal === c ? envio.destino : "" }); setEnvioMsg(""); }} style={[s.op, envio?.canal === c && s.opOn]} testID={`sal-enviar-${c}`} accessibilityRole="button">
+            <Text style={[s.opT, envio?.canal === c && s.opTOn]}>{c === "whatsapp" ? "Enviar carta pelo WhatsApp" : "Enviar carta por e-mail"}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {envio ? (
+        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={envio.destino} onChangeText={(t) => setEnvio({ ...envio, destino: t })} autoCapitalize="none"
+            keyboardType={envio.canal === "email" ? "email-address" : "phone-pad"} placeholder={envio.canal === "email" ? "E-mail do cliente" : "WhatsApp com DDD"} placeholderTextColor={colors.muted} testID="sal-enviar-destino" />
+          <Pressable style={[s.ac, s.acPrim, enviando && { opacity: 0.6 }]} disabled={busy || enviando} testID="sal-enviar-ok" onPress={async () => {
+            setEnviando(true);
+            const w = Platform.OS === "web" && envio.canal === "whatsapp" ? (globalThis as any).open("", "_blank") : null;
+            try {
+              const x = await api<{ url?: string; canal: string }>(`${url}/carta-enviar`, { method: "POST", body: JSON.stringify(envio) });
+              if (x.url) { if (w) w.location.href = x.url; else await Linking.openURL(x.url); setEnvioMsg("WhatsApp aberto com a mensagem e o link da carta (vale 7 dias)."); }
+              else setEnvioMsg("E-mail enviado com o link da carta (vale 7 dias).");
+            } catch (e) { w?.close(); setEnvioMsg(erroTxt(e)); } finally { setEnviando(false); }
+          }}>{enviando ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={[s.acT, { color: colors.onBrandPrimary }]}>Enviar</Text>}</Pressable>
+        </View>
+      ) : null}
+      {envioMsg ? <Text style={s.info} testID="sal-enviar-msg">{envioMsg}</Text> : null}
       <View style={[s.cards, !largo && s.cardsCol]}>
         <Card col={!largo} t="Total de competências" v={`${r.competencias} competências`} l1={`${r.com_contribuicao} com contribuição · ${d.lacunas.total} sem recolhimento`} l2="Carência necessária: 180" id="sal-c-total" />
         <Card col={!largo} t={d.correcao ? "Média corrigida até a DIB" : "Média apurada"} v={r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(d.correcao ? d.correcao.media : r.media)}

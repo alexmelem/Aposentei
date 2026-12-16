@@ -107,3 +107,12 @@ def test_carta_ao_cliente(tok):
     pdf = run(req("GET", link, tok))
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
     assert run(req("GET", "/api/salarios/carta/invalido", tok)).status_code == 401
+
+
+def test_painel_e_envio(tok):
+    u = "/api/casos/meu-caso"
+    p = run(req("GET", f"{u}/painel", tok)).json()
+    assert "pedido" in p and len(p["pedido"]["passos"]) == 6 and "tempo" in p
+    w = run(req("POST", f"{u}/salarios/carta-enviar", tok, {"canal": "whatsapp", "destino": "(11) 98888-7777"})).json()
+    assert w["url"].startswith("https://wa.me/5511988887777?text=")
+    assert run(req("POST", f"{u}/salarios/carta-enviar", tok, {"canal": "email", "destino": "nao-e-email"})).status_code == 422
