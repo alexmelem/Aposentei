@@ -20134,7 +20134,52 @@ async def motor_sugerir(slug: str, b: SugerirIn, req: Request, user=Depends(get_
                 val["media_atual"], fonte["media_atual"] = r0["media_100"], f"Salários de contribuição: média de 100%, {nota}"
             if "media_80" in campos:
                 val["media_80"], fonte["media_80"] = r0["media_80"], f"Salários de contribuição: 80% maiores, {nota}"
-    return {"valores": {k: _mot._brl(v)[3:] for k, v in val.items()}, "fontes": fonte}
+    linhas_sug = []
+    if m == "restituicao_teto" and b.caso_id:  # interligação: competências acima do teto vindas dos Salários do caso (uma linha por vínculo)
+        dc_ = await _caso_dono(b.caso_id, user)
+        o_ = await _sal_saida(dc_)
+        hoje_ = datetime.now(TZ).date()
+        lim5 = (hoje_.year - 5, hoje_.month)  # só o que não prescreveu (5 anos)
+        acima = {x["competencia"] for x in o_["resumo"]["linhas"] if x["acima"] and x["vinculos"] >= 2 and (_sal.comp(x["competencia"]) or (0, 0)) >= lim5}
+        for it in o_["itens"]:
+            c_ = _sal.comp(it["competencia"])
+            if it["competencia"] in acima and not it.get("desconsiderar"):
+                desc = _mot.contrib_empregado(min(it["valor"], _sal.teto(c_) or it["valor"]), c_) if c_ >= (2019, 1) else None
+                linhas_sug.append({"competencia": it["competencia"], "vinculo": it.get("empresa") or "", "tipo": "empregado", "remuneracao": _mot._brl(it["valor"])[3:],
+                                   "descontado": _mot._brl(desc)[3:] if desc else "", "aliquota": ""})
+        if linhas_sug:
+            fonte["linhas"] = f"{len(linhas_sug)} linhas acima do teto vindas dos Salários de contribuição (INSS descontado estimado pela tabela; confira no contracheque)"
+    TEMPO = {"nascimento", "sexo", "tempo_anos", "tempo_meses", "tempo_1998_anos", "tempo_2019_anos", "tempo_especial_anos", "tempo_magisterio_anos",
+             "tempo_pcd_anos", "tempo_rural_anos", "grau_deficiencia", "salario_medio", "media_calculada"}
+    txt = {}
+    if TEMPO & campos and b.caso_id:  # interligação: o que já está no Tempo de contribuição e nos Salários do caso
+        dc = await _caso_dono(b.caso_id, user)
+        per = await _per_carregar(dc)
+        rp = _per_resumo(per)
+        anos = lambda dias: round((dias or 0) / 365.25, 1)
+        tempos = {x["regra"]: x["tempo"] for x in rp["regras"]}
+        fonte_t = "Tempo de contribuição do caso"
+        cand = {"tempo_anos": (int(rp["tempo"]["dias_sem"] / 365.25) if rp["tempo"]["dias_sem"] else None),
+                "tempo_meses": (int((rp["tempo"]["dias_sem"] % 365.25) / 30.4375) if rp["tempo"]["dias_sem"] else None),
+                "tempo_1998_anos": anos((rp.get("ec98") or {}).get("dias")) or None, "tempo_2019_anos": anos((rp.get("ec103") or {}).get("dias")) or None,
+                "tempo_especial_anos": max([t for k, t in tempos.items() if k.startswith("Especial")] or [0]) or None,
+                "tempo_magisterio_anos": tempos.get("Professor (EC 103/2019)") or None, "tempo_rural_anos": tempos.get("Rural por idade") or None,
+                "tempo_pcd_anos": tempos.get("Pessoa com deficiência por idade") or None, "grau_deficiencia": per.get("deficiencia_alvo") or None}
+        for k, v_ in cand.items():
+            if k in campos and v_ and not str(d.get(k) or "").strip():
+                txt[k], fonte[k] = (str(v_).replace(".", ",") if isinstance(v_, float) else str(v_)), fonte_t
+        if per.get("nascimento") and "nascimento" in campos and not str(d.get("nascimento") or "").strip():
+            txt["nascimento"], fonte["nascimento"] = "/".join(reversed(per["nascimento"].split("-"))), fonte_t
+        if per.get("sexo") in ("F", "M") and "sexo" in campos and not str(d.get("sexo") or "").strip():
+            txt["sexo"], fonte["sexo"] = per["sexo"].lower(), fonte_t
+        if {"salario_medio", "media_calculada"} & campos:
+            o = await _sal_saida(dc)
+            r0 = o["correcao"] or o["resumo"]
+            if o["resumo"]["na_media"]:
+                for k in ("salario_medio", "media_calculada"):
+                    if k in campos:
+                        val[k], fonte[k] = r0["media_100"], "Salários de contribuição do caso"
+    return {"valores": {**{k: _mot._brl(v)[3:] for k, v in val.items()}, **txt}, "fontes": fonte, "linhas": linhas_sug[:300]}
 
 
 @api.get("/motores/{slug}/esquema")
@@ -25784,6 +25829,7 @@ def _per_resumo(d: dict) -> dict:
     total = sum(dias.values()) if not direto else float(d.get("tempo_direto_dias") or 0)
     total_sem = len(sem) if not direto else total
     ec = sum(v for k, v in dias.items() if k <= marco) if d.get("modo") != "direto" else None
+    ec98 = sum(v for k, v in dias.items() if k <= _d(1998, 12, 16)) if d.get("modo") != "direto" else None  # EC 20/1998: regra proporcional
     car = len(meses)
     def fmt(n):
         n = int(round(n)); a, r = divmod(n, 365); m, dd = divmod(r, 30)
@@ -25806,7 +25852,7 @@ def _per_resumo(d: dict) -> dict:
                       "necessario": f"{anos_nec} anos" + (f" (deficiência {alvo})" if alvo else ""), "falta": fmt(max(0, nec_tempo - total)) if total < nec_tempo else ""},
             "carencia": {"meses": car, "necessario": 180, "falta": max(0, 180 - car)},
             "idade": idade and {**idade, "atingido": idade["anos"] >= idade["necessario"]},
-            "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})}}
+            "ec98": None if ec98 is None else {"texto": fmt(ec98), "dias": int(ec98)}, "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})}}
 
 
 def _per_regras(d: dict, tipos: dict, total: float, total_sem: float, idade: Optional[dict], sexo: str, alvo: str) -> list:
@@ -26077,6 +26123,8 @@ class SalariosIn(BaseModel):
 class SalDibIn(BaseModel):
     dib: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
     dependentes: Optional[int] = Field(None, ge=1, le=10)
+    conjuge_nascimento: Optional[str] = Field(None, pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    uniao_anos: Optional[float] = Field(None, ge=0, le=90)
 
 
 class SalLoteIn(BaseModel):
@@ -26155,7 +26203,8 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     if dib:
         corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
     res_ = _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)
-    return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1}, res_, corr, dib, hoje), "dependentes": d.get("dependentes") or 1, "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
+    return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, res_, corr, dib, hoje),
+            "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento") or "", "uniao_anos": d.get("uniao_anos"), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
             "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
                       "alertas": [x for x in r_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
             "vinculos": [{"pid": p["pid"], "empresa": p.get("empresa") or "", "inicio": p["inicio"], "fim": p["fim"], "desconsiderar": bool(p.get("desconsiderar"))} for p in pers],
@@ -26210,7 +26259,8 @@ def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) 
         vistos = set()
         for cat in cats:
             sim = _sim.simular(per["sexo"], nasc, mes(rp["tempo"]["dias_sem"]), mes((rp.get("ec103") or {}).get("dias")), ref, continua=False, categoria=cat,
-                                    extra={"esp": int(esp * 12), "grau_especial": 25, "mag": int((tempos.get("Professor (EC 103/2019)") or 0) * 12)})
+                                    extra=(extra := {"esp": int(esp * 12), "grau_especial": 25, "mag": int((tempos.get("Professor (EC 103/2019)") or 0) * 12),
+                                                     "tc98": mes((rp.get("ec98") or {}).get("dias"))}))
             for g in sim["regras"]:
                 if g["regra"] in ("idade", "prof_idade", "especial_idade") or g["regra"] in vistos:
                     continue  # regras permanentes já estão acima
@@ -26227,8 +26277,58 @@ def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) 
     melhor = max(ok, key=lambda x: x["valor"] or 0)["regra"] if ok else None
     for x in out:
         x["melhor"] = x["regra"] == melhor
-    return {"itens": out, "melhor": melhor, "referencia": ref.isoformat(), "corrigida": bool(corr), "piso": piso, "teto": teto,
+    md = _sal_melhor_data(per, nasc, rp, m100, m80, ref, piso, teto, cats if nasc and per.get("sexo") in ("F", "M") else [],
+                          extra if nasc and per.get("sexo") in ("F", "M") else {})
+    return {"itens": out, "melhor": melhor, "referencia": ref.isoformat(), "corrigida": bool(corr), "piso": piso, "teto": teto, "melhor_data": md,
             "outros": _sal_outros(per, res, corr, ref, piso, teto, anos_tc, F)}
+
+
+def _sal_melhor_data(per, nasc, rp, m100, m80, ref, piso, teto, cats, extra, meses_max: int = 60) -> Optional[dict]:
+    """Mês a mês (até 5 anos), continuando a contribuir com a mesma média: maior valor entre as regras cumpridas em cada mês."""
+    if not cats or not (m100 or m80):
+        return None
+    mes = lambda dias: int((dias or 0) / 30.4375)
+    tc0, tce = mes(rp["tempo"]["dias_sem"]), mes((rp.get("ec103") or {}).get("dias"))
+    serie, melhor = [], None
+    for k in range(0, meses_max + 1, 1):
+        d = _sim._add(ref, k)
+        ext = {**extra, **({"esp": extra.get("esp", 0) + k} if extra.get("esp") else {}), **({"mag": extra.get("mag", 0) + k} if extra.get("mag") else {})}
+        top = None
+        for cat in cats:
+            for g in _sim.simular(per["sexo"], nasc, tc0 + k, tce, d, continua=False, categoria=cat, extra=ext)["regras"]:
+                if g.get("ja_cumpre") and g.get("percentual") and not g.get("salario_minimo"):
+                    x = (m80 if g.get("adquirido") else m100) * g["percentual"] / 100
+                    x = round(min(max(x, piso), teto) if teto else max(x, piso), 2)
+                    if not top or x > top[0]:
+                        top = (x, g["nome"])
+        serie.append({"mes": f"{d.month:02d}/{d.year}", "valor": top[0] if top else None, "regra": top[1] if top else None})
+        if top and (not melhor or top[0] > melhor["valor"] + 0.005):
+            melhor = {"mes": f"{d.month:02d}/{d.year}", "valor": top[0], "regra": top[1], "espera_meses": k}
+    hoje_v = serie[0]["valor"]
+    if melhor and hoje_v:
+        melhor["ganho_mensal"] = round(melhor["valor"] - hoje_v, 2)
+        if melhor["ganho_mensal"] > 0:  # o que deixou de receber esperando, dividido pelo ganho mensal
+            melhor["compensa_em_meses"] = int(hoje_v * melhor["espera_meses"] / melhor["ganho_mensal"]) + 1
+    # primeira data em que alguma regra é cumprida (para quem ainda não cumpre hoje)
+    prim = next((x for x in serie if x["valor"]), None)
+    return {"serie": serie[::3] + ([serie[-1]] if (len(serie) - 1) % 3 else []), "melhor": melhor, "hoje": hoje_v, "primeira": prim,
+            "fim_simulacao": f"{_sim._add(ref, meses_max).month:02d}/{_sim._add(ref, meses_max).year}",
+            "nota": "Continuando a contribuir com a mesma média, o valor só aumenta: a data mais alta costuma ser o fim dos 5 anos simulados. Veja em quantos meses a espera se paga; o teto e a tábua do IBGE ficam os de hoje. O ganho por mês de espera precisa compensar os meses sem receber."}
+
+
+def _pensao_duracao(per: dict, ref) -> str:
+    """Lei 8.213/1991, art. 77, § 2º, V (Portaria ME 424/2020): duração da cota do cônjuge ou companheiro."""
+    from datetime import date as _d
+    try:
+        cn = _d.fromisoformat(per.get("conjuge_nascimento") or "")
+    except ValueError:
+        return "Informe o nascimento do cônjuge e o tempo de união para saber por quanto tempo ele recebe."
+    idade = ref.year - cn.year - ((ref.month, ref.day) < (cn.month, cn.day))
+    if (per.get("uniao_anos") or 0) < 2 or (per.get("contribuicoes_obito") or 0) < 18:
+        return "Cônjuge: 4 meses (menos de 18 contribuições ou menos de 2 anos de união), salvo morte por acidente ou doença do trabalho."
+    tab = [(22, "3 anos"), (28, "6 anos"), (31, "10 anos"), (42, "15 anos"), (45, "20 anos")]
+    dur = next((t for lim, t in tab if idade < lim), "vitalícia")
+    return f"Cônjuge com {idade} anos na data: pensão {dur if dur == 'vitalícia' else 'por ' + dur} (Lei 8.213/1991, art. 77, § 2º, V, c)."
 
 
 def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, teto: float, anos_tc: float, F: bool) -> list:
@@ -26236,7 +26336,7 @@ def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, te
     base = corr or res
     m100 = base.get("media_100") or 0
     lin = [x for x in res.get("linhas") or [] if x["soma"] > 0]
-    contrib = len(lin)
+    contrib = res.get("com_contribuicao") or len(lin)
     ult = lin[-1]["competencia"] if lin else ""
     meses_sem = 0
     if ult:
@@ -26261,7 +26361,8 @@ def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, te
          "requisitos": f"Sequela de acidente que reduz a capacidade para o trabalho; para empregado, doméstico, avulso e segurado especial; {q_txt}."},
         {"beneficio": f"Pensão por morte ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})", "valor": lim(inval * cota), "cumpre": qualidade,
          "fundamento": f"Cota de {int(cota * 100)}% (50% + 10% por dependente, EC 103/2019, art. 23) sobre a aposentadoria por incapacidade permanente que o segurado teria ({_mot._brl(inval)}); se já aposentado, sobre a aposentadoria dele; morte por acidente de trabalho usa 100% da média",
-         "requisitos": f"Dependentes na data do óbito (cônjuge ou companheiro, filhos menores de 21 ou inválidos); {q_txt}. A duração para cônjuge depende da idade dele e de 18 contribuições e 2 anos de união."},
+         "requisitos": f"Dependentes na data do óbito (cônjuge ou companheiro, filhos menores de 21 ou inválidos); {q_txt}. Filhos recebem até 21 anos.",
+         "duracao": _pensao_duracao({**per, "contribuicoes_obito": contrib}, ref)},
     ]
 
 
@@ -26349,13 +26450,21 @@ async def caso_salarios_importar(caso_id: str, user=Depends(get_user)):
 async def caso_salarios_dib(caso_id: str, b: SalDibIn, user=Depends(get_user)):
     """Data do pedido (DIB): até ela cada salário é corrigido pelo índice oficial da Previdência."""
     dc = await _caso_dono(caso_id, user)
+    if b.conjuge_nascimento:
+        try:
+            if date.fromisoformat(b.conjuge_nascimento) > datetime.now(TZ).date():
+                raise ValueError
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"codigo": "SC-10", "texto": "Nascimento do cônjuge inexistente ou no futuro. Confira a data."})
     if b.dib:
         try:
             date.fromisoformat(b.dib)
         except ValueError:
             raise HTTPException(status_code=422, detail={"codigo": "SC-07", "texto": "Data do pedido inexistente. Confira dia e mês."})
     atual = await _sal_carregar(dc)
-    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"dib": b.dib, "dependentes": b.dependentes or atual.get("dependentes") or 1, "itens": atual.get("itens") or [], "regra": atual.get("regra") or "ec103",
+    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"dib": b.dib, "dependentes": b.dependentes or atual.get("dependentes") or 1,
+                                       "conjuge_nascimento": atual.get("conjuge_nascimento") if b.conjuge_nascimento is None else b.conjuge_nascimento,
+                                       "uniao_anos": atual.get("uniao_anos") if b.uniao_anos is None else b.uniao_anos, "itens": atual.get("itens") or [], "regra": atual.get("regra") or "ec103",
                                        "originais": atual.get("originais") or [], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
     return await _sal_saida(dc)
 

@@ -32,6 +32,10 @@ const NIVEL: Record<string, { icon: string; cor: string }> = {
   ok: { icon: "check-circle", cor: colors.success }, alerta: { icon: "alert", cor: colors.warning }, erro: { icon: "close-circle", cor: colors.error } };
 
 /** Motor do serviço: formulário (à mão ou lido do documento), resultado com achados, tabela, passo a passo e PDF. */
+// campos que o servidor sabe preencher: índices oficiais, Tempo de contribuição e Salários do caso
+const AUTO_CAMPOS = ["multa", "juros", "media_atual", "media_80", "nascimento", "sexo", "tempo_anos", "tempo_meses", "tempo_1998_anos", "tempo_2019_anos", "tempo_especial_anos",
+  "tempo_magisterio_anos", "tempo_pcd_anos", "tempo_rural_anos", "grau_deficiencia", "salario_medio", "media_calculada"];
+
 export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", onResultado, inicial }: Props) {
   const [esq, setEsq] = useState<any>(null);
   const [como, setComo] = useState<string | null>(null);  // guia "como conseguir" aberto (um por vez)
@@ -48,11 +52,12 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
   const autoV = useRef<Record<string, string>>({});
   const chaveSug = ["valor_principal", "data_ciencia", "competencia_final", "tipo_multa"].map((k) => dados[k] || "").join("|");
   useEffect(() => {
-    if (!esq || !(esq.campos || []).some((c: any) => ["multa", "juros", "media_atual", "media_80"].includes(c.id))) return;
+    if (!esq || !((esq.campos || []).some((c: any) => AUTO_CAMPOS.includes(c.id)) || slug === "restituicao-teto")) return;
     let vivo = true;
     const t = setTimeout(() => {
-      api<{ valores: Record<string, string>; fontes: Record<string, string> }>(`/motores/${slug}/sugerir`, { method: "POST", body: JSON.stringify({ dados, caso_id: base === "/office/motores" ? caseId || "" : "meu-caso" }) }).then((r) => {
+      api<{ valores: Record<string, string>; fontes: Record<string, string>; linhas?: Record<string, string>[] }>(`/motores/${slug}/sugerir`, { method: "POST", body: JSON.stringify({ dados, caso_id: base === "/office/motores" ? caseId || "" : "meu-caso" }) }).then((r) => {
         if (!vivo) return;
+        if (r.linhas?.length) setLinhas((ls) => (ls.length <= 1 && !Object.values(ls[0] || {}).some((x) => String(x || "").trim()) ? r.linhas! : ls));  // só preenche tabela vazia
         setDados((d) => {
           const novos: Record<string, string> = {};
           for (const [k, v] of Object.entries(r.valores || {})) {
@@ -62,7 +67,7 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
             if (!(k in (r.valores || {})) && d[k] === autoV.current[k]) { novos[k] = ""; delete autoV.current[k]; }
           }
           const fin = { ...d, ...novos };  // o aviso só cita o que continua automático
-          queueMicrotask(() => setSug(Object.fromEntries(Object.entries(r.fontes || {}).filter(([k]) => fin[k] === autoV.current[k]))));
+          queueMicrotask(() => setSug(Object.fromEntries(Object.entries(r.fontes || {}).filter(([k]) => k === "linhas" || fin[k] === autoV.current[k]))));
           return Object.keys(novos).length ? { ...d, ...novos } : d;
         });
       }).catch(() => {});
@@ -298,7 +303,7 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
       ) : null}
       {Object.keys(sug).length ? (
         <Text testID={`${testID}-indices-auto`} style={{ fontSize: 13, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: 8, borderRadius: 8, overflow: "hidden" }}>
-          💡 Preenchido automaticamente: {Object.values(sug).join("; ")}. Você pode corrigir; o que digitar não é trocado.
+          💡 Preenchido automaticamente: {[...new Set(Object.values(sug))].join("; ")}. Você pode corrigir; o que digitar não é trocado.
         </Text>
       ) : null}
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btnG, busy && { opacity: 0.6 }]} accessibilityRole="button">

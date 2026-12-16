@@ -1,0 +1,45 @@
+{
+  "summary": "Iter318: melhor data do pedido, duração da pensão, proporcional EC 20/1998, esquemas de IR e o sugerir que liga tempo e salários aos motores. Backend: o novo arquivo tests/test_iter318_melhor_data_pensao_sugerir.py passou 17/17 (as duas falhas da primeira execução eram erros meus no teste, já corrigidos). O tests/test_salarios.py passou 6/6. UI em 390 e em 1920: sal-melhor-data funciona nos três casos: cumpre hoje, só cumpre no futuro e não cumpre em 5 anos. Pensão: 1990+5 anos de união = 15 anos (36 anos de idade), união de 1 ano = 4 meses, 1975 = vitalícia. A data inválida mostra o erro na tela. A restituição acima do teto preencheu 6 linhas e mostrou o aviso; o resultado deu R$ 386,34, que confere com o cálculo à mão. O requerimento-beneficio preencheu nascimento, sexo, tempo e médias. Problema principal: o sugerir da restituição devolve também as competências com um único vínculo e as com mais de 5 anos.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/motores/restituicao-teto/sugerir", "issue": "As linhas incluem toda competência marcada como acima do teto no resumo, mesmo com UM vínculo só, quando não há contribuição a mais para restituir. Incluem também as mais antigas que 5 anos (prescrição). Exemplo: 1 vínculo com R$ 3.000 de 1994 a 2024 e um 2º vínculo em 01 a 03/2024 devolveram 170 linhas, sendo 164 de vínculo único (de 1994 em diante, com 'descontado' vazio). O certo seriam 6. Isso enche a tabela do motor com linhas sem uso. Referência: server.py:20138-20149", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/motores/{slug}/sugerir", "issue": "nascimento e sexo voltam mesmo quando a pessoa já preencheu o campo; os campos de tempo respeitam o campo preenchido. A tela protege o valor digitado, mas o backend não segue a regra de 'só campos vazios'. Referência: server.py:20169-20172"},
+      {"endpoint": "PUT /api/casos/{id}/salarios/dib", "issue": "conjuge_nascimento só confere o formato. 2020-02-31 é aceito (200, e a pensão diz 'Informe o nascimento'). Data futura como 2030-01-01 é aceita e mostra 'Cônjuge com -4 anos: pensão por 3 anos'. A DIB, ao contrário, devolve 422 SC-07. Referência: server.py:26124 e 26316"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Motor restituicao-teto: tabela vinda dos Salários", "issue": "Herda o bug do backend: com CNIS antigo, a tabela vazia é preenchida com centenas de linhas de vínculo único. As linhas também não dizem de qual vínculo ou empresa vieram (aparecem só como 'Item N').", "affected_testIDs": ["servico-motor-linha-0", "servico-motor-indices-auto"]}
+    ],
+    "design_issues": [
+      {"screen": "/salarios sal-melhor-data", "issues": ["Em 390 px os 21 chips da série ficam um por linha, o que dá cerca de 1.200 px de rolagem. Use uma tabela compacta, rolagem horizontal ou só os anos.", "Quando nenhuma regra é cumprida em 5 anos, aparecem 21 chips com '—'. Esconda a série.", "Como o tempo e o fator só aumentam, o 'melhor' fica quase sempre no último mês simulado ('Maior valor em 12/2031, após 60 meses'). Deixe claro que é o fim do período simulado, ou dê destaque ao ponto de equilíbrio (compensa_em_meses)."]},
+      {"screen": "/salarios sal-outros", "issues": ["sal-conj-nasc e sal-conj-uniao só têm placeholder. Depois de preenchidos, '10/01/1975' e '5' ficam sem rótulo. Acrescente rótulos visíveis."]},
+      {"screen": "MotorServico aviso servico-motor-indices-auto", "issues": ["O aviso repete 'Tempo de contribuição do caso; Tempo de contribuição do caso; ...', um por campo. Retire as fontes repetidas."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter318_melhor_data_pensao_sugerir.py", "/app/test_reports/pytest/iter318.xml"],
+  "action_items": [
+    "restituicao-teto sugerir: devolver só as competências com 2 ou mais vínculos (soma acima do teto) e dos últimos 5 anos. Pôr empresa ou vínculo em cada linha.",
+    "sugerir: para nascimento e sexo, aplicar o mesmo teste de 'campo vazio' usado nos tempos.",
+    "SalDibIn.conjuge_nascimento: conferir se a data existe e se não é futura (422, como a DIB).",
+    "sal-melhor-data: série compacta no celular; esconder a série quando tudo é '—'; explicar que o 'melhor' é o fim do período simulado.",
+    "Rótulos nos campos do cônjuge; retirar as fontes repetidas do aviso de preenchimento automático."
+  ],
+  "critical_code_review_comments": [
+    "_sal_melhor_data: cada GET /salarios roda simular 61 vezes por categoria. Medido: 0,17 a 0,24 s, aceitável.",
+    "Quem não cumpre hoje recebe hoje=null e primeira com mês e valor (06/2028 no teste de homem de 1963). O caso de 5 anos sem nenhuma regra devolve melhor=null e a tela mostra 'Nenhuma regra cumprida nos próximos 5 anos'.",
+    "Proporcional EC 20/1998: homem de 1958, tc98 = 25 anos, TC em 2019 = 32 anos → cumpre, adquirido. Mulher com tc98 = 20 e TC em 2019 = 27 → cumpre, com coeficiente de 42,1% (70% vezes o fator). Para o homem de 1950 com 49 anos de TC aparecem as regras antigas 86/96, por tempo com fator e por idade.",
+    "server.py tem mais de 26 mil linhas (questão antiga)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter318_melhor_data_pensao_sugerir.py"],
+  "success_rate": {"backend": "100% (17/17 nos testes novos e 6/6 em test_salarios). Há 1 bug HIGH de lógica no sugerir da restituição, encontrado em teste avulso.", "frontend": "100% dos fluxos pedidos funcionam; só há problemas de design."},
+  "seed_data_creation": "Consumidor TEST_ criado por tests/ui_setup_iter317.py (user_63d75b1c7da1). Para liberar os motores na tela, plantei servico_pedidos TEST_iter318_rt e TEST_iter318_rb. Tudo foi apagado pelos ids: pedidos, motor_resultados, consultas, audit_log, casos_* e o usuário.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode python tests/ui_setup_iter317.py e depois pytest -n 0 tests/test_iter318_melhor_data_pensao_sugerir.py. Para os motores na tela, plante servico_pedidos {user_id, slug, status:'pago'}. Na tela, entre em /pin com o CPF do json e o PIN 4826. Rotas: /servico/restituicao-teto e /servico/requerimento-beneficio. Neste último, os campos só aparecem depois de escolher servico-motor-beneficio-idade. Limpe também motor_resultados, consultas e audit_log do user_id.",
+  "rca_of_issue": "Restituição: server.py:20140 usa resumo.linhas[].acima, que só compara a soma com o teto, sem contar os vínculos nem olhar a data. Uma competência só gera contribuição a mais quando há 2 ou mais fontes. Correção: agrupar os itens por competência, manter as que têm 2 ou mais itens e soma acima do teto, e filtrar competência >= hoje menos 60 meses."
+}

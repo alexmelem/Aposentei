@@ -7,10 +7,11 @@ type It = { sid: string; competencia: string; valor: number; empresa: string; vi
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
 type Ben = { regra: string; cumpre: boolean; valor: number | null; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean; transicao?: boolean; adquirido?: boolean };
-type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string };
+type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string; duracao?: string };
+type MelhorData = { serie: { mes: string; valor: number | null; regra: string | null }[]; melhor: { mes: string; valor: number; regra: string; espera_meses: number; ganho_mensal?: number; compensa_em_meses?: number } | null; hoje: number | null; primeira: { mes: string; valor: number | null } | null; nota: string } | null;
 type Dados = {
-  beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number; outros: Outro[] };
-  dependentes: number;
+  beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number; outros: Outro[]; melhor_data: MelhorData };
+  dependentes: number; conjuge_nascimento: string; uniao_anos: number | null;
   importados?: number;
   dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
@@ -51,6 +52,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
   const [confRest, setConfRest] = useState(false);
   const [dibTxt, setDibTxt] = useState<string | null>(null);
   const [erroDib, setErroDib] = useState("");
+  const [conj, setConj] = useState<{ nasc: string; uniao: string } | null>(null);
   const url = `/casos/${encodeURIComponent(casoId)}/salarios`;
   useEffect(() => { api<Dados>(url).then(setD).catch((e) => setErro(erroTxt(e))); }, [url]);
   const rodar = useCallback(async (p: Promise<Dados>, msg: (x: Dados) => string = () => "") => {
@@ -260,6 +262,23 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
         ))}
         {!d.beneficios.itens.some((b) => b.cumpre) ? <Text style={s.p}>Nenhuma regra cumprida ainda: os valores mostram quanto seria ao cumprir.</Text> : null}
       </View>
+      {d.beneficios.melhor_data ? (
+        <View style={s.form} testID="sal-melhor-data">
+          <Text style={s.h}>Melhor data do pedido</Text>
+          <Text style={s.dica}>💡 {d.beneficios.melhor_data.nota}</Text>
+          {d.beneficios.melhor_data.melhor ? (
+            <Text style={[s.info, s.eleOk]} testID="sal-melhor-data-txt">
+              {d.beneficios.melhor_data.melhor.espera_meses === 0 ? `Pedir já: ${brl(d.beneficios.melhor_data.melhor.valor)} (${d.beneficios.melhor_data.melhor.regra}).`
+                : `Maior valor em ${d.beneficios.melhor_data.melhor.mes}: ${brl(d.beneficios.melhor_data.melhor.valor)} (${d.beneficios.melhor_data.melhor.regra}), após ${d.beneficios.melhor_data.melhor.espera_meses} meses${d.beneficios.melhor_data.hoje ? `; hoje seria ${brl(d.beneficios.melhor_data.hoje)} (+${brl(d.beneficios.melhor_data.melhor.ganho_mensal || 0)} por mês${d.beneficios.melhor_data.melhor.compensa_em_meses ? `; os meses de espera se pagam em ${d.beneficios.melhor_data.melhor.compensa_em_meses} meses de benefício` : ""})` : `; hoje ainda não cumpre nenhuma regra${d.beneficios.melhor_data.primeira ? ` (a primeira é em ${d.beneficios.melhor_data.primeira.mes}: ${brl(d.beneficios.melhor_data.primeira.valor || 0)})` : ""}`}.`}
+            </Text>
+          ) : <Text style={s.p}>Nenhuma regra cumprida nos próximos 5 anos com os dados de hoje.</Text>}
+          {d.beneficios.melhor_data.serie.some((x) => x.valor != null) ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }} testID="sal-melhor-serie">{d.beneficios.melhor_data.serie.filter((_, i) => i % 4 === 0 || i === d.beneficios.melhor_data!.serie.length - 1).map((x) => (
+              <View key={x.mes} style={[s.op, x.mes === d.beneficios.melhor_data?.melhor?.mes && s.opOn]}><Text style={s.opT}>{x.mes}: {x.valor == null ? "—" : brl(x.valor)}</Text></View>
+            ))}</ScrollView>
+          ) : null}
+        </View>
+      ) : null}
       <View style={s.form} testID="sal-outros">
         <Text style={s.h}>Outros benefícios: auxílio-doença, auxílio-acidente e pensão</Text>
         <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente. Informe quantos dependentes o segurado tem.</Text>
@@ -268,12 +287,31 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
             <Text style={[s.opT, d.dependentes === n && s.opTOn]}>{n === 5 ? "5 ou mais" : `${n} dependente${n > 1 ? "s" : ""}`}</Text>
           </Pressable>
         ))}</View>
+        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <Text style={[s.lab, { flex: 1 }]}>Nascimento do cônjuge</Text><Text style={[s.lab, { flex: 1 }]}>Anos de união</Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="sal-conj-nasc"
+            value={conj?.nasc ?? (d.conjuge_nascimento ? d.conjuge_nascimento.split("-").reverse().join("/") : "")}
+            onChangeText={(t) => setConj({ nasc: t.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3"), uniao: conj?.uniao ?? String(d.uniao_anos ?? "") })} />
+          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} keyboardType="decimal-pad" placeholder="Ex.: 5" placeholderTextColor={colors.muted} testID="sal-conj-uniao"
+            value={conj?.uniao ?? (d.uniao_anos != null ? String(d.uniao_anos) : "")} onChangeText={(t) => setConj({ nasc: conj?.nasc ?? (d.conjuge_nascimento ? d.conjuge_nascimento.split("-").reverse().join("/") : ""), uniao: t.replace(/[^\d,]/g, "") })} />
+        </View>
+        {conj ? (
+          <Pressable style={[s.ac, s.acPrim]} testID="sal-conj-salvar" onPress={() => {
+            const m = conj.nasc.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+            if (conj.nasc && !m) { setErroDib("Informe o nascimento do cônjuge como DD/MM/AAAA."); return; }
+            api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", conjuge_nascimento: m ? `${m[3]}-${m[2]}-${m[1]}` : "", uniao_anos: Number(conj.uniao.replace(",", ".")) || 0 }) })
+              .then((x) => { setD(x); setConj(null); setErroDib(""); }).catch((e) => setErroDib(erroTxt(e)));
+          }}><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Calcular duração da pensão</Text></Pressable>
+        ) : null}
         {d.beneficios.outros.map((o, i) => (
           <View key={o.beneficio} style={[s.ben, !o.cumpre && { borderStyle: "dashed" }]} testID={`sal-outro-${i}`}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={s.lab}>{o.cumpre ? "✓ " : "○ "}{o.beneficio}</Text>
               <Text style={s.p}>{o.fundamento}</Text>
               <Text style={s.p}>{o.requisitos}</Text>
+              {o.duracao ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]} testID={`sal-pensao-duracao`}>Duração: {o.duracao}</Text> : null}
             </View>
             <Text style={s.benV}>{brl(o.valor)}</Text>
           </View>
