@@ -1,0 +1,27 @@
+{
+  "summary": "Frontend-only test of the wide-web layout on Serviços e Trilha (consumer home '/'). Used a fresh TEST_ consumer from ui_setup_iter302.py and logged in through the /pin UI. MOSTLY PASS. At 1568x882 the content runs from x=216 to x=1552 next to the 200px sidebar, so it uses the full width. The list column is 770px and trilha-coluna is 550px. At 1920x1080 trilha-coluna sits at left 1207 with width 697. Sticky works in react-native-web: computed position is sticky with top 16px. The scroller is the RNW ScrollView div (overflow-y auto, top 64), and the parents between trilha-coluna and the scroller have overflow visible, with align-items flex-start on areaPrincipalWeb. While the list scrolls (scrollTop 600 to 1200), trilha-coluna stays at top=80. Tapping Selecionar on the bottom services (acompanhamento-andamento-e-pedidos, declaracoes-e-documentos-caso, conferencia-correcao-e-entrega, recurso-pericia-e-parecer) with scrollTop at its maximum (1413 at 1568; 970 at 1920) showed the new title in trilha-servico-selecionado at top=80 with no scrolling. There is no horizontal overflow: document scrollWidth equals the viewport and the scroller's scrollWidth equals its clientWidth, at both sizes. Mobile regression at 390x844 PASS: one column; Selecionar for recurso, isencao and leitura-cnis scrolls so trilha-servico-selecionado is at top=76; scrollWidth is 390. No page errors. ISSUE (medium): at 1568x882 several trilhas are taller than the visible area (818px). Heights: isencao 1072, tempo-especial 980, restituicao-teto 947, leitura-cnis and regras-transicao 902. While sticky, their lower part, including trilha-btn-continuar-meio (top 919 for isencao), is below the bottom of the screen and only comes into view at the very end of the list. At the very end, the sticky box lines up with the bottom of the list, so the title and etapas-indicador move above the screen (top -222 for isencao, -97 for restituicao).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "colunaDireitaWeb (sticky trilha)", "issue": "At 1568x882 the sticky trilha is taller than the scroller viewport (818px) for isencao (1072), tempo-especial (980), restituicao-teto (947), leitura-cnis and regras (902). Mid-scroll, the bottom of the card, including the 'Continuar para o Meio' button (trilha-btn-continuar-meio at top 919 for isencao), is below the screen until the list reaches its end. At the end of the list the card's top (title and etapas-indicador) is above the screen (top -222 for isencao). It works fully at 1920x1080 (isencao 1012px, button visible) and for the short bottom services.", "testID": "trilha-coluna", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter302.py"],
+  "action_items": [
+    "In AposenteiTelaServicosTrilha.tsx:4267 colunaDireitaWeb (web only), limit the height and let it scroll inside: add maxHeight = window height (useWindowDimensions().height) − header (64) − 2*spacing.md, plus overflowY:'auto', for example ...(Platform.OS==='web' ? {position:'sticky', top: spacing.md, maxHeight: `calc(100vh - ${64 + spacing.md*2}px)`, overflowY:'auto'} : null). Another option is to wrap CartaoTrilha in a nested ScrollView with that maxHeight. Then a tall trilha stays fully reachable (title at the top, Continuar at the bottom) at any scroll position. Also scroll that inner container back to the top when selecionarServico or the etapa changes on web."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is 4940 lines; it should be split into modules (CartaoTrilha, BlocosServicosPorFinalidade, styles).",
+    "Sticky relies on areaPrincipalWeb having alignItems:'flex-start' and no overflow:hidden ancestor up to the ScrollView. Keep it that way, because adding overflow hidden to any wrapper would break sticky."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "90% (full width, sticky, bottom Selecionar, no horizontal overflow and the mobile regression pass; tall trilhas at 882px height are partly off-screen)"},
+  "seed_data_creation": "TEST_ consumer created with ui_setup_iter302.py (user_6dabff444b31) and removed with its cleanup mode (users deleted: 1).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in at /pin with the CPF from /tmp/ui302.json and PIN 4826, then click through private-ack, perfil-consumidor (shown again after each reload) and consentimento-ia-agora-nao. The scroller is the nearest overflow-y:auto ancestor of trilha-coluna. Set el.scrollTop directly or use mouse.wheel, because el.scrollTo sometimes did not move it. Selecionar buttons have the testID servico-selecionar-{slug}. The tallest trilha is isencao-ir-e-restituicao-doenca-grave.",
+  "rca_of_issue": "position:sticky keeps the element inside the visible area only when its height is at most the scroll container's height minus top. The right column has no max-height, so a trilha taller than the space under the header (818px at 882px window height) gets clipped at the bottom while stuck, and at the end of the list the sticky box lines up with the parent's bottom, which pushes its top off-screen."
+}

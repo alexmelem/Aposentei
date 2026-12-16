@@ -3985,16 +3985,22 @@ export function AposenteiTelaServicosTrilha({
   const rolagemRef = useRef<{ scrollTo: (o: { y: number; animated: boolean }) => void } | null>(null);
   const trilhaYRef = useRef(0);
   const areaYRef = useRef(0);
+  const colunaTrilhaRef = useRef<unknown>(null);
+  const trilhaAoTopo = useCallback(() => {
+    const no = colunaTrilhaRef.current as unknown as { scrollTo?: (o: { top: number }) => void } | null;
+    no?.scrollTo?.({ top: 0 });
+  }, []);
   const selecionarServico = useCallback(
     (item: ServicoAposenteiItem) => {
       selecionarServicoPorSlug(item.slug);
+      if (isLayoutWeb) trilhaAoTopo();
       if (!isLayoutWeb) {
         requestAnimationFrame(() =>
           rolagemRef.current?.scrollTo({ y: Math.max(0, areaYRef.current + trilhaYRef.current - spacing.sm), animated: true })
         );
       }
     },
-    [selecionarServicoPorSlug, isLayoutWeb]
+    [selecionarServicoPorSlug, isLayoutWeb, trilhaAoTopo]
   );
 
   const selecionarAtalhoFrequente = useCallback(
@@ -4017,12 +4023,13 @@ export function AposenteiTelaServicosTrilha({
   useEffect(() => {
     if (etapaAnteriorRef.current === etapaAtiva) return;
     etapaAnteriorRef.current = etapaAtiva;
+    if (isLayoutWeb) trilhaAoTopo();
     if (!isLayoutWeb) {
       requestAnimationFrame(() =>
         rolagemRef.current?.scrollTo({ y: Math.max(0, areaYRef.current + trilhaYRef.current - spacing.sm), animated: true })
       );
     }
-  }, [etapaAtiva, isLayoutWeb]);
+  }, [etapaAtiva, isLayoutWeb, trilhaAoTopo]);
 
   const navegarEtapa = useCallback((alvo: EtapaTrilha) => {
     setErroEnvio(null);
@@ -4191,6 +4198,7 @@ export function AposenteiTelaServicosTrilha({
           <View
             style={isLayoutWeb ? styles.colunaDireitaWeb : undefined}
             testID="trilha-coluna"
+            ref={colunaTrilhaRef as never}
             onLayout={(e) => { trilhaYRef.current = e.nativeEvent.layout.y; }}
           >
             <CartaoTrilha
@@ -4255,8 +4263,6 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: spacing.md,
     width: "100%",
-    maxWidth: 1280,
-    alignSelf: "center",
   },
   areaPrincipal: { gap: spacing.md },
   areaPrincipalWeb: {
@@ -4264,8 +4270,16 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: spacing.md,
   },
-  colunaEsquerdaWeb: { flex: 1.25 },
-  colunaDireitaWeb: { flex: 0.95 },
+  colunaEsquerdaWeb: { flex: 1.4, minWidth: 0 },
+  // no computador a trilha acompanha a rolagem da lista (fica sempre à vista ao lado)
+  colunaDireitaWeb: {
+    flex: 1,
+    minWidth: 0,
+    // trilha mais alta que a tela rola dentro da própria coluna (título e botões sempre alcançáveis)
+    ...(Platform.OS === "web"
+      ? ({ position: "sticky", top: spacing.md, maxHeight: "calc(100vh - 96px)", overflowY: "auto" } as object)
+      : null),
+  },
 
   faixaTopoWeb: {
     flexDirection: "row",

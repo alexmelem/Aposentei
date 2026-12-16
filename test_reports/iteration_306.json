@@ -1,0 +1,25 @@
+{
+  "summary": "Frontend-only retest of the iteration_305 fix on Serviços e Trilha: trilha-coluna now has its own scroll on web. ALL PASS. 1568x882: trilha-coluna has computed position sticky, top 16px, maxHeight 786px (calc(100vh - 96px)) and overflow-y auto. Tall trilhas, with top of the title (trilha-servico-selecionado) / etapas-indicador / inner scroll range (scrollHeight minus clientHeight): isencao-ir-e-restituicao-doenca-grave 80 / 166-262 / 1072-786=286; tempo-especial-e-ppp 80 / 143-239 / 194; restituicao-contribuicao-acima-do-teto 80 / 166-262 / 161; leitura-cnis 116 and regras-transicao 116. Rolling the column to its own bottom puts trilha-btn-continuar-meio at 633-679, inside the column rect 80-866. A mouse wheel over the column scrolls it by 286 while the page scroller stays at 700. With the list at its end (scrollTop 1413/1413) and the column scrolled down, Selecionar on recurso, isencao, restituicao or tempo-especial resets the column scrollTop to 0. The new title then sits at top 64-80 with etapas visible, the column bottom is at 850 (below 882), and Continuar can still be reached by rolling inside the column (617-663). Changing etapa resets the column too: Continuar para o Meio from inner scrollTop 268 went to 0 (etapa-meio-atual), and etapa-voltar from 200 went to 0. 1920x1080 regression PASS: maxHeight 984; isencao at the end of the list shows its title at 64 and Continuar at 862-908; no horizontal overflow (scrollWidth equals the viewport). Mobile 390x844 regression PASS: one column, position relative, maxHeight none, overflow visible; Selecionar for recurso, isencao and leitura-cnis scrolls so trilha-servico-selecionado is at top 76; scrollWidth is 390. No page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Serviços e Trilha (web wide)", "issues": ["LOW / cosmetic only: before the page is scrolled (outer scrollTop 0), trilha-coluna starts at top 405 with maxHeight 786, so its inner scroll box ends about 309px below the viewport. Its lower part only comes into view once the page scrolls and the column sticks. This is expected with sticky plus maxHeight and not a blocker."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_iter306_coluna.py", "/app/backend/tests/ui_setup_iter302.py"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx:4280 uses a hardcoded 96px in calc(100vh - 96px), i.e. header 64 + 2*spacing.md. It is fine now, but it should be derived from constants so a header or spacing change does not break it.",
+    "The file is 4952 lines, well above the 700-line guideline. Consider splitting it into separate modules: data (catalog), CartaoTrilha, ListaServicos and styles."
+  ],
+  "updated_files": ["/app/backend/tests/ui_iter306_coluna.py (new, test helper only)"],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "Created a TEST_ consumer with ui_setup_iter302.py (CPF + PIN 4826) and removed it at the end with 'python ui_setup_iter302.py cleanup' (users deleted: 1, casos_trilhas cleaned).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Log in at /pin with the CPF from /tmp/ui302.json and PIN 4826, then go through private-ack, perfil-consumidor and consentimento-ia-agora-nao. Check consentimento before trilha-coluna, because trilha-coluna is already in the DOM underneath it. Slugs: tempo-especial-e-ppp, restituicao-contribuicao-acima-do-teto, isencao-ir-e-restituicao-doenca-grave. Set trilha-coluna.scrollTop directly for the inner scroll. The outer scroller is the nearest ancestor with overflow-y auto. To enable Continuar on restituicao, fill trilha-campo-competencia_teto, soma_bases_teto, aliquota_teto and selic_estimada_pct.",
+  "rca_of_issue": "The iter305 issue is resolved: the max-height plus overflow-y auto on the sticky colunaDireitaWeb keeps the top and bottom of a tall trilha reachable, and trilhaAoTopo() (DOM scrollTo top 0) runs on selecionarServico and on etapa change."
+}

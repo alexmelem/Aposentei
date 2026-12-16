@@ -10,14 +10,29 @@ import os
 # POST /api/v1/login, POST e DELETE /api/v1/comunicacao são só para tribunais que publicam: o app não usa.
 # Servidor no Brasil: DJEN_RELAY_URL aponta para o repasse (scripts/djen_relay.py) rodando numa máquina com IP brasileiro;
 # DJEN_RELAY_TOKEN é a senha combinada entre o app e o repasse. Sem eles, chama o CNJ direto.
-HOST = (os.environ.get("DJEN_RELAY_URL") or os.environ.get("DJEN_HOST") or "https://comunicaapi.pje.jus.br").rstrip("/")
-BASE = HOST + "/api/v1/comunicacao"
+CNJ = "https://comunicaapi.pje.jus.br"
+
+
+def _repasse() -> tuple[str, str]:
+    """Repasse com IP no Brasil: DJEN_RELAY_URL próprio ou, se não houver, o mesmo repasse do eSocial (rota /djen na VPS)."""
+    dj = (os.environ.get("DJEN_RELAY_URL") or "").strip().rstrip("/")
+    if dj.startswith("https://"):
+        return dj, os.environ.get("DJEN_RELAY_TOKEN") or ""
+    em = (os.environ.get("EMENSAGERIA_RELAY_URL") or "").strip().rstrip("/")
+    if em.startswith("https://"):
+        return (em[:-3] if em.endswith("/em") else em) + "/djen", os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""
+    return (os.environ.get("DJEN_HOST") or CNJ).rstrip("/"), ""
+
+
+def base() -> str:
+    return _repasse()[0] + "/api/v1/comunicacao"
 
 
 def _cab() -> dict:
     h = {"Accept": "application/json"}
-    if os.environ.get("DJEN_RELAY_TOKEN"):
-        h["X-Relay-Token"] = os.environ["DJEN_RELAY_TOKEN"]
+    tk = _repasse()[1]
+    if tk:
+        h["X-Relay-Token"] = tk
     return h
 SUFIXOS_OAB = ("", "-O", "-A", "-N", "-B", "-S", "-E")
 PAGINA_MAX = 50
@@ -89,7 +104,7 @@ async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) 
         if espera:
             await asyncio.sleep(espera)
         try:
-            r = await cli.get(BASE, params=params, headers=_cab(), timeout=30)
+            r = await cli.get(base(), params=params, headers=_cab(), timeout=30)
         except httpx.HTTPError:
             continue
         if r.status_code == 403:

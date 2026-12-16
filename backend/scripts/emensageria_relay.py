@@ -2,6 +2,7 @@
 Só leva o pedido a app.emensageria.com.br; não guarda nem registra token ou conteúdo.
 Rodar:  EMENSAGERIA_RELAY_TOKEN="senha-longa" venv/bin/uvicorn emensageria_relay:app --host 127.0.0.1 --port 8090
 No nginx:  location /em/ { proxy_pass http://127.0.0.1:8090; proxy_set_header Host $host; client_max_body_size 10m; }
+           location /djen/ { proxy_pass http://127.0.0.1:8090; proxy_set_header Host $host; }
 """
 import hmac
 import os
@@ -10,6 +11,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 EM = "https://app.emensageria.com.br"
+CNJ = "https://comunicaapi.pje.jus.br"  # DJEN: só consulta pública de comunicações (GET)
 TOKEN = os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -31,4 +33,21 @@ async def repasse(caminho: str, request: Request, x_relay_token: str = Header(""
             h[k] = request.headers[k]
     async with httpx.AsyncClient(timeout=60, follow_redirects=False) as c:
         r = await c.request(request.method, f"{EM}/{caminho}", params=dict(request.query_params), content=await request.body(), headers=h)
+    return Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type", "application/json"))
+
+
+@app.get("/djen/saude")
+async def djen_saude():
+    return {"ok": True}
+
+
+@app.get("/djen/{caminho:path}")
+async def djen(caminho: str, request: Request, x_relay_token: str = Header("")):
+    """Repasse do DJEN (CNJ): só GET em /api/v1/comunicacao, sem guardar nada."""
+    if not TOKEN or not hmac.compare_digest(x_relay_token, TOKEN):
+        raise HTTPException(status_code=401, detail="token")
+    if not caminho.startswith("api/v1/comunicacao") or ".." in caminho:
+        raise HTTPException(status_code=400, detail="caminho")
+    async with httpx.AsyncClient(timeout=30, follow_redirects=False) as c:
+        r = await c.get(f"{CNJ}/{caminho}", params=dict(request.query_params), headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
     return Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type", "application/json"))
