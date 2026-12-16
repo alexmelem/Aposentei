@@ -6,6 +6,8 @@ import { SeletorVista } from "@/src/components/ui/SeletorVista";
 import { etapasEstilo as es } from "@/src/components/ui/Etapas";
 import { CaixaErro, lerErro, type Erro } from "./EsocialCard";
 import { cs } from "./crm/estilo";
+import * as DocumentPicker from "expo-document-picker";
+import { base64 } from "./CertificadoIc";
 
 const TIPOS: Record<string, string> = { crf: "Certidão de regularidade (CRF)", guia_rapida: "Guia rápida do FGTS", guias: "Guias emitidas do FGTS" };
 const brl = (v: any) => (v === null || v === undefined || v === "" ? "—" : String(v));
@@ -20,6 +22,16 @@ export function FgtsCard() {
   const [busy, setBusy] = useState(false);
   const [clientes, setClientes] = useState<any[]>([]);
   const [cli, setCli] = useState("");
+  const [acesso, setAcesso] = useState<"cert" | "gov">("cert");
+  const [cert, setCert] = useState<{ nome: string; b64: string } | null>(null);
+  const [certSenha, setCertSenha] = useState("");
+  const escolherCert = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/x-pkcs12", "application/octet-stream", "*/*"], copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const a = r.assets[0];
+    if (!/\.(pfx|p12)$/i.test(a.name || "")) { setErro({ texto: "Escolha o certificado A1 (.pfx ou .p12)." }); return; }
+    setCert({ nome: a.name, b64: base64(await (await fetch(a.uri)).arrayBuffer()) }); setPrevia(null);
+  };
   useEffect(() => { api<any[]>("/office/clients").then((r) => setClientes(r || [])).catch(() => setClientes([])); }, []);
   const load = useCallback(() => { api<any>("/office/fgts/consultas").then(setD).catch((e) => { setD({ consultas: [] }); setErro(lerErro(e)); }); }, []);
   useEffect(() => { load(); }, [load]);
@@ -33,16 +45,18 @@ export function FgtsCard() {
     } catch (e) { setErro(lerErro(e)); }
   };
   if (!d) return <ActivityIndicator color={colors.brandPrimary} />;
-  const valido = tipo === "crf" ? f.cnpj.length === 11 || f.cnpj.length === 14 : f.login_cpf.length === 11 && !!f.login_senha && (!f.periodo || /^\d{4}(0[1-9]|1[0-2])$/.test(f.periodo));
+  const valido = tipo === "crf" ? f.cnpj.length === 11 || f.cnpj.length === 14
+    : (acesso === "cert" ? !!cert && !!certSenha : f.login_cpf.length === 11 && !!f.login_senha) && (!f.periodo || /^\d{4}(0[1-9]|1[0-2])$/.test(f.periodo));
   const consultar = async () => {
     setBusy(true);
     try {
       const body: any = { tipo, confirmar: !!previa, cnpj: f.cnpj || null, client_id: cli || null };
-      if (tipo !== "crf") Object.assign(body, { periodo: f.periodo || null, login_cpf: f.login_cpf, login_senha: f.login_senha });
+      if (tipo !== "crf") Object.assign(body, { periodo: f.periodo || null },
+        acesso === "cert" ? { cert_b64: cert?.b64, cert_senha: certSenha } : { login_cpf: f.login_cpf, login_senha: f.login_senha });
       const r = await api<any>("/office/fgts/consultas", { method: "POST", body: JSON.stringify(body) });
       setErro(null);
       if (r.previa) { setPrevia(r); return; }
-      setPrevia(null); setF({ ...f, login_senha: "" }); load();
+      setPrevia(null); setF({ ...f, login_senha: "" }); setCertSenha(""); load();
     } catch (e) { setErro(lerErro(e)); setPrevia(null); } finally { setBusy(false); }
   };
   const inp = (v: string, on: (t: string) => void, ph: string, id: string, extra: any = {}) => <TextInput testID={id} value={v} onChangeText={on} placeholder={ph} placeholderTextColor={colors.muted} style={cs.input} {...extra} />;
@@ -55,9 +69,18 @@ export function FgtsCard() {
       {inp(f.cnpj, (t) => muda({ cnpj: so(t).slice(0, 14) }), tipo === "crf" ? "CNPJ ou CPF do empregador" : "CNPJ representado (opcional)", "fgts-cnpj", { keyboardType: "number-pad" })}
       {tipo !== "crf" ? (<>
         {inp(f.periodo, (t) => muda({ periodo: so(t).slice(0, 6) }), "Período AAAAMM (opcional)", "fgts-periodo", { keyboardType: "number-pad" })}
-        {inp(f.login_cpf, (t) => muda({ login_cpf: so(t).slice(0, 11) }), "CPF do gov.br", "fgts-login-cpf", { keyboardType: "number-pad" })}
-        {inp(f.login_senha, (t) => muda({ login_senha: t }), "Senha do gov.br", "fgts-login-senha", { secureTextEntry: true, autoCapitalize: "none" })}
-        <Text style={es.small}>A senha vai só nesta consulta, por conexão segura, e não fica guardada no app.</Text>
+        <SeletorVista testID="fgts-acesso" valor={acesso} onEscolher={(v) => { setAcesso(v as any); setPrevia(null); }}
+          opcoes={[{ valor: "cert", titulo: "Certificado digital A1", testID: "fgts-acesso-cert" }, { valor: "gov", titulo: "Login gov.br", testID: "fgts-acesso-gov" }]} />
+        {acesso === "cert" ? (<>
+          <Pressable onPress={escolherCert} testID="fgts-cert-escolher" style={[cs.chip, { minHeight: 44, justifyContent: "center" }]} accessibilityRole="button">
+            <Text style={cs.chipT}>{cert ? `Certificado: ${cert.nome}` : "Escolher o certificado (.pfx)"}</Text>
+          </Pressable>
+          {inp(certSenha, (t) => { setCertSenha(t); setPrevia(null); }, "Senha do certificado", "fgts-cert-senha", { secureTextEntry: true, autoCapitalize: "none" })}
+        </>) : (<>
+          {inp(f.login_cpf, (t) => muda({ login_cpf: so(t).slice(0, 11) }), "CPF do gov.br", "fgts-login-cpf", { keyboardType: "number-pad" })}
+          {inp(f.login_senha, (t) => muda({ login_senha: t }), "Senha do gov.br", "fgts-login-senha", { secureTextEntry: true, autoCapitalize: "none" })}
+        </>)}
+        <Text style={es.small}>O certificado e as senhas vão só nesta consulta, por conexão segura e cifrados, e não ficam guardados no app.</Text>
       </>) : null}
       {clientes.length ? (<>
         <Text style={cs.label}>Guardar na pasta do cliente (opcional)</Text>

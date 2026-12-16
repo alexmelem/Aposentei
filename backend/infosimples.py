@@ -27,6 +27,20 @@ MSG = {
 }
 
 
+def _cripto(texto: str, chave: str) -> str:
+    import aes_bridge  # AES-256-GCM exigido pela Infosimples; formato URL-safe sem "="
+    return aes_bridge.encrypt(texto, chave).decode("ascii").replace("+", "-").replace("/", "_").rstrip("=")
+
+
+def certificado(pfx: bytes, senha: str) -> dict:
+    """Criptogramas do certificado A1 para a consulta (nada é guardado: o PFX e a senha só existem nesta chamada)."""
+    import base64
+    chave = (os.environ.get("INFOSIMPLES_CHAVE_CRIPTO") or "").strip()
+    if not chave:
+        raise ErroInfo(503, "O uso de certificado digital no FGTS ainda não foi ativado pela equipe do Aposentei!.")
+    return {"pkcs12_cert": _cripto(base64.b64encode(pfx).decode(), chave), "pkcs12_pass": _cripto(senha, chave)}
+
+
 class ErroInfo(Exception):
     def __init__(self, status: int, texto: str, code: int | None = None):
         self.status, self.texto, self.code = status, texto, code

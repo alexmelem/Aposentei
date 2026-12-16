@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, type Href } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { IntegraNaTrilha } from "@/src/components/office/IntegraNaTrilha";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -4201,6 +4202,9 @@ export function AposenteiTelaServicosTrilha({
               onConfirmarEnvioProtocolo={protocolarOuConsultar}
               onConcluirServico={concluirEtapaServico}
             />
+            {casoId !== "meu-caso" ? (
+              <IntegraNaTrilha casoId={casoId} codigo={resolverCodigoBackendServico(servicoAtual)} />
+            ) : null}
           </View>
         </View>
       </ScrollView>

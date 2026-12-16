@@ -28368,6 +28368,60 @@ async def caso_acao_status(caso_id: str, protocolo: str = Query(..., min_length=
     raise HTTPException(status_code=404, detail={"codigo": "CS-06", "texto": "O acompanhamento automático deste protocolo ainda não está ligado ao órgão. Consulte o andamento no canal oficial; nenhum protocolo foi alterado."})
 
 
+_TRILHA_IC = {  # serviços da trilha -> consultas/emissões do Integra Contador permitidas
+    "consulta-situacao-fiscal": ["sitfis_protocolo", "sitfis_relatorio"],
+    "consulta-debitos-e-parcelamentos": ["pgmei_divida", "consreldebito35"],
+    "consulta-declaracoes-e-obrigacoes": ["pgdasd_consultar", "dctfweb_recibo", "consdeclaracao142"],
+    "emissao-consulta-comprovantes-guias": ["pagamentos", "pagamento_comprovante", "dctfweb_guia", "pgdasd_das"],
+    "consulta-documentos-fiscais": ["caixa_postal"],
+    "acompanhamento-protocolos-e-retornos": ["caixa_postal_novas", "procuracoes"],
+}
+
+
+async def _ic_do_caso(caso_id: str, ctx: dict) -> tuple:
+    c = await db.office_cases.find_one({"case_id": caso_id, "office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail={"codigo": "CS-01", "texto": "Caso não encontrado neste espaço."})
+    v = await db.integra_vinculados.find_one({"office_id": ctx["office_id"], "client_id": c.get("client_id"), "removido_em": None}, {"_id": 0})
+    return c, v
+
+
+@api.get("/casos/{caso_id}/servicos/{codigo}/integra")
+async def caso_integra_info(caso_id: str, codigo: str = FPath(..., pattern=_SLUG_RE), ctx=Depends(office_ctx)):
+    """O que dá para consultar na Receita por este caso: exige contabilidade, cliente vinculado e procuração e-CAC ativa."""
+    c, v = await _ic_do_caso(caso_id, ctx)
+    ops = [{"servico": k, "nome": _ic.SERVICOS[k]["nome"], "tipo": _ic.SERVICOS[k]["tipo"]} for k in _TRILHA_IC.get(codigo, []) if k in _ic.SERVICOS]
+    proc = ((v or {}).get("procuracao") or {}).get("status")
+    falta = None if ctx["office"]["kind"] == "contabil" else "O Integra Contador fica no espaço da contabilidade."
+    falta = falta or (None if v else "O cliente deste caso ainda não está em Clientes vinculados (Integra Contador).") or (None if proc == "ativa" else "A procuração eletrônica do e-CAC deste cliente não está ativa.")
+    return {"operacoes": ops, "pronto": bool(ops) and not falta, "falta": falta, "documento": (v or {}).get("documento"), "procuracao": proc}
+
+
+class CasoIcIn(BaseModel):
+    servico: str = Field(min_length=2, max_length=60)
+    dados: Dict[str, Any] = Field(default_factory=dict)
+    confirmar: bool = False
+
+
+@api.post("/casos/{caso_id}/servicos/{codigo}/integra")
+async def caso_integra_chamar(caso_id: str, b: CasoIcIn, codigo: str = FPath(..., pattern=_SLUG_RE), ctx=Depends(office_ctx)):
+    _ic_contabil(ctx)
+    if b.servico not in _TRILHA_IC.get(codigo, []) or b.servico not in _ic.SERVICOS:
+        raise HTTPException(status_code=400, detail={"codigo": "IC-04", "texto": "Esta consulta não faz parte deste serviço."})
+    sv = _ic.SERVICOS[b.servico]
+    if sv["tipo"] in ("Declarar", "Emitir") and not b.confirmar:
+        raise HTTPException(status_code=409, detail={"codigo": "IC-09", "texto": "Confira os dados e confirme antes de emitir."})
+    c, v = await _ic_do_caso(caso_id, ctx)
+    if not v or ((v.get("procuracao") or {}).get("status") != "ativa"):
+        raise HTTPException(status_code=409, detail={"codigo": "IC-12", "texto": "Sem procuração eletrônica ativa no e-CAC para o cliente deste caso. Nada foi consultado."})
+    est = await _ic_pronto(ctx)
+    r = await _ic_executar(ctx, est, b.servico, v["documento"], b.dados, v)
+    if sv["tipo"] in ("Declarar", "Emitir") and v.get("client_id"):
+        with suppress(Exception):
+            await _ic_pasta(ctx, v["client_id"], sv["nome"], r)
+    return r
+
+
 class LoteIn(BaseModel):
     tipo: str = Field(pattern=r"^(ia_leitura|operacional_fiscal)$")
     idempotency_key: str = Field("", max_length=80)
@@ -28392,6 +28446,8 @@ class FgtsIn(BaseModel):
     periodo: Optional[str] = Field(None, pattern=r"^\d{4}(0[1-9]|1[0-2])$")
     login_cpf: Optional[str] = Field(None, pattern=r"^\d{11}$")
     login_senha: Optional[str] = Field(None, min_length=1, max_length=200)  # só nesta consulta; nunca é guardada
+    cert_b64: Optional[str] = Field(None, max_length=200_000)  # certificado A1 (.pfx) em vez do gov.br; só nesta consulta
+    cert_senha: Optional[str] = Field(None, max_length=200)
     client_id: Optional[str] = Field(None, max_length=40)  # se vier, a guia/certidão vai sozinha para a pasta deste cliente
     confirmar: bool = False
 
@@ -28402,8 +28458,8 @@ async def fgts_consulta(b: FgtsIn, ctx=Depends(office_ctx)):
     _em_perfil(ctx)
     if b.tipo == "crf" and not b.cnpj:
         raise HTTPException(status_code=422, detail={"codigo": "FG-01", "texto": "Informe o CNPJ (ou CPF) do empregador."})
-    if b.tipo != "crf" and not (b.login_cpf and b.login_senha):
-        raise HTTPException(status_code=422, detail={"codigo": "FG-02", "texto": "Para as guias do FGTS Digital, informe o CPF e a senha do gov.br de quem tem acesso à empresa."})
+    if b.tipo != "crf" and not (b.login_cpf and b.login_senha) and not (b.cert_b64 and b.cert_senha):
+        raise HTTPException(status_code=422, detail={"codigo": "FG-02", "texto": "Para as guias do FGTS Digital, use o certificado digital A1 da empresa (com a senha) ou o CPF e a senha do gov.br de quem tem acesso."})
     cli = None
     if b.client_id:
         cli = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": b.client_id}, {"_id": 0, "client_id": 1, "name": 1})
@@ -28416,8 +28472,16 @@ async def fgts_consulta(b: FgtsIn, ctx=Depends(office_ctx)):
     if b.tipo == "crf":
         vals = {("cnpj" if len(b.cnpj) == 14 else "cpf"): b.cnpj, "preferencia_emissao": "2via", "aceita_resultado_parcial": "1"}
     else:
-        vals = {"representado": b.cnpj, "periodo": b.periodo, "login_cpf": b.login_cpf, "login_senha": b.login_senha}
+        vals = {"representado": b.cnpj, "periodo": b.periodo}
     try:
+        if b.tipo != "crf" and b.cert_b64:
+            try:
+                pfx = base64.b64decode(b.cert_b64, validate=True)
+            except Exception:
+                raise HTTPException(status_code=422, detail={"codigo": "FG-07", "texto": "Arquivo de certificado inválido. Envie o .pfx (A1)."})
+            vals.update(_info.certificado(pfx, b.cert_senha or ""))
+        elif b.tipo != "crf":
+            vals.update(login_cpf=b.login_cpf, login_senha=b.login_senha)
         body = await _info.consultar(b.tipo, vals)
     except _info.ErroInfo as e:
         raise HTTPException(status_code=e.status, detail={"codigo": "FG-03", "texto": e.texto, "code": e.code})

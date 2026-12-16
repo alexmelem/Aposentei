@@ -82,3 +82,16 @@ def test_resumo_guias():
     g = info.resumo("guias", {"data": [{"total_guias": 1, "guias": [{"numero": "1", "valor_total": "5"}]}]})
     assert g["guias"][0]["numero"] == "1" and not g["parcial"]
     assert info.resumo("guias", {"data": []})["parcial"]
+
+
+def test_certificado_cifrado(monkeypatch):
+    import aes_bridge
+    monkeypatch.delenv("INFOSIMPLES_CHAVE_CRIPTO", raising=False)
+    with pytest.raises(info.ErroInfo) as e:
+        info.certificado(b"pfx", "s")
+    assert e.value.status == 503
+    monkeypatch.setenv("INFOSIMPLES_CHAVE_CRIPTO", "chave-de-teste")
+    c = info.certificado(b"\x01\x02pfx", "senha1")
+    assert "=" not in c["pkcs12_cert"] and "+" not in c["pkcs12_pass"] and "senha1" not in c["pkcs12_pass"]
+    volta = lambda x: aes_bridge.decrypt(x.replace("-", "+").replace("_", "/") + "=" * (-len(x) % 4), "chave-de-teste").decode()
+    assert volta(c["pkcs12_pass"]) == "senha1"

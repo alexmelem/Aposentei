@@ -93,3 +93,17 @@ def test_consentimento_exige_versao(mundo):
         assert run(req("POST", u, a, {"dados_informados": v, "conferencia_concluida": True, "concluir": True})).json()["detail"]["codigo"] == "CS-04"
     ok = run(req("POST", u, a, {"dados_informados": {"consentimento_dados_sensiveis": "consentimento_dados_sensiveis_v1_2026-12-16"}, "conferencia_concluida": True, "concluir": True}))
     assert ok.status_code == 200 and ok.json()["concluido"]
+
+
+def test_integra_na_trilha_sem_procuracao(mundo):
+    a, cid = mundo["a"]["tok"], mundo["cid"]
+    server.app.dependency_overrides[server.office_ctx] = lambda: {"office_id": mundo["oid"], "user_id": mundo["a"]["user_id"], "role": "proprietario", "office": {"kind": "contabil"}}
+    try:
+        i = run(req("GET", f"/api/casos/{cid}/servicos/consulta-situacao-fiscal/integra", a)).json()
+        assert [o["servico"] for o in i["operacoes"]] == ["sitfis_protocolo", "sitfis_relatorio"] and not i["pronto"] and "vinculados" in i["falta"]
+        assert run(req("POST", f"/api/casos/{cid}/servicos/consulta-situacao-fiscal/integra", a, {"servico": "pgmei_das"})).json()["detail"]["codigo"] == "IC-04"
+        r = run(req("POST", f"/api/casos/{cid}/servicos/consulta-situacao-fiscal/integra", a, {"servico": "sitfis_protocolo"}))
+        assert r.status_code == 409 and r.json()["detail"]["codigo"] == "IC-12"
+        assert run(req("GET", "/api/casos/case_outro/servicos/consulta-situacao-fiscal/integra", a)).status_code == 404
+    finally:
+        server.app.dependency_overrides.pop(server.office_ctx, None)
