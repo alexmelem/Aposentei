@@ -43,26 +43,33 @@ def _coef(tc_meses: int, mulher: bool) -> int:
     return 60 + 2 * max(0, tc_meses // 12 - (15 if mulher else 20))
 
 
-# expectativa de sobrevida (IBGE, tábua de mortalidade ambos os sexos, aproximada) por idade em anos
-_ES = {40: 39.4, 45: 34.9, 50: 30.6, 55: 26.5, 60: 22.6, 65: 19.0, 70: 15.6, 75: 12.5, 80: 9.8}
+# expectativa de sobrevida: tábuas completas de mortalidade do IBGE (ambos os sexos), idade exata em anos.
+# A tábua do ano X vale para benefícios a partir de 1º/12 do ano X+1 (Decreto 3.048/1999, art. 32, § 12).
+import json as _json
+import os as _os
+_TABUAS = {int(a): {int(k): v for k, v in t.items()} for a, t in _json.load(open(_os.path.join(_os.path.dirname(__file__), "dados", "tabua_ibge.json"), encoding="utf-8"))["tabuas"].items()}
 
 
-def _sobrevida(idade_anos: float) -> float:
-    ks = sorted(_ES)
-    if idade_anos <= ks[0]:
-        return _ES[ks[0]] + (ks[0] - idade_anos) * 0.95
-    for a, b in zip(ks, ks[1:]):
-        if idade_anos <= b:
-            return _ES[a] + (_ES[b] - _ES[a]) * (idade_anos - a) / (b - a)
-    return _ES[ks[-1]]
+def tabua_vigente(em: date) -> tuple:
+    """(ano da tábua, se é exatamente a vigente na data). Antes da mais antiga guardada, usa a mais antiga (aproximação)."""
+    ano = em.year - 1 if (em.month, em.day) >= (12, 1) else em.year - 2
+    if ano in _TABUAS:
+        return ano, True
+    return (max(_TABUAS) if ano > max(_TABUAS) else min(_TABUAS)), False
 
 
-def fator_previdenciario(idade_meses: int, tc_meses: int, mulher: bool, professor: bool = False) -> float:
-    """Lei 8.213/1991, art. 29, § 7º a 9º: f = (Tc × a / Es) × [1 + (Id + Tc × a) / 100], a = 0,31.
+def _sobrevida(idade_anos: float, em: date | None = None) -> float:
+    ano, _ = tabua_vigente(em or date.today())
+    t = _TABUAS[ano]
+    return t[min(max(int(idade_anos), 0), max(t))]
+
+
+def fator_previdenciario(idade_meses: int, tc_meses: int, mulher: bool, professor: bool = False, em: date | None = None) -> float:
+    """Lei 8.213/1991, art. 29, § 7º a 9º: f = (Tc × a / Es) × [1 + (Id + Tc × a) / 100], a = 0,31; Es da tábua do IBGE vigente na data.
     Mulher soma 5 anos ao tempo; professor soma 5 (homem) ou 10 (mulher)."""
-    tc = tc_meses / 12 + (5 if mulher else 0) + ((5 if mulher else 5) if professor else 0)
+    tc = tc_meses / 12 + (5 if mulher else 0) + (5 if professor else 0)
     idade = idade_meses / 12
-    return round((tc * 0.31 / _sobrevida(idade)) * (1 + (idade + tc * 0.31) / 100), 4)
+    return round((tc * 0.31 / _sobrevida(idade, em)) * (1 + (idade + tc * 0.31) / 100), 4)
 
 
 def _r(nome, detalhe, ok, coef, obs=None, salario_minimo=False):
@@ -72,7 +79,7 @@ def _r(nome, detalhe, ok, coef, obs=None, salario_minimo=False):
 def _regras(cat: str, mulher: bool, x: dict, falta_ec: int, tc_na_ec: int) -> dict:
     """Cada regra: condição sobre o estado do mês (idade, tc e tempos específicos) e percentual da média."""
     exig_tc = (30 if mulher else 35) * 12
-    geral = lambda st: min(_coef(st["tc"], mulher), 100)
+    geral = lambda st: _coef(st["tc"], mulher)  # EC 103/2019, art. 26, § 2º: sem limite de 100% (o valor é que fica no teto)
     R = {}
     if cat in ("geral", "especial", "professor", "pcd"):
         R["idade"] = _r("Aposentadoria por idade", f"{62 if mulher else 65} anos de idade e 15 anos de contribuição.",
@@ -92,7 +99,7 @@ def _regras(cat: str, mulher: bool, x: dict, falta_ec: int, tc_na_ec: int) -> di
     if cat == "especial":
         g = int(x.get("grau_especial") or 25)
         pts, idm = {15: (66, 55), 20: (76, 58), 25: (86, 60)}[g]
-        ce = (lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 15), 100)) if g == 15 or mulher else (lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 20), 100))
+        ce = (lambda st: 60 + 2 * max(0, st["tc"] // 12 - 15)) if g == 15 else (lambda st: 60 + 2 * max(0, st["tc"] // 12 - 20))  # art. 26, § 5º: base 15 só na especial de 15
         R["especial_pontos"] = _r("Especial: regra dos pontos", f"{g} anos de atividade especial e {pts} pontos (idade + tempo de contribuição) (EC 103/2019, art. 21).",
                                   lambda st, d: st["esp"] >= g * 12 and st["idade"] + st["tc"] >= pts * 12, ce,
                                   f"Se você já tinha {g} anos de atividade especial em 13/11/2019, tem direito adquirido à regra antiga, com 100% da média e sem idade mínima.")
@@ -121,7 +128,7 @@ def _regras(cat: str, mulher: bool, x: dict, falta_ec: int, tc_na_ec: int) -> di
                               lambda st, d: st["idade"] >= (55 if mulher else 60) * 12 and st["rur"] >= 180, lambda st: None,
                               "O trabalhador rural (segurado especial) recebe um salário mínimo. A prova da atividade rural é feita com documentos do período.", True)
         R["hibrida"] = _r("Aposentadoria híbrida (rural + urbana)", f"{62 if mulher else 65} anos de idade e 15 anos somando o tempo rural e o urbano.",
-                          lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] + st["rur"] >= 180, lambda st: min(_coef(st["tc"] + st["rur"], mulher), 100))
+                          lambda st, d: st["idade"] >= (62 if mulher else 65) * 12 and st["tc"] + st["rur"] >= 180, lambda st: _coef(st["tc"] + st["rur"], mulher))
     if cat == "servidor":
         prof = bool(x.get("professor"))  # magistério na educação básica: idades e tempos menores (CF, art. 40, § 5º)
         cs = lambda st: min(60 + 2 * max(0, st["tc"] // 12 - 20), 100)
@@ -209,7 +216,7 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
             if not r["cumpre_em"] and r["ok"](st, d):
                 coef, fp = r["coef"](st), None
                 if isinstance(coef, tuple):  # regra com fator previdenciário: base × fator
-                    fp = fator_previdenciario(st["idade"], st["tc"], mulher)
+                    fp = fator_previdenciario(st["idade"], st["tc"], mulher, em=d)
                     coef = round(coef[1] * fp, 1)
                 r.update({"cumpre_em": d.isoformat(), "ja_cumpre": i == 0, "idade": _txt(st["idade"]), "contribuicao": _txt(st["tc"]), "percentual": coef, "fator": fp,
                           "valor_estimado_centavos": int(media_centavos * coef / 100) if media_centavos and coef else None})
@@ -271,7 +278,7 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
                 inaplic.append({"nome": nome, "fundamento": FUND_INAPLIC.get(k, "EC 103/2019, art. 3º"), "motivo": "Direito adquirido não alcançado: " + req_ant[k]() + "."})
             fp = None
             if ok and isinstance(coef, tuple):
-                fp = fator_previdenciario(id_ec, tc_na_ec, mulher, coef[0] == "fator_prof")
+                fp = fator_previdenciario(id_ec, tc_na_ec, mulher, coef[0] == "fator_prof", em=ec)  # direito adquirido: tábua vigente em 13/11/2019
                 coef = round(coef[1] * fp, 1)
             if ok:
                 regras[k] = {"nome": nome, "detalhe": det, "obs": "Regra antiga: a média usa os 80% maiores salários desde 07/1994, o que costuma aumentar o valor. Peça ao INSS o melhor benefício.",
@@ -283,7 +290,7 @@ def simular(sexo: str, nascimento: date, tc_hoje: int, tc_na_ec: int, hoje: date
     lista.sort(key=lambda r: r["cumpre_em"] or "9999")
     prim = next((r for r in lista if r["cumpre_em"]), None)
     avisos = ["Simulação com o tempo informado ou lido dos seus documentos: confira no CNIS antes de pedir.",
-              "Nas regras com fator previdenciário, o fator usa a expectativa de sobrevida do IBGE (aproximada); o INSS aplica a tábua do ano do pedido.",
+              f"Nas regras com fator previdenciário, a expectativa de sobrevida vem da tábua do IBGE de {tabua_vigente(hoje)[0]} (vigente na data do pedido{'' if tabua_vigente(hoje)[1] else '; a tábua exata dessa data não está no app, usamos a mais próxima'}).",
               "O valor é estimado sobre a média informada; a aposentadoria não pode ser menor que um salário mínimo."]
     if categoria in AVISO_CAT:
         avisos.append(AVISO_CAT[categoria])

@@ -26076,6 +26076,7 @@ class SalariosIn(BaseModel):
 
 class SalDibIn(BaseModel):
     dib: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    dependentes: Optional[int] = Field(None, ge=1, le=10)
 
 
 class SalLoteIn(BaseModel):
@@ -26154,7 +26155,7 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     if dib:
         corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
     res_ = _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)
-    return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios(per, res_, corr, dib, hoje), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
+    return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1}, res_, corr, dib, hoje), "dependentes": d.get("dependentes") or 1, "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
             "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
                       "alertas": [x for x in r_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
             "vinculos": [{"pid": p["pid"], "empresa": p.get("empresa") or "", "inicio": p["inicio"], "fim": p["fim"], "desconsiderar": bool(p.get("desconsiderar"))} for p in pers],
@@ -26198,16 +26199,70 @@ def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) 
             out.append({"regra": n, "cumpre": g["cumpre"], "valor": round(piso, 2), "coeficiente": None, "media": None, "fundamento": "Um salário mínimo (Lei 8.213/1991, art. 39, I)", "falta": g["falta"]})
         elif coef is not None:
             out.append({"regra": n, "cumpre": g["cumpre"], "valor": v(media, coef), "coeficiente": round(coef * 100, 1), "media": media, "fundamento": fund, "falta": g["falta"]})
-    el = _sal_elegibilidade(per)
-    if el["direito_adquirido"]["cumpre"]:
-        out.append({"regra": "Direito adquirido até 13/11/2019", "cumpre": True, "valor": v(m80, 1.0), "coeficiente": 100.0, "media": m80,
-                    "fundamento": "Média dos 80% maiores; sem fator previdenciário só se atingiu os pontos (86/96) em 2019, senão o INSS aplica o fator, que não está nesta estimativa",
-                    "falta": ""})
+    nasc = None
+    with suppress(ValueError):
+        nasc = _d.fromisoformat(per.get("nascimento") or "")
+    if nasc and per.get("sexo") in ("F", "M"):  # regras de transição (EC 103/2019, arts. 15 a 21) e direito adquirido com fator previdenciário
+        mes = lambda dias: int((dias or 0) / 30.4375)
+        tempos = {x["regra"]: x["tempo"] for x in rp["regras"]}
+        esp = max([t for k, t in tempos.items() if k.startswith("Especial")] or [0])
+        cats = ["geral"] + (["especial"] if esp > 0 else []) + (["professor"] if tempos.get("Professor (EC 103/2019)") else [])
+        vistos = set()
+        for cat in cats:
+            sim = _sim.simular(per["sexo"], nasc, mes(rp["tempo"]["dias_sem"]), mes((rp.get("ec103") or {}).get("dias")), ref, continua=False, categoria=cat,
+                                    extra={"esp": int(esp * 12), "grau_especial": 25, "mag": int((tempos.get("Professor (EC 103/2019)") or 0) * 12)})
+            for g in sim["regras"]:
+                if g["regra"] in ("idade", "prof_idade", "especial_idade") or g["regra"] in vistos:
+                    continue  # regras permanentes já estão acima
+                vistos.add(g["regra"])
+                adq = bool(g.get("adquirido"))
+                media = m80 if adq else m100
+                pct = g.get("percentual")
+                cumpre = bool(g.get("ja_cumpre"))
+                fund = g["detalhe"] + (f" Fator previdenciário {str(g['fator']).replace('.', ',')} (tábua IBGE {_sim.tabua_vigente(_d(2019, 11, 13) if adq else ref)[0]})." if g.get("fator") else "")
+                out.append({"regra": g["nome"], "cumpre": cumpre, "valor": round(piso, 2) if g.get("salario_minimo") else (v(media, pct / 100) if pct else None),
+                            "coeficiente": pct, "media": media, "fundamento": fund, "transicao": not adq, "adquirido": adq,
+                            "falta": "" if cumpre else "o tempo ou a idade da regra (contando só o tempo de hoje)"})
     ok = [x for x in out if x["cumpre"]]
-    melhor = max(ok, key=lambda x: x["valor"])["regra"] if ok else None
+    melhor = max(ok, key=lambda x: x["valor"] or 0)["regra"] if ok else None
     for x in out:
         x["melhor"] = x["regra"] == melhor
-    return {"itens": out, "melhor": melhor, "referencia": ref.isoformat(), "corrigida": bool(corr), "piso": piso, "teto": teto}
+    return {"itens": out, "melhor": melhor, "referencia": ref.isoformat(), "corrigida": bool(corr), "piso": piso, "teto": teto,
+            "outros": _sal_outros(per, res, corr, ref, piso, teto, anos_tc, F)}
+
+
+def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, teto: float, anos_tc: float, F: bool) -> list:
+    """Auxílio por incapacidade temporária, auxílio-acidente e pensão por morte: valor estimado e requisitos (Lei 8.213/1991 e EC 103/2019)."""
+    base = corr or res
+    m100 = base.get("media_100") or 0
+    lin = [x for x in res.get("linhas") or [] if x["soma"] > 0]
+    contrib = len(lin)
+    ult = lin[-1]["competencia"] if lin else ""
+    meses_sem = 0
+    if ult:
+        meses_sem = (ref.year - int(ult[3:])) * 12 + ref.month - int(ult[:2]) - 1
+    graca = 12 + (12 if contrib > 120 else 0)  # período de graça (art. 15, II e § 1º); + 12 meses se desempregado (§ 2º), não contado aqui
+    qualidade = bool(ult) and meses_sem <= graca
+    q_txt = f"última contribuição {ult}; " + ("mantém a qualidade de segurado" if qualidade else f"perdeu a qualidade de segurado após {graca} meses sem contribuir") if ult else "sem contribuições lançadas"
+    cv = {x["competencia"]: x for x in (corr or {}).get("linhas") or []}
+    ult12 = [cv.get(x["competencia"], {}).get("corrigido", x["considerado"]) for x in lin[-12:]]
+    lim12 = round(sum(ult12) / len(ult12), 2) if ult12 else 0
+    lim = lambda x: round(min(max(x, piso), teto) if teto else max(x, piso), 2)
+    aux = min(m100 * 0.91, lim12) if lim12 else m100 * 0.91
+    inval = m100 * min(1.0, 0.6 + 0.02 * max(0, int(anos_tc) - (15 if F else 20)))
+    dep = max(1, int(per.get("dependentes") or 1))
+    cota = min(1.0, 0.5 + 0.1 * dep)
+    return [
+        {"beneficio": "Auxílio por incapacidade temporária (auxílio-doença)", "valor": lim(aux), "cumpre": qualidade and contrib >= 12,
+         "fundamento": f"91% da média (art. 61), limitado à média dos últimos 12 salários ({_mot._brl(lim12)}) (art. 29, § 10)",
+         "requisitos": f"Carência de 12 contribuições ({contrib} lançadas; acidente e doenças graves dispensam); {q_txt}; incapacidade comprovada em perícia."},
+        {"beneficio": "Auxílio-acidente", "valor": round(m100 * 0.5, 2), "cumpre": qualidade,
+         "fundamento": "50% da média, sem carência; pode ser menor que o salário mínimo e é pago junto com o salário (art. 86)",
+         "requisitos": f"Sequela de acidente que reduz a capacidade para o trabalho; para empregado, doméstico, avulso e segurado especial; {q_txt}."},
+        {"beneficio": f"Pensão por morte ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})", "valor": lim(inval * cota), "cumpre": qualidade,
+         "fundamento": f"Cota de {int(cota * 100)}% (50% + 10% por dependente, EC 103/2019, art. 23) sobre a aposentadoria por incapacidade permanente que o segurado teria ({_mot._brl(inval)}); se já aposentado, sobre a aposentadoria dele; morte por acidente de trabalho usa 100% da média",
+         "requisitos": f"Dependentes na data do óbito (cônjuge ou companheiro, filhos menores de 21 ou inválidos); {q_txt}. A duração para cônjuge depende da idade dele e de 18 contribuições e 2 anos de união."},
+    ]
 
 
 def _sal_elegibilidade(per: dict) -> dict:
@@ -26300,7 +26355,7 @@ async def caso_salarios_dib(caso_id: str, b: SalDibIn, user=Depends(get_user)):
         except ValueError:
             raise HTTPException(status_code=422, detail={"codigo": "SC-07", "texto": "Data do pedido inexistente. Confira dia e mês."})
     atual = await _sal_carregar(dc)
-    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"dib": b.dib, "itens": atual.get("itens") or [], "regra": atual.get("regra") or "ec103",
+    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"dib": b.dib, "dependentes": b.dependentes or atual.get("dependentes") or 1, "itens": atual.get("itens") or [], "regra": atual.get("regra") or "ec103",
                                        "originais": atual.get("originais") or [], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
     return await _sal_saida(dc)
 
@@ -26417,6 +26472,7 @@ async def caso_salarios_pdf(ticket: str):
                           + ("" if o["correcao"]["completa"] else " · faltam índices de alguns meses")}] if o.get("correcao") else []),
            "achados": [{"nivel": "ok", "texto": f"{'★ MELHOR · ' if b_['melhor'] else ''}{b_['regra']}: {brl(b_['valor'])}. " + (f"{b_['coeficiente']:g}% da média · ".replace(".", ",") if b_.get("coeficiente") else "") + b_["fundamento"]}
                        for b_ in (o.get("beneficios") or {}).get("itens", []) if b_["cumpre"]]
+                      + [{"nivel": "ok" if x_["cumpre"] else "alerta", "texto": f"{x_['beneficio']}: {brl(x_['valor'])}. {x_['fundamento']}"} for x_ in (o.get("beneficios") or {}).get("outros", [])]
                       + [{"nivel": "ok" if a.startswith("Salários corrigidos") else "alerta", "texto": a} for a in rs["alertas"]],
            "tabela": {"titulo": "Competências (vínculos da mesma competência somados)", "colunas": ["Competência", "Vínculos", "Soma", "Teto", "Na média", "Situação"], "linhas": linhas},
            "aviso": "Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS."}

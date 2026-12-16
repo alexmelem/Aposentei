@@ -1,0 +1,41 @@
+{
+  "summary": "Iter317: tábua IBGE no fator previdenciário, regras de transição e direito adquirido no comparativo, e a nova seção sal-outros (auxílio-doença, auxílio-acidente, pensão). Backend: o novo tests/test_iter317_transicoes_outros_http.py passou 7/7 na URL pública (-n 0) e tests/test_salarios.py passou 6/6. Tábua: tabua_vigente(01/01/2026)=2024 e tabua_vigente(16/12/2026)=2025; fator(60a, 35a, homem, em 01/01/2026)=0,8202. Homem nascido em 01/03/1958 com vínculo 1985-2024: aparecem pontos, idade progressiva, pedágio 100% e pedágio 50% marcados como transição, este último com 'Fator previdenciário 1,3451 (tábua IBGE 2025)'. Há uma única ★ (Pedágio 50%, R$ 3.214,91) e nenhum direito adquirido, porque ele tinha 34a10m em 2019. Homem nascido em 1955 com vínculo 1980-2024: aparecem 86/96 e 'por tempo (com fator)', ambos marcados como direito adquirido. Pensão: 1 dependente dá cota de 60% (com piso no salário mínimo), 3 dão 80%, 5 dão 100%, e a escolha fica gravada. Dependentes 0 ou 11 retornam 422; sem token retorna 401. Com 114 contribuições e última em 06/2024, os 3 benefícios aparecem com ○ e o texto 'perdeu a qualidade... após 12 meses'. O PDF lista as transições, o fator, a pensão com 3 dependentes, o auxílio-acidente, o auxílio por incapacidade temporária e MELHOR. UI a 390 e 1920: login por CPF+PIN, comparativo com rótulos '· transição' e '· direito adquirido', exatamente 1 ★ com borda verde de 2px, sal-dep-1/3/5 mudam a cota da pensão na tela, botões com 44px de altura, sem rolagem horizontal, sem erros de página. Nenhum pacote Expo descontinuado.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "simulacao.simular (direito adquirido com fator)", "issue": "O fator usa idade e tempo de 13/11/2019, mas a tábua vigente na DIB (em=hoje, simulacao.py:281). Para direito adquirido, a data dos requisitos deveria usar a tábua vigente nela (13/11/2019 = tábua 2017, que já está no JSON). Exemplo: homem nascido em 1955 com 1980-2024 tem fator 1,1163 com a tábua de 2025 e 1,1278 com a de 2017."},
+      {"endpoint": "simulacao._regras (pontos / idade progressiva)", "issue": "geral = min(_coef(...), 100) limita o coeficiente das transições a 100%. A EC 103, art. 26, § 2º, não tem esse limite (só o teto), e a própria 'Idade urbana' do comparativo mostra 110% com 45 anos. Exemplo: homem com 45 anos de contribuição tem pontos e idade progressiva em 100% (R$ 6.256,38) enquanto a Idade urbana dá 110% (R$ 6.882,02)."},
+      {"endpoint": "_sal_beneficios transições não cumpridas", "issue": "Uma transição não cumprida mostra valor R$ 0,00 (percentual None), e o texto fica 'Ainda não cumpre: falta não cumpre só com o tempo de hoje...', com gramática duplicada. As regras permanentes mostram o valor hipotético."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "sal-dep-N", "issue": "accessibilityState.selected não gera aria-selected na web (retorna null). O realce visual funciona.", "testID": "sal-dep-3", "priority": "low"},
+      {"component": "sal-outro-2", "issue": "O botão diz '5 ou mais', mas a pensão aparece como 'Pensão por morte (5 dependentes)'.", "testID": "sal-dep-5", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/salarios comparativo (390)", "issues": ["A ★ do Pedágio 50% tem um fundamento longo (cerca de 11 linhas a 390px). Daria para encurtar o texto 'O valor usa o fator previdenciário. Fator previdenciário 1,3451'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter317_transicoes_outros_http.py", "/app/backend/tests/ui_setup_iter317.py", "/app/backend/tests/adhoc_iter317_comparativo_pdf.py", "/app/test_reports/pytest/pytest_iter317.xml"],
+  "action_items": [
+    "Direito adquirido com fator: usar em=date(2019,11,13) (tábua 2017) em fator_previdenciario (simulacao.py:281) e mostrar 'tábua IBGE 2017' no fundamento (server.py:26222 hoje usa tabua_vigente(ref)).",
+    "Tirar o limite de 100% no coeficiente das regras dos pontos e da idade progressiva (simulacao.py, geral = min(...,100)), para ficar igual ao art. 26 e à Idade urbana.",
+    "Transição não cumprida: mostrar o valor hipotético (ou esconder 'R$ 0,00') e corrigir o texto 'falta não cumpre só com...'.",
+    "Baixa prioridade: aria-selected em sal-dep-N (accessibilityRole='button' ou 'radio') e '5 ou mais dependentes' no nome do benefício."
+  ],
+  "critical_code_review_comments": [
+    "server.py tem mais de 28 mil linhas, e _sal_beneficios/_sal_outros deveriam ficar num módulo próprio (como salarios.py).",
+    "_sal_saida chama _sal.resumo 3 vezes por requisição (res_, resumo e r_). Calcular uma vez só.",
+    "O período de graça aproxima o § 1º do art. 15 contando todas as contribuições, sem checar se houve perda de qualidade no meio. Está documentado; aceitável como estimativa."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter317_transicoes_outros_http.py (novo)", "/app/backend/tests/ui_setup_iter317.py (novo)", "/app/backend/tests/adhoc_iter317_comparativo_pdf.py (novo)"],
+  "success_rate": {"backend": "100% (13/13 testes; 3 problemas de lógica encontrados na revisão)", "frontend": "100% dos fluxos pedidos"},
+  "seed_data_creation": "Um consumidor TEST_ ('TEST_ Salarios Iter317') criado e removido depois, junto com casos_salarios/periodos, sessões e consentimentos (ui_setup_iter317.py limpar). Uma segunda criação de conta recebeu 429 (limite de taxa), e nada foi criado.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode: python tests/ui_setup_iter317.py (grava /tmp/ui317.json; criar-conta tem limite de taxa, então não rode 2 vezes seguidas). Depois: pytest -n 0 tests/test_iter317_transicoes_outros_http.py e, por fim, python tests/ui_setup_iter317.py limpar. UI: /pin, CPF do json + PIN 4826, depois /salarios?caso=meu-caso. Observação: o fator pode passar de 1 (pedágio 50% = 134,5% para quem tem 68 anos) e a pensão tem piso no salário mínimo, então a proporção 60/80 só aparece acima do piso.",
+  "rca_of_issue": ""
+}

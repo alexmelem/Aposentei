@@ -6,9 +6,11 @@ import { api, API_URL } from "@/src/utils/api";
 type It = { sid: string; competencia: string; valor: number; empresa: string; vinculo: string; origem: string; documento: string; pagina: string; lote: string; ajustado: boolean; desconsiderar: boolean };
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
-type Ben = { regra: string; cumpre: boolean; valor: number; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean };
+type Ben = { regra: string; cumpre: boolean; valor: number | null; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean; transicao?: boolean; adquirido?: boolean };
+type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string };
 type Dados = {
-  beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number };
+  beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number; outros: Outro[] };
+  dependentes: number;
   importados?: number;
   dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
@@ -246,17 +248,36 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
       <View style={s.form} testID="sal-comparativo">
         <Text style={s.h}>Comparativo de regras: valor estimado</Text>
         <Text style={s.dica}>💡 Valor estimado em cada regra, com a média {d.beneficios.corrigida ? "corrigida até a DIB" : "sem correção (informe a DIB acima)"}, piso de {brl(d.beneficios.piso)} e teto de {brl(d.beneficios.teto)}. A melhor regra que o cliente já cumpre fica destacada.</Text>
-        {[...d.beneficios.itens].sort((a, b) => Number(b.cumpre) - Number(a.cumpre) || b.valor - a.valor).map((b, i) => (
+        {[...d.beneficios.itens].sort((a, b) => Number(b.cumpre) - Number(a.cumpre) || (b.valor || 0) - (a.valor || 0)).map((b, i) => (
           <View key={b.regra} style={[s.ben, b.melhor && s.benMelhor, !b.cumpre && { borderStyle: "dashed" }]} testID={`sal-ben-${i}`}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.lab}>{b.melhor ? "★ Melhor opção · " : b.cumpre ? "✓ " : "○ "}{b.regra}</Text>
+              <Text style={s.lab}>{b.melhor ? "★ Melhor opção · " : b.cumpre ? "✓ " : "○ "}{b.regra}{b.transicao ? " · transição" : b.adquirido ? " · direito adquirido" : ""}</Text>
               <Text style={s.p}>{b.fundamento}{b.coeficiente ? ` · ${String(b.coeficiente).replace(".", ",")}% de ${brl(b.media || 0)}` : ""}</Text>
               {!b.cumpre && b.falta ? <Text style={s.p}>Ainda não cumpre: falta {b.falta}</Text> : null}
             </View>
-            <Text style={[s.benV, b.melhor && { color: colors.success }]}>{brl(b.valor)}</Text>
+            <Text style={[s.benV, b.melhor && { color: colors.success }]}>{b.valor == null ? "—" : brl(b.valor)}</Text>
           </View>
         ))}
         {!d.beneficios.itens.some((b) => b.cumpre) ? <Text style={s.p}>Nenhuma regra cumprida ainda: os valores mostram quanto seria ao cumprir.</Text> : null}
+      </View>
+      <View style={s.form} testID="sal-outros">
+        <Text style={s.h}>Outros benefícios: auxílio-doença, auxílio-acidente e pensão</Text>
+        <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente. Informe quantos dependentes o segurado tem.</Text>
+        <View style={s.linhaOp}>{[1, 2, 3, 4, 5].map((n) => (
+          <Pressable key={n} onPress={() => rodar(api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", dependentes: n }) }))} style={[s.op, d.dependentes === n && s.opOn]} testID={`sal-dep-${n}`} accessibilityRole="button" accessibilityState={{ selected: d.dependentes === n }} aria-selected={d.dependentes === n}>
+            <Text style={[s.opT, d.dependentes === n && s.opTOn]}>{n === 5 ? "5 ou mais" : `${n} dependente${n > 1 ? "s" : ""}`}</Text>
+          </Pressable>
+        ))}</View>
+        {d.beneficios.outros.map((o, i) => (
+          <View key={o.beneficio} style={[s.ben, !o.cumpre && { borderStyle: "dashed" }]} testID={`sal-outro-${i}`}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={s.lab}>{o.cumpre ? "✓ " : "○ "}{o.beneficio}</Text>
+              <Text style={s.p}>{o.fundamento}</Text>
+              <Text style={s.p}>{o.requisitos}</Text>
+            </View>
+            <Text style={s.benV}>{brl(o.valor)}</Text>
+          </View>
+        ))}
       </View>
       <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>
       <Text style={s.aviso}>Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS.</Text>
