@@ -13,7 +13,8 @@ CENT_POR_CREDITO = UC_POR_CREDITO * 100  # 2.000 centésimos de uso por crédito
 CUSTO = {
     "acbr": 100,  # R$ 0,48 por documento ou requisição cobrada
     "esocial": 100,  # evento do eSocial enviado pela eMensageria
-    "infosimples": 100,  # consulta do FGTS ou CRF concluída (Infosimples); erro não cobra
+    "infosimples": 100,
+    "autentique": 100,  # documento enviado para assinatura eletrônica (Autentique); recusa não cobra  # consulta do FGTS ou CRF concluída (Infosimples); erro não cobra
     "integra:Consultar": 100,
     "integra:Emitir": 133,
     "integra:Declarar": 167,

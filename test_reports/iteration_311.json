@@ -1,0 +1,42 @@
+{
+  "summary": "Iter311. Backend: test_salarios.py 5/5 (needs PYTHONPATH=/app/backend), test_salarios_iter310_http.py 8/8 (restaurar probe updated to the new 409 SC-06), new test_iter311_salarios_elegib_assinaturas.py 13/13. Elegibilidade works: in /salarios, sal-regra-* show ✓/○ and sal-elegibilidade shows 'Cumpre: ...' or 'Ainda não cumpre ... esta regra ainda não pode ser usada'. It changes with períodos/nascimento: DA by 35 anos or by idade 65 + 180 contribuições, F 30 anos, especial converted, rural and PcD all checked. All iter310 retests pass in the API and the UI: restaurar without a document gives SC-06 and keeps the salaries; '(acima do teto)' uses the month total; mínimo is not added over a salary without vínculo; voltar a considerar in /periodos brings the salaries back; '1500.50' is saved as R$ 1.500,50; sal-c-* cards are not clipped at 390px; the alert for média zerada is shown. Cleanup: /api/lawyers, appointments, mural, doctor/orders and laudos/orders return 410; /api/protocolo returns 404; /protocolo, /govbr-account and /sign show the not-found screen. Smoke test after PIN login (CPF + PIN): home, trilha, documentos, meu-caso, planos, profile and periodos render with no page errors. The only 4xx is 404 /api/creditos/painel. It already existed before (AposenteiTelaServicosTrilha.tsx:1822) and is not caused by the cleanup. /office-assinaturas: reached from escritório > Serviços > office-open-assinaturas. It checks for a missing PDF, a bad e-mail and a non-PDF file (422 AS-03), as-mais adds a row, and it works at 390 and 1920. AUTENTIQUE_API_TOKEN is SET on the backend (disponivel=true), so no real document was sent. Not tested: a successful send and the 402 path.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/assinaturas", "issue": "If the office has no plan, the document is still sent to Autentique, and then 402 PL-01 is returned. _fiscal_conferir returns early when there is no plan (server.py:23110-23111, which assumes a 'medidor' that this route does not have). So the Autentique call happens (server.py:25906) and only after that does _franquia_uso raise PL-01 (server.py:23072, called at 25915). Result: the signers get the e-mail, nothing is charged, no record is saved, and the user sees an error. The test office of_a9afc3c07a08 (test_owner_desat) has no subscription, so it is in this state. Confirmed by reading the code; not sent for real.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/assinaturas", "issue": "Links are matched to signers by position: zip(sig, doc.signatures) at server.py:25917. Autentique can return the account owner as the first signature (server.py:10856 already handles this). Match by email instead, or the signers can get the wrong links."},
+      {"endpoint": "GET /api/casos/{id}/salarios (elegibilidade)", "issue": "With /periodos in modo='direto', direito_adquirido never passes: ec103 is None, so anos_tc is 0 (server.py:25708, 26044). Example: 40 anos informed → 'falta 35,0 anos'."},
+      {"endpoint": "GET /api/casos/{id}/salarios (elegibilidade)", "issue": "The closest rule is chosen by the shortest 'falta' string (server.py:26036). For a rural worker the ec103 hint says 'Professor: falta 25 anos de magistério'. Pick it by type or by the smallest gap. The DA text also says 'Não cumpre:' while the other rules say 'Ainda não cumpre.' — inconsistent."},
+      {"endpoint": "GET /api/creditos/painel", "issue": "404 on every home load (AposenteiTelaServicosTrilha.tsx:1822/3508). This route does not exist. Already there before; not caused by the cleanup."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "office-assinaturas", "issue": "Each upload sends an X-Office-Id header (office-assinaturas.tsx:27,44). office_ctx ignores it but writes it to the access log as an ignored attempt ('ignorado'), which adds noise to the security events. Remove the header.", "testID": "as-enviar", "priority": "LOW"},
+      {"component": "office-assinaturas", "issue": "A signer row cannot be removed once added with as-mais. Empty extra rows then block sending with the e-mail error.", "testID": "as-mais", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/office-assinaturas 1920px", "issues": ["The form stretches to the full 1920 width. Add a maxWidth (~720) and center it."]},
+      {"screen": "/salarios", "issues": ["The filter label 'Acima do teto / abaixo do mínimo (1)' counts competências, but the filter lists items (2 rows).", "sal-restaurar is still shown when there is no document. It now shows an error message, which is acceptable, but hiding the button is clearer."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter311_salarios_elegib_assinaturas.py", "/app/backend/tests/test_salarios_iter310_http.py", "/app/backend/tests/adhoc_iter311_elegib_edges.py", "/app/backend/tests/ui_setup_iter311.py", "/app/backend/tests/check_iter311_office_plano.py", "/app/test_reports/pytest/iter311.xml"],
+  "action_items": [
+    "HIGH: In POST /office/assinaturas, before calling Autentique, also call await _franquia_uso(ctx, 'notas', so_conferir=True), or make _fiscal_conferir raise PL-01 when there is no plan. A document must never be sent without a plan or credit.",
+    "MEDIUM: Match Autentique signatures to signers by email, not by position (server.py:25917).",
+    "LOW: Elegibilidade: support modo direto for direito_adquirido, and choose the 'perto' rule by type or smallest gap, not by text length.",
+    "LOW: Remove the X-Office-Id header from office-assinaturas, add a way to remove a signer row, and add a maxWidth on desktop.",
+    "LOW: Fix or remove the call to the missing /api/creditos/painel route."
+  ],
+  "critical_code_review_comments": ["server.py is 27.8k lines; the new assinaturas and salários code should move to a separate module, like salarios.py.", "Any office member can spend credits on assinaturas: there is no role check."],
+  "updated_files": ["/app/backend/tests/test_salarios_iter310_http.py (restaurar probe updated for 409 SC-06)"],
+  "success_rate": {"backend": "100% of tests (26/26); 1 HIGH bug found by code review", "frontend": "~95%"},
+  "seed_data_creation": "A temporary TEST_ consumer was created by ui_setup_iter302.py and deleted afterwards. Its períodos and salários were cleared. Nothing was created at Autentique or in office_assinaturas.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter302.py first; it writes the token to /tmp/ui302.json. Run test_salarios.py with PYTHONPATH=/app/backend. Run each file with -n 0. AUTENTIQUE_API_TOKEN is set, so a valid PDF + e-mail goes to the real Autentique: do not send. test_owner_desat (Teste123!, POST /api/auth/login) has no plan. UI login: set localStorage inss_facil_token=JSON.stringify(token). The cleanup is: python tests/ui_setup_iter311.py limpar, then ui_setup_iter302.py cleanup.",
+  "rca_of_issue": "Assinatura without a plan: _fiscal_conferir returns early when there is no plan and assumes an earlier medidor already returned PL-01. This route has no medidor, so the PL-01 check only runs in _franquia_uso, after Autentique has created the document."
+}

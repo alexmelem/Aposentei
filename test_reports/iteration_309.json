@@ -1,0 +1,53 @@
+{
+  "summary": "Tested Tempo de contribuição (/periodos?caso=meu-caso) as a new TEST_ consumer: the backend over the public URL and the UI at 390px and 1920px. WORKING: tipos per-f-tipo-comum/especial/professor/rural are saved, and a row shows 'Rural' or 'Período normal (comum) · deficiência grave'. Tapping per-f-temdef-s shows per-f-defini filled with the start date and per-f-def-grave pre-selected from the target grade. Alterar reloads Sim, defIni and grau. The art. 70-E factor applies before and after def_inicio (none < middle < full). per-regras/per-regra-N show ✓/○, Necessário and Falta. The best rule has a 2px green border and the 'melhor opção hoje' label: a man born in 1955 with rural work 1990-2005 gets 'Rural por idade'. The 💡 tips are shown in the form, the target-grade block and Regras avaliadas. Typing 31/02/1960 in per-nasc shows per-erro (TP-05). After a reload the screen still works and shows the old date. TP-05 also covers def_inicio and fim. The PDF (per-relatorio) returns 200 and includes all the rules and 'índice 1,4'. BROKEN: the 'Faltam' tag is still clipped, the Data final input runs off the screen at 390px, Dividir drops def_inicio, and the rules count future and overlapping days. Backend: test_casos_trilha + test_periodos_iter308_http 23/23 passed, new test_periodos_iter309_regras 8/8 passed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT/GET /api/casos/{id}/periodos (_per_regras)", "issue": "The per-type day count ('por') uses (fim-ini).days+1 per period. It does not stop at today and does not remove overlaps. A rural period 2020-2035 counts 16 years, so 'Rural por idade' shows as met today. Two identical rural periods 1995-2005 count 22 years and the rule shows as met. Professor and especial have the same problem. Count distinct days up to today for each type.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_per_regras (modo direto)", "issue": "With tempo_direto_dias = 30 years, every rule uses tempo 0 ('falta 20,0 anos de contribuição') and melhor is None. Idade urbana and deficiência por tempo should use the direct total."},
+      {"endpoint": "_per_regras Híbrida", "issue": "Híbrida shows as met (and becomes 'melhor opção hoje') when there is no rural period at all, e.g. a man with only 16 years of urban work. It should require at least one rural period, or be named and explained as the 15-year transition rule."},
+      {"endpoint": "_per_regras Especial", "issue": "There is always one 'Especial 25 anos' rule (60 years of age + 25 years) for any grau. With grau 15 and 16 years it says 'falta 9,0 anos'. EC 103 art. 19: 15→55, 20→58, 25→60 years of age with 15/20/25 years of activity."},
+      {"endpoint": "_per_regras Idade urbana / carência", "issue": "Rural periods count toward Idade urbana (sem) and carência. Business check: rural work as segurado especial without contributions normally only counts for Rural/Híbrida."},
+      {"endpoint": "PUT periodos", "issue": "def_inicio is not checked to be inside [inicio, fim]. If it is after fim, the period silently counts as without deficiência."},
+      {"endpoint": "PDF achados", "issue": "Each rule repeats the same text in 'Item' (cut with …) and in 'O que foi encontrado', and 'O que fazer' is always '—'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Cartao per-c-tempo, 'Faltam' tag", "issue": "STILL CLIPPED at 390px: clientHeight 16 vs scrollHeight 30, and the text overlaps 'Necessário'. Cause: when stacked (column), cards keep flex:1 (flexBasis 0), so all 3 cards get the same height. The Tempo card has more content, so tagR (flexShrink:1) shrinks. Fix: when !largo, use flexGrow 0 / flexBasis auto on the card and flexShrink 0 on tagR.", "testID": "per-c-tempo", "priority": "MEDIUM"},
+      {"component": "per-form date row", "issue": "At 390px per-f-fim runs off the screen: per-f-inicio x=33 w=266, per-f-fim x=311 w=266 (right edge 577 > 374), and the text shows '31/12/20'. TextInput on web has an intrinsic width. Add minWidth: 0 (or flexBasis 0) to the inputs in the row.", "testID": "per-f-fim", "priority": "MEDIUM"},
+      {"component": "per-f-def options inside 'Sim'", "issue": "The 'Sem deficiência' option (per-f-def-) is still shown after the user says Sim, and tapping it silently selects 'Leve'. Remove it from this list.", "testID": "per-f-def-", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Dividir vínculo with deficiência", "issue": "confirmar() calls esp(tipo, grau, def) without defIni, so both halves get def_inicio ''. Repro: a period 2010-2019 grave with def_inicio 2015-01-01, split at 31/12/2016. The API then returns def_inicio '' on both halves, and the tempo jumps from 19a11m7d to 21a4m16d because 2010-2014 now counts as grave. Keep selP.def_inicio on the half that contains it (and clamp it to the range).", "affected_testIDs": ["per-dividir", "per-div-corte", "per-f-salvar"]}
+    ],
+    "design_issues": [
+      {"screen": "per-c-tempo", "issues": ["Plural is still wrong: 'Faltam 5 anos, 1 meses e 5 dias' (fmt)."]},
+      {"screen": "per-nasc after TP-05", "issues": ["The field keeps showing 31/02/1960 while the saved value stays 10/03/1955. Only per-erro shows the problem. Consider reverting the field or marking it invalid."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_periodos_iter309_regras.py", "/app/backend/tests/adhoc_iter309_regras_edge.py", "/app/backend/tests/test_periodos_iter308_http.py", "/app/backend/tests/test_casos_trilha.py", "/app/test_reports/pytest/iter309.xml"],
+  "action_items": [
+    "HIGH: In _per_regras, count days per type as distinct dates up to today (reuse the per-day loop of _per_resumo), so future and overlapping periods do not mark Rural, Professor or Especial as met.",
+    "MEDIUM: Dividir must keep def_inicio. Pass selP.def_inicio to the half that contains it, and keep it only when it is inside that half.",
+    "MEDIUM: Fix the clipped 'Faltam' tag in the stacked cards (card flexGrow 0 / flexBasis auto when !largo; tagR flexShrink 0).",
+    "MEDIUM: Fix the per-f-inicio / per-f-fim row overflowing at 390px (minWidth: 0 on the TextInputs).",
+    "LOW: Make Híbrida require a rural period, use the especial age by grau (55/58/60), and apply the rules in modo direto. Check that rural time is not counted in Idade urbana or carência.",
+    "LOW: Remove 'Sem deficiência' from per-f-def when Sim is selected. Check that def_inicio is inside the period (backend TP-05/TP-01). Fix the plural in fmt(). Remove the repeated text in the PDF achados."
+  ],
+  "critical_code_review_comments": [
+    "server.py _per_regras: 'por' uses raw (fim-ini).days with no limit at today and no overlap removal, unlike _per_resumo.",
+    "server.py _per_resumo: melhor = the first rule that is met, in a fixed list order. This is not really 'the best option'.",
+    "PeriodosContribuicao.tsx:73-74: esp() is called without defIni in Dividir, so def_inicio is lost.",
+    "PeriodosContribuicao.tsx:63: if defIni is incomplete, the code silently falls back to inicio instead of showing an error."
+  ],
+  "updated_files": ["/app/backend/tests/test_periodos_iter309_regras.py", "/app/backend/tests/adhoc_iter309_regras_edge.py"],
+  "success_rate": {"backend": "100% (31/31 pytest); 1 HIGH + 5 minor logic issues found by edge probes", "frontend": "~80% (all 5 requested features work; 'Faltam' still clipped, date row overflows, Dividir loses def_inicio)"},
+  "seed_data_creation": "A TEST_ consumer (user_b2243649f1e5) created with ui_setup_iter302.py. Its casos_periodos and the user were deleted at the end. The old iter308 user user_88a1eac5e5d6 was already gone.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python backend/tests/ui_setup_iter302.py, then inject localStorage 'inss_facil_token' = JSON.stringify(token) and open /periodos?caso=meu-caso. The first time, go through private-ack-check/terms (position 30,30), private-ack-confirm, perfil-consumidor and consentimento-ia-concordo. Selected options show backgroundColor rgb(227,238,240). test_periodos_iter309_regras.py needs /tmp/ui302.json and pypdf. Check clipping by comparing clientHeight and scrollHeight of the 'Faltam' div in per-c-tempo. Cleanup: delete casos_periodos {chave:'u:<uid>'}, then run ui_setup_iter302.py cleanup.",
+  "rca_of_issue": "Clipped 'Faltam': StyleSheet card flex:1 inside cards flexDirection column, so the heights are split equally and tagR shrinks. Dividir def_inicio: esp(t,g,d,defIni='') is called without the 4th argument in the dividir branch."
+}

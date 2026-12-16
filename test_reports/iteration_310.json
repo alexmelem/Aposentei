@@ -1,0 +1,49 @@
+{
+  "summary": "Retested Tempo de contribuição and tested the new Salários de contribuição screen with a new TEST_ consumer (CPF + PIN), over the public URL at 390px and 1920px. All iteration_309 items are fixed: days are counted as distinct dates up to today (overlap 2x1995-2005 = 11 years; future 2020-2035 counts only up to today); Híbrida requires rural and urbano; Especial 15/20/25 needs age 55/58/60; Idade urbana leaves rural out; modo direto uses the direct time; Dividir keeps def_inicio in the right half; 'Sem deficiência' is hidden after Sim; TP-06 works; plurals are right; 'Faltam' and Data final are not clipped at 390px; per-desconsiderar removes the vínculo from the tempo. Salários WORKING: sal-aba, sal-regra-* (the média changes; rural shows '1 salário mínimo'), sal-dica-regra, Incluir/Alterar/Excluir, Colar (2 rows saved, row 3 not recognized), Lote with reajuste + mínimo + teto (sal-anos shows 2022: R$ 1.212,00 · 2023: R$ 1.302,00), two vínculos added up per competência ('soma 2 vínculos: R$ 10.000,00'; sal-c-teto shows a possible restitution of R$ 128,78), sal-lacunas with sal-preencher-minimo disabled until sal-autoriza is checked, sal-desconsiderar (média 2.624,80 -> 2.346,20; /periodos shows 'desconsiderado'), sal-limpar, the PDF (200 application/pdf), trilha-abrir-salarios and periodos-ir-salarios. BROKEN: (1) The '(acima do teto)' tag is missing when the sum of 2 vínculos goes over the teto. (2) Restaurar origem with no CNIS deletes every salary entered, without confirmation. (3) Preencher mínimo adds the minimum on top of a month that already has a salary saved without a vínculo. (4) Voltar a considerar in /periodos does not restore the salary rows. (5) The tag in sal-c-media is cut off at 390px. (6) Typing a dot as the decimal separator multiplies the value by 100.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{id}/salarios/restaurar (no sid)", "issue": "With no originais (consumer case, no CNIS) it sets itens=[] and erases every salary entered (manual, lote, colado). Reproduced in the API and in the UI (9 rows -> 0) with no confirmation.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/casos/{id}/salarios/preencher-minimo (salarios.lacunas)", "issue": "lacunas() only counts items linked to the period by vinculo pid or matching empresa. A month with a salary saved without a vínculo (blank or other empresa) is still a lacuna, so preencher adds the mínimo on top: 02/2024 soma 3000 -> 4412. Fix: skip a competência in lacunas when it already has any non-desconsiderado item that is not tied to another period."},
+      {"endpoint": "PUT /api/casos/{id}/periodos <-> casos_salarios", "issue": "salarios/desconsiderar-vinculo sets item.desconsiderar=True on the salary rows and p.desconsiderar on the period. Voltar a considerar in /periodos clears only the period flag, so the salaries of that vínculo stay out of the média (03/2024 soma stays 5000). Either store the flag only on the period, or clear the item flags when the period is considered again."},
+      {"endpoint": "salarios.resumo (direito_adquirido)", "issue": "When no competência falls in 07/1994 to 11/2019, the média shows R$ 0,00 with no alert saying that no salary falls inside the period of that regra."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SalariosContribuicao row value", "issue": "'(acima do teto)' shows only when x.valor > l.teto. With 2 vínculos of 5.000 in 03/2024 (sum 10.000 > teto), neither row is tagged at 390px or 1920px. Use l.acima. Reference: SalariosContribuicao.tsx:133", "testID": "sal-linha-N", "priority": "MEDIUM"},
+      {"component": "Restaurar origem", "issue": "There is no confirmation, and for a consumer it erases everything (see backend). Hide it when originais_ids is empty, or ask to confirm. Reference: SalariosContribuicao.tsx:95", "testID": "sal-restaurar", "priority": "HIGH"},
+      {"component": "num() value parser", "issue": "num() strips '.', so typing '1500.50' (allowed by the sal-f-valor/sal-l-valor filter) saves 150050. Treat a single dot followed by 1-2 digits as the decimal separator. Reference: SalariosContribuicao.tsx:18", "testID": "sal-f-valor", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Desconsiderar in Salários -> Voltar a considerar in Períodos", "issue": "The salary rows stay 'Desconsiderado' after the period is considered again (one-way sync).", "affected_testIDs": ["per-desconsiderar", "sal-desconsiderar"]}
+    ],
+    "design_issues": [
+      {"screen": "/salarios 390px", "issues": ["The tag in the sal-c-media card is cut off vertically: '100%: R$ … · 80% maiores: R$ …' is 18px high but needs 30px (scrollHeight). This is the same cause as the old Faltam tag in /periodos: stacked cards use flex:1. Use flexGrow 0 / flexBasis auto when !largo (Card style s.card, SalariosContribuicao.tsx:277)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_salarios_iter310_http.py", "/app/backend/tests/adhoc_iter310_regras.py", "/app/backend/tests/cleanup_iter310.py", "/app/test_reports/pytest/iter310_salarios.xml"],
+  "action_items": [
+    "HIGH: salarios/restaurar with no originais must not erase the items. Return 404/SC-03 or keep them, hide sal-restaurar when originais_ids is empty, and add a confirmation.",
+    "MEDIUM: In SalariosContribuicao.tsx:133, show '(acima do teto)' when l.acima (the summed competência), not only when x.valor > teto.",
+    "MEDIUM: In salarios.lacunas, do not treat a month as a lacuna (and do not fill it with the mínimo) when a salary for that competência exists without a vínculo or empresa.",
+    "MEDIUM: Keep desconsiderar in sync both ways. Voltar a considerar in /periodos must also clear the salary item flags, or rely only on the period flag.",
+    "MEDIUM: Fix the clipped tag in sal-c-media at 390px (card flexGrow 0 / flexBasis auto when stacked).",
+    "MEDIUM: In num(), accept a dot as the decimal separator ('1500.50' should be 1500.5, not 150050).",
+    "LOW: Add an alert when the direito_adquirido regra has no competência up to 11/2019 (média R$ 0,00). Ask for confirmation on Excluir/Limpar."
+  ],
+  "critical_code_review_comments": [
+    "Lote reajuste compounds on the raw value, not on the value raised to the mínimo (1000 -> 1100 in 2023, then raised to 1302). This is acceptable but is not explained on the screen.",
+    "The 'Carência necessária: 180' card in Salários is hard-coded.",
+    "Tempo uses 365-day years and 30-day months: 2000-01-01..2019-12-31 shows '20 anos, 0 meses e 5 dias'. This is accepted practice, LOW."
+  ],
+  "updated_files": ["/app/backend/tests/test_salarios_iter310_http.py", "/app/backend/tests/adhoc_iter310_regras.py", "/app/backend/tests/cleanup_iter310.py"],
+  "success_rate": {"backend": "95% (existing test_salarios 5/5, test_casos_trilha 7/7, test_periodos_iter308_http 16/16, test_periodos_iter309_regras 8/8, adhoc regras all OK; new test_salarios_iter310_http 6/8: the 2 failures are real bugs)", "frontend": "85%"},
+  "seed_data_creation": "Created a TEST_ consumer with ui_setup_iter302.py, plus TEST_Alfa/Beta/Gama/Def periods and salaries. All deleted (cleanup_iter310.py + ui_setup_iter302.py cleanup).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python backend/tests/ui_setup_iter302.py first, then run each test file on its own with -n 0. UI login: put localStorage 'inss_facil_token'=JSON.stringify(token), then onboard with private-ack-check and private-ack-terms (click at 30,30), then private-ack-confirm, perfil-consumidor and consentimento-ia-concordo; repeat goto until /salarios renders. trilha-abrir-salarios is on '/' (tabs home), not on /trilha. sal-relatorio opens a new page (window.open). test_salarios_iter310_http.py has 2 bug probes: test_lacunas_minimo_nao_duplica and test_restaurar_sem_documento. Cleanup: cleanup_iter310.py, then ui_setup_iter302.py cleanup.",
+  "rca_of_issue": "Teto tag: the UI compares the single row value with the teto instead of using the competência sum flag l.acima. Restaurar: `itens = list(orig.values())` gives an empty list when there are no originais. Double mínimo: lacunas builds `tem` only from items linked to that period, so items with no vínculo are ignored. One-way desconsiderar: salarios_desconsiderar writes the flag on both the items and the period, and the /periodos toggle writes only the period. resumo uses item OR period, so the salaries stay out."
+}

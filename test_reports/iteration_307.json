@@ -1,0 +1,51 @@
+{
+  "summary": "Tested the Tempo de contribuição screen (/periodos) end to end on the web preview, as a new TEST_ consumer (CPF + PIN) and as the test office owner (escritorio_advogado). WORKING: trilha-abrir-periodos -> /periodos?caso=meu-caso (consumer) and /periodos?caso=case_273b615e59d8 (office, through Meu escritório > Serviços > Abrir trilha). Incluir vínculo 01/01/2010-31/12/2020 gives per-linha-1 with 'Ajuste manual' and carência 132. Dividir with corte 31/12/2015 fills per-div-inicio2 = 01/01/2016 by itself. 2nd half Especial 1,4 gives 2 rows ('Especial · índice 1,4'), and the especial conversion up to 13/11/2019 is correct. The reverse also works: inicio2 01/01/2018 gives corte 31/12/2017. Alterar (prefilled), Ajustar período (dates only), Excluir, the no-selection error, per-erro for data final < inicial (TP-01, form stays open), Limpar (empty for the consumer) and the EC 103 strip all work. Gerar relatório calls window.open with /api/periodos/pdf/<ticket>, which returns 200 application/pdf (85 KB). Changing sexo updates the 'Necessário' values (15/20 anos, 62/65). Layout at 1568px matches the model: table on the left, 240px action column on the right, 3 cards in a row. At 390px the table scrolls horizontally (803/358) and the buttons are stacked, 44px tall. BROKEN: (1) the nascimento (per-nasc) and tempo direto (per-direto) fields never save on web because they only use onEndEditing, which react-native-web 0.21.4 does not support. (2) An office case never starts from the client's CNIS, because _per_carregar only accepts ISO dates and the CNIS readers return dd/mm/aaaa; the page number is never captured either. Backend regression tests/test_casos_trilha.py: 6/6 pass.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/casos/{caso_id}/periodos (office case, _per_carregar)", "issue": "Prefill from the client's CNIS never works. _per_carregar keeps a vínculo only when inicio/fim match ^\\d{4}-\\d{2}-\\d{2}$. Both CNIS readers (cnis_texto.ler, with _DATA = dd/mm/aaaa, and ficha_cliente.PROMPT_CNIS, which asks for 'dd/mm/aaaa') store dates as dd/mm/aaaa, and 'ultima' as mm/aaaa. Reproduced with adhoc_iter307_cnis_prefill.py: a planted vínculo {inicio:'01/02/2005', fim:'30/06/2012'} returned periodos [] and originais_ids []. The same vínculo with ISO dates returned 1 row (CNIS, c1). So the 'Documento: CNIS pág. X' badge and Restaurar never show up in real use. Also: neither reader stores 'pagina', so the page part of the badge would always be empty. Open vínculos (fim empty, ultima = mm/aaaa) are dropped. Ajustes already made in the client's CNIS ficha (editados/removidos/incluidos) are ignored.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_per_resumo fmt()", "issue": "fmt uses 365-day years and 30-day months, so the remainder can show '12 meses'. Seen in the UI: 'Faltam 8 anos, 12 meses e 2 dias'. Cap months at 11, or use a year/month/day breakdown based on calendar dates."},
+      {"endpoint": "_per_carregar", "issue": "The originals are copied only once. If the CNIS is read after the case's periods were saved for the first time, the originals stay [] for good: Limpar and Restaurar will never pick up the new CNIS."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PeriodosContribuicao per-nasc", "issue": "Birth date is never saved on web. onEndEditing does not fire in react-native-web, and neither Tab/blur nor Enter triggers the save. The Idade card stays at 'Informe o nascimento'. The field also has no mask while typing: '15031960' stays as typed because it is uncontrolled. Fix: make it controlled with mascara() in onChangeText, and save in onBlur + onSubmitEditing. Reference: src/components/PeriodosContribuicao.tsx:158-159", "testID": "per-nasc", "priority": "HIGH"},
+      {"component": "PeriodosContribuicao per-direto", "issue": "Same onEndEditing problem. In 'Informar diretamente', typing 7300 and blurring leaves the Tempo card at 0 anos, so direct mode does not work on web. Reference: src/components/PeriodosContribuicao.tsx:88-89", "testID": "per-direto", "priority": "HIGH"},
+      {"component": "Dividir vínculo defaults", "issue": "When you split an Especial period, the 2nd half defaults to tipo2 'comum' with índice 1.4 instead of the original's type and índice. If the user does not notice, the especial time of the 2nd half is silently lost. Seen: line 002 Especial 1,4 split into 'Especial 1,4' + 'Período normal (comum)'. Reference: PeriodosContribuicao.tsx:48", "testID": "per-div-tipo2-comum", "priority": "MEDIUM"},
+      {"component": "Dividir validation", "issue": "The two halves are not checked for continuity. You can type corte and inicio2 separately and leave a gap or an overlap. You can also cut on the last day: corte = fim gives inicio2 = fim + 1 > fim, which is rejected with a generic message.", "testID": "per-div-corte", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Escritório > caso > Tempo de contribuição", "issue": "The screen opens but always starts empty, even when the client has a CNIS reading, because of the date format mismatch in the backend (see backend critical).", "affected_testIDs": ["per-linha-1", "per-restaurar-1"]}
+    ],
+    "design_issues": [
+      {"screen": "/periodos at 390px", "issues": ["The pill 'Informar os períodos trabalhados em cada empresa' (per-modo-periodos) is 426px wide (x 16 to 444) and runs past the 390px screen; its text is cut off. Let the text wrap (flexShrink: 1) or stack the two options.", "In the stacked cards, the 'Faltam X anos, Y meses e Z dias' tag in the Tempo de contribuição card is cut off vertically (only half the text height shows). card has flex:1 inside a column container. Use flex: undefined / flexGrow:0 when !largo.", "The first screenshot after saving showed the content shifted left (horizontal offset) for a moment; it was fine after reload."]},
+      {"screen": "/periodos", "issues": ["Limpar (wipes every manual change) and Excluir have no confirmation step; they are destructive actions done in one tap.", "The selected row has no aria-selected in the DOM (accessibilityState is not reflected for Pressable on web), so a screen reader cannot tell which row is selected."]}
+    ],
+    "react_native_issues": [
+      {"component": "TextInput onEndEditing on web", "issue": "onEndEditing is not implemented in react-native-web 0.21.4 (checked node_modules/react-native-web/dist/exports/TextInput/index.js), so per-nasc and per-direto never call salvar on the web/site surface. Reference: /app/frontend/src/components/PeriodosContribuicao.tsx:89,159"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_casos_trilha.py", "/app/backend/tests/adhoc_iter307_cnis_prefill.py", "/app/backend/tests/ui_iter307_owner_token.py", "/app/backend/tests/cleanup_iter307.py", "/app/test_reports/pytest/pytest_iter307.xml"],
+  "action_items": [
+    "HIGH: In _per_carregar, accept dd/mm/aaaa dates (and mm/aaaa 'ultima' for open vínculos, e.g. end of that month) from office_client_cnis.leitura.vinculos. Also apply the ficha ajustes, and store or derive the CNIS page so the 'Documento: CNIS pág. X' badge has data.",
+    "HIGH: per-nasc and per-direto: replace onEndEditing with onBlur + onSubmitEditing (RNW sets e.nativeEvent.text on blur) and make per-nasc a controlled input with mascara().",
+    "MEDIUM: In Dividir, default tipo2/indice2 (and tipo/indice) to the selected period's tipo/indice.",
+    "MEDIUM: At 390px, let the per-modo option text wrap so per-modo-periodos does not overflow, and fix the clipped 'Faltam' tag in the stacked cards (card flex:1 in a column).",
+    "LOW: Fix fmt() so it never shows '12 meses'. Add a confirmation before Limpar and Excluir. Refresh the originals when a newer CNIS reading exists."
+  ],
+  "critical_code_review_comments": [
+    "server.py _per_carregar: the ISO-only regex does not match the dd/mm/aaaa format used by every CNIS reader in the codebase (cnis_texto._DATA, ficha_cliente.PROMPT_CNIS).",
+    "PeriodosContribuicao.tsx: onEndEditing is used for the only two free-text saves; it does not exist on web.",
+    "PeriodosContribuicao.tsx:67 excluir calls salvar(...) and then setSel('') right away, even if the save fails, so the selection is lost on error (minor).",
+    "_per_resumo walks every day of every period (up to 300 periods × decades), which is O(days); acceptable now but could be done with interval merging."
+  ],
+  "updated_files": ["/app/backend/tests/adhoc_iter307_cnis_prefill.py", "/app/backend/tests/ui_iter307_owner_token.py", "/app/backend/tests/cleanup_iter307.py"],
+  "success_rate": {"backend": "100% (6/6 regression); CNIS prefill path fails", "frontend": "~80% (14/17 checks: nascimento save, tempo direto save and CNIS prefill fail)"},
+  "seed_data_creation": "Created TEST_ consumer user_e205c3d32f0e (CPF 38999835057, via ui_setup_iter302.py) and its casos_periodos; both deleted after the run. Temporarily planted office_client_cnis doc_id TEST_doc307 for client oc_04be4bec1fb4 (test office of_a9afc3c07a08); deleted. No casos_periodos record was created for the office case.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Consumer: python backend/tests/ui_setup_iter302.py creates a user (PIN 4826). Log in at /pin, then go through private-ack-check and private-ack-terms (click with position {x:30,y:30}), private-ack-confirm, perfil-consumidor and consentimento-ia-concordo. Office: run ui_iter307_owner_token.py, then set localStorage 'inss_facil_token' = JSON.stringify(token) and open /escritorio > office-tab-Serviços > office-caso-case_273b615e59d8. Tapping a selected row deselects it (toggle). After a successful save the selection stays. For the PDF, wrap window.open; expect_page did not catch it. Cleanup: cleanup_iter307.py + ui_setup_iter302.py cleanup.",
+  "rca_of_issue": "CNIS prefill: _per_carregar regex ^\\d{4}-\\d{2}-\\d{2}$ vs stored 'dd/mm/aaaa' leads to zero originals. Reproduced with adhoc_iter307_cnis_prefill.py (dd/mm gives [], ISO gives 1 row). Nascimento/direto: RNW 0.21.4 TextInput has no onEndEditing handler, so salvar is never called on web."
+}

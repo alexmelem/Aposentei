@@ -1,0 +1,39 @@
+{
+  "summary": "Iter312. Backend: 15/15 pass for /api/indices/sugestao and assinaturas without a plan or with the apoio role. 03/2024 with event 2026-12-10 returns 14% and Selic 33.44. 03/2010 returns 11% and 159.56. An event in 06/2025 gives 13.05. An event before the due date gives selic null. Invalid inputs return 422 and IX-01, and a call without login returns 401. Office with no plan returns 402 PL-01 and nothing is saved. The apoio role returns 403 AS-05. The X-Office-Id header is ignored. Regression on salarios iter310/311 passes 21/21 after one test assertion was updated for the new 'Ainda não cumpre' text. Frontend: on the trilha, auto-fill, recalculation when the event date changes, keeping manual values, refilling after clearing a field and the trilha-indices-auto notice all work. One HIGH bug: an infinite loop of requests to /indices/sugestao (about 7 per second while the screen is idle). One MEDIUM bug: a stale Selic value stays in the field when the new event date has no Selic. /office-assinaturas: removing a signatory works (the correct row is removed and the button is hidden when one person is left), the container is 760px centred at 1920, and no X-Office-Id is sent. /salarios shows the new texts.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/indices/sugestao", "issue": "For competencias before 01/1999, aliquota_pct is null and the source text says 'Sem tabela', which is acceptable. Months the Banco Central has not published yet (an event in the future) leave selic null with no visible notice beyond the source text."},
+      {"endpoint": "_sal_elegibilidade", "issue": "Texts: 'Falta 35,0 anos' should be 'Faltam 35 anos'. 'falta idade 65 anos' reads badly. The direct-mode text has no final full stop ('Informe os períodos'). For a man aged 66 with 16 rural years, the EC103 hint picks 'Híbrida: falta ter períodos rurais e urbanos' instead of a rule with time."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AposenteiTelaServicosTrilha autoIndices useEffect (lines ~3701-3722)", "issue": "INFINITE REQUEST LOOP. The effect depends on valoresServico. Each response rebuilds `novos` with the same auto values, because pode() is true when the value equals autoIndices. It then always calls setValoresPorSlug with a new object, so valoresServico changes and the effect runs again. Measured: 20 requests in 3s after typing 03/2024 and 68 in the next 10s while idle. In one session there were 240 calls in about 35s. Fix: only add a key to novos when String(x.*) !== valoresServico[k], and call setValoresPorSlug only when the set has changed. Also add a debounce of about 400ms or depend only on competencia_teto and data_evento_teto.", "testID": "trilha-campo-competencia_teto", "priority": "HIGH"},
+      {"component": "AposenteiTelaServicosTrilha autoIndices", "issue": "Stale Selic value. Competencia 03/2024 with event 01/01/2026 auto-fills 21,36. Changing the event to 10/04/2024 (before the due date) makes the API return selic_pct null. The field keeps 21,36 while the notice says 'Selic indisponível... informe à mão', so the stale value is used in the calculation. Fix: when the API returns null and the current value equals autoIndices[k], clear the field. Do the same for aliquota.", "testID": "trilha-campo-selic_estimada_pct", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/office-assinaturas", "issues": ["as-sig-remover-N is only 13px wide (44px high). Make it at least 44x44."]},
+      {"screen": "trilha restituição teto", "issues": ["The data_evento_teto placeholder is cut off on a 390px screen ('Vazio = hoje. Alíquota e Selic são pre…'). Move the hint into the label or helper text.", "The calculation record still shows 'Tabela: Portaria MPS 1/2026' (constant TABELA_TETO_VERSAO) for competencia 03/2024, while the auto-fill notice says Portaria 2024. They contradict each other."]},
+      {"screen": "PrivateAppAck", "issues": ["A click in the middle of the private-ack-terms checkbox hits the 'Termos de Uso' link, which opens the URL instead of ticking the box. The 'Marque as duas caixas' error appeared."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter312_indices_assinaturas.py", "/app/backend/tests/test_iter311_salarios_elegib_assinaturas.py", "/app/test_reports/pytest/iter312.xml", "/app/test_reports/pytest/iter312_regress.xml"],
+  "action_items": [
+    "HIGH: fix the request loop in the autoIndices useEffect in AposenteiTelaServicosTrilha.tsx: only apply changed values and add a debounce.",
+    "MEDIUM: clear an auto-filled Selic or aliquota when the API returns null for the new event date or competencia.",
+    "LOW: make the remove-signatory button at least 44px wide. Make the record's 'Tabela' line follow the competencia. Shorten the event-date placeholder. Fix the grammar 'Faltam N anos'."
+  ],
+  "critical_code_review_comments": [
+    "isoDataEvento silently falls back to today for an invalid date such as 31/02/2026. The calculation then uses today with no warning to the user.",
+    "The autoIndices effect fires on every keystroke in any field of the service (the dependency is the whole valoresServico object)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter312_indices_assinaturas.py (new)", "/app/backend/tests/test_iter311_salarios_elegib_assinaturas.py (assertion updated for 'Ainda não cumpre')"],
+  "success_rate": {"backend": "100% (36/36 incl. regression)", "frontend": "80% (trilha auto-fill works but has the request loop and the stale Selic; assinaturas and salarios OK)"},
+  "seed_data_creation": "Temporary TEST_ consumer (ui_setup_iter302) and a TEST_apoio member plus session in office of_a9afc3c07a08. All removed. No document was sent to Autentique.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter302.py first, then POST /api/me/private-ack, POST /api/me/perfil-inicial {perfil:consumidor} and POST /api/me/consentimento-ia {aceito:true} with that token, otherwise the UI shows gates. Open BASE/trilha?caso=meu-caso, click servico-selecionar-restituicao-contribuicao-acima-do-teto, and read the inputs inside trilha-campo-<key>. To check the loop, count requests to indices/sugestao while the screen is idle. Cleanup: ui_setup_iter311.py limpar, then ui_setup_iter302.py cleanup. test_owner_desat has no plan, so the POST returns 402 before Autentique."
+}

@@ -223,6 +223,8 @@ export default function Escritorio() {
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>
               <PrimaryButton testID="office-open-tools" title="Ler CNIS e PPP" variant="outline" onPress={() => router.push({ pathname: "/office-tools", params: { office: cur } } as any)} />
+              {d.office.kind === "escritorio" || d.office.kind === "contabil" ? <PrimaryButton testID="office-open-assinaturas" title="Assinatura eletrônica (1 crédito por documento)" variant="outline"
+                onPress={() => router.push({ pathname: "/office-assinaturas", params: { office: cur } } as any)} /> : null}
               {d.office.kind === "escritorio" ? <PrimaryButton testID="office-open-transferencia" title="Abrir caso de cliente por código" variant="outline" onPress={() => router.push("/office-transferencia" as any)} /> : null}
               {d.office.kind === "empresa" ? <PrimaryButton testID="office-open-empresa" title="Guia de orientação da empresa" variant="outline"
                 onPress={() => router.push({ pathname: "/office-empresa", params: { office: cur } } as any)} /> : null}

@@ -1,0 +1,19 @@
+{
+  "summary": "Short retest of iter312 (frontend, 390x844). All 4 items pass. (1) Request loop fixed: 0 calls to /api/indices/sugestao while the screen sits idle before typing. Typing 03/2024 makes exactly 1 call and fills aliquota 14 and Selic 33,44. Then 0 calls during 10s idle, and 0 calls during 8s idle at the end of the flow. (2) Event 05/04/2024 (before the due date) clears the auto Selic to '' and keeps aliquota 14. Event 10/12/2026 fills 33,44 again, and 15/06/2025 gives 13,05. (3) Manual aliquota 9 and Selic 7,77 stay the same after changing the event date, changing the competencia to 03/2010 and choosing an event before the due date. Clearing the Selic and changing the event refills it (159,56) and keeps the manual aliquota 9. The trilha-indices-auto notice shows up. (4) On /office-assinaturas, as-sig-remover-0 and as-sig-remover-1 are 44x44, and the button is hidden when one signatory is left.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter302.py", "/app/backend/tests/ui_setup_iter311.py"],
+  "action_items": [],
+  "critical_code_review_comments": ["The autoIndices useEffect (AposenteiTelaServicosTrilha.tsx:3706-3730) now depends only on slug, compTeto and eventoTeto. It waits 400ms before the call, reads values through valoresRef and only writes values that changed. This is correct. Note: with competencia 03/2010 the screen shows 'Teto do RGPS não cadastrado para 2010'. This is expected because the label limits the field to the last 5 years."],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (approved in iter312)", "frontend": "100% (4/4)"},
+  "seed_data_creation": "TEST_ consumer created by ui_setup_iter302.py and deleted at the end (limpar + cleanup).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The trilha inputs carry the testID directly (data-testid=trilha-campo-<key> is the input element itself). Log in through the UI at /pin with pin-cpf and pin-pin. For /office-assinaturas, put the login token into localStorage 'inss_facil_token' as a JSON string."
+}

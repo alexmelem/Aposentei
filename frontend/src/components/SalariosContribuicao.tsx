@@ -1,0 +1,300 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api, API_URL } from "@/src/utils/api";
+
+type It = { sid: string; competencia: string; valor: number; empresa: string; vinculo: string; origem: string; documento: string; pagina: string; lote: string; ajustado: boolean; desconsiderar: boolean };
+type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
+type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
+type Dados = {
+  elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
+  itens: It[]; regra: string; regras: Record<string, string>; originais_ids: string[]; vinculos: Vin[];
+  resumo: { linhas: Lin[]; media: number; media_100: number; media_80: number; regra_texto: string; competencias: number; com_contribuicao: number; na_media: number; acima_teto: number; abaixo_minimo: number; restituivel: number; alertas: string[] };
+  lacunas: { total: number; amostra: { competencia: string; empresa: string; minimo: number | null }[]; sem_tabela: number };
+  lote?: { competencias: number; anos: { ano: number; valor: number; minimo: number | null }[] }; colado?: { linhas: number; erros: number[] }; preenchidos?: number;
+};
+type Painel = "" | "incluir" | "alterar" | "lote" | "colar" | "limpar";
+
+export const brl = (v: number) => `R$ ${v.toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+const num = (t: string) => {  // aceita 1.500,50 · 1500,50 · 1500.50
+  const x = t.replace(/[^\d,.]/g, "");
+  if (x.includes(",")) return Number(x.replace(/\./g, "").replace(",", ".")) || 0;
+  return Number(/\.\d{1,2}$/.test(x) ? x.replace(/\.(?=.*\.)/g, "") : x.replace(/\./g, "")) || 0;
+};
+const mesk = (t: string) => t.replace(/\D/g, "").slice(0, 6).replace(/^(\d{2})(\d)/, "$1/$2");
+const chave = (c: string) => `${c.slice(3)}${c.slice(0, 2)}`;
+const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return String(e?.message || "Não foi possível salvar."); } };
+const ENTRADA: Record<string, string> = { documento: "Base CNIS / documento", manual: "Ajuste manual", lote: "Lote / intervalo", colado: "Planilha colada", minimo: "Salário mínimo autorizado" };
+const REGRA_CURTA: [string, string][] = [["ec103", "Após a Reforma (100%)"], ["direito_adquirido", "Direito adquirido (80% maiores)"], ["pcd", "Pessoa com deficiência"], ["rural", "Rural"]];
+
+/** Salários de contribuição do caso, mês a mês ou em lote, no modelo da tela de períodos. Apoio à conferência, não cálculo oficial. */
+export function SalariosContribuicao({ casoId }: { casoId: string }) {
+  const { width } = useWindowDimensions();
+  const largo = width >= 960;
+  const [d, setD] = useState<Dados | null>(null);
+  const [sel, setSel] = useState("");
+  const [painel, setPainel] = useState<Painel>("");
+  const [aba, setAba] = useState<"mes" | "lote">("mes");
+  const [filtro, setFiltro] = useState<"todas" | "limites">("todas");
+  const [f, setF] = useState({ comp: "", valor: "", vinc: "", empresa: "", de: "", ate: "", reaj: "", usaReaj: false, minimo: false, teto: false, texto: "" });
+  const [ver, setVer] = useState(60);
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [autoriza, setAutoriza] = useState(false);
+  const [confRest, setConfRest] = useState(false);
+  const url = `/casos/${encodeURIComponent(casoId)}/salarios`;
+  useEffect(() => { api<Dados>(url).then(setD).catch((e) => setErro(erroTxt(e))); }, [url]);
+  const rodar = useCallback(async (p: Promise<Dados>, msg: (x: Dados) => string = () => "") => {
+    setBusy(true); setErro(""); setOk("");
+    try { const x = await p; setD(x); setPainel(""); setOk(msg(x)); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+  }, []);
+  const lin = useMemo(() => Object.fromEntries((d?.resumo.linhas || []).map((x) => [x.competencia, x])), [d]);
+  const selI = d?.itens.find((x) => x.sid === sel) || null;
+  if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
+
+  const vin = d.vinculos.find((v) => v.pid === f.vinc);
+  const salvar = (itens: It[], regra = d.regra) => rodar(api<Dados>(url, { method: "PUT", body: JSON.stringify({ itens, regra }) }));
+  const post = (p: string, body?: object) => api<Dados>(`${url}${p}`, { method: "POST", ...(body ? { body: JSON.stringify(body) } : {}) });
+  const abrir = (p: Painel) => {
+    setErro(""); setOk("");
+    if (p === "alterar" && !selI) { setErro("Toque numa competência da tabela primeiro."); return; }
+    if (p === "alterar" && selI) setF({ ...f, comp: selI.competencia, valor: selI.valor.toFixed(2).replace(".", ","), vinc: selI.vinculo, empresa: selI.empresa });
+    if (p === "incluir") setF({ ...f, comp: "", valor: "" });
+    setPainel(painel === p ? "" : p);
+  };
+  const empresa = () => vin?.empresa || f.empresa;
+  const confirmarMes = () => {
+    if (!/^(0[1-9]|1[0-2])\/\d{4}$/.test(f.comp)) { setErro("Informe a competência no formato MM/AAAA."); return; }
+    const base = { competencia: f.comp, valor: num(f.valor), empresa: empresa(), vinculo: f.vinc, ajustado: true };
+    if (painel === "alterar" && selI) salvar(d.itens.map((x) => (x.sid === sel ? { ...x, ...base, origem: x.origem === "documento" ? "manual" : x.origem } : x)));
+    else salvar([...d.itens, { sid: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, origem: "manual", documento: "", pagina: "", lote: "", desconsiderar: false, ...base }]);
+  };
+  const lote = () => rodar(post("/lote", { de: f.de, ate: f.ate, valor: num(f.valor), empresa: empresa(), vinculo: f.vinc, reajuste_pct: f.usaReaj ? num(f.reaj) : 0, limitar_minimo: f.minimo, aplicar_teto: f.teto }),
+    (x) => `${x.lote?.competencias || 0} competências lançadas.`);
+  const colar = () => rodar(post("/colar", { texto: f.texto, empresa: empresa(), vinculo: f.vinc }), (x) => `${x.colado?.linhas || 0} linhas lançadas${x.colado?.erros.length ? `; linhas não reconhecidas: ${x.colado.erros.join(", ")}` : ""}.`);
+  const limpar = () => {
+    if (!/^\d{2}\/\d{4}$/.test(f.de) || !/^\d{2}\/\d{4}$/.test(f.ate)) { setErro("Informe De e Até no formato MM/AAAA."); return; }
+    const [a, b] = [chave(f.de), chave(f.ate)];
+    salvar(d.itens.filter((x) => !(chave(x.competencia) >= a && chave(x.competencia) <= b && (!f.vinc || x.vinculo === f.vinc))));
+  };
+  const relatorio = async () => {
+    let u = "";
+    try { u = `${API_URL}${(await api<{ url: string }>(`${url}/relatorio-link`, { method: "POST" })).url}`; } catch (e) { setErro(erroTxt(e)); return; }
+    if (Platform.OS === "web") (globalThis as any).open(u, "_blank"); else await Linking.openURL(u);
+  };
+  const r = d.resumo;
+  const itens = filtro === "limites" ? d.itens.filter((x) => lin[x.competencia]?.acima || lin[x.competencia]?.abaixo) : d.itens;
+  const op = (v: string, on: (t: string) => void, ops: [string, string][], id: string) => (
+    <View style={s.linhaOp}>{ops.map(([k, t]) => <Pressable key={k} onPress={() => on(k)} style={[s.op, v === k && s.opOn]} testID={`${id}-${k}`} accessibilityState={{ selected: v === k }}><Text style={[s.opT, v === k && s.opTOn]}>{t}</Text></Pressable>)}</View>
+  );
+  const marca = (v: boolean, on: () => void, t: string, id: string) => (
+    <Pressable onPress={on} style={s.marca} testID={id} accessibilityRole="checkbox" accessibilityState={{ checked: v }}>
+      <View style={[s.caixa, v && s.caixaOn]}>{v ? <Text style={s.caixaT}>✓</Text> : null}</View><Text style={s.opT}>{t}</Text>
+    </Pressable>
+  );
+  const escolhaVinc = d.vinculos.length ? op(f.vinc, (t) => setF({ ...f, vinc: t }), [["", "Outro / informar empresa"], ...d.vinculos.map((v) => [v.pid, v.empresa || v.pid] as [string, string])], "sal-vinc") : null;
+  const campoEmp = !f.vinc ? <TextInput style={s.in} value={f.empresa} onChangeText={(t) => setF({ ...f, empresa: t })} placeholder="Empresa / empregador" placeholderTextColor={colors.muted} testID="sal-empresa" /> : null;
+  const acoes: [string, string, () => void][] = [
+    ["+ Incluir salário", "sal-incluir", () => abrir("incluir")], ["Lançar em lote", "sal-lote", () => { setAba("lote"); abrir("lote"); }], ["Colar planilha / CSV", "sal-colar", () => { setAba("lote"); abrir("colar"); }],
+    ["Alterar competência", "sal-alterar", () => abrir("alterar")], ["Excluir selecionado", "sal-excluir", () => { if (!selI) { setErro("Toque numa competência da tabela primeiro."); return; } salvar(d.itens.filter((x) => x.sid !== sel)); setSel(""); }],
+    ["Limpar intervalo", "sal-limpar", () => abrir("limpar")], [confRest ? "Confirmar: voltar ao documento" : "Restaurar origem", "sal-restaurar", () => { if (!d.originais_ids.length) { setErro("Não há leitura de documento para restaurar: os salários lançados à mão foram mantidos."); return; } if (!confRest) { setConfRest(true); setOk("Toque de novo para confirmar: os ajustes manuais, lotes e linhas coladas serão apagados."); return; } setConfRest(false); rodar(post("/restaurar")); }],
+    [selI?.desconsiderar ? "Voltar a considerar vínculo" : "Desconsiderar vínculo", "sal-desconsiderar", () => { if (!selI) { setErro("Toque numa competência do vínculo primeiro."); return; } rodar(post("/desconsiderar-vinculo", { sid: selI.sid, desconsiderar: !selI.desconsiderar })); }],
+  ];
+
+  return (
+    <View style={s.wrap} testID="salarios">
+      <Text style={s.h}>Como deseja informar os salários de contribuição?</Text>
+      {op(aba, (t) => { setAba(t as "mes" | "lote"); setPainel(t === "lote" ? "lote" : ""); }, [["mes", "Por competência (mês a mês)"], ["lote", "Lançar em lote / colar planilha ou CNIS"]], "sal-aba")}
+      <Text style={s.lab}>Regra da aposentadoria ou do pedido</Text>
+      {op(d.regra, (t) => salvar(d.itens, t), REGRA_CURTA.map(([k, t]) => [k, `${d.elegibilidade?.[k]?.cumpre ? "✓" : "○"} ${t}`] as [string, string]), "sal-regra")}
+      {d.elegibilidade?.[d.regra] ? (
+        <Text style={[s.info, d.elegibilidade[d.regra].cumpre ? s.eleOk : s.eleNao]} testID="sal-elegibilidade">
+          {d.elegibilidade[d.regra].cumpre ? "✓ " : "⚠ "}{d.elegibilidade[d.regra].texto}{d.elegibilidade[d.regra].cumpre ? "" : ". A média é mostrada, mas esta regra ainda não pode ser usada."}
+        </Text>
+      ) : null}
+      <Text style={s.dica} testID="sal-dica-regra">💡 A média muda conforme a regra: após a Reforma usa 100% dos salários desde 07/1994; no direito adquirido até 13/11/2019 e na pessoa com deficiência, os 80% maiores; no rural, o benefício é de um salário mínimo.</Text>
+      {d.lacunas.total ? (
+        <View style={s.lacuna} testID="sal-lacunas">
+          <Text style={s.lab}>{d.lacunas.total} mês(es) de vínculo registrado sem salário lançado</Text>
+          <Text style={s.p}>Ex.: {d.lacunas.amostra.slice(0, 4).map((x) => `${x.competencia} (${x.empresa || "vínculo"})`).join(", ")}{d.lacunas.sem_tabela ? ` · ${d.lacunas.sem_tabela} sem tabela de mínimo` : ""}</Text>
+          <Text style={s.dica}>💡 Com carteira assinada, o mês sem salário pode entrar pelo salário mínimo (Lei 8.213/1991, art. 35). Após 13/11/2019, mês abaixo do mínimo só conta se for complementado (EC 103/2019, art. 29). Pergunte ao cliente antes de preencher.</Text>
+          {marca(autoriza, () => setAutoriza(!autoriza), "O cliente autorizou preencher esses meses com o salário mínimo", "sal-autoriza")}
+          <Pressable onPress={() => rodar(post("/preencher-minimo"), (x) => `${x.preenchidos || 0} meses preenchidos com o salário mínimo.`)} disabled={!autoriza || busy} style={[s.ac, s.acPrim, (!autoriza || busy) && { opacity: 0.5 }]} testID="sal-preencher-minimo">
+            <Text style={[s.acT, { color: colors.onBrandPrimary }]}>Preencher com o salário mínimo</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      <View style={[s.area, largo && { flexDirection: "row", alignItems: "flex-start" }]}>
+        <View style={{ flex: 1, gap: spacing.sm, minWidth: 0 }}>
+          <Text style={s.h}>Salários de contribuição (rendimentos apurados)</Text>
+          <Text style={s.p}>{r.competencias} competências{d.itens.length ? ` · ${d.itens[0].competencia} a ${d.itens[d.itens.length - 1].competencia}` : ""}</Text>
+          {op(filtro, (t) => setFiltro(t as "todas" | "limites"), [["todas", `Todas (${d.itens.length})`], ["limites", `Acima do teto / abaixo do mínimo (${r.acima_teto + r.abaixo_minimo})`]], "sal-filtro")}
+          <ScrollView horizontal={!largo} contentContainerStyle={!largo ? { minWidth: 760 } : { flex: 1 }}>
+            <View style={[s.tab, { flex: 1 }]}>
+              <View style={[s.lin, s.cab]}>{["Nº", "Competência", "Valor (R$)", "Empresa / Empregador", "Tipo de entrada", "Origem / Rastreabilidade"].map((c, i) => <Text key={c} style={[s.cel, s.celCab, { flex: [0.5, 1, 1.3, 1.8, 1.4, 2][i] }]}>{c}</Text>)}</View>
+              {itens.length === 0 ? <Text style={[s.cel, { padding: spacing.md }]}>Nenhum salário ainda. Use “Incluir salário”, “Lançar em lote” ou cole as linhas da planilha / CNIS.</Text> : null}
+              {itens.slice(0, ver).map((x, i) => {
+                const l = lin[x.competencia];
+                const doc = x.origem === "documento" && !x.ajustado;
+                return (
+                  <Pressable key={x.sid} onPress={() => setSel(sel === x.sid ? "" : x.sid)} style={[s.lin, sel === x.sid && s.linSel, x.desconsiderar && { opacity: 0.55 }]} testID={`sal-linha-${i + 1}`} accessibilityState={{ selected: sel === x.sid }}>
+                    <Text style={[s.cel, { flex: 0.5 }]}>{String(i + 1).padStart(3, "0")}</Text>
+                    <Text style={[s.cel, { flex: 1 }]}>{x.competencia}</Text>
+                    <Text style={[s.cel, { flex: 1.3, fontWeight: "700" }]}>{brl(x.valor)}{l?.acima ? <Text style={{ color: colors.warning }}> (acima do teto)</Text> : null}{l?.abaixo ? <Text style={{ color: colors.error }}> (abaixo do mínimo)</Text> : null}</Text>
+                    <Text style={[s.cel, { flex: 1.8 }]} numberOfLines={2}>{x.empresa || "—"}{l && l.vinculos > 1 ? ` · soma ${l.vinculos} vínculos: ${brl(l.soma)}` : ""}</Text>
+                    <Text style={[s.cel, { flex: 1.4 }]}>{x.desconsiderar ? "Desconsiderado" : ENTRADA[x.origem] || x.origem}</Text>
+                    <View style={[s.celV, { flex: 2 }]}>
+                      <Text style={[s.selo, doc ? s.seloDoc : s.seloMan]}>{doc ? `Documento: ${x.documento || "—"}${x.pagina ? ` pág. ${x.pagina}` : ""}` : x.lote || "Ajuste manual"}</Text>
+                      {!doc && d.originais_ids.includes(x.sid) ? <Pressable onPress={() => rodar(post(`/restaurar?sid=${encodeURIComponent(x.sid)}`))} testID={`sal-restaurar-${i + 1}`} style={{ minHeight: 44, justifyContent: "center" }}><Text style={s.link}>Restaurar</Text></Pressable> : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+              {itens.length > ver ? <Pressable onPress={() => setVer(ver + 120)} style={[s.ac, { margin: spacing.sm }]} testID="sal-mais"><Text style={s.acT}>Mostrar mais ({itens.length - ver})</Text></Pressable> : null}
+            </View>
+          </ScrollView>
+        </View>
+        <View style={[s.acoes, largo && { width: 250 }]}>
+          {acoes.map(([t, id, fn], i) => (
+            <Pressable key={id} onPress={fn} disabled={busy} testID={id} accessibilityRole="button" style={[s.ac, i === 0 && s.acPrim, id === "sal-excluir" && s.acExc, busy && { opacity: 0.6 }]}>
+              <Text style={[s.acT, i === 0 && { color: colors.onBrandPrimary }, id === "sal-excluir" && { color: colors.error }]}>{t}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      {painel === "incluir" || painel === "alterar" ? (
+        <View style={s.form} testID="sal-form">
+          <Text style={s.h}>{painel === "incluir" ? "Incluir salário" : "Alterar competência"}</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={f.comp} onChangeText={(t) => setF({ ...f, comp: mesk(t) })} placeholder="Competência MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="sal-f-comp" />
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={f.valor} onChangeText={(t) => setF({ ...f, valor: t.replace(/[^\d,.]/g, "") })} placeholder="Valor R$" placeholderTextColor={colors.muted} keyboardType="decimal-pad" testID="sal-f-valor" />
+          </View>
+          {escolhaVinc}{campoEmp}
+          <Text style={s.dica}>💡 Dois vínculos no mesmo mês aparecem separados, mas somam na competência. Valor acima do teto fica guardado como digitado: entra na média só até o teto e indica possível restituição.</Text>
+          <Botoes onCancel={() => setPainel("")} onOk={confirmarMes} busy={busy} />
+        </View>
+      ) : null}
+      {painel === "lote" ? (
+        <View style={s.form} testID="sal-painel-lote">
+          <Text style={s.h}>Lançamento rápido em lote / intervalo</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={f.de} onChangeText={(t) => setF({ ...f, de: mesk(t) })} placeholder="De MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="sal-l-de" />
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={f.ate} onChangeText={(t) => setF({ ...f, ate: mesk(t) })} placeholder="Até MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="sal-l-ate" />
+          </View>
+          <TextInput style={s.in} value={f.valor} onChangeText={(t) => setF({ ...f, valor: t.replace(/[^\d,.]/g, "") })} placeholder="Valor mensal R$" placeholderTextColor={colors.muted} keyboardType="decimal-pad" testID="sal-l-valor" />
+          {escolhaVinc}{campoEmp}
+          {marca(f.usaReaj, () => setF({ ...f, usaReaj: !f.usaReaj }), "Aplicar reajuste anual (%) a cada janeiro", "sal-l-usareaj")}
+          {f.usaReaj ? <TextInput style={s.in} value={f.reaj} onChangeText={(t) => setF({ ...f, reaj: t.replace(/[^\d,]/g, "") })} placeholder="Reajuste anual % (ex.: 5,5)" placeholderTextColor={colors.muted} keyboardType="decimal-pad" testID="sal-l-reaj" /> : null}
+          {marca(f.minimo, () => setF({ ...f, minimo: !f.minimo }), "Não deixar abaixo do salário mínimo de cada ano", "sal-l-minimo")}
+          {marca(f.teto, () => setF({ ...f, teto: !f.teto }), "Limitar ao teto do INSS de cada mês", "sal-l-teto")}
+          <Text style={s.dica}>💡 O lote substitui o que já havia no intervalo para o mesmo vínculo. Depois de aplicar, você vê o valor usado em cada ano.</Text>
+          <Botoes onCancel={() => setPainel("")} onOk={lote} busy={busy} ok="Aplicar em lote" />
+        </View>
+      ) : null}
+      {painel === "colar" ? (
+        <View style={s.form} testID="sal-painel-colar">
+          <Text style={s.h}>Colar dados de planilha / CNIS</Text>
+          <TextInput style={[s.in, { minHeight: 140, textAlignVertical: "top", paddingTop: spacing.sm }]} multiline value={f.texto} onChangeText={(t) => setF({ ...f, texto: t })} placeholder={"01/2024; 7.786,02\n02/2024; 7.786,02"} placeholderTextColor={colors.muted} testID="sal-c-texto" />
+          {escolhaVinc}{campoEmp}
+          <Text style={s.dica}>💡 Uma linha por mês: MM/AAAA e o valor, separados por ponto e vírgula, tabulação ou espaço. Uma 3ª coluna opcional informa a empresa.</Text>
+          <Botoes onCancel={() => setPainel("")} onOk={colar} busy={busy} ok="Lançar linhas" />
+        </View>
+      ) : null}
+      {painel === "limpar" ? (
+        <View style={s.form} testID="sal-painel-limpar">
+          <Text style={s.h}>Limpar intervalo</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={f.de} onChangeText={(t) => setF({ ...f, de: mesk(t) })} placeholder="De MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="sal-x-de" />
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={f.ate} onChangeText={(t) => setF({ ...f, ate: mesk(t) })} placeholder="Até MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="sal-x-ate" />
+          </View>
+          {escolhaVinc}
+          <Text style={s.dica}>💡 Sem vínculo escolhido, apaga todas as competências do intervalo. “Restaurar origem” volta tudo à leitura do documento.</Text>
+          <Botoes onCancel={() => setPainel("")} onOk={limpar} busy={busy} ok="Limpar" />
+        </View>
+      ) : null}
+      {erro ? <Text style={s.erro} testID="sal-erro">{erro}</Text> : null}
+      {ok ? <Text style={s.ok} testID="sal-ok">{ok}</Text> : null}
+      {d.lote?.anos.length ? <Text style={s.info} testID="sal-anos">Reajuste por ano: {d.lote.anos.map((a) => `${a.ano}: ${brl(a.valor)}${a.minimo ? ` (mínimo ${brl(a.minimo)})` : ""}`).join(" · ")}</Text> : null}
+      <Pressable onPress={relatorio} disabled={busy} testID="sal-relatorio" accessibilityRole="button" style={s.relat}><Text style={s.relatT}>📄 Gerar relatório de salários</Text></Pressable>
+      <View style={[s.cards, !largo && s.cardsCol]}>
+        <Card col={!largo} t="Total de competências" v={`${r.competencias} competências`} l1={`${r.com_contribuicao} com contribuição · ${d.lacunas.total} sem recolhimento`} l2="Carência necessária: 180" id="sal-c-total" />
+        <Card col={!largo} t="Média apurada" v={r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(r.media)} l1={`100%: ${brl(r.media_100)} · 80% maiores: ${brl(r.media_80)}`} l2={`${r.na_media} competências na média · valores sem correção`} id="sal-c-media" />
+        <Card col={!largo} t="Teto / limites" v={`${r.acima_teto} acima do teto`} l1={r.abaixo_minimo ? `${r.abaixo_minimo} abaixo do mínimo após a Reforma` : "✓ Sem competências abaixo do mínimo"} l2={r.restituivel ? `Possível restituição: ${brl(r.restituivel)}` : "Sem restituição estimada"} id="sal-c-teto" />
+      </View>
+      <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>
+      <Text style={s.aviso}>Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS.</Text>
+    </View>
+  );
+}
+
+function Botoes({ onCancel, onOk, busy, ok = "Salvar" }: { onCancel: () => void; onOk: () => void; busy: boolean; ok?: string }) {
+  return (
+    <View style={{ flexDirection: "row", gap: spacing.sm }}>
+      <Pressable onPress={onCancel} style={[s.ac, { flex: 1 }]} testID="sal-f-cancelar"><Text style={s.acT}>Cancelar</Text></Pressable>
+      <Pressable onPress={onOk} disabled={busy} style={[s.ac, s.acPrim, { flex: 1 }, busy && { opacity: 0.6 }]} testID="sal-f-salvar"><Text style={[s.acT, { color: colors.onBrandPrimary }]}>{ok}</Text></Pressable>
+    </View>
+  );
+}
+
+function Card({ t, v, l1, l2, id, col }: { t: string; v: string; l1: string; l2: string; id: string; col: boolean }) {
+  return (
+    <View style={[s.card, col && { flexGrow: 0, flexBasis: "auto" }]} testID={id}>
+      <Text style={s.cardT}>{t}</Text>
+      <Text style={s.cardV}>{v}</Text>
+      <Text style={s.tag}>{l1}</Text>
+      <Text style={s.p}>{l2}</Text>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  wrap: { gap: spacing.md },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  p: { fontSize: fontSize.sm, color: colors.muted },
+  lab: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  linhaOp: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  op: { minHeight: 44, justifyContent: "center", flexShrink: 1, maxWidth: "100%", paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  opOn: { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  opT: { fontSize: fontSize.sm, color: colors.onSurface, flexShrink: 1 },
+  opTOn: { fontWeight: "800", color: colors.brandPrimary },
+  marca: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
+  caixa: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.border, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  caixaOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  caixaT: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: 14 },
+  lacuna: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.warning, backgroundColor: colors.surface },
+  area: { gap: spacing.md },
+  tab: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, overflow: "hidden" },
+  lin: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderColor: colors.border, minHeight: 52 },
+  linSel: { backgroundColor: colors.warningContainer, borderLeftWidth: 3, borderLeftColor: colors.brandPrimary },
+  cab: { borderTopWidth: 0, backgroundColor: colors.surfaceSecondary },
+  cel: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, fontSize: fontSize.sm, color: colors.onSurface },
+  celCab: { fontWeight: "800" },
+  celV: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs, paddingHorizontal: spacing.sm },
+  selo: { fontSize: 12, fontWeight: "700", paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: 999, overflow: "hidden" },
+  seloDoc: { backgroundColor: colors.brandTertiary, color: colors.brandPrimary },
+  seloMan: { backgroundColor: colors.warningContainer, color: colors.warning },
+  link: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  acoes: { gap: spacing.sm },
+  ac: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  acPrim: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  acExc: { backgroundColor: colors.surface, borderColor: colors.error },
+  acT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  form: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  in: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
+  info: { padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, fontSize: fontSize.sm, color: colors.onSurface, overflow: "hidden" },
+  cards: { flexDirection: "row", gap: spacing.md },
+  cardsCol: { flexDirection: "column", alignItems: "stretch" },
+  card: { flex: 1, gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  cardT: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "700" },
+  cardV: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  eleOk: { borderColor: colors.success, color: colors.onSurface },
+  eleNao: { borderColor: colors.warning, color: colors.onSurface, backgroundColor: colors.warningContainer },
+  tag: { alignSelf: "stretch", flexShrink: 0, fontSize: 12, fontWeight: "700", color: colors.onSurface, backgroundColor: colors.surfaceSecondary, padding: spacing.xs, borderRadius: radius.sm, overflow: "hidden" },
+  dica: { fontSize: fontSize.sm, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: spacing.sm, borderRadius: radius.md, overflow: "hidden" },
+  relat: { minHeight: 56, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.success, paddingHorizontal: spacing.lg },
+  relatT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSuccess },
+  erro: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },
+  ok: { fontSize: fontSize.sm, fontWeight: "700", color: colors.success },
+  aviso: { fontSize: 12, color: colors.muted },
+});

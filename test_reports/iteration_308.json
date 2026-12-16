@@ -1,0 +1,46 @@
+{
+  "summary": "Tested Tempo de contribuição (/periodos) through the backend over the public URL and the UI on web (390px and 1920px), as a new TEST_ consumer and as the test office owner. WORKING: (1) Especial: per-f-grau-15/20/25 show the index (M 2,33/1,75/1,4; F 2/1,5/1,2), and it changes live with per-sexo. The row reads 'Especial 25 anos · índice 1,4'. The backend ignores any typed index and uses the table value. Without a grau the backend returns TP-02. Conversion stops at 13/11/2019: a period after that is not projected. (2) per-c-tempo shows '(com projeção)' and per-c-tempo-sem shows the time without projection, only when the two differ. (3) Deficiência: man, 1 comum period without deficiência from 01/01/2010 to 31/12/2019, alvo grave: 3652 days become 2593 (0,71), 'Necessário: 25 anos (deficiência grave)'. Period moderada with alvo grave gives 0,86. Woman, period grave with alvo leve gives 1,4 and 28 anos. (4) per-relatorio is green (rgb 30,107,71), 56px tall, full width and above the cards. It calls window.open with /api/periodos/pdf/<ticket>, which returns a 200 PDF (86 KB) with 'Tempo com projeção' and 'Tempo sem projeção'. A bad ticket returns 401. (5) iter307 fixes are confirmed: per-nasc is masked and saves as soon as it is complete (the Idade card updates on web); per-direto saves on blur and persists after reload. In Dividir, the 2nd half starts as Especial with the same grau, and the corte and inicio2 fields fill each other. An incomplete date shows per-erro and the form stays open. The office case with a CNIS in DD/MM/AAAA starts with rows 'Documento: CNIS pág. 3' and 'Documento: CNIS', and opening it writes nothing to the database. per-modo-periodos wraps at 390px. BROKEN: (A) CRITICAL: a birth date that does not exist (e.g. 31/02/1960) passes the regex. _per_resumo then raises ValueError and returns 500, after the value has already been saved. From then on GET also returns 500, the screen only shows 'HTTP 500' and the user cannot recover it. (B) MEDIUM: a CNIS vínculo with empty 'fim' and 'ultima' in mm/aaaa (the format PROMPT_CNIS returns for open vínculos) is silently dropped from the prefill. (C) MINOR: at 390px the 'Faltam ...' tag in the stacked per-c-tempo card is still clipped (height 16, scrollHeight 30). Backend: tests/test_casos_trilha.py 6/6 and the new tests/test_periodos_iter308_http.py 15/16 (the only failure is bug A).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PUT/GET /api/casos/{id}/periodos", "issue": "nascimento '1980-02-31' (or 31/02 typed in per-nasc) passes the pattern, is saved, then _per_resumo calls date.fromisoformat and raises ValueError (server.py ~line 28519), so the response is 500. Every later GET also returns 500 and the screen is stuck on 'HTTP 500'. Validate real dates in PeriodosIn (nascimento, inicio, fim) with a field_validator that returns 422, and guard _per_resumo.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "_per_carregar (office CNIS prefill)", "issue": "A vínculo with fim '' and ultima 'mm/aaaa' (PROMPT_CNIS format at server.py:15517) gives fim='06/2012', which fails the ISO regex, so the vínculo is dropped silently. Map mm/aaaa to the last day of that month, as _vin.fim_pela_ultima does. Only a missing fim and ultima should fall back to today."},
+      {"endpoint": "PUT /api/casos/{id}/periodos", "issue": "Period dates that do not exist (e.g. 2020-02-31) are accepted and then silently left out of the total by the try/except in _per_resumo, but they still appear in the table and the PDF."},
+      {"endpoint": "_per_pdf", "issue": "The PDF shows 'índice 1.4' with a dot. The app uses a comma (1,4)."},
+      {"endpoint": "_per_resumo fmt()", "issue": "Plural is wrong: '1 dias', '1 meses' (e.g. '7 anos, 1 meses e 8 dias')."},
+      {"endpoint": "_per_carregar", "issue": "The CNIS leitura also has nascimento and sexo, but they are not used to prefill the office case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Cartao per-c-tempo (stacked, 390px)", "issue": "The 'Faltam X anos, Y meses e Z dias' tag (tagR) wraps to 2 lines but is clipped to 1 line (height 16, scrollHeight 30) and overlaps 'Necessário'. This was reported in iter307 and is still not fixed.", "testID": "per-c-tempo", "priority": "MEDIUM"},
+      {"component": "per-nasc", "issue": "An impossible date (31/02/1960) is sent to the backend without a check and breaks the screen (see critical). The front end should check the date is real before saving and show per-erro.", "testID": "per-nasc", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tempo de contribuição 390px", "issues": ["The per-relatorio label wraps to 2 lines and is left-aligned. Add textAlign:'center' to relatT or shorten the label.", "The empty-table message 'Nenhum período ainda...' is cut inside the horizontal ScrollView."]},
+      {"screen": "Tempo de contribuição 1920px", "issues": ["The per-nasc input stretches about 1390px wide. A maxWidth of about 280 would fit better."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_periodos_iter308_http.py", "/app/backend/tests/test_casos_trilha.py", "/app/test_reports/pytest/iter308_periodos.xml"],
+  "action_items": [
+    "CRITICAL: Validate real calendar dates (nascimento, inicio, fim) in PeriodosIn with a field_validator and date.fromisoformat, returning 422 with a code/texto. Make _per_resumo tolerate a bad nascimento so records already stored do not keep returning 500. In the front end, check the date before salvar in per-nasc and the forms.",
+    "MEDIUM: In _per_carregar, when fim is empty, turn ultima 'mm/aaaa' (and ISO 'aaaa-mm-01') into the last day of that month. Use today only when both are missing.",
+    "MEDIUM: Fix the clipped tagR in the stacked cards. Remove the fixed line clipping and allow it to wrap (e.g. alignSelf flex-start with flexShrink, no overflow hidden on the height).",
+    "LOW: Use a comma for the index in the PDF, fix the plural in fmt() ('1 dia', '1 mês'), center the per-relatorio text, and prefill nascimento and sexo from the CNIS leitura."
+  ],
+  "critical_code_review_comments": [
+    "server.py _per_resumo line ~81: date.fromisoformat(d['nascimento']) has no try/except, while the period loop has one. This is inconsistent and is the root cause of the 500.",
+    "PeriodosIn only checks dates with a regex. A pattern check is not date validation.",
+    "On blur, per-nasc with a partial date (e.g. '10/05') saves nascimento '' and silently clears the stored date."
+  ],
+  "updated_files": ["/app/backend/tests/test_periodos_iter308_http.py (new)"],
+  "success_rate": {"backend": "94% (15/16 HTTP + 6/6 in-process)", "frontend": "92% (all requested flows pass; invalid-date crash and clipped tag fail)"},
+  "seed_data_creation": "Created TEST_ consumer user_88a1eac5e5d6 (ui_setup_iter302.py); its casos_periodos record and the user were deleted. Planted TEST_doc308 office_client_cnis for oc_04be4bec1fb4 and deleted it by doc_id. casos_periodos for case_273b615e59d8 is still 0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Consumer: python backend/tests/ui_setup_iter302.py, then set localStorage 'inss_facil_token' = JSON.stringify(token) from /tmp/ui302.json and open /periodos?caso=meu-caso. The first time, go through private-ack-check/terms (position 30,30), private-ack-confirm, perfil-consumidor and consentimento-ia-concordo. Office: run ui_iter307_owner_token.py, inject the token the same way and open /periodos?caso=case_273b615e59d8 directly (it works). aria-selected is not rendered for per-* options; check the backgroundColor rgb(227,238,240) instead. test_periodos_iter308_http.py needs /tmp/ui302.json. The test_nascimento_data_invalida_nao_500 test checks bug A. Cleanup: delete casos_periodos {chave:'u:<uid>'}, then run ui_setup_iter302.py cleanup.",
+  "rca_of_issue": "Bug A, reproduction: PUT /api/casos/meu-caso/periodos with nascimento '1980-02-31' gives 500, and then GET also gives 500 (backend.err.log shows 'ValueError: day is out of range for month' at _per_resumo nb = _d.fromisoformat(...)). Cause: update_one runs before _per_resumo, so the bad value is already saved. Fix: validate in Pydantic (422) and guard _per_resumo."
+}

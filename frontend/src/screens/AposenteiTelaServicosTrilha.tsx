@@ -514,6 +514,13 @@ export const GRUPOS_FINALIDADE: GrupoFinalidadeConfig[] = [
   },
 ];
 
+/** Data do evento DD/MM/AAAA (ou vazia = hoje) em ISO, para as tabelas e a Selic da data certa. */
+export function isoDataEvento(v?: string): string {
+  const m = (v || "").trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const d = m ? new Date(`${m[3]}-${m[2]}-${m[1]}T12:00:00Z`) : null;
+  return d && !isNaN(d.getTime()) && d.toISOString().slice(5, 7) === m![2] ? d.toISOString() : new Date().toISOString();
+}
+
 export const CATALOGO_SERVICOS_APOSENTEI: ServicoAposenteiItem[] = [
   {
     slug: "restituicao-contribuicao-acima-do-teto",
@@ -540,6 +547,12 @@ export const CATALOGO_SERVICOS_APOSENTEI: ServicoAposenteiItem[] = [
         tipo: "texto",
       },
       {
+        key: "data_evento_teto",
+        label: "Data do evento: pedido ou pagamento da restituição (DD/MM/AAAA)",
+        placeholder: "Vazio = hoje",
+        tipo: "texto",
+      },
+      {
         key: "soma_bases_teto",
         label: "Soma das bases concomitantes nos documentos (R$)",
         placeholder: "Ex.: 12500.00",
@@ -547,13 +560,13 @@ export const CATALOGO_SERVICOS_APOSENTEI: ServicoAposenteiItem[] = [
       },
       {
         key: "aliquota_teto",
-        label: "Alíquota aplicada (%)",
+        label: "Alíquota aplicada (%) · preenchida pela tabela da competência",
         placeholder: "Ex.: 14",
         tipo: "numero_brl",
       },
       {
         key: "selic_estimada_pct",
-        label: "Selic aplicada no período (%)",
+        label: "Selic acumulada (%) · preenchida pelo Banco Central até a data do evento",
         placeholder: "Ex.: 5.40",
         tipo: "numero_brl",
       },
@@ -1435,7 +1448,7 @@ export function apurarRestituicaoTetoPorDocumentos(
     foraPrazoCincoAnos,
     origemTeto: usaTetoDocumento ? "documento" : "tabela_oficial",
     memoriaCalculo: {
-      versaoTabelaTeto: TABELA_TETO_VERSAO,
+      versaoTabelaTeto: `Tabela oficial do RGPS da competência ${competencia} (tetos anuais; ${TABELA_TETO_VERSAO} para 2026)`,
       apuradoEm: new Date().toISOString(),
       documentoOrigem: opcoes.documentoOrigem,
       paginaOrigem: opcoes.paginaOrigem,
@@ -2829,7 +2842,7 @@ function CartaoTrilha({
           ),
         },
         {
-          dataReferenciaIso: "2026-12-16",
+          dataReferenciaIso: isoDataEvento(valoresServico.data_evento_teto),
           documentoOrigem:
             valoresServico.base_cnis ||
             `Caso ${casoId} · ${servicoAtual.nome}`,
@@ -3684,6 +3697,37 @@ export function AposenteiTelaServicosTrilha({
     () => valoresPorSlug[servicoAtual.slug] || {},
     [valoresPorSlug, servicoAtual.slug]
   );
+  const autoIndices = useRef<Record<string, string>>({});
+  const [fonteIndices, setFonteIndices] = useState("");
+  const compTeto = (valoresServico.competencia_teto || "").trim();
+  const eventoTeto = valoresServico.data_evento_teto || "";
+  const valoresRef = useRef(valoresServico);
+  valoresRef.current = valoresServico;
+  useEffect(() => {
+    // Alíquota e Selic vêm sozinhas pela competência e pela data do evento; valor digitado pela pessoa não é sobrescrito.
+    if (!servicoAtual.apuracaoTetoDocumental || !/^(0[1-9]|1[0-2])\/\d{4}$/.test(compTeto)) return;
+    const ev = isoDataEvento(eventoTeto).slice(0, 10);
+    let vivo = true;
+    const t = setTimeout(() => {
+      api<{ aliquota_pct: number | null; selic_pct: number | null; fontes: { aliquota: string; selic: string } }>(`/indices/sugestao?competencia=${encodeURIComponent(compTeto)}&evento=${ev}`)
+        .then((x) => {
+          if (!vivo) return;
+          const v = valoresRef.current;
+          const novos: Record<string, string> = {};
+          const pode = (k: string) => !(v[k] || "").trim() || v[k] === autoIndices.current[k];
+          for (const [k, val] of [["aliquota_teto", x.aliquota_pct], ["selic_estimada_pct", x.selic_pct]] as [string, number | null][]) {
+            if (!pode(k)) continue;
+            const alvo = val == null ? "" : String(val).replace(".", ",");  // sem dado para a nova data: limpa o que era automático
+            if ((v[k] || "") !== alvo) novos[k] = alvo;
+            autoIndices.current[k] = alvo;
+          }
+          setFonteIndices(`Preenchido automaticamente: alíquota (${x.fontes.aliquota}); Selic (${x.fontes.selic}).`);
+          if (Object.keys(novos).length) setValoresPorSlug((prev) => ({ ...prev, [servicoAtual.slug]: { ...(prev[servicoAtual.slug] || {}), ...novos } }));
+        })
+        .catch(() => {});
+    }, 400);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [servicoAtual.apuracaoTetoDocumental, servicoAtual.slug, compTeto, eventoTeto]);
   const checklistServico = useMemo(
     () => checklistPorSlug[servicoAtual.slug] || {},
     [checklistPorSlug, servicoAtual.slug]
@@ -3707,7 +3751,7 @@ export function AposenteiTelaServicosTrilha({
           ),
         },
         {
-          dataReferenciaIso: "2026-12-16",
+          dataReferenciaIso: isoDataEvento(valoresServico.data_evento_teto),
           documentoOrigem:
             valoresServico.base_cnis ||
             `Caso ${casoId} · ${servicoAtual.nome}`,
@@ -4237,6 +4281,27 @@ export function AposenteiTelaServicosTrilha({
               onConfirmarEnvioProtocolo={protocolarOuConsultar}
               onConcluirServico={concluirEtapaServico}
             />
+            {servicoAtual.apuracaoTetoDocumental && fonteIndices ? (
+              <Text testID="trilha-indices-auto" style={{ fontSize: fontSize.sm, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: spacing.sm, borderRadius: radius.md, overflow: "hidden" }}>
+                💡 {fonteIndices} Você pode corrigir os valores; o que digitar não é trocado.
+              </Text>
+            ) : null}
+            <Pressable
+              testID="trilha-abrir-periodos"
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: "/periodos", params: { caso: casoId } } as never)}
+              style={styles.btnPeriodos}
+            >
+              <Text style={styles.btnPeriodosTxt}>Tempo de contribuição: vínculos e períodos →</Text>
+            </Pressable>
+            <Pressable
+              testID="trilha-abrir-salarios"
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: "/salarios", params: { caso: casoId } } as never)}
+              style={styles.btnPeriodos}
+            >
+              <Text style={styles.btnPeriodosTxt}>Salários de contribuição: mês a mês e em lote →</Text>
+            </Pressable>
             {casoId !== "meu-caso" ? (
               <IntegraNaTrilha casoId={casoId} codigo={resolverCodigoBackendServico(servicoAtual)} />
             ) : null}
@@ -4790,6 +4855,17 @@ const styles = StyleSheet.create({
   etapaBolaTxtOn: { color: colors.onBrandPrimary },
   etapaNome: { fontSize: 12, fontWeight: "700", color: colors.muted },
   etapaNomeOn: { color: colors.onSurface, fontWeight: "800" },
+  btnPeriodos: {
+    minHeight: 48,
+    justifyContent: "center",
+    paddingHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.brandPrimary,
+    backgroundColor: colors.surface,
+  },
+  btnPeriodosTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
   etapaVoltar: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   etapaVoltarTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
 

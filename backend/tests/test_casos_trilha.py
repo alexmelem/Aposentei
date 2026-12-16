@@ -107,3 +107,37 @@ def test_integra_na_trilha_sem_procuracao(mundo):
         assert run(req("GET", "/api/casos/case_outro/servicos/consulta-situacao-fiscal/integra", a)).status_code == 404
     finally:
         server.app.dependency_overrides.pop(server.office_ctx, None)
+
+
+def test_periodos_dividir_restaurar_resumo(mundo):
+    a, b = mundo["a"]["tok"], mundo["b"]["tok"]
+    base = "/api/casos/meu-caso/periodos"
+    r = run(req("GET", base, a)).json()
+    assert r["periodos"] == [] and r["resumo"]["carencia"]["meses"] == 0
+    ps = [{"pid": "m1", "inicio": "2010-01-01", "fim": "2014-12-31", "empresa": "X", "tipo": "comum"},
+          {"pid": "m2", "inicio": "2015-01-01", "fim": "2019-12-31", "empresa": "X", "tipo": "especial", "grau": "25"}]
+    r = run(req("PUT", base, a, {"periodos": ps, "nascimento": "1960-05-01", "sexo": "M"})).json()
+    assert r["resumo"]["carencia"]["meses"] == 120 and r["resumo"]["tempo"]["dias"] > 3650 and r["resumo"]["idade"]["atingido"]
+    assert r["resumo"]["tempo"]["projetado"] and r["resumo"]["tempo"]["dias"] > r["resumo"]["tempo"]["dias_sem"]
+    assert run(req("PUT", base, a, {"periodos": [{**ps[1], "grau": ""}]})).json()["detail"]["codigo"] == "TP-02"
+    # deficiência grave pretendida: período sem deficiência vale 0,71 (homem)
+    r2 = run(req("PUT", base, a, {"periodos": [ps[0]], "sexo": "M", "deficiencia_alvo": "grave"})).json()["resumo"]["tempo"]
+    assert abs(r2["dias"] - round(r2["dias_sem"] * 0.71)) <= 2 and "25 anos" in r2["necessario"]
+    assert run(req("PUT", base, a, {"periodos": [{**ps[0], "fim": "2009-01-01"}]})).json()["detail"]["codigo"] == "TP-01"
+    assert run(req("POST", base + "/restaurar?pid=m1", a)).json()["detail"]["codigo"] == "TP-03"
+    assert run(req("GET", base, b)).json()["periodos"] == []  # cada usuário tem o próprio caso
+    pdf = run(req("GET", base + "/relatorio.pdf", a))
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    assert run(req("POST", base + "/restaurar", a)).json()["periodos"] == []  # Limpar volta à leitura original (vazia)
+
+
+def test_regras_e_deficiencia_com_data(mundo):
+    a = mundo["a"]["tok"]
+    base = "/api/casos/meu-caso/periodos"
+    assert run(req("PUT", base, a, {"periodos": [], "nascimento": "1960-02-31"})).json()["detail"]["codigo"] == "TP-05"
+    ps = [{"pid": "r1", "inicio": "1990-01-01", "fim": "2005-12-31", "tipo": "rural"},
+          {"pid": "d1", "inicio": "2006-01-01", "fim": "2019-12-31", "tipo": "comum", "deficiencia": "grave", "def_inicio": "2013-01-01"}]
+    r = run(req("PUT", base, a, {"periodos": ps, "nascimento": "1955-01-01", "sexo": "M", "deficiencia_alvo": "grave"})).json()["resumo"]
+    nomes = {x["regra"]: x for x in r["regras"]}
+    assert nomes["Rural por idade"]["cumpre"] and nomes["Híbrida (rural + urbana)"]["cumpre"] and r["melhor"]
+    assert r["tempo"]["dias"] < r["tempo"]["dias_sem"]  # antes de 2013 o comum vale 0,71

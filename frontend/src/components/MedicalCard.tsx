@@ -7,7 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 /** Benefícios em que o laudo médico é a prova principal. */
 export const MEDICAL_BENEFITS = ["auxilio_doenca", "auxilio_acidente", "aposentadoria_invalidez", "bpc", "aposentadoria_pcd"];
 
-/** Cartão "Consulta médica pelo app": leva para a área médica (enviar laudo ou agendar consulta com médico cadastrado). */
+/** Cartão de orientação: lembra que o INSS pede laudo médico com CID e leva o cliente a enviar o laudo em Documentos. */
 export function MedicalCard({ testID = "medical-card" }: { testID?: string }) {
   return (
     <View style={styles.card} testID={testID}>
