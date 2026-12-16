@@ -26104,22 +26104,42 @@ def _sid(p="s"):
     return f"{p}{uuid.uuid4().hex[:10]}"
 
 
+def _sal_de_vinculos(vinculos: list, doc: str) -> list:
+    orig = []
+    for i, v in enumerate(vinculos or []):
+        for j, x in enumerate((v or {}).get("remuneracoes") or []):
+            if isinstance(x, dict) and _sal.comp(x.get("competencia")):
+                orig.append({"sid": f"o{i + 1}_{j + 1}", "competencia": _sal.ct(_sal.comp(x["competencia"])), "valor": round(float(_mot._n(x.get("valor"))), 2),
+                             "empresa": str(v.get("empregador") or "")[:160], "vinculo": "", "origem": "documento", "documento": doc,
+                             "pagina": str(x.get("pagina") or v.get("pagina") or ""), "lote": "", "ajustado": False, "desconsiderar": False})
+    return orig
+
+
+async def _sal_cnis(dc: dict) -> list:
+    """Salários lidos do CNIS: no escritório, a leitura do CNIS do cliente; no consumidor, o CNIS enviado em Documentos (extrato digital, sem gastar IA)."""
+    if dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        cn = await db.office_client_cnis.find_one({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "leitura.vinculos": 1}) if c else None
+        return _sal_de_vinculos(((cn or {}).get("leitura") or {}).get("vinculos"), "CNIS")
+    docs = await _docs_de(dc["user_id"], "cnis") if dc.get("user_id") else []
+    if not docs:
+        return []
+    with suppress(Exception):
+        lc = await _ler_doc(docs[0], _ficha.PROMPT_CNIS, "leitura_ficha", sem_ia=True)
+        return _sal_de_vinculos((lc or {}).get("vinculos"), f"CNIS ({docs[0].get('filename') or 'documento'})"[:80])
+    return []
+
+
 async def _sal_carregar(dc: dict) -> dict:
     f = {"chave": dc["chave"], "caso_id": dc["caso_id"]}
     doc = await db.casos_salarios.find_one(f, {"_id": 0})
     if doc:
         return doc
-    orig = []
-    if dc.get("office_id"):  # escritório: parte das remunerações lidas do CNIS do cliente
-        c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
-        cn = await db.office_client_cnis.find_one({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "leitura.vinculos": 1}) if c else None
-        for i, v in enumerate(((cn or {}).get("leitura") or {}).get("vinculos") or []):
-            for j, x in enumerate(v.get("remuneracoes") or []):
-                if isinstance(x, dict) and _sal.comp(x.get("competencia")):
-                    orig.append({"sid": f"o{i + 1}_{j + 1}", "competencia": _sal.ct(_sal.comp(x["competencia"])), "valor": round(float(_mot._n(x.get("valor"))), 2),
-                                 "empresa": str(v.get("empregador") or "")[:160], "vinculo": f"c{i + 1}", "origem": "documento", "documento": "CNIS",
-                                 "pagina": str(x.get("pagina") or v.get("pagina") or ""), "lote": "", "ajustado": False, "desconsiderar": False})
-    return {**f, "itens": orig, "originais": orig, "regra": "ec103"}
+    orig = await _sal_cnis(dc)
+    novo = {**f, "itens": orig, "originais": orig, "regra": "ec103"}
+    if orig or (not dc.get("office_id") and dc.get("user_id") and await _docs_de(dc["user_id"], "cnis")):  # já leu o CNIS: guarda para não reler a cada abertura
+        await db.casos_salarios.update_one(f, {"$setOnInsert": {**novo, "created_at": now_utc(), "updated_at": now_utc()}}, upsert=True)
+    return novo
 
 
 async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] = None) -> dict:
@@ -26133,11 +26153,61 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     corr = None
     if dib:
         corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
-    return {"dib": dib, "correcao": corr, "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
+    res_ = _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)
+    return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios(per, res_, corr, dib, hoje), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
             "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
                       "alertas": [x for x in r_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
             "vinculos": [{"pid": p["pid"], "empresa": p.get("empresa") or "", "inicio": p["inicio"], "fim": p["fim"], "desconsiderar": bool(p.get("desconsiderar"))} for p in pers],
             **(extra or {})}
+
+
+def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) -> dict:
+    """Valor estimado em cada regra que o segurado cumpre (EC 103/2019, art. 26; LC 142/2013, arts. 8º e 9º; Lei 8.213/1991, art. 50),
+    com piso no salário mínimo e limite no teto do mês da DIB. Estimativa de apoio, não é o cálculo oficial do INSS."""
+    from datetime import date as _d
+    rp = _per_resumo(per)
+    F = per.get("sexo") == "F"
+    base = corr or res
+    m100, m80 = base.get("media_100") or 0, base.get("media_80") or 0
+    ref = _d.fromisoformat(dib) if dib else hoje
+    c = (ref.year, ref.month)
+    piso, teto = _sal.sm(c) or 0, _sal.teto(c) or 0
+    anos_tc = (rp["tempo"]["dias_sem"] or 0) / 365.25
+    contrib = res.get("com_contribuicao") or 0
+    tem_pcd = bool(per.get("deficiencia_alvo") or any(p.get("deficiencia") for p in per.get("periodos") or []))
+    def v(media, coef):
+        x = media * coef
+        return round(min(max(x, piso), teto) if teto else max(x, piso), 2)
+    out = []
+    for g in rp["regras"]:
+        n, coef, media, fund = g["regra"], None, m100, ""
+        if "deficiência" in n and not tem_pcd:
+            continue  # sem deficiência informada, a regra não se aplica
+        if n.startswith(("Idade urbana", "Híbrida", "Professor")):
+            lim = 15 if (F and not n.startswith("Professor")) else 20  # EC 103/2019, art. 26, § 5º: base de 15 anos só para a mulher na regra de idade
+            coef, fund = 0.6 + 0.02 * max(0, int(anos_tc) - lim), f"60% + 2% por ano acima de {lim} anos (EC 103/2019, art. 26)"
+        elif n.startswith("Especial"):
+            esp = g["tempo"]
+            lim = 15 if n.startswith("Especial 15") else 20
+            coef, fund = 0.6 + 0.02 * max(0, int(esp) - lim), f"60% + 2% por ano acima de {lim} anos de atividade especial (EC 103/2019, art. 26, § 5º)"
+        elif "deficiência" in n and "por tempo" in n:
+            coef, media, fund = 1.0, m80, "100% da média dos 80% maiores (LC 142/2013, art. 8º, I)"
+        elif "deficiência por idade" in n:
+            coef, media, fund = min(1.0, 0.7 + 0.01 * (contrib // 12)), m80, "70% + 1% a cada 12 contribuições (LC 142/2013, art. 8º, IV)"
+        if n.startswith("Rural"):
+            out.append({"regra": n, "cumpre": g["cumpre"], "valor": round(piso, 2), "coeficiente": None, "media": None, "fundamento": "Um salário mínimo (Lei 8.213/1991, art. 39, I)", "falta": g["falta"]})
+        elif coef is not None:
+            out.append({"regra": n, "cumpre": g["cumpre"], "valor": v(media, coef), "coeficiente": round(coef * 100, 1), "media": media, "fundamento": fund, "falta": g["falta"]})
+    el = _sal_elegibilidade(per)
+    if el["direito_adquirido"]["cumpre"]:
+        out.append({"regra": "Direito adquirido até 13/11/2019", "cumpre": True, "valor": v(m80, 1.0), "coeficiente": 100.0, "media": m80,
+                    "fundamento": "Média dos 80% maiores; sem fator previdenciário só se atingiu os pontos (86/96) em 2019, senão o INSS aplica o fator, que não está nesta estimativa",
+                    "falta": ""})
+    ok = [x for x in out if x["cumpre"]]
+    melhor = max(ok, key=lambda x: x["valor"])["regra"] if ok else None
+    for x in out:
+        x["melhor"] = x["regra"] == melhor
+    return {"itens": out, "melhor": melhor, "referencia": ref.isoformat(), "corrigida": bool(corr), "piso": piso, "teto": teto}
 
 
 def _sal_elegibilidade(per: dict) -> dict:
@@ -26193,6 +26263,31 @@ async def caso_salarios_salvar(caso_id: str, b: SalariosIn, user=Depends(get_use
 
 def _mesmo_vinculo(x: dict, empresa: str, vinculo: str) -> bool:
     return (vinculo and x.get("vinculo") == vinculo) or (not vinculo and (x.get("empresa") or "").strip().lower() == empresa.strip().lower())
+
+
+@api.post("/casos/{caso_id}/salarios/importar-cnis")
+async def caso_salarios_importar(caso_id: str, user=Depends(get_user)):
+    """Traz de novo os salários do CNIS mais recente: troca os que vieram de documento e mantém os lançados à mão."""
+    dc = await _caso_dono(caso_id, user)
+    orig = await _sal_cnis(dc)
+    if not orig and not dc.get("office_id") and await _docs_de(dc["user_id"], "cnis"):
+        raise HTTPException(status_code=422, detail={"codigo": "SC-09", "texto": "O CNIS enviado parece ser uma imagem (escaneado) e não dá para ler sem IA. Envie o PDF baixado do Meu INSS ou use a leitura por IA na Simulação."})
+    if not orig:
+        raise HTTPException(status_code=404, detail={"codigo": "SC-08", "texto": "Nenhum CNIS com salários encontrado. Envie o extrato do CNIS (PDF do Meu INSS) em Documentos."})
+    atual = await _sal_carregar(dc)
+    manuais = [x for x in atual.get("itens") or [] if x.get("origem") != "documento" or x.get("ajustado")]
+    def nrm(e):
+        return re.sub(r"\b(ltda|s/?a|me|epp|eireli)\b|[^a-z0-9 ]", " ", (e or "").lower()).split()
+    def mesmo(a, b):
+        a, b = nrm(a), nrm(b)
+        return bool(a and b) and (a[:len(b)] == b or b[:len(a)] == a)  # "Alfa" e "ALFA LTDA" são o mesmo empregador
+    por_mes = {}
+    for x in manuais:
+        por_mes.setdefault(x["competencia"], []).append(x.get("empresa") or "")
+    itens = manuais + [o for o in orig if not any(mesmo(o["empresa"], e) or not e for e in por_mes.get(o["competencia"], []))]
+    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"itens": itens, "originais": orig, "regra": atual.get("regra") or "ec103",
+                                       "dib": atual.get("dib") or "", "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+    return await _sal_saida(dc, None, {"importados": len(orig)})
 
 
 @api.put("/casos/{caso_id}/salarios/dib")
@@ -26320,7 +26415,9 @@ async def caso_salarios_pdf(ticket: str):
                       {"rotulo": "Competências", "valor": str(rs["competencias"]), "nota": f"{rs['na_media']} na média · {rs['acima_teto']} acima do teto"}]
                      + ([{"rotulo": "Média corrigida até a DIB", "valor": brl(o["correcao"]["media"]), "nota": f"DIB {'/'.join(reversed(o['dib'].split('-')))} · INPC/IGP-DI"
                           + ("" if o["correcao"]["completa"] else " · faltam índices de alguns meses")}] if o.get("correcao") else []),
-           "achados": [{"nivel": "ok" if a.startswith("Salários corrigidos") else "alerta", "texto": a} for a in rs["alertas"]],
+           "achados": [{"nivel": "ok", "texto": f"{'★ MELHOR · ' if b_['melhor'] else ''}{b_['regra']}: {brl(b_['valor'])}. " + (f"{b_['coeficiente']:g}% da média · ".replace(".", ",") if b_.get("coeficiente") else "") + b_["fundamento"]}
+                       for b_ in (o.get("beneficios") or {}).get("itens", []) if b_["cumpre"]]
+                      + [{"nivel": "ok" if a.startswith("Salários corrigidos") else "alerta", "texto": a} for a in rs["alertas"]],
            "tabela": {"titulo": "Competências (vínculos da mesma competência somados)", "colunas": ["Competência", "Vínculos", "Soma", "Teto", "Na média", "Situação"], "linhas": linhas},
            "aviso": "Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS."}
     pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Salários de contribuição", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))

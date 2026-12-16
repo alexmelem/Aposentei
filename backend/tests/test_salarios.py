@@ -89,3 +89,14 @@ def test_rotas(tok):
     link = run(req("POST", f"{u}/salarios/relatorio-link", tok)).json()["url"]
     pdf = run(req("GET", link, tok))
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+
+
+def test_beneficios_e_melhor(tok):
+    u = "/api/casos/meu-caso"
+    run(req("PUT", f"{u}/periodos", tok, {"sexo": "M", "nascimento": "1955-01-01", "periodos": [{"pid": "p1", "inicio": "2000-01-01", "fim": "2024-12-31", "empresa": "Alfa"}]}))
+    run(req("POST", f"{u}/salarios/lote", tok, {"de": "01/2000", "ate": "12/2024", "valor": 3000, "empresa": "Alfa", "vinculo": "p1"}))
+    b = run(req("GET", f"{u}/salarios", tok)).json()["beneficios"]
+    idade = next(x for x in b["itens"] if x["regra"].startswith("Idade urbana"))
+    assert idade["cumpre"] and idade["coeficiente"] == 70.0 and b["melhor"]  # 25 anos: 60% + 2% x 5
+    assert sum(1 for x in b["itens"] if x["melhor"]) == 1
+    assert run(req("POST", f"{u}/salarios/importar-cnis", tok)).status_code == 404

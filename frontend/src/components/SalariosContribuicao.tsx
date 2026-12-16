@@ -6,7 +6,10 @@ import { api, API_URL } from "@/src/utils/api";
 type It = { sid: string; competencia: string; valor: number; empresa: string; vinculo: string; origem: string; documento: string; pagina: string; lote: string; ajustado: boolean; desconsiderar: boolean };
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
+type Ben = { regra: string; cumpre: boolean; valor: number; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean };
 type Dados = {
+  beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number };
+  importados?: number;
   dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
   itens: It[]; regra: string; regras: Record<string, string>; originais_ids: string[]; vinculos: Vin[];
@@ -102,6 +105,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
   const acoes: [string, string, () => void][] = [
     ["+ Incluir salário", "sal-incluir", () => abrir("incluir")], ["Lançar em lote", "sal-lote", () => { setAba("lote"); abrir("lote"); }], ["Colar planilha / CSV", "sal-colar", () => { setAba("lote"); abrir("colar"); }],
     ["Alterar competência", "sal-alterar", () => abrir("alterar")], ["Excluir selecionado", "sal-excluir", () => { if (!selI) { setErro("Toque numa competência da tabela primeiro."); return; } salvar(d.itens.filter((x) => x.sid !== sel)); setSel(""); }],
+    ["Importar do CNIS", "sal-importar", () => rodar(post("/importar-cnis"), (x) => `${x.importados || 0} salários trazidos do CNIS; os lançados à mão foram mantidos.`)],
     ["Limpar intervalo", "sal-limpar", () => abrir("limpar")], [confRest ? "Confirmar: voltar ao documento" : "Restaurar origem", "sal-restaurar", () => { if (!d.originais_ids.length) { setErro("Não há leitura de documento para restaurar: os salários lançados à mão foram mantidos."); return; } if (!confRest) { setConfRest(true); setOk("Toque de novo para confirmar: os ajustes manuais, lotes e linhas coladas serão apagados."); return; } setConfRest(false); rodar(post("/restaurar")); }],
     [selI?.desconsiderar ? "Voltar a considerar vínculo" : "Desconsiderar vínculo", "sal-desconsiderar", () => { if (!selI) { setErro("Toque numa competência do vínculo primeiro."); return; } rodar(post("/desconsiderar-vinculo", { sid: selI.sid, desconsiderar: !selI.desconsiderar })); }],
   ];
@@ -239,6 +243,21 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
           l2={d.correcao ? `Sem correção: ${brl(r.media)}${d.correcao.completa ? "" : ` · faltam índices de ${d.correcao.meses_sem_indice.slice(0, 3).join(", ")}`}` : `${r.na_media} competências na média · informe a DIB para corrigir`} id="sal-c-media" />
         <Card col={!largo} t="Teto / limites" v={`${r.acima_teto} acima do teto`} l1={r.abaixo_minimo ? `${r.abaixo_minimo} abaixo do mínimo após a Reforma` : "✓ Sem competências abaixo do mínimo"} l2={r.restituivel ? `Possível restituição: ${brl(r.restituivel)}` : "Sem restituição estimada"} id="sal-c-teto" />
       </View>
+      <View style={s.form} testID="sal-comparativo">
+        <Text style={s.h}>Comparativo de regras: valor estimado</Text>
+        <Text style={s.dica}>💡 Valor estimado em cada regra, com a média {d.beneficios.corrigida ? "corrigida até a DIB" : "sem correção (informe a DIB acima)"}, piso de {brl(d.beneficios.piso)} e teto de {brl(d.beneficios.teto)}. A melhor regra que o cliente já cumpre fica destacada.</Text>
+        {[...d.beneficios.itens].sort((a, b) => Number(b.cumpre) - Number(a.cumpre) || b.valor - a.valor).map((b, i) => (
+          <View key={b.regra} style={[s.ben, b.melhor && s.benMelhor, !b.cumpre && { borderStyle: "dashed" }]} testID={`sal-ben-${i}`}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={s.lab}>{b.melhor ? "★ Melhor opção · " : b.cumpre ? "✓ " : "○ "}{b.regra}</Text>
+              <Text style={s.p}>{b.fundamento}{b.coeficiente ? ` · ${String(b.coeficiente).replace(".", ",")}% de ${brl(b.media || 0)}` : ""}</Text>
+              {!b.cumpre && b.falta ? <Text style={s.p}>Ainda não cumpre: falta {b.falta}</Text> : null}
+            </View>
+            <Text style={[s.benV, b.melhor && { color: colors.success }]}>{brl(b.valor)}</Text>
+          </View>
+        ))}
+        {!d.beneficios.itens.some((b) => b.cumpre) ? <Text style={s.p}>Nenhuma regra cumprida ainda: os valores mostram quanto seria ao cumprir.</Text> : null}
+      </View>
       <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>
       <Text style={s.aviso}>Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS.</Text>
     </View>
@@ -305,6 +324,9 @@ const s = StyleSheet.create({
   card: { flex: 1, gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   cardT: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "700" },
   cardV: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  ben: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  benMelhor: { borderColor: colors.success, borderWidth: 2 },
+  benV: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   eleOk: { borderColor: colors.success, color: colors.onSurface },
   eleNao: { borderColor: colors.warning, color: colors.onSurface, backgroundColor: colors.warningContainer },
   tag: { alignSelf: "stretch", flexShrink: 0, fontSize: 12, fontWeight: "700", color: colors.onSurface, backgroundColor: colors.surfaceSecondary, padding: spacing.xs, borderRadius: radius.sm, overflow: "hidden" },

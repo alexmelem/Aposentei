@@ -1,0 +1,39 @@
+{
+  "summary": "Iter316 – Importar CNIS nos Salários + Comparativo de regras / Valor do benefício. Backend: new tests/test_iter316_cnis_beneficios_http.py 9/9 pass on the public URL, tests/test_salarios.py 6/6 (-n 0). Consumer TEST_ seeded with a 'cnis' document whose digital reading was cached (no AI): GET /salarios opens with 24 items of origin documento; importar-cnis keeps manual items (a manual item with the same competência+empresa wins over the CNIS item); repeating the import does not duplicate anything. Without a CNIS the route returns 404 SC-08. The office case reads office_client_cnis. Comparativo: man born 1955, period 2000-2024, salaries of 3000 => Idade urbana cumpre, 70%, value = 0.7 x media_100, and only one rule is marked best. With a DIB, corrigida=true, media = correcao.media_100 and the value changes (1.894,00 -> 3.910,56). Piso: salaries at the minimum give value = salário mínimo. Teto: 46 years (112%) with salaries at the teto give value = teto. The PDF lists the rules that are met with their value and '★ MELHOR'. UI at 390 and 1920: first opening shows the CNIS lines; sal-importar shows the success message and keeps the manual line; sal-comparativo shows exactly 1 '★ Melhor opção' with a green 2px border; typing the DIB in the UI switches to 'corrigida até a DIB'; no horizontal overflow at 390; no console or page errors. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/salarios/relatorio.pdf", "issue": "relatorio_pdf._auditoria splits each finding at the first '. ' (txt.partition('. ')). The fundamento text contains 'art. 26' / 'art. 8º', so the cut lands there. Result: the 'Item' column shows '★ MELHOR · Idade urbana (EC 103/2019): R$ … (EC…' cut off at 120 characters, and 'O que foi encontrado' shows only '26)'. Fix: in caso_salarios_pdf, end the head with '. ' right after the value (e.g. '★ MELHOR · Idade urbana: R$ X (70% da média). 60% + 2% …'), or pass the parts separately."},
+      {"endpoint": "_sal_beneficios", "issue": "'Pessoa com deficiência por idade' is always in _per_regras, so its value appears for everyone. With 300 contributions it gets a 95% coefficient on the 80% average (R$ 5.816 against the best, R$ 3.910). A person without any disability sees an unmet rule worth much more than the 'Melhor opção', which is confusing. Suggest hiding the PcD rows when the person has no PcD period, or not showing a value for rules that are not met."},
+      {"endpoint": "_sal_beneficios (Especial / Professor, mulher)", "issue": "To check (legal): for women, lim=15 is applied to every Especial rule (20/25 too) and to Professor, through the generic Idade-urbana branch. EC 103/2019 art. 26 §5 names the 15-year base only for Especial 15 (art. 19 §1 I a / art. 21 I) and for women under art. 15/19. Confirm the 15 vs 20 base for women in Especial 20/25 and Professor."},
+      {"endpoint": "POST /salarios/importar-cnis", "issue": "Duplicates are only matched by (competência, empresa.lower()). If a lote was entered by hand under one employer name ('Alfa') and the CNIS uses another ('ALFA LTDA'), the import adds both, and resumo adds the two together in the same competência (counted twice, up to the teto). Consider warning when a competência gets a new CNIS item for a vínculo period that already has a manual value."},
+      {"endpoint": "_sal_cnis (consumidor)", "issue": "When the CNIS is scanned (no text layer), the sem_ia read returns {}. Because nothing is saved in casos_salarios, every GET /salarios downloads and parses the PDF again (wasted work). Also, SC-08 says 'Nenhum CNIS com salários encontrado' even though a CNIS exists; it could suggest the paid AI reading instead."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Salários > Comparativo", "issues": ["Rules not met use opacity 0.6 on grey text over white. Contrast is low, below 4.5:1, especially in the 'Ainda não cumpre' lines.", "Rules not met are sorted by value and can show amounts higher than the '★ Melhor opção' (see the PcD item above)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter316_cnis_beneficios_http.py", "/app/backend/tests/ui_setup_iter316.py", "/app/backend/tests/test_salarios.py", "/app/test_reports/pytest/iter316.xml"],
+  "action_items": [
+    "PDF: change the text of each comparativo finding so that partition('. ') splits after the value, not at 'art. 26'.",
+    "Comparativo: hide or flag the PcD por idade/tempo rows (and their values) when the person has no PcD period.",
+    "Check the coefficient base for women in Especial 20/25 and Professor (15 vs 20 years).",
+    "Optional: when the CNIS is scanned, give a specific message in SC-08 and cache the empty reading so the PDF is not parsed again on every GET."
+  ],
+  "critical_code_review_comments": [
+    "_sal_saida calls _sal.resumo up to 3 times with the same arguments (res_, resumo, r_). Compute it once.",
+    "_sal_carregar does not save the CNIS prefill until the first write. That is fine, but _ler_doc runs on every GET.",
+    "Frontend reads d.beneficios.itens without optional chaining. This is safe only while every route returns 'beneficios' (today they all do)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter316_cnis_beneficios_http.py (new)", "/app/backend/tests/ui_setup_iter316.py (new)"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "100% of the flows tested"},
+  "seed_data_creation": "A new TEST_ consumer (CPF+PIN 4826) and a TEST_doc316_* CNIS document, created by ui_setup_iter316.py and removed with 'limpar'. A TEST_c316_ office case and an office_client_cnis TEST_doc316o, removed in finally. Leftover count verified as 0.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: python tests/ui_setup_iter316.py, then pytest -n 0 tests/test_iter316_cnis_beneficios_http.py (stateful, in order; a fresh user is needed for test 1), then python tests/ui_setup_iter316.py limpar. For the UI, the new user needs POST /me/perfil-inicial {perfil:'consumidor'}, POST /me/private-ack and POST /me/consentimento-ia {aceito:true} before /salarios?caso=meu-caso can be used. Log in at /pin with the CPF + PIN 4826."
+}
