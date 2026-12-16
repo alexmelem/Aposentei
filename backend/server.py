@@ -28281,6 +28281,107 @@ async def es_renovar(user=Depends(require_admin)):
         raise HTTPException(status_code=502 if e.status not in (401, 409, 429) else e.status, detail={"codigo": "ES-09", "texto": _em.mensagens(e.dados, e.status)[0]})
 
 
+# ---------------------------------------------------------------- Trilha por caso (tela Serviços e Trilha)
+# caso = cada atendimento aberto: no escritório, um caso do CRM (office_cases); no consumidor, o próprio atendimento ("meu-caso").
+_ETAPAS = ("inicio", "meio", "fim")
+
+
+async def _caso_dono(caso_id: str, user: dict) -> dict:
+    """Só o dono do atendimento (consumidor) ou quem tem vínculo ativo com o espaço do caso. Caso de outro: 404, sem dizer que existe."""
+    if caso_id == "meu-caso":
+        return {"chave": f"u:{user['user_id']}", "caso_id": caso_id, "user_id": user["user_id"]}
+    c = await db.office_cases.find_one({"case_id": caso_id}, {"_id": 0, "office_id": 1, "case_id": 1})
+    if c and any(m["office_id"] == c["office_id"] for m, _ in await _vinculos_ativos(user["user_id"])):
+        return {"chave": f"o:{c['office_id']}", "caso_id": caso_id, "office_id": c["office_id"], "user_id": user["user_id"]}
+    raise HTTPException(status_code=404, detail={"codigo": "CS-01", "texto": "Caso não encontrado. Abra a trilha a partir de um atendimento seu."})
+
+
+def _trilha_saida(t: Optional[dict], caso_id: str, codigo: str) -> dict:
+    t = t or {}
+    return {"caso_id": caso_id, "codigo_servico": codigo, "etapa_atual": t.get("etapa_atual") or "inicio", "modo_conducao": t.get("modo_conducao") or "automatizado",
+            "dados_informados": t.get("dados_informados") or {}, "checklist_conferidos": t.get("checklist_conferidos") or [], "rascunho_pronto": bool(t.get("rascunho_pronto")),
+            "conferencia_concluida": bool(t.get("conferencia_concluida")), "concluido": bool(t.get("concluido"))}
+
+
+class AvancarIn(BaseModel):
+    dados_informados: Dict[str, Any] = Field(default_factory=dict)
+    checklist_conferidos: List[str] = Field(default_factory=list, max_length=80)
+    modo_conducao: str = Field("automatizado", pattern=r"^(automatizado|manual_com_documentos)$")
+    rascunho_pronto: bool = False
+    conferencia_concluida: bool = False
+    concluir: bool = False
+    idempotency_key: str = Field("", max_length=80)
+
+
+_SLUG_RE = r"^[a-z0-9][a-z0-9-]{1,79}$"
+from fastapi import Path as FPath  # noqa: E402
+
+
+@api.get("/casos/{caso_id}/servicos/{codigo}/trilha")
+async def caso_trilha(caso_id: str, codigo: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    d = await _caso_dono(caso_id, user)
+    return _trilha_saida(await db.casos_trilhas.find_one({"chave": d["chave"], "caso_id": caso_id, "codigo": codigo}, {"_id": 0}), caso_id, codigo)
+
+
+@api.post("/casos/{caso_id}/servicos/{codigo}/avancar")
+async def caso_avancar(caso_id: str, b: AvancarIn, codigo: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    """Grava o progresso da trilha deste caso. A etapa só avança (Início > Meio > Fim); concluir exige a conferência feita."""
+    d = await _caso_dono(caso_id, user)
+    if len(json.dumps(b.dados_informados, default=str)) > 60_000:
+        raise HTTPException(status_code=413, detail={"codigo": "CS-02", "texto": "Dados grandes demais para a trilha. Envie documentos pela área de documentos."})
+    if b.concluir and not b.conferencia_concluida:
+        raise HTTPException(status_code=409, detail={"codigo": "CS-03", "texto": "Faça a conferência antes de concluir."})
+    if codigo == "isencao-ir-e-restituicao-doenca-grave" and b.concluir and b.dados_informados.get("consentimento_dados_sensiveis") != "consentimento_dados_sensiveis_v1_2026-12-16":
+        raise HTTPException(status_code=409, detail={"codigo": "CS-04", "texto": "Para concluir, aceite o uso dos dados de saúde."})
+    f = {"chave": d["chave"], "caso_id": caso_id, "codigo": codigo}
+    atual = await db.casos_trilhas.find_one(f, {"_id": 0, "etapa_atual": 1, "ultima_chave": 1, "concluido": 1}) or {}
+    if b.idempotency_key and atual.get("ultima_chave") == b.idempotency_key:
+        return _trilha_saida(await db.casos_trilhas.find_one(f, {"_id": 0}), caso_id, codigo)
+    alvo = "fim" if (b.concluir or b.conferencia_concluida) else "meio" if b.rascunho_pronto else "inicio"
+    etapa = max(atual.get("etapa_atual") or "inicio", alvo, key=_ETAPAS.index)
+    await db.casos_trilhas.update_one(f, {"$set": {"etapa_atual": etapa, "modo_conducao": b.modo_conducao, "dados_informados": b.dados_informados,
+                                                    "checklist_conferidos": b.checklist_conferidos, "rascunho_pronto": b.rascunho_pronto,
+                                                    "conferencia_concluida": b.conferencia_concluida or bool(atual.get("concluido")), "concluido": b.concluir or bool(atual.get("concluido")), "ultima_chave": b.idempotency_key,
+                                                    "por": user["user_id"], "updated_at": now_utc()},
+                                           "$setOnInsert": {"created_at": now_utc(), **({"office_id": d["office_id"]} if d.get("office_id") else {})}}, upsert=True)
+    return _trilha_saida(await db.casos_trilhas.find_one(f, {"_id": 0}), caso_id, codigo)
+
+
+class AcaoIn(BaseModel):
+    finalidade: str = Field(pattern=r"^(pedido|declaracao|retificacao|cancelamento|acompanhamento)$")
+    dados_informados: Dict[str, Any] = Field(default_factory=dict)
+    modo_conducao: str = "automatizado"
+    idempotency_key: str = Field("", max_length=80)
+
+
+@api.post("/casos/{caso_id}/servicos/{codigo}/acoes")
+async def caso_acao(caso_id: str, b: AcaoIn, codigo: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    """Envio direto ao órgão: só existe onde há integração real (notas fiscais e eSocial têm telas próprias na aba Fiscal).
+    Para os serviços desta trilha ainda não há canal oficial ligado: recusa sem gerar protocolo nenhum."""
+    await _caso_dono(caso_id, user)
+    raise HTTPException(status_code=409, detail={"codigo": "CS-05", "texto": "Este serviço ainda não envia direto ao órgão pelo app. Nenhum protocolo foi gerado: faça o pedido no canal oficial (Meu INSS, e-CAC ou órgão responsável) e anote o protocolo no campo de protocolo anterior."})
+
+
+@api.get("/casos/{caso_id}/servicos/{codigo}/acoes/status")
+async def caso_acao_status(caso_id: str, protocolo: str = Query(..., min_length=3, max_length=60), codigo: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    await _caso_dono(caso_id, user)
+    raise HTTPException(status_code=404, detail={"codigo": "CS-06", "texto": "O acompanhamento automático deste protocolo ainda não está ligado ao órgão. Consulte o andamento no canal oficial; nenhum protocolo foi alterado."})
+
+
+class LoteIn(BaseModel):
+    tipo: str = Field(pattern=r"^(ia_leitura|operacional_fiscal)$")
+    idempotency_key: str = Field("", max_length=80)
+
+
+@api.post("/operacoes/{slug}/consumir-lote")
+async def operacao_lote(b: LoteIn, slug: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    """Só registra o uso e devolve o saldo: o crédito é cobrado quando a leitura ou o ato acontece de fato, no fluxo do serviço."""
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "ai_credits": 1}) or {}
+    await db.operacoes_uso.update_one({"user_id": user["user_id"], "chave": b.idempotency_key or uuid.uuid4().hex},
+                                      {"$setOnInsert": {"slug": slug, "tipo": b.tipo, "created_at": now_utc()}}, upsert=True)
+    return {"ok": True, "slug": slug, "tipo": b.tipo, "credito_consumido": 0, "saldo_creditos": int(u.get("ai_credits") or 0), "lote_restante": 3 if b.tipo == "operacional_fiscal" else 1}
+
+
 # ---------------------------------------------------------------- FGTS pela Infosimples (conta única do Aposentei!; cada espaço só vê as próprias consultas)
 import infosimples as _info  # noqa: E402
 

@@ -25,10 +25,10 @@ import { msgErro } from "@/src/utils/erro";
 import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { ClientesServicos } from "@/src/components/office/ClientesServicos";
 import { PainelInicio } from "@/src/components/office/PainelInicio";
-import { ServicosEspaco } from "@/src/components/office/ServicosEspaco";
 import { AgendaEscritorio } from "@/src/components/office/AgendaEscritorio";
 import { EsocialCard } from "@/src/components/office/EsocialCard";
 import { FgtsCard } from "@/src/components/office/FgtsCard";
+import { CasosTrilha } from "@/src/components/office/CasosTrilha";
 import { compraNoApp } from "@/src/utils/compras";
 import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscritorio";
 import { DjenCard } from "@/src/components/office/DjenCard";
@@ -83,7 +83,6 @@ export default function Escritorio() {
   const [encerrado, setEncerrado] = useState(false);
   // veio de "Serviços dos outros perfis" sem espaço desse tipo: mostra a criação e depois abre o serviço
   const faltaEspaco = !!(servicoParam && perfilParam && mine && mine.length && !mine.some((m: any) => m.kind === perfilParam));
-  const [servicos, setServicos] = useState<any[]>([]);
   const [rk, setRk] = useState(0);
   const seqRef = useRef(0);
   const { width } = useWindowDimensions();
@@ -96,7 +95,7 @@ export default function Escritorio() {
   const load = useCallback(async () => {
     setAssento(null);
     try {
-      const seq = ++seqRef.current;  // descarta respostas de uma troca anterior (evita lista do espaço antigo)
+      ++seqRef.current;  // descarta respostas de uma troca anterior (evita lista do espaço antigo)
       const m = await api<any[]>("/offices/mine"); setMine(m);
       const esp = m.length ? await api<any>("/espacos").catch(() => null) : null;
       const id = esp?.espacos?.find((e: any) => e.atual)?.office_id || m[0]?.office_id || null;  // o espaço ativo vem da sessão
@@ -105,7 +104,6 @@ export default function Escritorio() {
         setD(await api<any>("/office/members", oh(id))); setClients(await api<any[]>("/office/clients", oh(id)));
         setCases(await api<any[]>("/office/cases", oh(id))); api<any>("/protocolos").then(setProto).catch(() => {});
       } else { setD(null); setClients([]); setCases([]); }
-      if (id) api<any>("/espaco/servicos").then((r) => { if (seq === seqRef.current) setServicos(r.servicos); }).catch(() => setServicos([]));
     } catch (e: any) {
       const m = String(e?.message || "");
       if (m === "vinculo_encerrado") { setEncerrado(true); setCur(null); }
@@ -123,15 +121,6 @@ export default function Escritorio() {
   };
 
   const owner = d?.role === "proprietario";
-  const abrirFuncao = (slug: string) => {  // funções do espaço listadas em Serviços abrem a área certa
-    const k = d?.office?.kind;
-    const ir = (t: Aba, aba?: string) => { if (aba) setGestIni({ aba, k: Date.now() }); setTab(t); };
-    if (slug === "emissao-nfse") return k === "escritorio" ? ir("Gestão", "nfse") : ir("Fiscal", "nfse");
-    if (slug === "integra-contador" || slug === "consulta-receita") return ir("Fiscal");
-    if (slug === "gestao-caixa") return k === "contabil" ? ir("Fiscal", "fin") : ir("Gestão", "fin");
-    if (slug === "relatorio-pendencias") return ir("Casos");
-    return ir("CRM");  // honorários e procuração ficam na ficha do cliente, no CRM
-  };
   const formCli = (foco: boolean) => (
     <>
       <Text style={styles.h}>Novo cliente</Text>
@@ -229,7 +218,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {tab === "Serviços" && servicos.length ? <ServicosEspaco servicos={servicos} wide={wide} onAbrirOutro={() => setOutro(true)} onFuncao={abrirFuncao} /> : null}
+          {tab === "Serviços" && cur ? <CasosTrilha kind={d.office.kind} casos={cases} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>

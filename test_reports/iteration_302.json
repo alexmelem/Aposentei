@@ -1,0 +1,38 @@
+{
+  "summary": "Retest of Serviços e Trilha (iter301 found 3 HIGH and some MEDIUM). All 3 HIGH and the MEDIUM items are fixed and verified. HIGH1: on a fresh TEST_ consumer, 'Continuar para o Meio' goes to Meio, and 'Ir para a conferência final' goes to 3. Fim. Concluir and the consent box show, the POST returns 200, and the server keeps etapa 'meio'. HIGH2: POST /avancar with concluir=true returns 409 CS-04 when consent is missing, empty, 'x', 'sim', true, or the term with a trailing space. Only the exact term string concludes (200, concluido=true). HIGH3: the top button reads 'Minha conta' for a logged-in consumer (meu-caso) and for the office owner (/trilha?caso=..), and opens /profile with no 404. MEDIUM: the 409 CS-05 shows the server text (Meu INSS/e-CAC, nenhum protocolo foi gerado), and no protocol box appears. Cancelar sends no request. The consent text has no internal code and fits its box at 390px and 360px, with no horizontal scroll. These targets are 44px tall: Cancelar, Confirmar envio, the 5 finalidade chips, Selecionar, Abrir and the top button. Regression passed: save progress returns 200, Concluir stays disabled until consent, then concludes with 200 ('concluído e salvo'). A visitor who picks Consumidor sees home-screen and home-gratis. Escritório > Serviços lists 2 cases and each opens /trilha?caso=..&perfil=escritorio_advogado. A visitor at /trilha is redirected to /pin. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/casos/{caso}/servicos/{codigo}/avancar", "issue": "Still open from iter301 (code unchanged at server.py:28344): a later save with concluir=false sets concluido=false while etapa_atual stays 'fim', so the concluded flag can be lost."},
+      {"endpoint": "GET /api/creditos/painel", "issue": "Still 404 on every mount of the screen (fallback plans are shown). Known from iter301."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "persistirTrilha stage after save", "issue": "Line 3788 does setEtapaAtiva(maiorEtapaTrilha(proximaEtapa, resp.etapa_atual)). If the server is already at 'fim' (an earlier conclusion), tapping 'Continuar para o Meio' on Início jumps straight to 3. Fim and skips Meio. Reproduced with teste@inssfacil.com. This does not match 'a etapa local segue o pedido'. Use setEtapaAtiva(proximaEtapa) when not concluding.", "testID": "trilha-btn-continuar-meio", "priority": "LOW"},
+      {"component": "Touch targets still 42px", "issue": "These are 42px tall at 390px (below 44): etapa-tab-inicio/meio/fim (styles.etapaTab minHeight 42), ritmo-novo/ritmo-ativo (styles.ritmoBtn 42), trilha-btn-lote 'Registrar leitura ou ato' and protocolo-btn-solicitar 'Enviar pedido' (styles.btnSecundarioAcao 42). Reference: AposenteiTelaServicosTrilha.tsx:4313, 4710, 4782.", "testID": "etapa-tab-*, ritmo-*, trilha-btn-lote, protocolo-btn-solicitar", "priority": "LOW"},
+      {"component": "Checkbox a11y on web", "issue": "trilha-consentimento-saude and the checklist items render role=checkbox but have no aria-checked attribute, even when checked. accessibilityState={{checked}} is not reflected on web, so screen readers cannot tell the state. Consider adding the aria-checked prop as well.", "testID": "trilha-consentimento-saude", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_trilha_consentimento_http.py", "/app/backend/tests/test_casos_trilha.py", "/app/backend/tests/ui_setup_iter302.py", "/app/test_reports/pytest/pytest_iter302.xml"],
+  "action_items": [
+    "LOW: AposenteiTelaServicosTrilha.tsx:3788. When concluir=false, set the local stage to proximaEtapa (not max with the server), so 'Continuar para o Meio' does not skip to Fim on a case already at fim.",
+    "LOW: raise minHeight 42 -> 44 for etapaTab, ritmoBtn and btnSecundarioAcao (Enviar pedido / Registrar leitura ou ato).",
+    "LOW (carry-over): do not reset concluido=false on a later save after a conclusion (server.py:28344). /creditos/painel 404 on every mount.",
+    "LOW: expose aria-checked on the checkboxes for web a11y."
+  ],
+  "critical_code_review_comments": [
+    "Both callers (app/(tabs)/index.tsx:74 and app/trilha.tsx) always pass jaPossuiContaCadastrada=true, and /trilha redirects visitors to /pin. So the 'Entrar no sistema' -> /(auth)/pin branch can never be reached in the app. It was only checked in code (line 4115-4118), not in the UI.",
+    "AposenteiTelaServicosTrilha.tsx is 4884 lines, far above the 700-line guideline. Split it into components and hooks.",
+    "The consent term version string is duplicated in the backend (server.py:28334 literal) and the frontend (TERMO_CONSENTIMENTO_SAUDE_VERSAO). Keep one source, for example a server constant returned by the API, to avoid drift when the term version changes."
+  ],
+  "updated_files": ["/app/backend/tests/test_trilha_consentimento_http.py (new)", "/app/backend/tests/ui_setup_iter302.py (new)"],
+  "success_rate": {"backend": "100% (15/15: 11 new HTTP tests + 4 existing)", "frontend": "100% of the requested fixes and regression checks (3 LOW observations)"},
+  "seed_data_creation": "Created TEST_ consumer 'TEST_ Trilha Iter302' (user_980c73f8f085, CPF 97050009210) via /auth/pin/criar-conta, plus its trilha records. All were deleted afterwards (one append-only audit_log entry for private_app_ack remains). The casos_trilhas record for teste@inssfacil.com meu-caso/isencao, created by my HTTP test, was deleted by _id. The test now cleans it up itself. I tapped an office case (cs_06b71c845d90) without saving, so no office data changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "For a fresh consumer trilha, run python /app/backend/tests/ui_setup_iter302.py. Then POST /api/me/private-ack and /api/me/perfil-inicial {perfil: consumidor} with the session_token. In the UI, log in at /(auth)/pin with CPF + PIN 4826 and tap consentimento-ia-agora-nao. Clean up with 'python ui_setup_iter302.py cleanup'. Office: page.request POST /api/auth/login, take session_token (not token), then localStorage 'inss_facil_token' = JSON.stringify(tok) after loading '/'. In the UI, the active stage is detected by trilha-btn-ir-fim (Meio) or trilha-btn-concluir (Fim), or by the tab background rgb(36,57,107). aria-selected is not exposed."
+}

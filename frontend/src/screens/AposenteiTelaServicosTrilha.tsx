@@ -2059,7 +2059,7 @@ export const aposenteiApiUnificada = {
 // 3. SUBCOMPONENTES REUTILIZÁVEIS
 // ============================================================================
 
-function MarcaAposenteiCompacta({ onIrSistema }: { onIrSistema: () => void }) {
+function MarcaAposenteiCompacta({ onIrSistema, rotulo }: { onIrSistema: () => void; rotulo: string }) {
   return (
     <View style={styles.faixaTopoWeb} testID="marca-aposentei-faixa">
       <View style={styles.marcaLinha}>
@@ -2075,46 +2075,46 @@ function MarcaAposenteiCompacta({ onIrSistema }: { onIrSistema: () => void }) {
         onPress={onIrSistema}
         style={styles.btnEntrarAmarelo}
         accessibilityRole="button"
-        accessibilityLabel="Entrar no sistema"
+        accessibilityLabel={rotulo}
       >
-        <Text style={styles.btnEntrarAmareloTxt}>Entrar no sistema</Text>
+        <Text style={styles.btnEntrarAmareloTxt}>{rotulo}</Text>
       </Pressable>
     </View>
   );
 }
 
-function AbasEtapa({
-  etapaAtiva,
-  onSelecionarEtapa,
-}: {
-  etapaAtiva: EtapaTrilha;
-  onSelecionarEtapa: (etapa: EtapaTrilha) => void;
-}) {
-  const etapas: { id: EtapaTrilha; rotulo: string }[] = [
-    { id: "inicio", rotulo: "1. Início" },
-    { id: "meio", rotulo: "2. Meio" },
-    { id: "fim", rotulo: "3. Fim" },
+function AbasEtapa({ etapaAtiva }: { etapaAtiva: EtapaTrilha }) {
+  const etapas: { id: EtapaTrilha; n: number; rotulo: string }[] = [
+    { id: "inicio", n: 1, rotulo: "Início" },
+    { id: "meio", n: 2, rotulo: "Meio" },
+    { id: "fim", n: 3, rotulo: "Fim" },
   ];
+  const atual = etapas.findIndex((e) => e.id === etapaAtiva);
   return (
-    <View style={styles.etapasTabs} accessibilityRole="tablist">
-      {etapas.map((et) => {
-        const ativa = etapaAtiva === et.id;
-        return (
-          <Pressable
-            key={et.id}
-            testID={`etapa-tab-${et.id}`}
-            onPress={() => onSelecionarEtapa(et.id)}
-            style={[styles.etapaTab, ativa && styles.etapaTabOn]}
-            accessibilityRole="tab"
-            accessibilityLabel={et.rotulo}
-            accessibilityState={{ selected: ativa }}
-          >
-            <Text style={[styles.etapaTabTxt, ativa && styles.etapaTabTxtOn]}>
-              {et.rotulo}
-            </Text>
-          </Pressable>
-        );
-      })}
+    <View
+      style={styles.etapasBloco}
+      testID="etapas-indicador"
+      accessible
+      accessibilityLabel={`Etapa ${atual + 1} de 3: ${etapas[atual].rotulo}`}
+    >
+      <Text style={styles.etapasRotulo}>Etapas do serviço</Text>
+      <View style={styles.etapasLinha}>
+        {etapas.map((et, k) => {
+          const feita = k < atual;
+          const ativa = k === atual;
+          return (
+            <React.Fragment key={et.id}>
+              {k > 0 ? <View style={[styles.etapaTraco, k <= atual && styles.etapaTracoOn]} /> : null}
+              <View style={styles.etapaItem} testID={`etapa-${et.id}${ativa ? "-atual" : feita ? "-feita" : ""}`}>
+                <View style={[styles.etapaBola, (feita || ativa) && styles.etapaBolaOn, ativa && styles.etapaBolaAtual]}>
+                  <Text style={[styles.etapaBolaTxt, (feita || ativa) && styles.etapaBolaTxtOn]}>{feita ? "✓" : et.n}</Text>
+                </View>
+                <Text style={[styles.etapaNome, ativa && styles.etapaNomeOn]}>{et.rotulo}</Text>
+              </View>
+            </React.Fragment>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -2368,6 +2368,7 @@ function CampoInicioDinamico({
       keyboardType={campo.tipo === "numero_brl" ? "decimal-pad" : "default"}
       style={[styles.input, pendente && styles.inputPendente]}
       accessibilityLabel={campo.label}
+      testID={`trilha-campo-${campo.key}`}
     />
   );
 }
@@ -2691,6 +2692,7 @@ function BlocosServicosPorFinalidade({
                             style={styles.btnMiniNeutro}
                             accessibilityRole="button"
                             accessibilityLabel={`Selecionar ${item.nome}`}
+                            testID={`servico-selecionar-${item.slug}`}
                           >
                             <Text style={styles.btnMiniNeutroTxt}>
                               Selecionar
@@ -2701,6 +2703,7 @@ function BlocosServicosPorFinalidade({
                             style={styles.btnMiniEscuro}
                             accessibilityRole="button"
                             accessibilityLabel={`Abrir ${item.nome}`}
+                            testID={`servico-abrir-${item.slug}`}
                           >
                             <Text style={styles.btnMiniEscuroTxt}>Abrir</Text>
                             <MaterialCommunityIcons
@@ -2875,6 +2878,19 @@ function CartaoTrilha({
         </Text>
       </View>
 
+      <AbasEtapa etapaAtiva={etapaAtiva} />
+      {etapaAtiva !== "inicio" ? (
+        <Pressable
+          testID="etapa-voltar"
+          onPress={() => onNavegarEtapa(etapaAtiva === "fim" ? "meio" : "inicio")}
+          style={styles.etapaVoltar}
+          accessibilityRole="button"
+          accessibilityLabel="Voltar à etapa anterior"
+        >
+          <Text style={styles.etapaVoltarTxt}>← Voltar para {etapaAtiva === "fim" ? "o Meio" : "o Início"}</Text>
+        </Pressable>
+      ) : null}
+
       {servicoAtual.suportaEmissaoFiscal && (
         <SeletorAcaoFiscal
           acaoAtiva={acaoFiscal}
@@ -2896,7 +2912,6 @@ function CartaoTrilha({
         />
       )}
 
-      <AbasEtapa etapaAtiva={etapaAtiva} onSelecionarEtapa={onNavegarEtapa} />
 
       {passoAtual && (
         <View style={styles.passosCaixa}>
@@ -3005,7 +3020,8 @@ function CartaoTrilha({
               (salvando || temCamposPendentes) && styles.btnDesabilitado,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Continuar para o Meio"
+            testID="trilha-btn-continuar-meio"
+                  accessibilityLabel="Continuar para o Meio"
             accessibilityState={{ disabled: salvando || temCamposPendentes }}
           >
             <Text style={styles.btnPrimarioTxt}>
@@ -3101,7 +3117,8 @@ function CartaoTrilha({
               processandoLote && styles.btnDesabilitado,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Registrar leitura ou ato"
+            testID="trilha-btn-lote"
+                  accessibilityLabel="Registrar leitura ou ato"
             accessibilityState={{ disabled: processandoLote }}
           >
             <Text style={styles.btnSecundarioAcaoTxt}>
@@ -3118,7 +3135,8 @@ function CartaoTrilha({
                 processandoProtocolo && styles.btnDesabilitado,
               ]}
               accessibilityRole="button"
-              accessibilityLabel={rotuloBotaoProtocolo}
+              testID="protocolo-btn-solicitar"
+                  accessibilityLabel={rotuloBotaoProtocolo}
               accessibilityState={{ disabled: processandoProtocolo }}
             >
               <Text style={styles.btnSecundarioAcaoTxt}>
@@ -3149,6 +3167,7 @@ function CartaoTrilha({
                   onPress={onCancelarConfirmacaoProtocolo}
                   style={styles.btnMiniNeutro}
                   accessibilityRole="button"
+                  testID="protocolo-btn-cancelar"
                   accessibilityLabel="Cancelar"
                 >
                   <Text style={styles.btnMiniNeutroTxt}>Cancelar</Text>
@@ -3157,6 +3176,7 @@ function CartaoTrilha({
                   onPress={onConfirmarEnvioProtocolo}
                   style={styles.btnMiniEscuro}
                   accessibilityRole="button"
+                  testID="protocolo-btn-confirmar"
                   accessibilityLabel="Confirmar envio"
                 >
                   <Text style={styles.btnMiniEscuroTxt}>Confirmar envio</Text>
@@ -3202,7 +3222,8 @@ function CartaoTrilha({
               (salvando || temCamposPendentes) && styles.btnDesabilitado,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Ir para a conferência final"
+            testID="trilha-btn-ir-fim"
+                  accessibilityLabel="Ir para a conferência final"
             accessibilityState={{ disabled: salvando || temCamposPendentes }}
           >
             <Text style={styles.btnPrimarioTxt}>
@@ -3251,7 +3272,8 @@ function CartaoTrilha({
                 consentimentoAceito && styles.checkItemOn,
               ]}
               accessibilityRole="checkbox"
-              accessibilityLabel="Consentimento específico para tratamento de dado sensível de saúde (laudo e diagnóstico)"
+              testID="trilha-consentimento-saude"
+                  accessibilityLabel="Consentimento específico para tratamento de dado sensível de saúde (laudo e diagnóstico)"
               accessibilityState={{ checked: consentimentoAceito }}
             >
               <MaterialCommunityIcons
@@ -3265,8 +3287,7 @@ function CartaoTrilha({
               />
               <Text style={styles.checkTxt}>
                 Consinto especificamente com o tratamento de dado sensível de
-                saúde (laudo e diagnóstico) neste caso (
-                {TERMO_CONSENTIMENTO_SAUDE_VERSAO}).
+                saúde (laudo e diagnóstico) neste caso.
               </Text>
             </Pressable>
           )}
@@ -3318,7 +3339,8 @@ function CartaoTrilha({
                 styles.btnDesabilitado,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Concluir"
+            testID="trilha-btn-concluir"
+                  accessibilityLabel="Concluir"
             accessibilityState={{
               disabled: !estadoTrilha.podeConcluir || salvando,
             }}
@@ -3331,7 +3353,7 @@ function CartaoTrilha({
       )}
 
       {erroEnvio && (
-        <View style={styles.alertaErro} accessibilityLiveRegion="polite">
+        <View style={styles.alertaErro} accessibilityLiveRegion="polite" testID="trilha-erro-envio">
           <Text style={styles.alertaErroTxt}>{erroEnvio}</Text>
         </View>
       )}
@@ -3775,7 +3797,7 @@ export function AposenteiTelaServicosTrilha({
           }
         );
 
-        setEtapaAtiva(resp.etapa_atual);
+        setEtapaAtiva(concluir ? resp.etapa_atual : proximaEtapa);
         setEtapaMaximaPorSlug((prev) => ({
           ...prev,
           [servicoAtual.slug]: maiorEtapaTrilha(
@@ -3897,7 +3919,16 @@ export function AposenteiTelaServicosTrilha({
       setStatusAcao(
         `Protocolo ${res.protocolo_recibo} · Status: ${res.status_atual}.`
       );
-    } catch {
+    } catch (erro) {
+      let motivo = "";
+      if (erro instanceof Error && erro.message) {
+        try {
+          const d = JSON.parse(erro.message) as { texto?: string };
+          motivo = String(d?.texto || "");
+        } catch {
+          motivo = /^[A-Za-z_]+$/.test(erro.message) ? "" : erro.message;
+        }
+      }
       setProtocoloPorSlug((prev) => {
         if (!(servicoAtual.slug in prev)) return prev;
         const proximo = { ...prev };
@@ -3905,7 +3936,9 @@ export function AposenteiTelaServicosTrilha({
         return proximo;
       });
       setErroEnvio(
-        "A ação não foi concluída no servidor. Nenhum protocolo foi gerado. Verifique a conexão e tente novamente."
+        motivo && /protocolo/i.test(motivo)
+          ? motivo
+          : `A ação não foi concluída no servidor. Nenhum protocolo foi gerado. ${motivo || "Verifique a conexão e tente novamente."}`
       );
     } finally {
       processandoProtocoloRef.current = false;
@@ -4091,11 +4124,10 @@ export function AposenteiTelaServicosTrilha({
         ]}
       >
         <MarcaAposenteiCompacta
+          rotulo={jaPossuiContaCadastrada ? "Minha conta" : "Entrar no sistema"}
           onIrSistema={() =>
             router.push(
-              (isWeb
-                ? CAMINHOS_ROTAS.web.home
-                : CAMINHOS_ROTAS.consumidorHome) as Href
+              (jaPossuiContaCadastrada ? "/(tabs)/profile" : "/(auth)/pin") as Href
             )
           }
         />
@@ -4232,6 +4264,8 @@ const styles = StyleSheet.create({
   },
   marcaEiAmarelo: { color: "#FFC928" },
   btnEntrarAmarelo: {
+    minHeight: 44,
+    justifyContent: "center",
     backgroundColor: "#FFC928",
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -4322,6 +4356,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   finalidadeChip: {
+    minHeight: 44,
+    justifyContent: "center",
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: radius.sm,
@@ -4362,6 +4398,8 @@ const styles = StyleSheet.create({
   },
   atalhosRow: { flexDirection: "row", gap: 8 },
   atalhoChip: {
+    minHeight: 44,
+    justifyContent: "center",
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: radius.pill,
@@ -4530,6 +4568,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   btnMiniNeutro: {
+    minHeight: 44,
+    justifyContent: "center",
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radius.sm,
@@ -4543,6 +4583,8 @@ const styles = StyleSheet.create({
     color: colors.onSurface,
   },
   btnMiniEscuro: {
+    minHeight: 44,
+    justifyContent: "center",
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
@@ -4674,27 +4716,37 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
 
-  etapasTabs: { flexDirection: "row", gap: spacing.xs },
-  etapaTab: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: radius.sm,
-    borderWidth: 1,
+  etapasBloco: {
+    gap: spacing.xs,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceSecondary,
+    marginVertical: spacing.xs,
+  },
+  etapasRotulo: { fontSize: 12, fontWeight: "800", color: colors.muted, textTransform: "uppercase", letterSpacing: 0.5 },
+  etapasLinha: { flexDirection: "row", alignItems: "flex-start" },
+  etapaItem: { alignItems: "center", gap: 4, width: 64 },
+  etapaTraco: { flex: 1, height: 2, marginTop: 15, backgroundColor: colors.border },
+  etapaTracoOn: { backgroundColor: colors.brandPrimary },
+  etapaBola: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 2,
     borderColor: colors.border,
+    backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.surfaceSecondary,
   },
-  etapaTabOn: {
-    backgroundColor: colors.brandPrimary,
-    borderColor: colors.brandPrimary,
-  },
-  etapaTabTxt: {
-    fontSize: fontSize.sm,
-    fontWeight: "800",
-    color: colors.onSurface,
-  },
-  etapaTabTxtOn: { color: colors.onBrandPrimary },
+  etapaBolaOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  etapaBolaAtual: { borderColor: colors.brandTertiary, borderWidth: 3 },
+  etapaBolaTxt: { fontSize: 13, fontWeight: "800", color: colors.muted },
+  etapaBolaTxtOn: { color: colors.onBrandPrimary },
+  etapaNome: { fontSize: 12, fontWeight: "700", color: colors.muted },
+  etapaNomeOn: { color: colors.onSurface, fontWeight: "800" },
+  etapaVoltar: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
+  etapaVoltarTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
 
   etapaPainel: { gap: spacing.sm, paddingTop: 4 },
   etapaDesc: {

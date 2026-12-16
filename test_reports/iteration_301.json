@@ -1,0 +1,62 @@
+{
+  "summary": "Frontend test of the new Serviços e Trilha screen (AposenteiTelaServicosTrilha) at 390px and 360px. Working: consumer Início renders the screen with casoId=meu-caso (no white screen, no page errors, no horizontal overflow at 390/360). Profile selector, search, blocks by purpose, selecting a service, tabs Início/Meio/Fim, filling fields and 'Continuar para o Meio' (POST /avancar returns 200) all work. Isenção IR: tapping 'Enviar pedido' opens a confirmation panel with Cancelar / Confirmar envio. Cancelar sends no request. Confirmar returns 409 CS-05, the screen shows 'Nenhum protocolo foi gerado' and no protocol box appears. Concluir stays disabled until consent is given, then concludes (200). Office: the Serviços tab shows office-casos-trilha with 2 cases; tapping one opens /trilha?caso=...&perfil=escritorio_advogado, and data is isolated between cases and restored on reopen. /trilha without a case shows trilha-sem-caso. Visitor still sees home-screen and home-gratis. Bugs found: 'Ir para a conferência final' does not move to Fim, the 'Entrar no sistema' button leads to a 404 page, server-side consent can be bypassed, and the consent text overflows its box. /creditos/painel 404 is called on every mount; the screen handles it with fallback plans. vinculos and parecer-hibrido are not called in the main flow.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{caso_id}/servicos/isencao-ir-e-restituicao-doenca-grave/avancar", "issue": "The consent check (CS-04) only fires when dados_informados.consentimento_dados_sensiveis == \"\" exactly. If the key is left out, or set to any non-empty string such as 'x', the request with concluir=true returns 200 and concluido=true (reproduced with curl). Server-side consent for health data can be bypassed. Fix: require consentimento_dados_sensiveis == the current term version (consentimento_dados_sensiveis_v1_2026-12-16) when concluir is true for this codigo.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/creditos/painel", "issue": "Returns 404 (route does not exist). It is called on every mount of the screen. The screen falls back to hardcoded plans and shows the status 'Exibindo condições padrão de planos e lotes.'"},
+      {"endpoint": "POST /avancar", "issue": "A later save with concluir=false sets concluido=false, while etapa_atual stays 'fim'. The concluded flag can be lost."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Meio > 'Ir para a conferência final'", "issue": "POST /avancar returns 200, but the UI stays on '2. Meio'. RCA: persistirTrilha sends rascunho_pronto=true and conferencia_concluida=false. The backend then computes alvo='meio' (fim only if concluir or conferencia_concluida), and the frontend runs setEtapaAtiva(resp.etapa_atual)='meio'. The user can only reach Fim by tapping the 3. Fim tab. Fix: when proximaEtapa==='fim', setEtapaAtiva('fim') locally, or let the backend accept the target stage.", "testID": "trilha-btn-ir-fim", "priority": "HIGH"},
+      {"component": "MarcaAposenteiCompacta 'Entrar no sistema'", "issue": "On web it pushes CAMINHOS_ROTAS.web.home='/servicos', a route that does not exist, and the app shows the 'Página não encontrada' page. On native it pushes '/(tabs)', the same screen (a loop). The button is also pointless for a user who is already logged in. Hide it when jaPossuiContaCadastrada, or fix the route. Reference: AposenteiTelaServicosTrilha.tsx:~4105 and CAMINHOS_ROTAS line 351.", "testID": "btn-entrar-sistema-amarelo", "priority": "HIGH"},
+      {"component": "Fim > health consent checkbox", "issue": "At 390px and 360px the consent text overflows its box by about 50px (childMaxRight 408 vs box 357). This is caused by the long unbreakable token '(consentimento_dados_sensiveis_v1_2026-12-16)', an internal version string shown to the user. Show a friendly label instead, or let it wrap.", "testID": "trilha-consentimento-saude", "priority": "MEDIUM"},
+      {"component": "409 error message on Confirmar envio", "issue": "The screen shows a generic 'A ação não foi concluída no servidor. Nenhum protocolo foi gerado. Verifique a conexão e tente novamente.' The real backend reason (CS-05: service has no direct channel, use Meu INSS/e-CAC) is thrown away, so the user is wrongly told to check the connection and retry. Show the detail.texto from the 409.", "testID": "trilha-erro-envio", "priority": "MEDIUM"},
+      {"component": "ScreenHeader on the Início tab", "issue": "The back arrow shows on the root tab. Tapping it does router.replace('/(tabs)'), a no-op. The header 'Escritório' action for a consumer opens the office creation flow. Use noBack when rendered as a tab, and consider hiding the Escritório action for the consumer profile.", "testID": "header-back / modificado-ir-escritorio", "priority": "LOW"},
+      {"component": "/trilha with a nonexistent or foreign caso", "issue": "The full screen still renders with only the error 'Não foi possível carregar o estado salvo deste serviço.' The user can keep filling fields, and saving will 404. Better to show a 'caso não encontrado' state like trilha-sem-caso.", "testID": "aposentei-tela-servicos-trilha", "priority": "LOW"},
+      {"component": "trilha-sem-caso Voltar", "issue": "Uses router.back(). On a direct load with no history nothing happens. Fall back to router.replace('/(tabs)').", "testID": "trilha-voltar", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Consumer Início replaced", "issue": "Logged-in consumers no longer see the PrazoRecurso, ConsultasLista 'Em andamento', home-continue, shortcuts, Vitrine and similar sections. Confirm this is intended (index.tsx:73 early return). index.tsx still runs load() (retirement, testimonial, triage, documents, checklist, case API calls) whose results are never rendered.", "affected_testIDs": ["home-prazo", "home-consultas", "home-continue"]},
+      {"flow": "Plan prices on the consumer screen", "issue": "The Meio stage shows hardcoded fallback prices ('Planos: Básico R$ 49,90/mês ...') without the compraNoApp() guard used elsewhere. This may be a store-policy risk on iOS/Android builds.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Serviços e Trilha", "issues": [
+        "Touch targets under 44px: protocolo-btn-cancelar 77x29, protocolo-btn-confirmar 120x29, finalidade-btn-* about 30px tall, servico-selecionar-* / servico-abrir-* 29px, btn-entrar-sistema-amarelo 31px, Acesso rápido chips 31px. etapa-tab-*, modo-*, ritmo-*, trilha-btn-lote and protocolo-btn-solicitar are 42px.",
+        "Header title is truncated at 360px ('APOSENTEI! · Servi...').",
+        "Office trilha does not show which case is open (title or processo); only the service breadcrumb.",
+        "Tabs, checkboxes and selected states expose no aria-selected/aria-checked on web (accessibilityState is not reflected)."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_301.json"],
+  "action_items": [
+    "HIGH: Fix 'Ir para a conferência final': when proximaEtapa==='fim' and the save succeeds, set the stage to 'fim' (persistirTrilha in AposenteiTelaServicosTrilha.tsx ~3778), or make the backend advance to fim on request.",
+    "HIGH: Backend /avancar: on concluir for isencao-ir-e-restituicao-doenca-grave, require consentimento_dados_sensiveis == the current term version. Today a missing key or any string concludes.",
+    "HIGH: 'Entrar no sistema' points to the nonexistent route /servicos (404). Hide it for logged-in users or point it to an existing route.",
+    "MEDIUM: Show the backend 409 detail.texto (CS-05) in trilha-erro-envio instead of 'Verifique a conexão e tente novamente'.",
+    "MEDIUM: Fix the consent checkbox text overflow (long version token) and show a user-friendly term label.",
+    "MEDIUM: Raise touch targets to at least 44px (Cancelar/Confirmar envio, finalidade chips, Selecionar/Abrir, Entrar no sistema, atalho chips, tabs).",
+    "LOW: Remove the header back arrow on the root tab; hide the 'Escritório' action for consumers; give /trilha a not-found state for a foreign or nonexistent caso; give trilha-voltar a fallback when there is no history.",
+    "LOW: /creditos/painel is 404 on every mount. Implement it or stop calling it. Also guard the hardcoded plan prices with compraNoApp().",
+    "Confirm with the product owner that removing PrazoRecurso and ConsultasLista from the consumer Início is intended; drop the unused load() calls in index.tsx."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is 4866 lines. It needs to be split (catalog, API, subcomponents, hooks).",
+    "Most interactive controls had no testID. The testing agent added testIDs (listed in updated_files).",
+    "index.tsx: the early return for consumers happens after all hooks (no hooks-order violation), but load() still makes 6 API calls whose results are not used.",
+    "CasosTrilha filters status encerrado/arquivado, but office_cases has no status field, so the filter never applies. Fine for now, but it will not hide closed cases.",
+    "Not called in the main flow: /casos/{id}/vinculos, /parecer-hibrido, /pedidos/*/confirmar-pagamento. Only /creditos/painel (404, handled) is called on mount."
+  ],
+  "updated_files": ["/app/frontend/src/screens/AposenteiTelaServicosTrilha.tsx (testIDs only: trilha-btn-continuar-meio, trilha-btn-ir-fim, trilha-btn-concluir, trilha-btn-lote, trilha-consentimento-saude, protocolo-btn-solicitar, protocolo-btn-cancelar, protocolo-btn-confirmar, trilha-erro-envio, trilha-campo-{key}, servico-selecionar-{slug}, servico-abrir-{slug})"],
+  "success_rate": {"backend": "N/A (frontend only; backend spot checks: 1 consent-bypass bug)", "frontend": "about 85% (core flows OK; 3 high bugs)"},
+  "seed_data_creation": "Created casos_trilhas records for meu-caso (teste@inssfacil.com) and case_273b615e59d8 (test_owner_desat) for isencao-ir. Both were deleted afterwards by _id. No other data changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Login by calling POST /api/auth/login through page.request, then localStorage.setItem('inss_facil_token', JSON.stringify(token)). test_owner_desat has 2 office cases: case_273b615e59d8 and cs_06b71c845d90. Isenção service fields: sexo buttons (Masculino/Feminino), trilha-campo-data_nascimento, the 'Deficiência Não' button, trilha-campo-marco_laudo_beneficio. Use servicos-busca 'Isenção' plus servico-selecionar-isencao-ir-e-restituicao-doenca-grave. Clean casos_trilhas records you create.",
+  "rca_of_issue": "'Ir para a conferência final' stays on Meio. The backend /avancar computes alvo='fim' only when concluir or conferencia_concluida is true, but the frontend sends rascunho_pronto=true with conferencia_concluida=false, gets etapa_atual='meio' back and applies it with setEtapaAtiva(resp.etapa_atual)."
+}

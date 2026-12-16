@@ -1,0 +1,31 @@
+{
+  "summary": "Frontend-only test of the new stage indicator on Serviços e Trilha, run as a fresh TEST_ consumer (CPF + PIN via ui_setup_iter302.py, consumer home = trilha meu-caso), at 390px and 360px. Everything passed with no page errors. (1) etapas-indicador ('Etapas do serviço') sits right below the service title and progress meta, and BEFORE 'Qual é a ação deste caso?' and the Passo box. For an office, the code renders AbasEtapa before SeletorModoConducao ('Como conduzir'), which is consistent. (2) etapa-inicio-atual, etapa-meio and etapa-fim have no role, no tabindex and cursor auto, and there are 0 buttons inside the indicator. The container has an accessible label 'Etapa N de 3: X'. Tapping etapa-meio, etapa-fim or etapa-inicio-feita never changes the stage. (3) 'Continuar para o Meio' gives etapa-inicio-feita (✓) + etapa-meio-atual, and POST /avancar returns 200. 'Ir para a conferência final' gives inicio-feita + meio-feita + etapa-fim-atual, trilha-btn-concluir appears, and POST returns 200. etapa-voltar reads '← Voltar para o Meio' from Fim and goes back to Meio. From Meio it reads '← Voltar para o Início' and goes back to Início, where etapa-voltar is no longer rendered. Field values are kept. No skipping: on an empty service (tempo-especial-e-ppp), trilha-btn-continuar-meio has aria-disabled=true, and tapping it or etapa-fim keeps the stage at Início. (4) Layout at 360px and 390px: the indicator fits (294px and 324px wide), no child overflows, no text is clipped, there is no horizontal scroll (scrollWidth = viewport), and etapa-voltar is 44px tall. Label contrast is about 5.6:1 (rgb 86,101,106 on rgb 244,248,248). Screenshots were taken for isencao-ir-e-restituicao-doenca-grave in Início, Meio and Fim at 390px and in Meio at 360px. After a reload the stage restores to Meio, which matches the server behaviour noted in iter302.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Serviços e Trilha", "issues": [
+        "Minor/pre-existing: tapping 'Selecionar' on a service card does not scroll to the trilha-servico-selecionado card, so the user stays in the list and must scroll down to see the stages.",
+        "Minor/pre-existing: at 360px the header title is truncated ('APOSENTEI! · Servi…').",
+        "Minor: the meta line 'Início 4/4 · Fim 0/3' next to the title reuses the stage names. It could be confused with the new indicator. Consider 'Dados 4/4 · Conferência 0/3'."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter302.py"],
+  "action_items": [
+    "Optional: after Selecionar, scroll to the trilha-servico-selecionado card.",
+    "Optional: rename the progress meta so it does not repeat 'Início/Fim' next to the stage indicator."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is about 4900 lines, far above the 700-line guideline. Split it (catalog data, AbasEtapa and selectors, ServicoSelecionado panel). This is pre-existing.",
+    "Indentation is off on the accessibilityLabel lines of trilha-btn-continuar-meio and trilha-btn-ir-fim (lines 3024 and 3226). Cosmetic only."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "TEST_ consumer created with ui_setup_iter302.py and removed with its cleanup (users deleted: 1, along with its trilhas and sessions).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Consumer home '/' renders the trilha (meu-caso). Use servico-selecionar-<slug>; servico-abrir-<slug> goes to another route (Documentos). The active stage is visible in the testIDs: etapa-<id>-atual, etapa-<id>-feita, or plain etapa-<id>. Set the token with localStorage 'inss_facil_token' = JSON.stringify(session_token) after loading '/', then tap consentimento-ia-agora-nao. For isencao, the Início fields are: aria-label 'Masculino', trilha-campo-data_nascimento, aria-label 'Deficiência Não', trilha-campo-marco_laudo_beneficio."
+}

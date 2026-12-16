@@ -13,6 +13,7 @@ import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
 import { Vantagens } from "@/src/components/home/Vantagens";
 import { Logo } from "@/src/components/Logo";
+import { AposenteiTelaServicosTrilha } from "@/src/screens/AposenteiTelaServicosTrilha";
 import { ListRow, Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
@@ -44,8 +45,9 @@ export default function Home() {
   }, [user, router]));
   const [retire, setRetire] = useState<{ date: string; rule?: string; future: boolean; today: string; prebooked?: boolean } | null>(null);
 
+  const ehProf = ["contabil", "empresa"].includes((user as any)?.perfil_inicial);
   const load = useCallback(async () => {
-    if (!user) return;  // visitante: a tela inicial não chama dados da conta
+    if (!user || !ehProf) return;  // visitante e consumidor (Início = Serviços e Trilha) não usam estes dados
     setRefreshing(true);
     try {
       api<any>("/retirement").then(setRetire).catch(() => {});
@@ -58,7 +60,7 @@ export default function Home() {
       api<any>("/case").then(setCaseInfo).catch(() => {});
       setTriage(t); setDocsCount(d?.length || 0); setCheck(g);
     } finally { setRefreshing(false); }
-  }, [user]);
+  }, [user, ehProf]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // visitante: antes da tela inicial escolhe o perfil, que define os serviços mostrados
@@ -68,6 +70,8 @@ export default function Home() {
   if (!user && pv === null) return <Redirect href={"/perfil-inicial" as any} />;
   if (Platform.OS === "web" && ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial)) return <Redirect href={"/escritorio" as any} />;  // profissional abre no espaço dele
   const prof = ["contabil", "empresa"].includes((user as any)?.perfil_inicial) ? ((user as any).perfil_inicial as "contabil" | "empresa") : null;
+  // consumidor com conta: o Início é a tela de Serviços e Trilha do próprio atendimento (visitante segue com a vitrine e o cadastro)
+  if (user && !prof) return <AposenteiTelaServicosTrilha casoId="meu-caso" perfilInicial="consumidor" jaPossuiContaCadastrada />;
   const nextTodo = check?.items.find((i) => !i.done);
   const cont = caseInfo?.status_label
     ? { title: "Andamento do meu pedido", sub: caseInfo.status_label, to: "/notifications" }

@@ -216,3 +216,9 @@
 - eSocial: _es_atualizar + loop de 10 min (eventos sem resultado, até 7 dias); crítica nova gera 1 aviso no app (db.notifications) para quem enviou. Repasse opcional EMENSAGERIA_RELAY_URL/TOKEN (scripts/djen_relay.py rota /em). eMensageria ainda bloqueia o IP do servidor (Cloudflare 403).
 - FGTS (infosimples.py): POST /api/office/fgts/consultas {tipo crf|guia_rapida|guias, cnpj, periodo, login_cpf, login_senha, confirmar}; sem confirmar = conferência; cobra 1 uso só no sucesso; GET /api/office/fgts/consultas; GET .../{cid}/doc/{i} -> link 5 min /api/fgts/doc/{ticket}. INFOSIMPLES_TOKEN ainda não informado (tela mostra fgts-nao-configurado). Frontend FgtsCard (fgts-card, fgts-tipo-*, fgts-cnpj, fgts-periodo, fgts-login-cpf, fgts-login-senha, fgts-consultar, fgts-conferencia, fgts-erro, fgts-res-*) na aba Fiscal de contabilidade/empresa.
 - tests: test_infosimples.py 9/9 (100%), test_emensageria_* 15/15 (100% emensageria.py).
+
+## Iteration 305 — Tela Serviços e Trilha ligada
+- frontend/src/screens/AposenteiTelaServicosTrilha.tsx (arquivo do usuário) agora é o Início do consumidor logado (app/(tabs)/index.tsx, casoId="meu-caso"); visitante e perfis contabil/empresa seguem com a home antiga.
+- Escritório > aba Serviços: CasosTrilha (office-casos-trilha, office-caso-{case_id}) lista casos abertos -> /trilha?caso=..&perfil=.. (app/trilha.tsx; sem caso -> trilha-sem-caso).
+- Backend: GET /api/casos/{caso}/servicos/{codigo}/trilha, POST .../avancar (etapa só avança; concluir exige conferência CS-03), POST .../acoes -> 409 CS-05 "Nenhum protocolo foi gerado" (sem canal oficial ligado), GET .../acoes/status -> 404 CS-06, POST /api/operacoes/{slug}/consumir-lote (registra, não cobra). Caso de outro -> 404 CS-01. tests/test_casos_trilha.py 3/3.
+- eMensageria: repasse da VPS OK; token da eMensageria é do ambiente "producao" (producao-restrita 401 "Token does not match URL environment"). Nenhum evento enviado.
