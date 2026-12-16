@@ -1,7 +1,7 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { RelatorioTopo, SecaoCard } from "@/src/components/servico/RelatorioTopo";
 import { AppLinks, APP_DO_DOC } from "@/src/components/servico/AppLinks";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -44,6 +44,32 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
   const consumidor = base === "/motores";
   const [err, setErr] = useState<string | null>(null);
   const [cq, setCq] = useState<any>(null);  // consulta em andamento (arquivos guardados)
+  const [sug, setSug] = useState<Record<string, string>>({});  // fonte do que foi preenchido sozinho (índices oficiais pela data do evento)
+  const autoV = useRef<Record<string, string>>({});
+  const chaveSug = ["valor_principal", "data_ciencia", "competencia_final", "tipo_multa"].map((k) => dados[k] || "").join("|");
+  useEffect(() => {
+    if (!esq || !(esq.campos || []).some((c: any) => ["multa", "juros", "media_atual", "media_80"].includes(c.id))) return;
+    let vivo = true;
+    const t = setTimeout(() => {
+      api<{ valores: Record<string, string>; fontes: Record<string, string> }>(`/motores/${slug}/sugerir`, { method: "POST", body: JSON.stringify({ dados, caso_id: base === "/office/motores" ? caseId || "" : "meu-caso" }) }).then((r) => {
+        if (!vivo) return;
+        setDados((d) => {
+          const novos: Record<string, string> = {};
+          for (const [k, v] of Object.entries(r.valores || {})) {
+            if (!String(d[k] ?? "").trim() || d[k] === autoV.current[k]) { if (d[k] !== v) novos[k] = v; autoV.current[k] = v; }  // o que a pessoa digitou fica
+          }
+          for (const k of Object.keys(autoV.current)) {  // deixou de valer (ex.: multa isolada, ciência antes do vencimento): limpa o automático
+            if (!(k in (r.valores || {})) && d[k] === autoV.current[k]) { novos[k] = ""; delete autoV.current[k]; }
+          }
+          const fin = { ...d, ...novos };  // o aviso só cita o que continua automático
+          queueMicrotask(() => setSug(Object.fromEntries(Object.entries(r.fontes || {}).filter(([k]) => fin[k] === autoV.current[k]))));
+          return Object.keys(novos).length ? { ...d, ...novos } : d;
+        });
+      }).catch(() => {});
+    }, 500);
+    return () => { vivo = false; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [esq, slug, chaveSug]);
 
   useEffect(() => {
     api<any>(`/motores/${slug}/esquema`).then(setEsq).catch(() => setEsq(false));
@@ -269,6 +295,11 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
             if (esq.tabela && r.linhas.length) setLinhas((l) => (l.some((x) => Object.values(x).some((v) => String(v ?? "").trim())) ? l : r.linhas.map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v == null ? "" : String(v)])))));
           }}
           onAplicar={(campo, valor, linha) => (linha != null ? setLinhas((l) => l.map((x, j) => (j === linha ? { ...x, [campo]: valor } : x))) : setDados((d) => ({ ...d, [campo]: valor })))} />
+      ) : null}
+      {Object.keys(sug).length ? (
+        <Text testID={`${testID}-indices-auto`} style={{ fontSize: 13, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: 8, borderRadius: 8, overflow: "hidden" }}>
+          💡 Preenchido automaticamente: {Object.values(sug).join("; ")}. Você pode corrigir; o que digitar não é trocado.
+        </Text>
       ) : null}
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btnG, busy && { opacity: 0.6 }]} accessibilityRole="button">
         <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btnGIn}>

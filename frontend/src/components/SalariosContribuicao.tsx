@@ -7,6 +7,7 @@ type It = { sid: string; competencia: string; valor: number; empresa: string; vi
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
 type Dados = {
+  dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
   itens: It[]; regra: string; regras: Record<string, string>; originais_ids: string[]; vinculos: Vin[];
   resumo: { linhas: Lin[]; media: number; media_100: number; media_80: number; regra_texto: string; competencias: number; com_contribuicao: number; na_media: number; acima_teto: number; abaixo_minimo: number; restituivel: number; alertas: string[] };
@@ -43,12 +44,15 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
   const [busy, setBusy] = useState(false);
   const [autoriza, setAutoriza] = useState(false);
   const [confRest, setConfRest] = useState(false);
+  const [dibTxt, setDibTxt] = useState<string | null>(null);
+  const [erroDib, setErroDib] = useState("");
   const url = `/casos/${encodeURIComponent(casoId)}/salarios`;
   useEffect(() => { api<Dados>(url).then(setD).catch((e) => setErro(erroTxt(e))); }, [url]);
   const rodar = useCallback(async (p: Promise<Dados>, msg: (x: Dados) => string = () => "") => {
     setBusy(true); setErro(""); setOk("");
     try { const x = await p; setD(x); setPainel(""); setOk(msg(x)); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   }, []);
+  const corr = useMemo(() => Object.fromEntries((d?.correcao?.linhas || []).map((x) => [x.competencia, x])), [d]);
   const lin = useMemo(() => Object.fromEntries((d?.resumo.linhas || []).map((x) => [x.competencia, x])), [d]);
   const selI = d?.itens.find((x) => x.sid === sel) || null;
   if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
@@ -114,6 +118,17 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
         </Text>
       ) : null}
       <Text style={s.dica} testID="sal-dica-regra">💡 A média muda conforme a regra: após a Reforma usa 100% dos salários desde 07/1994; no direito adquirido até 13/11/2019 e na pessoa com deficiência, os 80% maiores; no rural, o benefício é de um salário mínimo.</Text>
+      <Text style={s.lab}>Data do pedido (DIB) para corrigir os salários</Text>
+      <TextInput style={s.in} value={dibTxt ?? (d.dib ? d.dib.split("-").reverse().join("/") : "")} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="sal-dib"
+        onChangeText={(t) => {
+          const m = t.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3");
+          setDibTxt(m);
+          const iso = m.length === 10 ? `${m.slice(6)}-${m.slice(3, 5)}-${m.slice(0, 2)}` : m === "" ? "" : null;
+          setErroDib("");
+          if (iso !== null && iso !== d.dib) api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: iso }) }).then(setD).catch((e) => setErroDib(erroTxt(e)));
+        }} />
+      {erroDib ? <Text style={s.erro} testID="sal-dib-erro">{erroDib}</Text> : null}
+      <Text style={s.dica}>💡 Cada salário é corrigido até o mês anterior à DIB pelo índice oficial da Previdência (INPC; IGP-DI de 05/1996 a 01/2004), como o INSS faz na média.</Text>
       {d.lacunas.total ? (
         <View style={s.lacuna} testID="sal-lacunas">
           <Text style={s.lab}>{d.lacunas.total} mês(es) de vínculo registrado sem salário lançado</Text>
@@ -141,7 +156,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
                   <Pressable key={x.sid} onPress={() => setSel(sel === x.sid ? "" : x.sid)} style={[s.lin, sel === x.sid && s.linSel, x.desconsiderar && { opacity: 0.55 }]} testID={`sal-linha-${i + 1}`} accessibilityState={{ selected: sel === x.sid }}>
                     <Text style={[s.cel, { flex: 0.5 }]}>{String(i + 1).padStart(3, "0")}</Text>
                     <Text style={[s.cel, { flex: 1 }]}>{x.competencia}</Text>
-                    <Text style={[s.cel, { flex: 1.3, fontWeight: "700" }]}>{brl(x.valor)}{l?.acima ? <Text style={{ color: colors.warning }}> (acima do teto)</Text> : null}{l?.abaixo ? <Text style={{ color: colors.error }}> (abaixo do mínimo)</Text> : null}</Text>
+                    <Text style={[s.cel, { flex: 1.3, fontWeight: "700" }]}>{brl(x.valor)}{l?.acima ? <Text style={{ color: colors.warning }}> (acima do teto)</Text> : null}{l?.abaixo ? <Text style={{ color: colors.error }}> (abaixo do mínimo)</Text> : null}{corr[x.competencia] && corr[x.competencia].fator !== 1 ? <Text style={s.p}>{`\ncorrigido: ${brl(corr[x.competencia].corrigido)} (×${corr[x.competencia].fator.toFixed(4).replace(".", ",")})`}</Text> : null}</Text>
                     <Text style={[s.cel, { flex: 1.8 }]} numberOfLines={2}>{x.empresa || "—"}{l && l.vinculos > 1 ? ` · soma ${l.vinculos} vínculos: ${brl(l.soma)}` : ""}</Text>
                     <Text style={[s.cel, { flex: 1.4 }]}>{x.desconsiderar ? "Desconsiderado" : ENTRADA[x.origem] || x.origem}</Text>
                     <View style={[s.celV, { flex: 2 }]}>
@@ -219,7 +234,9 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
       <Pressable onPress={relatorio} disabled={busy} testID="sal-relatorio" accessibilityRole="button" style={s.relat}><Text style={s.relatT}>📄 Gerar relatório de salários</Text></Pressable>
       <View style={[s.cards, !largo && s.cardsCol]}>
         <Card col={!largo} t="Total de competências" v={`${r.competencias} competências`} l1={`${r.com_contribuicao} com contribuição · ${d.lacunas.total} sem recolhimento`} l2="Carência necessária: 180" id="sal-c-total" />
-        <Card col={!largo} t="Média apurada" v={r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(r.media)} l1={`100%: ${brl(r.media_100)} · 80% maiores: ${brl(r.media_80)}`} l2={`${r.na_media} competências na média · valores sem correção`} id="sal-c-media" />
+        <Card col={!largo} t={d.correcao ? "Média corrigida até a DIB" : "Média apurada"} v={r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(d.correcao ? d.correcao.media : r.media)}
+          l1={d.correcao ? `100%: ${brl(d.correcao.media_100)} · 80% maiores: ${brl(d.correcao.media_80)}` : `100%: ${brl(r.media_100)} · 80% maiores: ${brl(r.media_80)}`}
+          l2={d.correcao ? `Sem correção: ${brl(r.media)}${d.correcao.completa ? "" : ` · faltam índices de ${d.correcao.meses_sem_indice.slice(0, 3).join(", ")}`}` : `${r.na_media} competências na média · informe a DIB para corrigir`} id="sal-c-media" />
         <Card col={!largo} t="Teto / limites" v={`${r.acima_teto} acima do teto`} l1={r.abaixo_minimo ? `${r.abaixo_minimo} abaixo do mínimo após a Reforma` : "✓ Sem competências abaixo do mínimo"} l2={r.restituivel ? `Possível restituição: ${brl(r.restituivel)}` : "Sem restituição estimada"} id="sal-c-teto" />
       </View>
       <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>

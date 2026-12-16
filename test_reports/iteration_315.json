@@ -1,0 +1,29 @@
+{
+  "summary": "Short retest of iter314 (backend + frontend at 390px). All requested fixes work. Backend: test_iter314 9/9 and the new test_iter315 8/8 pass with -n 0, and test_iter312 15/15 also passes. In test_iter311 and test_salarios_iter310_http, 13 tests fail with 401 invalid_token because /tmp/ui302.json has a stale token. That is a known test-setup problem, not a regression. UI on /espaco-servico/mapa-auto-infracao: principal 10000, competência 03/2024 and ciência 10122026 (typed without slashes) fill multa '7.500,00' and juros '3.344,00'. Choosing Isolada clears the multa and keeps the juros. Choosing Ofício fills the multa again. A ciência of 15/03/2024 clears the juros. A multa of 5000 typed by hand stays when the principal changes (juros goes to 6.688,00) and when Isolada is chosen. A juros of 123 typed by hand stays. Clearing the juros field fills it automatically again. The notice testID is espaco-motor-indices-auto, and the -auto button is a separate element that only shows for consumidores. In the espaço, /espaco-servico/conferencia-carta?caso=<TEST case> sends caso_id = the open case and fills media_atual and media_80 with '4.321,00' from that case's salários (the professional's own meu-caso has none). With 'Sem caso' it sends caso_id '' and the médias are cleared. Going back to the case fills them again. A case from another espaço returns 404 CS-01. /salarios with 30/02/2026 shows sal-dib-erro right below the DIB field (16px gap). In the PDF, the 'Salários corrigidos até a DIB' line comes out as nivel 'ok' (checked in the code).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico indices-auto notice", "issue": "The notice lists the fonte of every value that sugerir returned, even when the field holds a value typed by hand. Example: the multa field holds 5000 (typed) but the notice still says 'Preenchido automaticamente: Multa de ofício de 75%...'. It should only list keys whose field still holds the automatic value (dados[k] === autoV.current[k]). Reference: MotorServico.tsx:56 and :300", "testID": "espaco-motor-indices-auto", "priority": "LOW"},
+      {"component": "SalariosContribuicao sal-dib-erro", "issue": "The condition `erro && dibTxt !== null` shows every error under the DIB field once the user has typed in it. For example, 'Toque numa competência...' from the Excluir button would appear there too. The same SC-07 text also repeats in sal-erro further down. It would be better to keep a separate erroDib state. Reference: SalariosContribuicao.tsx:128 and :229", "testID": "sal-dib-erro", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter315_sugerir_formato_caso.py", "/app/backend/tests/ui315_setup.py", "/app/test_reports/pytest/pytest_iter315.xml"],
+  "action_items": [
+    "(LOW) MotorServico: build the indices-auto notice only from the keys whose current value equals the automatic one.",
+    "(LOW) SalariosContribuicao: use a separate error state for the DIB so other errors do not show under the field and SC-07 does not repeat in sal-erro.",
+    "(Test infra) Refresh the token in /tmp/ui302.json, or create a TEST_ user inside the fixture, so test_iter311 and test_salarios_iter310_http can run."
+  ],
+  "critical_code_review_comments": [
+    "motor_sugerir: _caso_dono checks that the user has an active link to the case's office, so a case from another espaço returns 404 CS-01 without revealing that it exists. An empty caso_id skips the médias. Both are correct.",
+    "In espaço-servico, MotorServico is keyed by casoId, so switching the case remounts the component and runs sugerir again with the new caseId. That covers chaveSug not including caseId."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter315_sugerir_formato_caso.py (new)", "/app/backend/tests/ui315_setup.py (new)"],
+  "success_rate": {"backend": "100% (32/32 in iter312, iter314 and iter315; the 401 failures in iter310 and iter311 come from the stale fixture token)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "TEST_c315* office_cases and their casos_salarios were created in office of_a9afc3c07a08 and deleted by id. The iter314 TEST_ consumer was deleted by its fixture. No seed or user data was changed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "For the espaço case flow, use /espaco-servico/conferencia-carta?caso=<case_id>. requerimento-beneficio is not in the espaço catalog. An office_cases row inserted by hand needs created_at as a datetime, otherwise it does not appear in /office/cases. ui315_setup.py creates the case and writes the token to /tmp/ui315.json; run it with 'limpar' to clean up."
+}

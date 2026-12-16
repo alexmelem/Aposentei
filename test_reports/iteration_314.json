@@ -1,0 +1,41 @@
+{
+  "summary": "Iter314 (backend + frontend, 390 and 1920). Backend: 9/9 tests pass in test_iter314_sugerir_dib_painel.py. Regression suites test_iter312, test_salarios_iter310_http and test_iter311 also pass when they are pointed at a valid TEST_ token. Checked: (1) GET /api/creditos/painel returns 200 with origem 'conta' (consumidor) and 'espaco' (dono, saldo 7), and 401 without login; the home screen calls it and gets 200 with no 404. (2) sugerir for the auto de infração (10000, oficio, 03/2024, 10/12/2026) gives multa 7500 and juros 3344 (Selic 33,44%). Isolada gives no multa. Without dates it gives only the multa. An unknown slug gives 404. (3) In the UI of /espaco-servico/mapa-auto-infracao, multa and juros fill on their own and the -auto notice appears. A multa or juros typed by hand is kept, and the juros recalculates when the principal changes (6688). (4) requerimento-beneficio: the médias come from Salários de contribuição (1600/2000 nominal; 3447,52/3892,22 with the DIB), and a value typed by hand is kept. (5) /salarios: DIB 01/12/2026 shows the corrected value per competência (01/2010 ×2,5581, 06/2000 ×5,5164, 03/2024 ×1,1238) and the card shows 'Média corrigida até a DIB R$ 3.447,52 · Sem correção R$ 1.600,00'. The PDF has the 'Média corrigida até a DIB' row. Clearing the DIB goes back to nominal, 30/02/2026 gives SC-07, and saving the salários keeps the DIB. I fixed one bug: the juros fonte said 'Lei 9,430/1996, art, 61' because the dot-to-comma replace ran over the whole string.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/motores/{slug}/sugerir", "issue": "Values come back as str(float) with a comma: '7500,0', '3344,0', '1600,0'. They show in the fields as 7500,0 instead of 7.500,00. Format them with 2 decimals (e.g. f'{v:.2f}')."},
+      {"endpoint": "POST /api/motores/{slug}/sugerir (media_atual/media_80)", "issue": "It always reads _caso_dono('meu-caso', user). In the espaço (MotorServico base=/office/motores with caseId) it fills the médias from the PROFESSIONAL's own salários instead of the client's case. The frontend does not send case_id."},
+      {"endpoint": "POST /api/motores/{slug}/sugerir (auto)", "issue": "_mot._data/_comp do not accept digits only ('10122026', '032024'), and CampoForm date/competência fields have no mask. A user who types without slashes gets no juros suggestion."},
+      {"endpoint": "GET /api/salarios/pdf/{ticket}", "issue": "The note 'Salários corrigidos até a DIB…' appears under 'PENDÊNCIA' (nivel alerta) even though it is only information. The PDF table has no corrected column, only the summary row."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MotorServico auto-fill", "issue": "Stale automatic values are not cleared. After multa 7500 and juros 3344 are filled, switching tipo_multa to Isolada keeps multa 7500,0. Changing the ciência to 10/04/2024 (before the vencimento) keeps juros 3344,0. The '-auto' notice disappears, so a wrong value is left in the field with no warning. Fix: if d[k] === autoV.current[k] and k is not in r.valores, set d[k] = '' and delete autoV.current[k]. The Restituição trilha already clears Selic this way.", "testID": "espaco-motor-multa / espaco-motor-juros", "priority": "HIGH"},
+      {"component": "MotorServico duplicate testID", "issue": "`${testID}-auto` is used twice: the Pressable 'Usar meus documentos já enviados' (line 170) and the new auto-fill notice Text (line 296). The selector matches 2 elements. Rename the notice, e.g. `${testID}-auto-aviso`.", "testID": "servico-motor-auto", "priority": "MEDIUM"},
+      {"component": "SalariosContribuicao DIB error", "issue": "SC-07 'Data do pedido inexistente' is shown at sal-erro about 1070px below the sal-dib field (y=1829 vs 760 at 390), so the user does not see it while typing. Show it right under the DIB field.", "testID": "sal-erro", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "servico/requerimento-beneficio", "issues": ["The auto-fill notice appears before a benefício is chosen, while the media_atual/media_80 fields are still hidden.", "The auto de infração 'Tipo de multa' radio shows nothing selected while the backend treats the empty value as ofício (75%)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter314_sugerir_dib_painel.py", "/app/test_reports/pytest/pytest_iter314.xml"],
+  "action_items": [
+    "MotorServico: clear stale automatic values when sugerir no longer returns that key (isolada → multa; ciência before vencimento → juros).",
+    "MotorServico: rename the notice testID so it does not clash with the `${testID}-auto` button.",
+    "sugerir: format values with 2 decimals; in the espaço context, use the client's case (send caseId) instead of the professional's meu-caso.",
+    "Optional: accept digits-only dates/competências or add input masks; show SC-07 next to the DIB field."
+  ],
+  "critical_code_review_comments": [
+    "server.py motor_sugerir: `req` is unused. _sal_saida calls _per_carregar twice and _sal.resumo twice when a DIB is set (wasted work).",
+    "salarios.corrigir: the 80% group uses int(len*0.8) with a minimum of 1. This is the same as resumo, so it is consistent."
+  ],
+  "updated_files": ["/app/backend/server.py (fonte dos juros: só o percentual vira vírgula)", "/app/backend/tests/test_iter314_sugerir_dib_painel.py (novo)"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "85% (core flows OK; stale auto values bug)"},
+  "seed_data_creation": "TEST_ consumers created (user_12ff34b2fc02, user_451f9fccfd7b, user_59b1d79b88cd) plus servico_pedidos TEST_ped314. All deleted by id. The pytest fixture now deletes its own TEST_ user. The owner test_owner_desat now has his own office as espaço ativo.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI login: put the token in localStorage 'inss_facil_token' (JSON string). A new PIN user needs POST /me/perfil-inicial {perfil:'consumidor'}, POST /me/private-ack and users.ia_consent_at, otherwise onboarding blocks. The consumer motor requires a 'pago' servico_pedidos row. The auto de infração is only in the espaço: /espaco-servico/mapa-auto-infracao with test_owner_desat. The input testIDs are espaco-motor-<campo> on the <input> itself. /tmp/ui302.json holds a stale token, so tests 310/311 fail with 401 until it is refreshed."
+}

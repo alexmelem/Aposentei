@@ -164,6 +164,48 @@ def resumo(itens: list, periodos: list, regra: str, hoje: date) -> dict:
         alertas.append("Nenhum salário entre 07/1994 e 11/2019: a média do direito adquirido fica zerada. Lance esses meses ou escolha outra regra.")
     if sem_tab:
         alertas.append(f"{len(sem_tab)} competência(s) fora das tabelas de teto (antes de 07/1994): não conferidas.")
-    return {"linhas": [{k: v for k, v in x.items() if k != "c"} for x in linhas], "media": principal, "media_100": m100, "media_80": m80, "regra": regra,
+    return {"_base": [{"competencia": x["competencia"]} for x in base], "linhas": [{k: v for k, v in x.items() if k != "c"} for x in linhas], "media": principal, "media_100": m100, "media_80": m80, "regra": regra,
             "regra_texto": REGRAS.get(regra, REGRAS["ec103"]), "competencias": len(linhas), "com_contribuicao": len([x for x in linhas if x["soma"] > 0]),
             "na_media": len(base), "acima_teto": len(acima), "abaixo_minimo": len(abaixo), "restituivel": rest, "alertas": alertas}
+
+
+def indice_do_mes(c):
+    """Índice de correção dos salários de contribuição (Lei 8.213/1991, art. 29-B, e leis anteriores): IPC-r até 06/1995
+    (aqui aproximado pelo INPC), INPC de 07/1995 a 04/1996, IGP-DI de 05/1996 a 01/2004 e INPC desde 02/2004."""
+    return "igpdi" if (1996, 5) <= c <= (2004, 1) else "inpc"
+
+
+def corrigir(res: dict, dib: date, inpc: dict, igpdi: dict) -> dict:
+    """Corrige o valor que entra na média (já limitado ao teto) de cada competência até o mês anterior à DIB e refaz as médias."""
+    alvo = (dib.year, dib.month)
+    meses = sorted({comp(x["competencia"]) for x in res["linhas"]})
+    fatores, faltam = {}, []
+    if meses:  # fator acumulado de trás para frente: f(c) = (1 + índice de c) × f(c + 1), até o mês anterior à DIB
+        f, y, m = 1.0, alvo[0], alvo[1]
+        todos = []
+        while (y, m) > meses[0]:
+            y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+            todos.append((y, m))
+        for c in todos:
+            tab = igpdi if indice_do_mes(c) == "igpdi" else inpc
+            if c not in tab:
+                faltam.append(ct(c))
+            else:
+                f *= 1 + tab[c] / 100
+            fatores[c] = f
+    linhas, vals = [], []
+    base = {x["competencia"] for x in res.get("_base") or []}
+    for x in res["linhas"]:
+        c = comp(x["competencia"])
+        fat = fatores.get(c, 1.0) if c < alvo else 1.0
+        v = round(x["considerado"] * fat, 2)
+        linhas.append({"competencia": x["competencia"], "fator": round(fat, 6), "corrigido": v})
+        if x["competencia"] in base:
+            vals.append(v)
+    vals.sort(reverse=True)
+    m100 = round(sum(vals) / len(vals), 2) if vals else 0.0
+    top = vals[:max(1, int(len(vals) * 0.8))] if vals else []
+    m80 = round(sum(top) / len(top), 2) if top else 0.0
+    media = {"ec103": m100, "direito_adquirido": m80, "pcd": m80, "rural": 0.0}.get(res["regra"], m100)
+    return {"dib": dib.isoformat(), "linhas": linhas, "media": media, "media_100": m100, "media_80": m80, "meses_sem_indice": faltam[:24],
+            "completa": not faltam, "fonte": "INPC (série 188) e IGP-DI (série 190) do Banco Central; até 06/1995 o IPC-r foi aproximado pelo INPC"}

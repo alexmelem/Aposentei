@@ -20094,6 +20094,49 @@ async def _motor_limite_leitura(q: dict):
     await db.motor_leituras.insert_one({**q, "em": now_utc()})
 
 
+class SugerirIn(BaseModel):
+    dados: Dict[str, Any] = Field(default_factory=dict)
+    caso_id: str = Field("meu-caso", max_length=60)  # no espaço: o caso do cliente aberto
+
+
+@api.post("/motores/{slug}/sugerir")
+async def motor_sugerir(slug: str, b: SugerirIn, req: Request, user=Depends(get_user)):
+    """Preenche sozinho o que a lei e os índices oficiais permitem, pela data do evento: multa e juros (Selic) do auto de infração;
+    médias de salário a partir da tela de Salários de contribuição (corrigidas até a DIB quando informada)."""
+    m, d = _motor_de(slug), b.dados
+    campos = {c["id"] for c in _mot.esquema(m).get("campos") or []}
+    val, fonte = {}, {}
+    if m == "auto" and {"multa", "juros"} & campos:
+        dt = re.sub(r"\D", "", str(d.get("data_ciencia") or ""))
+        princ, cf = _mot._n(d.get("valor_principal")), _mot._comp(d.get("competencia_final"))
+        ci = _mot._data(d.get("data_ciencia")) or (_mot._data(f"{dt[:2]}/{dt[2:4]}/{dt[4:]}") if len(dt) == 8 else None)
+        if princ > 0 and str(d.get("tipo_multa") or "oficio") == "oficio":
+            val["multa"], fonte["multa"] = round(princ * 0.75, 2), "Multa de ofício de 75% (Lei 9.430/1996, art. 44, I)"
+        if princ > 0 and ci and cf:
+            venc = (cf[0] + (cf[1] == 12), 1 if cf[1] == 12 else cf[1] + 1)
+            sm_ = await _selic_mensal() or {}
+            meses, y, mm = [], venc[0], venc[1]
+            while True:
+                y, mm = (y + 1, 1) if mm == 12 else (y, mm + 1)
+                if (y, mm) >= (ci.year, ci.month):
+                    break
+                meses.append((y, mm))
+            if (ci.year, ci.month) > venc and all(x in sm_ for x in meses):
+                pct = sum(sm_[x] for x in meses) + 1.0
+                val["juros"], fonte["juros"] = round(princ * pct / 100, 2), f"Selic acumulada de {pct:.2f}%".replace(".", ",") + " do vencimento da última competência até a ciência (Lei 9.430/1996, art. 61, § 3º)"
+    if {"media_atual", "media_80"} & campos and b.caso_id:  # no espaço sem caso aberto não usa os salários de ninguém
+        dc = await _caso_dono(b.caso_id, user)
+        o = await _sal_saida(dc)
+        r0 = o["correcao"] or o["resumo"]
+        if o["resumo"]["na_media"]:
+            nota = "corrigida até a DIB pelo INPC/IGP-DI" if o["correcao"] else "valores sem correção (informe a DIB em Salários de contribuição)"
+            if "media_atual" in campos:
+                val["media_atual"], fonte["media_atual"] = r0["media_100"], f"Salários de contribuição: média de 100%, {nota}"
+            if "media_80" in campos:
+                val["media_80"], fonte["media_80"] = r0["media_80"], f"Salários de contribuição: 80% maiores, {nota}"
+    return {"valores": {k: _mot._brl(v)[3:] for k, v in val.items()}, "fontes": fonte}
+
+
 @api.get("/motores/{slug}/esquema")
 async def motor_esquema(slug: str, user=Depends(get_user)):
     return {"slug": slug, **_mot.esquema(_motor_de(slug))}
@@ -25981,6 +26024,33 @@ async def admin_limpeza_retirados(body: LimpezaIn, admin=Depends(require_admin))
     return {"ok": True, "apagados": out}
 
 
+@api.get("/creditos/painel")
+async def creditos_painel(req: Request, user=Depends(get_user)):
+    """Saldo da tela inicial: no espaço profissional ativo, os créditos de pacote do espaço; no consumidor, os créditos da conta."""
+    esp = await _espaco_ativo(req, user)
+    if esp and any(mm["office_id"] == esp for mm, _ in await _vinculos_ativos(user["user_id"])):
+        return {"saldo_creditos": await _pacote_saldo(esp), "origem": "espaco"}
+    u = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0, "ai_credits": 1})
+    return {"saldo_creditos": int((u or {}).get("ai_credits") or 0), "origem": "conta"}
+
+
+async def _serie_bcb(serie: str, codigo: int) -> dict:
+    """Índice mensal do Banco Central (% no mês), guardado por um dia. Sem conexão: devolve o que estiver guardado (ou vazio)."""
+    c = await db.indices.find_one({"serie": serie}, {"_id": 0})
+    if not c or _aware(c["em"]) < now_utc() - timedelta(days=1):
+        try:
+            async with httpx.AsyncClient(timeout=15) as cli:
+                r = await cli.get(f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados", params={"formato": "json", "dataInicial": "01/07/1994"})
+                r.raise_for_status()
+                vals = [[int(x["data"][6:10]), int(x["data"][3:5]), float(x["valor"])] for x in r.json()]
+            if vals:
+                c = {"serie": serie, "valores": vals, "em": now_utc()}
+                await db.indices.update_one({"serie": serie}, {"$set": c}, upsert=True)
+        except Exception as e:
+            logger.warning("indice %s indisponivel: %s", serie, e)
+    return {(y, m): v for y, m, v in (c or {}).get("valores", [])}
+
+
 # ---------------------------------------------------------------- Salários de contribuição por caso (mês a mês, lote, colar, mínimo nas lacunas)
 import salarios as _sal  # noqa: E402
 
@@ -26002,6 +26072,10 @@ class SalarioIn(BaseModel):
 class SalariosIn(BaseModel):
     itens: List[SalarioIn] = Field(default_factory=list, max_length=3000)
     regra: str = Field("ec103", pattern=r"^(ec103|direito_adquirido|pcd|rural)$")
+
+
+class SalDibIn(BaseModel):
+    dib: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
 
 
 class SalLoteIn(BaseModel):
@@ -26055,8 +26129,13 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     itens = sorted(d.get("itens") or [], key=lambda x: ((_sal.comp(x["competencia"]) or (0, 0)), x.get("empresa") or ""))
     lac = _sal.lacunas(pers, itens, hoje)
     per = await _per_carregar(dc)
-    return {"elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
-            "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
+    dib = d.get("dib") or ""
+    corr = None
+    if dib:
+        corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
+    return {"dib": dib, "correcao": corr, "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
+            "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
+                      "alertas": [x for x in r_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
             "vinculos": [{"pid": p["pid"], "empresa": p.get("empresa") or "", "inicio": p["inicio"], "fim": p["fim"], "desconsiderar": bool(p.get("desconsiderar"))} for p in pers],
             **(extra or {})}
 
@@ -26114,6 +26193,21 @@ async def caso_salarios_salvar(caso_id: str, b: SalariosIn, user=Depends(get_use
 
 def _mesmo_vinculo(x: dict, empresa: str, vinculo: str) -> bool:
     return (vinculo and x.get("vinculo") == vinculo) or (not vinculo and (x.get("empresa") or "").strip().lower() == empresa.strip().lower())
+
+
+@api.put("/casos/{caso_id}/salarios/dib")
+async def caso_salarios_dib(caso_id: str, b: SalDibIn, user=Depends(get_user)):
+    """Data do pedido (DIB): até ela cada salário é corrigido pelo índice oficial da Previdência."""
+    dc = await _caso_dono(caso_id, user)
+    if b.dib:
+        try:
+            date.fromisoformat(b.dib)
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"codigo": "SC-07", "texto": "Data do pedido inexistente. Confira dia e mês."})
+    atual = await _sal_carregar(dc)
+    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"dib": b.dib, "itens": atual.get("itens") or [], "regra": atual.get("regra") or "ec103",
+                                       "originais": atual.get("originais") or [], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+    return await _sal_saida(dc)
 
 
 @api.post("/casos/{caso_id}/salarios/lote")
@@ -26223,8 +26317,10 @@ async def caso_salarios_pdf(ticket: str):
            "resumo": [{"rotulo": "Média pela regra escolhida", "valor": brl(rs["media"]), "nota": rs["regra_texto"]},
                       {"rotulo": "Média de 100%", "valor": brl(rs["media_100"]), "nota": "EC 103/2019"},
                       {"rotulo": "Média dos 80% maiores", "valor": brl(rs["media_80"]), "nota": "Direito adquirido / LC 142"},
-                      {"rotulo": "Competências", "valor": str(rs["competencias"]), "nota": f"{rs['na_media']} na média · {rs['acima_teto']} acima do teto"}],
-           "achados": [{"nivel": "alerta", "texto": a} for a in rs["alertas"]],
+                      {"rotulo": "Competências", "valor": str(rs["competencias"]), "nota": f"{rs['na_media']} na média · {rs['acima_teto']} acima do teto"}]
+                     + ([{"rotulo": "Média corrigida até a DIB", "valor": brl(o["correcao"]["media"]), "nota": f"DIB {'/'.join(reversed(o['dib'].split('-')))} · INPC/IGP-DI"
+                          + ("" if o["correcao"]["completa"] else " · faltam índices de alguns meses")}] if o.get("correcao") else []),
+           "achados": [{"nivel": "ok" if a.startswith("Salários corrigidos") else "alerta", "texto": a} for a in rs["alertas"]],
            "tabela": {"titulo": "Competências (vínculos da mesma competência somados)", "colunas": ["Competência", "Vínculos", "Soma", "Teto", "Na média", "Situação"], "linhas": linhas},
            "aviso": "Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS."}
     pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Salários de contribuição", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
