@@ -24,6 +24,7 @@ TAB_EMP = [((2019, 1), "unica", [(1751.81, .08), (2919.72, .09), (5839.45, .11)]
            ((2024, 1), "prog", [(1412.00, .075), (2666.68, .09), (4000.03, .12), (7786.02, .14)]),
            ((2025, 1), "prog", [(1518.00, .075), (2793.88, .09), (4190.83, .12), (8157.41, .14)]),
            ((2026, 1), "prog", [(1621.00, .075), (2902.84, .09), (4354.27, .12), (8475.55, .14)])]
+TABELA_TETO_VERSAO = "Portaria MPS 1/2026 · vigência 01/2026"
 TETO_TXT = "8.475,55"  # teto do RGPS em 2026 (Portaria Interministerial MPS/MF 13/2026)
 SM = {2019: 998.00, 2020: 1045.00, 2021: 1100.00, 2022: 1212.00, 2023: 1320.00, 2024: 1412.00, 2025: 1518.00, 2026: 1621.00}
 AVISO_TAB = ("Tabelas de 2019 a 2026 pelas portarias interministeriais anuais (2026: Portaria Interministerial MPS/MF nº 13, de 9/1/2026 — "
@@ -1022,6 +1023,15 @@ def restituicao_teto(d, hoje):
         exig["itens"].insert(0, {"rotulo": "Situação", "valor": ("Pedido em análise com pendência: responda no e-CAC (Processos Digitais) com os documentos de cada mês." if sit == "malha" else "Intimação recebida: responda no e-CAC, dentro do prazo, com contracheques, guias e CNIS.")
                                                                + (f" Prazo: {_dt(pz)} ({'vencido' if (pz - hoje).days < 0 else f'faltam {(pz - hoje).days} dias'})." if pz else "")})
         achados.insert(0, _a("erro" if pz and (pz - hoje).days <= 5 else "alerta", "Exigência da Receita em aberto: responda com os documentos de cada mês" + (f" até {_dt(pz)}." if pz else ".")))
+    ci_aliq = sorted({f"{(_n(x.get('aliquota')) or 20):g}" for rs in por.values() for x in rs if str(x.get("tipo") or "").startswith("contribuinte")})
+    memoria = {"titulo": "Memória de cálculo", "itens": [
+        {"rotulo": "Tabela de teto", "valor": TABELA_TETO_VERSAO + " (tetos anuais do RGPS de 2019 a 2026; mês fora da tabela não é conferido)"},
+        {"rotulo": "Apurado em", "valor": _dt(hoje)},
+        {"rotulo": "Documento de origem", "valor": str(d.get("documento_origem") or "Remunerações e descontos informados (CNIS, contracheques ou folha)")
+                                                 + (f", pág. {d['pagina_origem']}" if d.get("pagina_origem") else "")},
+        {"rotulo": "Alíquota aplicada", "valor": "Empregado: tabela progressiva da competência, limitada ao teto" + (f"; contribuinte individual: {', '.join(ci_aliq)}%" if ci_aliq else "")},
+        {"rotulo": "Selic aplicada", "valor": "Nenhuma: os valores estão sem a Selic, que a Receita soma ao pagar"},
+        {"rotulo": "Itens", "valor": f"{len(linhas)} competência(s), uma por linha na tabela: remuneração total, teto, devido, descontado e excesso"}]}
     exig["itens"].append({"rotulo": "Se a Receita negar", "valor": "Apresente manifestação de inconformidade em até 30 dias da ciência do despacho, com a planilha mês a mês deste relatório (Lei 9.430/1996, art. 74, § 9º)."})
     return _res("Restituição de contribuição acima do teto", [("Meses conferidos", str(len(linhas))), ("A restituir", _brl(tot))], achados,
                 [_p("Documentos", "Junte os contracheques (ou a folha) de cada vínculo e as guias pagas, mês a mês (Lei 8.212/1991, art. 28, § 5º: o desconto somado para no teto)."),
@@ -1030,7 +1040,7 @@ def restituicao_teto(d, hoje):
                  _p("Exigência", "Se a Receita pedir documentos, responda no e-CAC dentro do prazo, mês a mês, com contracheque, guia e CNIS (IN RFB 2.055/2021)."),
                  _p("Programa do IR", "Recebida a restituição, retifique a DIRPF do ano em que a contribuição foi deduzida, reduzindo a dedução pelo valor devolvido (Lei 9.250/1995, art. 8º, II, d)."),
                  _p("Daqui em diante", "Entregue a cada empregador a declaração da remuneração do outro vínculo: o desconto passa a parar no teto (IN RFB 2.110/2022).")],
-                {"colunas": ["Competência", "Vínculos", "Remuneração total", "Teto", "Devido", "Descontado", "Excesso", "Situação"], "linhas": linhas}, aviso=AVISO_TAB, blocos=[exig])
+                {"colunas": ["Competência", "Vínculos", "Remuneração total", "Teto", "Devido", "Descontado", "Excesso", "Situação"], "linhas": linhas}, aviso=AVISO_TAB, blocos=[memoria, exig])
 
 
 # ---------------------------------------------------------------- guia de contribuição em atraso (GPS)
