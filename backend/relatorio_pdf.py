@@ -39,17 +39,18 @@ except Exception:  # noqa: BLE001
 H = C.HexColor
 # paleta do app (a mesma das telas): azul do relatório, amarelo da marca, azul-vivo dos valores, âmbar das datas
 # modelo “Legal Design”: topo grafite com filete dourado, papel creme, cartões brancos arredondados e selos cheios (verde, ocre, vermelho)
-MARINHO, OURO, OURO_C, PAPEL, LINHA, TINTA, CINZA = H("#1F2A38"), H("#B8893B"), H("#C9A24A"), H("#F7F5F0"), H("#DCD7CD"), H("#1F2A38"), H("#5B6068")
+# tons do logo do Aposentei! em versão suave: ouro claro sobre grafite azulado
+MARINHO, OURO, OURO_C, PAPEL, LINHA, TINTA, CINZA = H("#3A4350"), H("#C7A44E"), H("#E2C878"), H("#FBFAF6"), H("#E7E2D6"), H("#2E3440"), H("#666B73")
 VERDE, LARANJA, VERMELHO, MARROM = H("#5B7B65"), H("#C4913F"), H("#BE5F58"), H("#7D8CA3")
 VERDE_C, LARANJA_C, VERMELHO_C, NEUTRO_C = H("#E6EDE7"), H("#F4EAD8"), H("#F5E3E0"), H("#ECE9E3")
-BEGE, TOPO, CABT = H("#F3EADA"), H("#1E2936"), H("#EFECE6")
+BEGE, TOPO, CABT = H("#FBF5E3"), H("#4A5462"), H("#F4F1E8")
 RAIO = [6, 6, 6, 6]
 # nomes antigos (usados por quem importa o módulo)
 AZUL, AZUL_V, FUNDO, BORDA, AMARELO, AMARELO_T, VERDE_T = MARINHO, MARINHO, PAPEL, LINHA, OURO_C, MARINHO, VERDE
 W = A4[0] - 64  # margens de 32
 P = lambda n, **k: ParagraphStyle(n, fontName=k.pop("font", F), textColor=k.pop("cor", TINTA), splitLongWords=0, **k)  # noqa: E731  # nunca parte a palavra no meio
-ST = {"t": P("t", fontSize=21, leading=25, font=FS, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#E3E9FA")),
-      "marca": P("marca", fontSize=8.5, leading=12, font=FB, cor=OURO_C), "ref": P("ref", fontSize=7.5, leading=10, cor=H("#E3E9FA"), alignment=2),
+ST = {"t": P("t", fontSize=21, leading=25, font=FS, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#EFEAE0")),
+      "marca": P("marca", fontSize=8.5, leading=12, font=FB, cor=OURO_C), "ref": P("ref", fontSize=7.5, leading=10, cor=H("#EFEAE0"), alignment=2),
       "fl": P("fl", fontSize=6.8, leading=9, font=FB, cor=OURO_C), "fv": P("fv", fontSize=9, leading=12, cor=C.white),
       "sec": P("sec", fontSize=13.5, leading=17, font=FS), "secr": P("secr", fontSize=7, leading=9, font=FB, cor=OURO, alignment=2),
       "b": P("b", fontSize=8.6, leading=11.6), "bb": P("bb", fontSize=8.8, leading=11.6, font=FB), "s": P("s", fontSize=7.6, leading=10, cor=CINZA),

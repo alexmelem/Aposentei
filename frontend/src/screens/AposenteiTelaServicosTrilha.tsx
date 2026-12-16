@@ -3392,10 +3392,12 @@ function CartaoTrilha({
 export function AposenteiTelaServicosTrilha({
   casoId,
   perfilInicial,
+  servicoInicial,
   jaPossuiContaCadastrada = false,
 }: {
   casoId: string;
   perfilInicial?: PerfilAposentei;
+  servicoInicial?: string;
   jaPossuiContaCadastrada?: boolean;
 }) {
   const insets = useSafeAreaInsets();
@@ -3413,7 +3415,7 @@ export function AposenteiTelaServicosTrilha({
   const [apenasDoPerfil, setApenasDoPerfil] = useState<boolean>(true);
   const [busca, setBusca] = useState<string>("");
   const [slugSelecionado, setSlugSelecionado] = useState<string>(
-    CATALOGO_SERVICOS_APOSENTEI[0].slug
+    CATALOGO_SERVICOS_APOSENTEI.some((x) => x.slug === servicoInicial) ? String(servicoInicial) : CATALOGO_SERVICOS_APOSENTEI[0].slug
   );
   const [finalidadeAcao, setFinalidadeAcao] =
     useState<FinalidadeAcaoServico>("pedido");

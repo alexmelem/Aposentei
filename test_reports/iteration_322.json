@@ -1,0 +1,43 @@
+{
+  "summary": "Iter322: Office Serviços tab (CasosTrilha), document checklist in the case panel, and PDFs in the softer tones. Backend: test_salarios 8/8, test_iter321 13/13 (1 stale assertion fixed), new test_iter322_checklist_pdf 8/8. UI at 390 and 1920: the service catalog shows with and without a case (escritorio 19, contabil 19, empresa 13); search filters ('especial' and 'ppp' give 1 result, junk gives 0); the first case chip comes preselected and you can switch cases; tapping a service opens /trilha?caso=..&perfil=escritorio_advogado&servico=slug with that service already selected; with no case the services are disabled (aria-disabled, opacity 0.6, tapping does nothing) and office-abrir-crm switches to the CRM sub-tab. Panel: consumer (Meus documentos rg+cnis) and office case (client folder cnis+rg) show ✓ for the ID document and the CNIS, and 'PPP · falta enviar' when there is a special period; 'Documentos: 2 de 6'. The salary PDF (13 pages) and the letter (1 page) generate fine with the new tones (#4A5462 top band, #C7A44E gold, #3A4350/#E2C878 in the letter; the old navy is gone). No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/salarios/pdf/{ticket}", "issue": "The report shows 'TITULAR / SEGURADO: —' and 'CPF: não informado' even when the consumer has a name and CPF. The rel dict built in caso_salarios_pdf (server.py ~26756) never passes titular or cpf."},
+      {"endpoint": "relatorio_pdf.py ST['sub'] / ST['ref']", "issue": "The subtitle and reference text on the top band still use the old bluish #E3E9FA. Small leftover from the old palette."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CasosTrilha", "issue": "With no case, the 'Abrir um caso no CRM' button goes to the CRM sub-tab. For an office without the CRM plan, that tab only shows the paywall ('CRM nos planos Intermediário...'), so the user can't open a case from there. Point it to Clientes/Casos, where a case can be opened without a plan, or open the case form directly.", "testID": "office-abrir-crm", "priority": "MEDIUM"},
+      {"component": "painel-caso", "issue": "For an office case, 'Enviar os que faltam' goes to /escritorio (the Início tab), not to the client's folder or document upload.", "testID": "painel-enviar-docs", "priority": "LOW"},
+      {"component": "CasosTrilha", "issue": "A search with no results shows nothing. There is no 'Nenhum serviço encontrado' message.", "testID": "office-servicos-busca", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Serviços (1920)", "issues": ["The last card ('Serviços Administrativos e Gestão') stretches across the whole row (flexGrow: 1 on its own row). Use flexGrow 0 with a maxWidth, or fill with empty spacers."]},
+      {"screen": "App header (ScreenHeader)", "issues": ["The app header is still navy #24396B (colors.brandPrimary). Only the PDFs got the soft grafite and gold. If the user's complaint about the 'cabeçalho' meant the app header, it has not been addressed."]},
+      {"screen": "CasosTrilha chips", "issues": ["accessibilityState={{selected}} does not show up as aria-selected on web, so the selected case is only shown by color (light background and border)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter322_checklist_pdf.py", "/app/backend/tests/ui_setup_iter322_office.py", "/app/backend/tests/adhoc_iter322_cores.py", "/app/test_reports/pytest/iter322.xml"],
+  "action_items": [
+    "office-abrir-crm: point it to Clientes/Casos (or straight to the case form). Today, without the CRM plan, it lands on the paywall.",
+    "Office painel-enviar-docs: open the client's folder or document upload, not /escritorio.",
+    "Add an empty state for the service search.",
+    "Optional: pass titular/cpf to the salary PDF; swap #E3E9FA for a soft cream on the band; decide whether the app header (#24396B) should also get the softer tones."
+  ],
+  "critical_code_review_comments": [
+    "caso_painel: the checklist uses distinct kinds with deleted_at None. That works for documents without the field and correctly ignores deleted ones (tested).",
+    "_pedido_guiado: periods typed manually (origem manual) always add 'Provas dos períodos que não estão certos no CNIS', even when nothing is wrong. Expected for a consumer with no CNIS, but it may be noise.",
+    "server.py has 28k lines (>700). Known."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter321_painel_carta_enviar_isencao.py (test_carta_email_resend now accepts the new email_id field)", "/app/backend/tests/test_iter322_checklist_pdf.py (new)", "/app/backend/tests/ui_setup_iter322_office.py (new)", "/app/backend/tests/adhoc_iter322_cores.py (new)"],
+  "success_rate": {"backend": "100% (29/29)", "frontend": "~90% (all flows work; 3 minor UX issues)"},
+  "seed_data_creation": "TEST_ consumer (ui_setup_iter317 iter322) and 4 TEST_UI offices (ui_setup_iter322_office.py setup). All removed (limpar/clean plus a sweep of assento_presenca, acesso_espaco_log and office_crm_fechamentos). 1 email sent to delivered@resend.dev (email_id returned).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with PYTHONPATH=/app/backend (test_salarios imports salarios). Setup: python tests/ui_setup_iter317.py iter322 && python tests/ui_setup_iter322_office.py setup; pytest -n 0 tests/test_iter322_checklist_pdf.py; clean: ui_setup_iter317.py limpar iter322 && ui_setup_iter322_office.py clean. Note: -k 'painel' matches the iter321 module name and runs everything, including the email send. PDF colors: base64.a85decode + zlib of the streams (see adhoc_iter322_cores.py). UI: localStorage inss_facil_token, /escritorio, tab office-tab-Serviços.",
+  "rca_of_issue": "Original bug: the Serviços tab only listed open cases. Fixed: the catalog now always shows and the case is a chip selector."
+}

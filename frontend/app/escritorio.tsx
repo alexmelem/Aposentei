@@ -218,7 +218,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {tab === "Serviços" && cur ? <CasosTrilha kind={d.office.kind} casos={cases} /> : null}
+          {tab === "Serviços" && cur ? <CasosTrilha kind={d.office.kind} casos={cases} onAbrirCrm={() => setTab("Casos")} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">
               <Text style={styles.h}>Ferramentas</Text>

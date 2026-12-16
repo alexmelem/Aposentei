@@ -7,7 +7,7 @@ const PERFIS: PerfilAposentei[] = ["consumidor", "escritorio_advogado", "contado
 
 /** Serviços e Trilha de um atendimento: o caso vem sempre da rota (cada caso tem trilha, campos e protocolos próprios). */
 export default function Trilha() {
-  const { caso, perfil } = useLocalSearchParams<{ caso?: string; perfil?: string }>();
+  const { caso, perfil, servico } = useLocalSearchParams<{ caso?: string; perfil?: string; servico?: string }>();
   const router = useRouter();
   if (!caso) {
     return (
@@ -19,7 +19,7 @@ export default function Trilha() {
     );
   }
   const p = PERFIS.includes(perfil as PerfilAposentei) ? (perfil as PerfilAposentei) : "consumidor";
-  return <AposenteiTelaServicosTrilha key={caso} casoId={caso} perfilInicial={p} jaPossuiContaCadastrada />;
+  return <AposenteiTelaServicosTrilha key={caso} casoId={caso} perfilInicial={p} servicoInicial={servico} jaPossuiContaCadastrada />;
 }
 
 const s = StyleSheet.create({

@@ -146,7 +146,8 @@ def test_carta_email_resend(s):
     print(r.status_code, r.text[:300])
     assert r.status_code in (200, 502), r.text
     if r.status_code == 200:
-        assert r.json() == {"ok": True, "canal": "email"}
+        j = r.json()
+        assert j["ok"] is True and j["canal"] == "email" and j.get("email_id")
     else:
         assert r.json()["detail"]["codigo"] == "CT-03"
 

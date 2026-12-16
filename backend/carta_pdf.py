@@ -8,7 +8,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-AZUL = C.HexColor("#1F3A68")
+AZUL = C.HexColor("#3A4350")  # tons do logo: preto-azulado com amarelo-ouro
+OURO = C.HexColor("#E2C878")
 
 
 def gerar(nome: str, data: str, destaques: list, paragrafos: list, aviso: str, assinatura: str, logo_png: bytes | None = None) -> bytes:
@@ -27,8 +28,8 @@ def gerar(nome: str, data: str, destaques: list, paragrafos: list, aviso: str, a
     if destaques:
         cel = [[Paragraph(_e(r), lab) for r, _ in destaques], [Paragraph(_e(v), val) for _, v in destaques]]
         t = Table(cel, colWidths=[(A4[0] - 44 * mm) / len(destaques)] * len(destaques))
-        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, AZUL), ("INNERGRID", (0, 0), (-1, -1), 0.3, C.HexColor("#C9D3E3")),
-                               ("BACKGROUND", (0, 0), (-1, 0), C.HexColor("#EEF2F8")), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, AZUL), ("INNERGRID", (0, 0), (-1, -1), 0.3, C.HexColor("#E3DDCB")),
+                               ("BACKGROUND", (0, 0), (-1, 0), C.HexColor("#FBF5E3")), ("LINEBELOW", (0, 0), (-1, 0), 1.2, OURO), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
         el += [t, Spacer(1, 5 * mm)]
     el += [Paragraph(_e(p), base) for p in paragrafos]

@@ -11,7 +11,7 @@ type Painel = {
   tempo: { texto: string }; carencia: number; salarios: { competencias: number; media: number; corrigida: boolean; dib: string };
   melhor: Ben | null; cumpridas: Ben[]; quando: string; primeira: { mes: string; valor: number | null } | null;
   outros: { beneficio: string; valor: number; cumpre: boolean; duracao?: string }[];
-  pedido: { servico: string; passos: { titulo: string; texto: string }[] }; pendencias: string[];
+  pedido: { servico: string; passos: { titulo: string; texto: string }[]; checklist: { documento: string; enviado: boolean }[] }; pendencias: string[];
 };
 
 /** Painel do caso: tempo, salários, melhor regra, benefícios, melhor data e o passo a passo do pedido no Meu INSS. */
@@ -62,6 +62,20 @@ export default function PainelCaso() {
                   <View style={{ flex: 1 }}><Text style={s.lab}>{p.titulo}</Text><Text style={s.p}>{p.texto}</Text></View>
                 </View>
               ))}
+              <View style={s.check} testID="painel-checklist">
+                <Text style={s.lab}>Documentos: {d.pedido.checklist.filter((c) => c.enviado).length} de {d.pedido.checklist.length} já no app</Text>
+                {d.pedido.checklist.map((c, i) => (
+                  <View key={c.documento} style={s.checkLin} testID={`painel-doc-${i + 1}`}>
+                    <Text style={[s.checkIc, { color: c.enviado ? colors.success : colors.warning }]}>{c.enviado ? "✓" : "○"}</Text>
+                    <Text style={[s.item, { flex: 1 }]}>{c.documento}{c.enviado ? "" : " · falta enviar"}</Text>
+                  </View>
+                ))}
+                {d.pedido.checklist.some((c) => !c.enviado) ? (
+                  <Pressable style={[s.bt, { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.brandPrimary }]} onPress={() => router.push(id === "meu-caso" ? ("/documents" as never) : ({ pathname: "/escritorio" } as never))} testID="painel-enviar-docs">
+                    <Text style={[s.btT, { color: colors.brandPrimary }]}>Enviar os que faltam</Text>
+                  </Pressable>
+                ) : null}
+              </View>
               <Pressable style={s.bt} onPress={() => Linking.openURL("https://meu.inss.gov.br")} testID="painel-meu-inss" accessibilityRole="link"><Text style={s.btT}>Abrir o Meu INSS</Text></Pressable>
             </View>
           </>
@@ -92,6 +106,9 @@ const s = StyleSheet.create({
   num: { width: 28, height: 28, borderRadius: 14, textAlign: "center", lineHeight: 28, fontWeight: "800", color: colors.onBrandPrimary, backgroundColor: colors.brandPrimary, overflow: "hidden" },
   bt: { minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.brandPrimary, marginTop: spacing.sm },
   btT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
+  check: { gap: spacing.xs, marginTop: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
+  checkLin: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", minHeight: 28 },
+  checkIc: { fontSize: fontSize.base, fontWeight: "800", width: 20 },
   dica: { fontSize: fontSize.sm, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: spacing.sm, borderRadius: radius.md, overflow: "hidden" },
   erro: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },
 });

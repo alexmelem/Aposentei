@@ -26585,7 +26585,7 @@ _SERVICO_MEU_INSS = [("Idade urbana", "Aposentadoria por Idade Urbana"), ("Híbr
                      ("Pessoa com deficiência por idade", "Aposentadoria por Idade da Pessoa com Deficiência")]
 
 
-def _pedido_guiado(melhor: Optional[str], quando: str, per: dict) -> dict:
+def _pedido_guiado(melhor: Optional[str], quando: str, per: dict, enviados: Optional[list] = None) -> dict:
     """Passo a passo do pedido no Meu INSS para a regra recomendada (o pedido é feito pelo próprio segurado ou procurador)."""
     m_ = (melhor or "").lower()
     if "deficiência" in m_:
@@ -26597,27 +26597,32 @@ def _pedido_guiado(melhor: Optional[str], quando: str, per: dict) -> dict:
     else:
         serv = next((n for k, n in _SERVICO_MEU_INSS if melhor and melhor.startswith(k)), "Aposentadoria por Tempo de Contribuição")
     tem_esp = any(p.get("tipo") == "especial" for p in per.get("periodos") or [])
-    docs = ["Documento com foto e CPF", "Carteiras de trabalho (todas as páginas com contratos)", "Extrato do CNIS atualizado"]
+    docs = [("Documento com foto e CPF", ["rg", "cnh", "cpf"]), ("Carteiras de trabalho (todas as páginas com contratos)", ["ctps", "contrato_trabalho"]),
+            ("Extrato do CNIS atualizado", ["cnis"])]
     if "especial" in m_ or tem_esp:
-        docs += ["PPP (Perfil Profissiográfico Previdenciário) de cada empresa", "LTCAT, se a empresa forneceu"]
+        docs += [("PPP (Perfil Profissiográfico Previdenciário) de cada empresa", ["ppp"]), ("LTCAT, se a empresa forneceu", ["ltcat"])]
     if "professor" in m_:
-        docs += ["Declaração da escola com o tempo em sala de aula (magistério)"]
-    if melhor and ("Rural" in melhor or "Híbrida" in melhor):
-        docs += ["Autodeclaração do segurado especial (rural)", "Provas do trabalho rural: notas de produtor, ITR, contrato de arrendamento, ficha do sindicato"]
-    if melhor and "deficiência" in melhor:
-        docs += ["Laudos e exames que mostrem a deficiência e desde quando (haverá avaliação médica e social)"]
+        docs += [("Declaração da escola com o tempo em sala de aula (magistério)", ["declaracao_magisterio"])]
+    if "rural" in m_ or "híbrida" in m_:
+        docs += [("Autodeclaração do segurado especial (rural)", ["autodeclaracao_rural"]), ("Provas do trabalho rural: notas de produtor, ITR, contrato de arrendamento, ficha do sindicato", ["cadunico", "prova_rural"])]
+    if "deficiência" in m_:
+        docs += [("Laudos e exames que mostrem a deficiência e desde quando (haverá avaliação médica e social)", ["laudo", "exame", "atestado"])]
     if any(p.get("ajustado") or p.get("origem") == "manual" for p in per.get("periodos") or []):
-        docs += ["Provas dos períodos que não estão certos no CNIS (holerites, rescisão, declaração da empresa)"]
+        docs += [("Provas dos períodos que não estão certos no CNIS (holerites, rescisão, declaração da empresa)", ["ficha_financeira", "extrato_pagamento", "contrato_trabalho", "ctc"])]
+    tem = set(enviados or [])
+    check = [{"documento": t, "enviado": bool(tem & set(ks)), "tipos": ks} for t, ks in docs]
+    docs = [t for t, _ in docs]
     passos = [
         {"titulo": "Escolha a data", "texto": ("Ainda não há regra cumprida: complete os períodos e salários antes de pedir." if quando in ("—", "", None)
                                                else f"Faça o pedido {'agora' if quando == 'Agora' else 'a partir de ' + quando}.") + " A data do pedido é a data em que o benefício começa a contar."},
         {"titulo": "Entre no Meu INSS", "texto": "Acesse meu.inss.gov.br ou o app Meu INSS e entre com a conta gov.br (CPF e senha)."},
         {"titulo": "Novo pedido", "texto": f"Toque em \"Pedidos\" > \"Novo pedido\" e busque: \"{serv}\"."},
         {"titulo": "Confira os dados", "texto": "Confira o endereço, telefone e e-mail; o INSS avisa por eles. Responda as perguntas sobre os períodos."},
-        {"titulo": "Anexe os documentos", "texto": "Anexe em PDF ou foto nítida: " + "; ".join(docs) + "."},
+        {"titulo": "Anexe os documentos", "texto": "Anexe em PDF ou foto nítida: " + "; ".join(docs) + "."
+         + (f" Faltam {sum(1 for c in check if not c['enviado'])} no app." if any(not c["enviado"] for c in check) else " Todos já estão no app.")},
         {"titulo": "Acompanhe", "texto": "Guarde o número do protocolo. Acompanhe em \"Consultar pedidos\" e responda exigências em até 30 dias."},
     ]
-    return {"servico": serv, "passos": passos, "documentos": docs}
+    return {"servico": serv, "passos": passos, "documentos": docs, "checklist": check}
 
 
 @api.get("/casos/{caso_id}/painel")
@@ -26632,10 +26637,15 @@ async def caso_painel(caso_id: str, user=Depends(get_user)):
     md = b.get("melhor_data") or {}
     rec = md.get("recomendacao")
     quando = "Agora" if ok and (rec == "agora" or not rec) else (rec or "—")
+    if dc.get("office_id"):  # documentos já guardados na pasta do cliente ou nos Meus documentos do consumidor
+        c_ = await db.office_cases.find_one({"case_id": caso_id}, {"_id": 0, "client_id": 1})
+        enviados = await db.office_client_docs.distinct("kind", {"office_id": dc["office_id"], "client_id": (c_ or {}).get("client_id"), "deleted_at": None}) if c_ else []
+    else:
+        enviados = await db.documents.distinct("kind", {"user_id": dc.get("user_id"), "deleted_at": None})
     return {"tempo": rp["tempo"], "idade": rp.get("idade"), "ec103": rp.get("ec103"), "carencia": o["resumo"]["com_contribuicao"],
             "salarios": {"competencias": o["resumo"]["competencias"], "media": (o["correcao"] or o["resumo"])["media"], "corrigida": bool(o["correcao"]), "dib": o["dib"]},
             "melhor": ok[0] if ok else None, "cumpridas": ok[:5], "quando": quando, "melhor_data": md.get("melhor"), "primeira": md.get("primeira"),
-            "outros": b.get("outros") or [], "pedido": _pedido_guiado(ok[0]["regra"] if ok else None, quando, per),
+            "outros": b.get("outros") or [], "pedido": _pedido_guiado(ok[0]["regra"] if ok else None, quando, per, enviados),
             "pendencias": ([] if per.get("nascimento") else ["Informe o nascimento em Tempo de contribuição"]) + ([] if per.get("sexo") in ("F", "M") else ["Informe o sexo em Tempo de contribuição"])
                           + ([] if o["resumo"]["competencias"] else ["Lance os salários ou importe o CNIS"]) + ([] if o["dib"] else ["Informe a DIB para corrigir os salários"])}
 
@@ -26756,7 +26766,12 @@ async def caso_salarios_pdf(ticket: str):
                       + [{"nivel": "ok" if a.startswith("Salários corrigidos") else "alerta", "texto": a} for a in rs["alertas"]],
            "tabela": {"titulo": "Competências (vínculos da mesma competência somados)", "colunas": ["Competência", "Vínculos", "Soma", "Teto", "Na média", "Situação"], "linhas": linhas},
            "aviso": "Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS."}
-    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Salários de contribuição", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    tit_nome, tit_cpf = "", ""
+    if t["k"].startswith("u:"):
+        u_ = await db.users.find_one({"user_id": t["k"][2:]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+        tit_nome, tit_cpf = u_.get("name") or "", u_.get("cpf") or ""
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Salários de contribuição", emissao=datetime.now(TZ).strftime("%d/%m/%Y"),
+                                                        cliente=tit_nome, cpf=tit_cpf))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="salarios-contribuicao.pdf"'})
 
 
