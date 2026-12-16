@@ -1,0 +1,33 @@
+{
+  "summary": "Frontend-only test of the new 'scroll to the trilha on Selecionar' behaviour on Serviços e Trilha (consumer home '/'), using a fresh TEST_ consumer from ui_setup_iter302.py. PASS. At 390x844, the button was scrolled into view (button top at 400px) and tapped for recurso-pericia-e-parecer, leitura-cnis-e-vinculos and isencao-ir-e-restituicao-doenca-grave. In each case the ScrollView moved and trilha-servico-selecionado landed at top=76px, which is the scroller top (64) plus spacing.sm (8). The card title matched the chosen service. etapas-indicador was fully visible at 188-284px. At 360x780 the same result held for acompanhamento-andamento-e-pedidos, isencao and tempo-especial-e-ppp. There was no horizontal overflow (scrollWidth 360). Saving progress still works: on isencao, filling Início and tapping trilha-btn-continuar-meio returned POST /casos/meu-caso/servicos/isencao-ir-e-restituicao-doenca-grave/avancar 200 and showed etapa-meio-atual. Selecting another service after that still scrolled correctly. At 1920 wide (2 columns), Selecionar does not scroll (scrollTop stayed at 1355), as designed. No page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Serviços e Trilha (wide web >= 960)", "issues": [
+        "Minor/optional: the page does not scroll by design. But after scrolling down the list and tapping Selecionar, the right column (trilha-coluna) sits at top=-950px, off screen. The user sees empty space next to the list and has to scroll up to see the selected service. Consider making the right column sticky (position: sticky on web) or scrolling to the top."
+      ]},
+      {"screen": "Serviços e Trilha (mobile)", "issues": [
+        "Minor/optional, out of scope: after 'Continuar para o Meio', the view keeps its scroll position in the middle of the card, so etapas-indicador is not visible. Consider reusing the same scroll-to-trilha after a stage change."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter302.py"],
+  "action_items": [
+    "Optional: on wide web, make trilha-coluna sticky so the selected service stays visible.",
+    "Optional: after moving between stages (avancar/voltar), scroll to trilha-coluna the same way."
+  ],
+  "critical_code_review_comments": [
+    "selecionarServico (AposenteiTelaServicosTrilha.tsx:3988-3998) is correct. requestAnimationFrame runs after the state update. y = areaPrincipal.y + trilha-coluna.y - spacing.sm, both values from onLayout (relative to the scroll content and to areaPrincipal). This works because trilha-coluna sits directly inside areaPrincipal.",
+    "rolagemRef is typed as a custom shape and cast with 'as never'. useRef<ScrollView>(null) would be cleaner.",
+    "The file is still about 4900 lines (pre-existing). It should be split."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "TEST_ consumer user_234e37edf3fd was created with ui_setup_iter302.py and removed with its cleanup (users deleted: 1, along with trilhas and sessions). Its single audit_log row was also deleted by user_id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "A new TEST_ consumer sees, in order: the PrivateAppAck modal (private-ack-check / private-ack-terms; click at position 30,30 so you do not hit the links), then private-ack-confirm, then the /perfil-inicial screen (perfil-consumidor, shown again after a reload), then consentimento-ia-agora-nao. The ScrollView scroller is the nearest overflow ancestor of trilha-coluna (top 64px on mobile)."
+}

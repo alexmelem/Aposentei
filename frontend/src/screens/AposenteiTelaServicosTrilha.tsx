@@ -3981,11 +3981,20 @@ export function AposenteiTelaServicosTrilha({
     [ritmo, valoresPorSlug]
   );
 
+  // ao tocar em Selecionar, a tela desce até a trilha do serviço escolhido (no celular a trilha fica abaixo da lista)
+  const rolagemRef = useRef<{ scrollTo: (o: { y: number; animated: boolean }) => void } | null>(null);
+  const trilhaYRef = useRef(0);
+  const areaYRef = useRef(0);
   const selecionarServico = useCallback(
     (item: ServicoAposenteiItem) => {
       selecionarServicoPorSlug(item.slug);
+      if (!isLayoutWeb) {
+        requestAnimationFrame(() =>
+          rolagemRef.current?.scrollTo({ y: Math.max(0, areaYRef.current + trilhaYRef.current - spacing.sm), animated: true })
+        );
+      }
     },
-    [selecionarServicoPorSlug]
+    [selecionarServicoPorSlug, isLayoutWeb]
   );
 
   const selecionarAtalhoFrequente = useCallback(
@@ -4002,6 +4011,18 @@ export function AposenteiTelaServicosTrilha({
     },
     [registrarUso, perfil, router]
   );
+
+  // ao mudar de etapa no celular, volta ao topo da trilha para o indicador de etapas ficar à vista
+  const etapaAnteriorRef = useRef(etapaAtiva);
+  useEffect(() => {
+    if (etapaAnteriorRef.current === etapaAtiva) return;
+    etapaAnteriorRef.current = etapaAtiva;
+    if (!isLayoutWeb) {
+      requestAnimationFrame(() =>
+        rolagemRef.current?.scrollTo({ y: Math.max(0, areaYRef.current + trilhaYRef.current - spacing.sm), animated: true })
+      );
+    }
+  }, [etapaAtiva, isLayoutWeb]);
 
   const navegarEtapa = useCallback((alvo: EtapaTrilha) => {
     setErroEnvio(null);
@@ -4119,6 +4140,7 @@ export function AposenteiTelaServicosTrilha({
         }}
       />
       <ScrollView
+        ref={rolagemRef as never}
         contentContainerStyle={[
           styles.scroll,
           { paddingBottom: insets.bottom + spacing.xl },
@@ -4148,6 +4170,7 @@ export function AposenteiTelaServicosTrilha({
             styles.areaPrincipal,
             isLayoutWeb && styles.areaPrincipalWeb,
           ]}
+          onLayout={(e) => { areaYRef.current = e.nativeEvent.layout.y; }}
         >
           <View style={isLayoutWeb ? styles.colunaEsquerdaWeb : undefined}>
             <BlocosServicosPorFinalidade
@@ -4165,7 +4188,11 @@ export function AposenteiTelaServicosTrilha({
             />
           </View>
 
-          <View style={isLayoutWeb ? styles.colunaDireitaWeb : undefined}>
+          <View
+            style={isLayoutWeb ? styles.colunaDireitaWeb : undefined}
+            testID="trilha-coluna"
+            onLayout={(e) => { trilhaYRef.current = e.nativeEvent.layout.y; }}
+          >
             <CartaoTrilha
               casoId={casoId}
               servicoAtual={servicoAtual}
