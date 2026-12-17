@@ -96,7 +96,7 @@ const s = StyleSheet.create({
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   hint: { fontSize: fontSize.sm, color: colors.muted },
   label: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
-  input: { minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: fontSize.md, color: colors.onSurface, backgroundColor: colors.surfaceSecondary },
+  input: { minWidth: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, minHeight: 52, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surfaceSecondary },
   row: { flexDirection: "row", gap: spacing.sm, alignItems: "center" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   chip: { minHeight: 44, maxWidth: "100%", paddingHorizontal: spacing.sm, paddingVertical: 6, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, justifyContent: "center" },

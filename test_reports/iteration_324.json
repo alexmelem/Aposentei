@@ -1,0 +1,36 @@
+{
+  "summary": "Iter324 retest of the MEDIUM finding from iter323 (frontend only, 390x844). The demo account revisao@aposentei.com has no IA consent, so the app sends it to /consentimento-ia and it cannot open the trilha. So that the demo data was not changed, the UI flow was run with a TEST_ consumer (ui_setup_iter317.py), which uses the same code path. The demo's server state was checked through the API: GET parecer-hibrido returns 200 with bloqueado=true and 'Nenhum vínculo'. (1) Blocked case: toggle-pendencia-critica shows aria-disabled=true. 3 taps plus a dispatched click keep it at 'Sim'. The warning and the '• Nenhum vínculo...' reason stay. Concluir stays disabled even with all 3 checklist items checked. PASS. (2) A valid period saved in /periodos (01/01/2000 to 31/12/2010): the trilha shows 'Não', the toggle is enabled, no warning, and manual taps switch Sim and Não with the warning shown and hidden. PASS. (3) Toggle bounding box is 324x48 (minHeight 48). PASS. (4) Admin login works (equipe, then choose-profile). /admin shows no admin-lawyer- cards and no 'Advogado' text. /admin/client/[id] opens for a plain client and for a with_lawyer client (user_f29049dd13c5), with no 'Advogado do Plano Jurídico' section. No console errors and no API 4xx. PASS. NEW BUG (MEDIUM): the block can still be bypassed. Tapping 'Selecionar' again on the same service (servico-selecionar-recurso-pericia-e-parecer) resets the pendência to false, and no re-fetch happens. The toggle then reads 'Não' but is still disabled, the warning and reasons disappear, and once the checklist is checked Concluir becomes ENABLED even though the server still says bloqueado=true.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT trilha save (server.py ~25637-25670, conferencia_concluida/concluir)", "issue": "The server accepts concluir=true for the 'recurso-pericia-e-parecer' service without checking parecer-hibrido bloqueado_para_emissao_parecer. The block is enforced only on the client, so any client-side bypass, like the re-select bug, saves a concluded trilha for a blocked case."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AposenteiTelaServicosTrilha selecionarServicoPorSlug", "issue": "Re-selecting the service that is already selected runs setPendenciaCriticaPorSlug({[slug]: false}) at line ~3945. The fetch effect (deps [casoId, servicoAtual, isEscritorio], line 3615) does not run again because servicoAtual has not changed, so motivosParecer is not reloaded. bloqueadoParecer (line ~1692) depends only on pendenciaCriticaParecer, so the warning disappears and podeConcluir becomes true. Reproduced: toggle 'Não' with aria-disabled=true, aviso=false, trilha-btn-concluir enabled while the server says bloqueado=true.", "testID": "servico-selecionar-recurso-pericia-e-parecer / trilha-btn-concluir", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Trilha Fim (Recurso, Perícia e Parecer)", "issues": ["The toggle-pendencia-critica Pressable has accessibilityRole='checkbox' but no checkbox icon, and Sim and Não look the same apart from the text. A disabled state is not visible either, because no opacity or style change is applied when it is locked."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/demo_state_iter324.py", "/app/backend/tests/ui_setup_iter317.py"],
+  "action_items": [
+    "MEDIUM: Make bloqueadoParecer true when motivosParecer.length > 0, using pendenciaCriticaParecer || motivosServidor (pass motivosParecer.length into calcularEstadoTrilha). Or skip the pendência reset in selecionarServicoPorSlug when the slug is already selected or motivos exist, or re-fetch parecer-hibrido there.",
+    "Recommended: on the backend, reject concluir for the travaApenasParecerCritico service when parecer-hibrido has pendências (409 with a code), so the client cannot bypass the block.",
+    "Optional: give the toggle a visible disabled style and a checkbox icon. Leftover advogado text: admin/client/[id].tsx:17-21 ('O advogado do seu caso precisa...'), admin/index.tsx:323 keyExtractor i.lawyer_id."
+  ],
+  "critical_code_review_comments": [
+    "alternarPendenciaCritica returns early when motivos exist, and disabled={motivosParecer.length>0} is correct. But the block is still stored in mutable per-slug state that other code paths (selecionarServicoPorSlug) can reset. Derive it from the server data instead.",
+    "AposenteiTelaServicosTrilha.tsx is 4966 lines and should be split."
+  ],
+  "updated_files": ["/app/backend/tests/demo_state_iter324.py (new helper, read-only unless 'restaurar' is passed)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "4/4 requested checks pass; 1 new MEDIUM bypass found"},
+  "seed_data_creation": "Created a TEST_ consumer through ui_setup_iter317.py iter324 (user_e82f7259f599) and one TEST_ period. Both were removed with 'limpar' (user deleted: 1). Demo periods were never changed: still modo=periodos with an empty list. Demo login only added sessions.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Demo revisao@aposentei.com has no consentimento_ia, so its UI goes to /consentimento-ia. Use a TEST_ consumer: python tests/ui_setup_iter317.py iterX, set localStorage inss_facil_token=JSON.stringify(token), then open /trilha?caso=meu-caso&servico=recurso-pericia-e-parecer, fill trilha-campo-assunto_caso, then trilha-btn-continuar-meio and trilha-btn-ir-fim. Checklist: get_by_role('checkbox', name=...). Bypass repro: from Fim, tap servico-selecionar-recurso-pericia-e-parecer, go to Fim again, check the 3 checklist items, and Concluir is enabled. Periods: /periodos?caso=meu-caso, per-incluir, per-f-empresa, per-f-inicio, per-f-fim, per-f-salvar. A with_lawyer admin client is user_f29049dd13c5.",
+  "rca_of_issue": "The pendência state is client-side per slug. It is seeded from the server only inside the effect keyed on servicoAtual, and the 'selecionar' handler resets it to false. Re-selecting the same service changes the state but not the effect deps, so the server block is lost from the derived bloqueadoParecer. motivosParecer still keeps the toggle disabled, but nothing ties it to podeConcluir."
+}

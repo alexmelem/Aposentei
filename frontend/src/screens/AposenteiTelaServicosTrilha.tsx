@@ -441,16 +441,6 @@ export interface GrupoFinalidadeConfig {
   subtitulo: string;
 }
 
-export interface VinculoHibridoItem {
-  vinculo_id: string;
-  empresa: string;
-  inicio: string;
-  fim?: string;
-  funcao?: string;
-  origem: "documento" | "ajuste_manual";
-  justificativa?: string;
-}
-
 export interface PainelCreditosResposta {
   saldo_creditos?: number;
   lote_ia_restante?: number;
@@ -1871,16 +1861,6 @@ export const aposenteiApiUnificada = {
     return validarResultadoProtocoloServidor(res, finalidade);
   },
 
-  confirmarPagamento: (pedido_id: string, idempotency_key: string) =>
-    api<{ ok: boolean; status: string }>(
-      `/pedidos/${encodeURIComponent(pedido_id)}/confirmar-pagamento`,
-      {
-        method: "POST",
-        headers: { "X-Idempotency-Key": idempotency_key },
-        body: JSON.stringify({ idempotency_key }),
-      }
-    ),
-
   lerDocumentoFundo: (
     doc_id: string,
     idempotency_key: string,
@@ -1923,74 +1903,6 @@ export const aposenteiApiUnificada = {
     );
     return validarConsumoLote(res);
   },
-
-  listarVinculos: (caso_id: string) =>
-    api<{ vinculos: VinculoHibridoItem[] }>(
-      `/casos/${encodeURIComponent(caso_id)}/vinculos`
-    ),
-
-  salvarVinculo: (
-    caso_id: string,
-    vinculo: VinculoHibridoItem,
-    justificativa: string,
-    idempotency_key: string
-  ) =>
-    api<{ vinculos: VinculoHibridoItem[] }>(
-      `/casos/${encodeURIComponent(caso_id)}/vinculos/salvar`,
-      {
-        method: "POST",
-        headers: { "X-Idempotency-Key": idempotency_key },
-        body: JSON.stringify({ vinculo, justificativa, idempotency_key }),
-      }
-    ),
-
-  dividirVinculo: (
-    caso_id: string,
-    vinculo_id: string,
-    dataCorte: string,
-    idempotency_key: string
-  ) =>
-    api<{ vinculos: VinculoHibridoItem[] }>(
-      `/casos/${encodeURIComponent(caso_id)}/vinculos/${encodeURIComponent(
-        vinculo_id
-      )}/dividir`,
-      {
-        method: "POST",
-        headers: { "X-Idempotency-Key": idempotency_key },
-        body: JSON.stringify({ dataCorte, idempotency_key }),
-      }
-    ),
-
-  excluirVinculo: (
-    caso_id: string,
-    vinculo_id: string,
-    idempotency_key: string
-  ) =>
-    api<{ vinculos: VinculoHibridoItem[] }>(
-      `/casos/${encodeURIComponent(caso_id)}/vinculos/${encodeURIComponent(
-        vinculo_id
-      )}?idempotency_key=${encodeURIComponent(idempotency_key)}`,
-      {
-        method: "DELETE",
-        headers: { "X-Idempotency-Key": idempotency_key },
-      }
-    ),
-
-  restaurarVinculoOriginal: (
-    caso_id: string,
-    vinculo_id: string,
-    idempotency_key: string
-  ) =>
-    api<{ vinculos: VinculoHibridoItem[] }>(
-      `/casos/${encodeURIComponent(caso_id)}/vinculos/${encodeURIComponent(
-        vinculo_id
-      )}/restaurar`,
-      {
-        method: "POST",
-        headers: { "X-Idempotency-Key": idempotency_key },
-        body: JSON.stringify({ idempotency_key }),
-      }
-    ),
 
   obterTrilha: async (
     caso_id: string,
@@ -2751,6 +2663,7 @@ function CartaoTrilha({
   valoresServico,
   checklistServico,
   pendenciaCritica,
+  motivosParecer,
   confirmacaoProtocolo,
   resultadoProtocolo,
   planos,
@@ -2786,6 +2699,7 @@ function CartaoTrilha({
   valoresServico: Record<string, string>;
   checklistServico: Record<string, boolean>;
   pendenciaCritica: boolean;
+  motivosParecer: string[];
   confirmacaoProtocolo: boolean;
   resultadoProtocolo: ResultadoProtocoloAcao | null;
   planos: PlanoAssinaturaConfig[];
@@ -3308,8 +3222,10 @@ function CartaoTrilha({
 
           {servicoAtual.travaApenasParecerCritico && (
             <Pressable
+              testID="toggle-pendencia-critica"
               onPress={onTogglePendenciaCritica}
-              style={styles.toggleCritico}
+              disabled={motivosParecer.length > 0}
+              style={[styles.toggleCritico, motivosParecer.length > 0 && { opacity: 0.55 }]}
               accessibilityRole="checkbox"
               accessibilityLabel="Existe pendência crítica no parecer"
               accessibilityState={{ checked: pendenciaCritica }}
@@ -3326,6 +3242,9 @@ function CartaoTrilha({
               <Text style={styles.alertaErroTxt}>
                 Resolva a pendência crítica para concluir a emissão do parecer.
               </Text>
+              {motivosParecer.map((m, i) => (
+                <Text key={`${i}-${m}`} style={styles.alertaErroTxt}>• {m}</Text>
+              ))}
             </View>
           )}
 
@@ -3457,6 +3376,7 @@ export function AposenteiTelaServicosTrilha({
   const [pendenciaCriticaPorSlug, setPendenciaCriticaPorSlug] = useState<
     Record<string, boolean>
   >({});
+  const [motivosParecer, setMotivosParecer] = useState<string[]>([]);
 
   const [salvando, setSalvando] = useState<boolean>(false);
   const [processandoLote, setProcessandoLote] = useState<boolean>(false);
@@ -3672,6 +3592,10 @@ export function AposenteiTelaServicosTrilha({
             ...prev,
             [servicoAtual.slug]: Boolean(par.bloqueado_para_emissao_parecer),
           }));
+          setMotivosParecer(
+            (par.pendencias_criticas as { vinculo?: string; texto?: string }[])
+              .map((x) => [x.vinculo, x.texto].filter(Boolean).join(": "))
+          );
         })
         .catch(() => {
           if (!ativo) return;
@@ -3734,7 +3658,8 @@ export function AposenteiTelaServicosTrilha({
     () => checklistPorSlug[servicoAtual.slug] || {},
     [checklistPorSlug, servicoAtual.slug]
   );
-  const pendenciaCritica = Boolean(pendenciaCriticaPorSlug[servicoAtual.slug]);
+  const pendenciaCritica =
+    motivosParecer.length > 0 || Boolean(pendenciaCriticaPorSlug[servicoAtual.slug]);
   const etapaMaxima = etapaMaximaPorSlug[servicoAtual.slug] || etapaAtiva;
   const resultadoProtocolo = protocoloPorSlug[servicoAtual.slug] || null;
 
@@ -4145,11 +4070,13 @@ export function AposenteiTelaServicosTrilha({
   );
 
   const alternarPendenciaCritica = useCallback(() => {
+    // Bloqueio vindo do servidor (motivos listados) só sai corrigindo os vínculos, nunca pelo botão.
+    if (motivosParecer.length) return;
     setPendenciaCriticaPorSlug((prev) => ({
       ...prev,
       [servicoAtual.slug]: !prev[servicoAtual.slug],
     }));
-  }, [servicoAtual.slug]);
+  }, [servicoAtual.slug, motivosParecer.length]);
 
   const abrirRotaServico = useCallback(
     (item: ServicoAposenteiItem) => {
@@ -4258,6 +4185,7 @@ export function AposenteiTelaServicosTrilha({
               valoresServico={valoresServico}
               checklistServico={checklistServico}
               pendenciaCritica={pendenciaCritica}
+              motivosParecer={motivosParecer}
               confirmacaoProtocolo={confirmacaoProtocolo}
               resultadoProtocolo={resultadoProtocolo}
               planos={planos}
@@ -4969,6 +4897,8 @@ const styles = StyleSheet.create({
   },
   toggleCritico: {
     padding: spacing.sm,
+    minHeight: 48,
+    justifyContent: "center",
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,

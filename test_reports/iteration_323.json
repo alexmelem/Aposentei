@@ -1,0 +1,33 @@
+{
+  "summary": "Iter323: new GET /api/casos/{caso_id}/parecer-hibrido, the 'Recurso, Perícia e Parecer Jurídico' trilha, the admin panel and client record, plus the Escritório > Serviços regression. Backend: new test_parecer_hibrido_iter323.py passes 8/8. With no vínculos the case is blocked with 'Nenhum vínculo...'. After a valid PUT it unblocks. A stored period with fim<início, or a missing date, shows up as a pendência; periods marked desconsiderar are ignored. Modo direto is not blocked. Another user's case gives 404 CS-01, no token gives 401, and the demo login works. An office case returns 200 for its owner and 404 CS-01 for an outsider. UI at 390px: the trilha no longer shows the 'Não foi possível verificar...' error (GET parecer-hibrido returns 200). At the Fim step, a blocked case shows the warning plus '• Nenhum vínculo no tempo de contribuição do caso.'. After saving a valid period it shows 'Pendência crítica no parecer: Não' and the warning is gone. Admin: login works via 'Acesso da equipe' plus choosing 'Equipe de Suporte Administrativo'. /admin opens with no 4xx or console errors. /admin/client/[id] opens for a plain client and for a with_lawyer client, with no 'Advogado do Plano Jurídico' section. Escritório > Serviços still lists 19 services, including Recurso, Perícia. No deprecated expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{caso_id}/parecer-hibrido", "issue": "Only checks dates. Also, PUT /periodos already rejects fim<início (TP-01), so that pendência only appears for legacy data or data saved directly. This is expected and documented in aviso_escopo."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Toggle 'Pendência crítica no parecer: Sim/Não' (AposenteiTelaServicosTrilha.tsx:3223-3235, alternarPendenciaCritica :4069)", "issue": "The user can tap the toggle to switch Sim to Não even when the server reports bloqueado_para_emissao_parecer=true. The warning and the '•' reasons disappear and Concluir is unlocked, so the server-side block can be bypassed. Verified in the UI. The toggle also has no testID and is 41px tall (under 44).", "testID": "(none)", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_parecer_hibrido_iter323.py", "/app/test_reports/pytest/pytest_iter323.xml"],
+  "action_items": [
+    "Trilha parecer: when the server returns bloqueado_para_emissao_parecer=true, do not let the manual toggle unblock it. Disable it, or only let it add a pendência, never remove the server's. Add testID='trilha-toggle-pendencia-critica' and minHeight 44.",
+    "Optional: clear motivosParecer when switching service or before a new fetch. Use key={i} or include vinculo in the key to avoid a duplicate key when two vínculos share the same reason (line 3243).",
+    "Optional cleanup: admin/client/[id].tsx:110 still maps the 'advogado_obrigatorio' error, which the backend no longer returns. admin/index.tsx:228-235 still renders an 'admin-lawyer-' card branch that is probably dead now that the marketplace is closed."
+  ],
+  "critical_code_review_comments": [
+    "caso_parecer_hibrido reuses _caso_dono and _per_carregar correctly: ownership check, 404 without revealing the case exists, and the CNIS fallback for office cases.",
+    "AposenteiTelaServicosTrilha.tsx is 4960 lines. Well above the 700-line guideline, so it should be split."
+  ],
+  "updated_files": ["/app/backend/tests/test_parecer_hibrido_iter323.py"],
+  "success_rate": {"backend": "100% (8/8 + office/outsider ad-hoc)", "frontend": "~90% (all requested flows OK; 1 bypass issue in the toggle)"},
+  "seed_data_creation": "TEST_ users created via criar-conta (pytest fixture and ui_setup_iter317.py iter323) and 3 ad-hoc TEST_ UI Parecer users. All removed by user_id along with casos_periodos, casos_trilhas, sessions and consentimentos. Each signup triggered a 202 email/send in the backend log, probably the client.created notification.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Consumer UI setup: python tests/ui_setup_iter317.py iter323 (perfil + private-ack + IA). Then set localStorage inss_facil_token=JSON.stringify(token) and open /trilha?caso=meu-caso&servico=recurso-pericia-e-parecer. Fill trilha-campo-assunto_caso, then tap trilha-btn-continuar-meio and trilha-btn-ir-fim. Admin: /admin-login, then tap the 'Equipe de Suporte Administrativo' text on /choose-profile, then admin-home. Clean up: ui_setup_iter317.py limpar iter323."
+}

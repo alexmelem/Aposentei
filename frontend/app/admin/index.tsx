@@ -20,7 +20,6 @@ import { AiStudioPanel } from "@/src/components/admin/AiStudioPanel";
 import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
 import { AcbrCreditos } from "@/src/components/admin/AcbrCreditos";
 import { IaSaldoCard } from "@/src/components/admin/IaSaldoCard";
-import { MeetingsCalendar } from "@/src/components/admin/MeetingsCalendar";
 import { waDigits } from "@/src/utils/whatsapp";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -29,7 +28,7 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "pedidos" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "suporte" | "creditos" | "estudio" | "ajustes" | "usuarios";
+type Tab = "tarefas" | "campanhas" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "suporte" | "creditos" | "estudio" | "ajustes" | "usuarios";
 const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
@@ -56,12 +55,6 @@ const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
   { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
 ];
 const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t)) || GROUPS[0];
-const STATUS: Record<string, { label: string; color: string }> = {
-  aguardando_advogado: { label: "Aguardando advogado", color: colors.warning },
-  confirmado: { label: "Confirmado", color: colors.success },
-  concluido: { label: "Concluído", color: colors.info },
-  cancelado: { label: "Cancelado", color: colors.error },
-};
 
 
 
@@ -84,14 +77,13 @@ export default function AdminHome() {
   const [cfilter, setCfilter] = useState("todos");
   const [loading, setLoading] = useState(true);
   const [late, setLate] = useState(0);
-  const [view, setView] = useState<"calendario" | "lista">("calendario");
 
   const reqId = useRef(0);
   const load = useCallback(async (t: Tab) => {
     const my = ++reqId.current; // ignora respostas atrasadas de uma aba anterior
     setLoading(true); setData([]);
     try {
-      const path = t === "tarefas" ? "/admin/tasks" : t === "pedidos" ? "/admin/requests" : t === "clientes" ? "/admin/clients" : t === "cnis" ? "/admin/cnis-support" : t === "ppp" ? "/admin/ppp" : t === "assinaturas" ? "/admin/signatures" : t === "depoimentos" ? "/admin/testimonials" : null;
+      const path = t === "tarefas" ? "/admin/tasks" : t === "clientes" ? "/admin/clients" : t === "cnis" ? "/admin/cnis-support" : t === "ppp" ? "/admin/ppp" : t === "assinaturas" ? "/admin/signatures" : t === "depoimentos" ? "/admin/testimonials" : null;
       const rows = path ? await api<any[]>(path) : [];
       if (my === reqId.current) setData(rows);
       api<any>("/admin/finance").then((f) => setLate(f.delinquent_count || 0)).catch(() => {});
@@ -170,20 +162,6 @@ export default function AdminHome() {
         </View>
       );
     }
-    if (tab === "pedidos") {
-      const st = STATUS[item.status] || { label: item.status, color: colors.muted };
-      return (
-        <Pressable testID={`admin-request-${item.appointment_id}`} style={styles.card}>
-          <View style={styles.cardHead}>
-            <Text style={styles.cardTitle}>{item.client?.name || "Cliente"}</Text>
-            <View style={[styles.pill, { backgroundColor: st.color }]}><Text style={styles.pillText}>{st.label}</Text></View>
-          </View>
-          <Text style={styles.cardLine}>{fmtDate(item.scheduled_at)} · {item.step || item.topic}</Text>
-          <Text style={styles.cardSub}>Advogado: {item.lawyer_name} · {item.documents?.length || 0} documento(s)</Text>
-          {item.summary ? <Text style={styles.cardSub} numberOfLines={3}>{item.summary}</Text> : null}
-        </Pressable>
-      );
-    }
     if (tab === "cnis") {
       const c = item.status === "pago" ? colors.error : item.status === "aguardando_pagamento" ? colors.warning : colors.success;
       return (
@@ -247,14 +225,7 @@ export default function AdminHome() {
         </Pressable>
       );
     }
-    return (
-      <Pressable testID={`admin-lawyer-${item.lawyer_id}`} style={styles.card}>
-        <Text style={styles.cardTitle}>{item.name}</Text>
-        <Text style={styles.cardLine}>{item.specialty} · {item.oab}</Text>
-        <Text style={styles.cardSub}>{item.email || "sem e-mail (não recebe convite do Google Agenda)"}</Text>
-        <Text style={styles.cardSub}>Reunião: R$ {Number(item.meeting_fee || 0).toFixed(2).replace(".", ",")} • Boletos pagos: {String(Number(item.success_pct || 0)).replace(".", ",")}% • PIX: {item.pix_key ? `cadastrado (…${String(item.pix_key).slice(-4)})` : "não cadastrado"}</Text>
-      </Pressable>
-    );
+    return null;
   };
 
   return (
@@ -348,8 +319,8 @@ export default function AdminHome() {
         <View style={styles.center}><ActivityIndicator size="large" color={colors.brandPrimary} /></View>
       ) : (
         <FlatList
-          data={tab === "pedidos" && view === "calendario" ? [] : tab === "clientes" ? data.filter((c) => cfilter === "todos" || (cfilter === "atraso" ? c.overdue > 0 : cfilter === "sem_plano" ? !c.adhesion : cfilter === "rescindido" ? c.rescinded : (c.case_status || "sem_pedido") === cfilter)) : data}
-          keyExtractor={(i) => i.testimonial_id || i.task_id || i.appointment_id || i.asaas_payment_id || i.user_id || i.lawyer_id}
+          data={tab === "clientes" ? data.filter((c) => cfilter === "todos" || (cfilter === "atraso" ? c.overdue > 0 : cfilter === "sem_plano" ? !c.adhesion : cfilter === "rescindido" ? c.rescinded : (c.case_status || "sem_pedido") === cfilter)) : data}
+          keyExtractor={(i) => i.testimonial_id || i.task_id || i.asaas_payment_id || i.user_id}
           renderItem={renderItem}
           refreshControl={<RefreshControl refreshing={false} onRefresh={() => load(tab)} />}
           contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: insets.bottom + spacing.xxl, flexGrow: 1 }}
@@ -372,20 +343,8 @@ export default function AdminHome() {
               </ScrollView>
             </View>
 
-          ) : tab === "pedidos" ? (
-            <View>
-              <View style={styles.viewToggle}>
-                {(["calendario", "lista"] as const).map((v) => (
-                  <Pressable key={v} testID={`admin-view-${v}`} onPress={() => setView(v)} style={[styles.chip, view === v && styles.chipOn]}>
-                    <MaterialCommunityIcons name={v === "calendario" ? "calendar-month" : "format-list-bulleted"} size={20} color={view === v ? colors.onBrandPrimary : colors.brandPrimary} />
-                    <Text style={[styles.chipText, view === v && { color: colors.onBrandPrimary }]}>{v === "calendario" ? "Calendário" : "Lista"}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              {view === "calendario" ? <MeetingsCalendar items={data} /> : null}
-            </View>
           ) : null}
-          ListEmptyComponent={tab === "pedidos" && view === "calendario" ? null : <Text style={styles.empty} testID="admin-empty">Nada por aqui ainda.</Text>}
+          ListEmptyComponent={<Text style={styles.empty} testID="admin-empty">Nada por aqui ainda.</Text>}
         />
       )}
     </View>

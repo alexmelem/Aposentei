@@ -14,11 +14,11 @@ import * as DocumentPicker from "expo-document-picker";
 import { waDigits, waLink } from "@/src/utils/whatsapp";
 import { BpcFamilyResult } from "@/src/components/BpcFamilyResult";
 
-/** Mensagem simples (frases curtas) pedindo os documentos que o advogado requisitou e ainda não chegaram. */
+/** Mensagem simples (frases curtas) pedindo os documentos que a equipe requisitou e ainda não chegaram. */
 const reqMessage = (name: string | undefined, r: any) => {
   const docs: string[] = r.items.filter((i: any) => !i.received).map((i: any) => i.label);
   return `Olá, ${(name || "").split(" ")[0] || "tudo bem"}! Aqui é da equipe Aposentei!\n\n` +
-    `O advogado do seu caso precisa ${docs.length === 1 ? "deste documento" : "destes documentos"}:\n` + docs.map((x) => `• ${x}`).join("\n") +
+    `A equipe do seu caso precisa ${docs.length === 1 ? "deste documento" : "destes documentos"}:\n` + docs.map((x) => `• ${x}`).join("\n") +
     (r.note ? `\n\nObservação: ${r.note}` : "") +
     "\n\nPeça na empresa ou no órgão onde você trabalhou.\n\nDepois, é fácil enviar:\n1. Abra o aplicativo.\n2. Toque em “Meu pedido”.\n3. Toque no documento que falta.\n4. Tire uma foto ou escolha o arquivo.\n\nPrecisa de ajuda? Responda esta mensagem.";
 };
@@ -46,7 +46,6 @@ export default function AdminClient() {
   const [contest, setContest] = useState("");
   const [pppText, setPppText] = useState("");
   const [pppConfirm, setPppConfirm] = useState(false);
-  const [lawyers, setLawyers] = useState<any[]>([]);
   const [reqItems, setReqItems] = useState<string[]>(["ppp", "contrato_trabalho"]);
   const [reqNote, setReqNote] = useState("");
   const [retro, setRetro] = useState("");
@@ -90,12 +89,6 @@ export default function AdminClient() {
     } catch { setCaseMsg({ ok: false, text: "Erro ao atualizar andamento." }); } finally { setBusy(false); }
   };
 
-  const genDocs = async () => {
-    setBusy(true); setMsg(null);
-    try { await api(`/admin/clients/${id}/legal-docs`, { method: "POST" }); setMsg({ ok: true, text: "Documentos gerados e salvos." }); await load(); }
-    catch { setMsg({ ok: false, text: "Erro ao gerar documentos." }); } finally { setBusy(false); }
-  };
-
   const load = useCallback(async () => {
     const r = await api<any>(`/admin/clients/${id}`);
     setD(r); setName(r.user.name || ""); setCpf(r.user.cpf || ""); setPhone(r.user.phone || ""); setIsAdmin(r.user.role === "admin");
@@ -108,7 +101,7 @@ export default function AdminClient() {
       if (r?.draft) setPppText(r.draft);
       if (path === "release") setPppText("");
       setMsg({ ok: true, text: okText }); await load();
-    } catch (e: any) { setMsg({ ok: false, text: ({ nao_pago: "Este pedido não está pago.", ia_indisponivel: "A IA não conseguiu ler o PPP agora. Tente de novo ou escreva o parecer.", nao_esta_aguardando_pagamento: "Este pedido já não está aguardando pagamento.", advogado_obrigatorio: "Escolha o advogado que revisou o parecer." } as any)[e.message] || "O parecer precisa ter pelo menos 50 letras." }); }
+    } catch (e: any) { setMsg({ ok: false, text: ({ nao_pago: "Este pedido não está pago.", ia_indisponivel: "A IA não conseguiu ler o PPP agora. Tente de novo ou escreva o parecer.", nao_esta_aguardando_pagamento: "Este pedido já não está aguardando pagamento." } as any)[e.message] || "O parecer precisa ter pelo menos 50 letras." }); }
     finally { setBusy(false); setPppConfirm(false); }
   };
   const requestDocs = async () => {
@@ -192,23 +185,6 @@ export default function AdminClient() {
 
           <View style={styles.card}><Text style={styles.h}>Resumo</Text><Text style={styles.line} selectable>{d.summary}</Text></View>
 
-          {d.adhesion?.with_lawyer ? (
-            <View style={styles.card} testID="admin-legal-assign">
-              <Text style={styles.h}>Advogado do Plano Jurídico</Text>
-              {d.user.responsible_lawyer_id ? <Text style={styles.line}>Responsável: {d.user.responsible_lawyer_name}{(() => { const o = lawyers.find((l: any) => l.lawyer_id === d.user.responsible_lawyer_id)?.oab; return o ? ` · ${/^oab/i.test(o) ? o : `OAB ${o}`}` : ""; })()}</Text>
-                : <Text style={[styles.line, { color: colors.warning, fontWeight: "800" }]} testID="admin-legal-need-lawyer">Sem advogado: designe um para ativar o chat do cliente.</Text>}
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-                {lawyers.map((l: any) => (
-                  <Pressable key={l.lawyer_id} testID={`admin-legal-assign-${l.lawyer_id}`} disabled={busy}
-                    onPress={async () => { setBusy(true); try { await api(`/admin/clients/${id}/legal-lawyer`, { method: "POST", body: JSON.stringify({ lawyer_id: l.lawyer_id }) }); setMsg({ ok: true, text: `Advogado designado: ${l.name}. O cliente foi avisado.` }); await load(); } catch { setMsg({ ok: false, text: "Não foi possível designar o advogado (o cliente precisa ter o Plano Jurídico ativo)." }); } finally { setBusy(false); } }}
-                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: d.user.responsible_lawyer_id === l.lawyer_id ? colors.brandPrimary : "transparent" }}>
-                    <Text style={{ fontWeight: "700", color: d.user.responsible_lawyer_id === l.lawyer_id ? colors.onBrandPrimary : colors.brandPrimary }}>{l.name}{l.oab ? ` · ${/^oab/i.test(l.oab) ? l.oab : `OAB ${l.oab}`}` : ""}</Text>
-                  </Pressable>
-                ))}
-              </View>
-              <PrimaryButton testID="admin-legal-chat" title="Ver chat com o advogado" variant="outline" onPress={() => router.push(`/admin/legal-chat/${id}` as any)} />
-            </View>
-          ) : null}
           <View style={styles.card} testID="admin-drive-analyses">
             <Text style={styles.h}>Análises e petições no Google Drive</Text>
             {d.docs_missing?.length ? <Text style={[styles.line, { color: colors.warning, fontWeight: "800" }]} testID="admin-client-docs-missing">Falta enviar: {d.docs_missing.join(", ")}</Text> : null}

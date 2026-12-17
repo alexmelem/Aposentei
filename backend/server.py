@@ -25659,6 +25659,8 @@ async def caso_avancar(caso_id: str, b: AvancarIn, codigo: str = FPath(..., patt
         raise HTTPException(status_code=409, detail={"codigo": "CS-03", "texto": "Faça a conferência antes de concluir."})
     if codigo == "isencao-ir-e-restituicao-doenca-grave" and b.concluir and b.dados_informados.get("consentimento_dados_sensiveis") != "consentimento_dados_sensiveis_v1_2026-12-16":
         raise HTTPException(status_code=409, detail={"codigo": "CS-04", "texto": "Para concluir, aceite o uso dos dados de saúde."})
+    if codigo == "recurso-pericia-e-parecer" and b.concluir and (await caso_parecer_hibrido(caso_id, user))["bloqueado_para_emissao_parecer"]:
+        raise HTTPException(status_code=409, detail={"codigo": "CS-05", "texto": "Resolva as pendências críticas dos vínculos antes de concluir o parecer."})
     f = {"chave": d["chave"], "caso_id": caso_id, "codigo": codigo}
     atual = await db.casos_trilhas.find_one(f, {"_id": 0, "etapa_atual": 1, "ultima_chave": 1, "concluido": 1}) or {}
     if b.idempotency_key and atual.get("ultima_chave") == b.idempotency_key:
@@ -25935,6 +25937,26 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     d = await _per_carregar(await _caso_dono(caso_id, user))
     return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
             "resumo": _per_resumo(d), "indices": _INDICES}
+
+
+@api.get("/casos/{caso_id}/parecer-hibrido")
+async def caso_parecer_hibrido(caso_id: str, user=Depends(get_user)):
+    """Pendências críticas dos vínculos do caso que impedem a emissão final do parecer (datas faltando ou invertidas, nenhum período)."""
+    from datetime import date as _d
+    d = await _per_carregar(await _caso_dono(caso_id, user))
+    pers = [p for p in d.get("periodos") or [] if not p.get("desconsiderar")]
+    pend = []
+    for p in pers:
+        nome = p.get("empresa") or "Vínculo sem nome"
+        try:
+            if _d.fromisoformat(p["fim"]) < _d.fromisoformat(p["inicio"]):
+                pend.append({"vinculo": nome, "texto": "Data de fim anterior à de início."})
+        except (KeyError, ValueError, TypeError):
+            pend.append({"vinculo": nome, "texto": "Data de início ou fim faltando ou inválida."})
+    if not pers and d.get("modo") != "direto":
+        pend.append({"vinculo": "", "texto": "Nenhum vínculo no tempo de contribuição do caso."})
+    return {"caso_id": caso_id, "total_vinculos": len(pers), "pendencias_criticas": pend, "bloqueado_para_emissao_parecer": bool(pend),
+            "aviso_escopo": "Confere só datas dos vínculos; o mérito do parecer é do profissional responsável."}
 
 
 @api.put("/casos/{caso_id}/periodos")
