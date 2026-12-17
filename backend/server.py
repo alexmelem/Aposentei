@@ -17781,6 +17781,7 @@ async def peca_cliente(body: PecaIn, user=Depends(get_user)):
         raise HTTPException(status_code=429, detail="limite_pecas_dia")
     await _peca_documentos(user["user_id"], tipo)
     fatos, motor_id, esp_lida = await _peca_fatos(user["user_id"], body.relato)
+    fatos += await _regras_caso_txt({"chave": f"u:{user['user_id']}", "caso_id": "meu-caso", "user_id": user["user_id"]})  # regras avaliadas no Tempo e na Média
     especie = body.especie or esp_lida
     await _peca_unica({"user_id": user["user_id"], "office_id": None, "tipo": tipo, **qg}, especie)
     if body.especie:
@@ -18344,6 +18345,8 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     tr = _esp.servico_permitido(ctx["office"]["kind"], body.slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
     if body.slug == "analise-documental":  # análise isolada de documentos: guiada pelo objetivo declarado (relato)
         tr = {"simplificado": True, "texto": "Análise documental: o que os documentos mostram para o objetivo informado. Não é parecer jurídico."}
+    if case_id:  # regras do RGPS avaliadas no Tempo e valores da Média do caso entram no parecer e na peça
+        fatos += await _regras_caso_txt({"chave": f"o:{ctx['office_id']}", "caso_id": case_id, "office_id": ctx["office_id"], "user_id": ctx["user_id"]})
     if tr.get("simplificado"):  # sem advogado/OAB: relatório simplificado no lugar do parecer ou da peça (não conta como peça do caso)
         r = await _relatorio_simplificado(fatos + (f"\nObjetivo da análise declarado pelo usuário: {body.relato.strip()[:1500]}" if body.relato else ""), body.slug, tr["texto"])
         await db.relatorios_simplificados.insert_one({"rel_id": f"rs_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug,
@@ -26515,12 +26518,43 @@ def _per_resumo(d: dict) -> dict:
         idade = {"anos": anos, "texto": _amd(nb, hoje), "necessario": nec_i, "falta_texto": _amd(hoje, alvo_i) if alvo_i > hoje else "", "data_atinge": alvo_i.strftime("%d/%m/%Y")}
     anos_nec = _TEMPO_DEF["F" if sexo == "F" else "M"].get(alvo) or (15 if sexo == "F" else 20)
     nec_tempo = anos_nec * 365.25
-    regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo) + [_regra_invalidez(d, meses, hoje, auxilio=True), _regra_invalidez(d, meses, hoje)]
-    return {"regras": regras, "melhor": next((r["regra"] for r in regras if r["cumpre"] and not r.get("auxilio")), None), "tempo": {"dias": int(total), "texto": fmt(total), "dias_sem": int(total_sem), "sem_texto": fmt(total_sem), "projetado": abs(total - total_sem) >= 1,
+    regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo) + [_regra_invalidez(d, meses, hoje, auxilio=True), _regra_invalidez(d, meses, hoje), _regra_aux_acidente(d, meses, hoje)]
+    return {"regras": regras, "melhor": next((r["regra"] for r in regras if r["cumpre"] and not r.get("auxilio") and not r.get("aux_acidente")), None), "tempo": {"dias": int(total), "texto": fmt(total), "dias_sem": int(total_sem), "sem_texto": fmt(total_sem), "projetado": abs(total - total_sem) >= 1,
                       "necessario": f"{anos_nec} anos" + (f" (deficiência {alvo})" if alvo else ""), "falta": fmt(max(0, nec_tempo - total)) if total < nec_tempo else ""},
             "carencia": {"meses": car, "necessario": 180, "falta": max(0, 180 - car)},
             "idade": idade and {**idade, "atingido": idade["anos"] >= idade["necessario"]},
             "ec98": None if ec98 is None else {"texto": fmt(ec98), "dias": int(ec98)}, "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})}}
+
+
+_CAT_ACIDENTE = {"empregado": "empregado (inclusive doméstico)", "domestico": "empregado doméstico", "avulso": "trabalhador avulso", "especial": "segurado especial (rural)",
+                 "individual": "contribuinte individual", "facultativo": "facultativo"}
+
+
+def _regra_aux_acidente(d: dict, meses: set, hoje) -> dict:
+    """Auxílio-acidente (Lei 8.213/1991, art. 86; art. 18, § 1º): sequela de acidente de qualquer natureza, já consolidada, que reduz a capacidade
+    para o trabalho habitual; só empregado, doméstico, avulso e segurado especial; qualidade de segurado no acidente; sem carência (art. 26, I)."""
+    from datetime import date as _d
+    inc = d.get("incapacidade") or {}
+    try:
+        da = _d.fromisoformat(inc.get("acidente_data") or inc.get("inicio") or "")
+    except ValueError:
+        da = hoje
+    antes = sorted(m for m in meses if m <= (da.year, da.month))
+    graca = 12 + (12 if len(antes) > 120 else 0) + (12 if inc.get("desempregado") else 0)
+    sem = (da.year * 12 + da.month) - (antes[-1][0] * 12 + antes[-1][1]) if antes else None
+    cat = inc.get("categoria") or ""
+    falta = []
+    if not inc.get("sequela"):
+        falta.append("laudo de sequela consolidada que reduz a capacidade para o trabalho habitual")
+    if not cat:
+        falta.append("informar a categoria do segurado")
+    elif cat not in ("empregado", "domestico", "avulso", "especial"):
+        falta.append(f"categoria sem direito ({_CAT_ACIDENTE.get(cat, cat)}): só empregado, doméstico, avulso e segurado especial")
+    if not (cat == "especial" or (sem is not None and sem <= graca + 1)):
+        falta.append("qualidade de segurado na data do acidente")
+    return {"regra": "Auxílio-acidente", "cumpre": not falta, "falta": "; ".join(falta), "tempo": round(len(antes) / 12, 1), "aux_acidente": True,
+            "necessario": f"sequela de acidente (desde {da.strftime('%d/%m/%Y')}) que reduz a capacidade; empregado, doméstico, avulso ou segurado especial; qualidade de segurado; sem carência. "
+                          "Valor: 50% do salário de benefício, pago junto com o salário, até a aposentadoria"}
 
 
 def _regra_invalidez(d: dict, meses: set, hoje, auxilio: bool = False) -> dict:
@@ -26761,11 +26795,12 @@ TEMPO_CERT_PROMPT = (
 TEMPO_LAUDO_PROMPT = (
     "Você lê um laudo médico ou avaliação biopsicossocial. Responda SOMENTE JSON: "
     '{"deficiencia":false,"grau":"leve|moderada|grave|","inicio":"dd/mm/aaaa ou vazio","cid":"","resumo":"",'
-    '"incapacidade":{"total_permanente":false,"temporaria":false,"inicio":"dd/mm/aaaa ou vazio","acidente_trabalho":false,"doenca_grave":false,"ajuda_terceiro":false}}. '
+    '"incapacidade":{"total_permanente":false,"temporaria":false,"sequela":false,"acidente_data":"dd/mm/aaaa ou vazio","inicio":"dd/mm/aaaa ou vazio","acidente_trabalho":false,"doenca_grave":false,"ajuda_terceiro":false}}. '
     "deficiencia=true só quando o laudo descreve impedimento de longo prazo (físico, mental, intelectual ou sensorial) que limita o trabalho. "
     "grau como o laudo indicar (se não indicar, estime pela limitação descrita). inicio = data de início da deficiência ou do diagnóstico. "
     "incapacidade.total_permanente=true só quando o laudo diz que a pessoa não pode trabalhar em nenhuma atividade e sem previsão de recuperação ou reabilitação; "
     "incapacidade.temporaria=true quando a pessoa não pode exercer o trabalho habitual por um tempo, com previsão de recuperação ou reabilitação; "
+    "incapacidade.sequela=true quando há sequela de acidente (de qualquer natureza) já consolidada que reduz a capacidade para o trabalho habitual; acidente_data = data do acidente; "
     "incapacidade.inicio = data de início da incapacidade (DII) indicada ou a do primeiro afastamento; acidente_trabalho=true se a causa for acidente de trabalho ou doença "
     "profissional/do trabalho; doenca_grave=true para doenças que dispensam carência (câncer, cardiopatia grave, HIV/aids, tuberculose ativa, hanseníase, alienação mental, "
     "esclerose múltipla, Parkinson, cegueira, paralisia irreversível, nefropatia grave, hepatopatia grave, espondiloartrose anquilosante, Paget avançado, contaminação por radiação); "
@@ -26864,13 +26899,16 @@ def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
         per = {**per, "deficiencia_alvo": per.get("deficiencia_alvo") or g}
         msgs.append(f"Laudo: deficiência {g}{' desde ' + br(ini) if ini else ''} marcada em {n} período(s); a aposentadoria da pessoa com deficiência entrou nas regras.")
     inc = lt.get("incapacidade") if kind == "laudos" and isinstance(lt.get("incapacidade"), dict) else None
-    if inc and (inc.get("total_permanente") or inc.get("temporaria")):
+    if inc and (inc.get("total_permanente") or inc.get("temporaria") or inc.get("sequela")):
         dii = iso(inc.get("inicio"))
         dii = dii if dii and dii <= hoje else ""  # laudo com data futura ou ilegível: fica sem DII para o profissional informar
-        novo_inc = {"total_permanente": bool(inc.get("total_permanente")), "temporaria": not inc.get("total_permanente"), "inicio": dii, "acidente_trabalho": bool(inc.get("acidente_trabalho")), "doenca_grave": bool(inc.get("doenca_grave")),
+        dac = iso(inc.get("acidente_data"))
+        novo_inc = {"total_permanente": bool(inc.get("total_permanente")), "temporaria": bool(inc.get("temporaria")) and not inc.get("total_permanente"), "inicio": dii,
+                    "sequela": bool(inc.get("sequela")), "acidente_data": dac if dac and dac <= hoje else "", "acidente_trabalho": bool(inc.get("acidente_trabalho")), "doenca_grave": bool(inc.get("doenca_grave")),
                     "ajuda_terceiro": bool(inc.get("ajuda_terceiro")), "origem": "laudo"}
         per = {**per, "incapacidade": {**(per.get("incapacidade") or {}), **novo_inc}}
-        msgs.append(f"Laudo: incapacidade {'total e permanente' if novo_inc['total_permanente'] else 'temporária'}{' desde ' + br(dii) if dii else ''}"
+        msgs.append(f"Laudo: {'incapacidade total e permanente' if novo_inc['total_permanente'] else 'incapacidade temporária' if novo_inc['temporaria'] else 'sem incapacidade atual'}{' desde ' + br(dii) if dii else ''}"
+                    + ("; sequela de acidente que reduz a capacidade (auxílio-acidente)" if novo_inc["sequela"] else "")
                     + ("; causa acidente ou doença do trabalho (100% da média)" if novo_inc["acidente_trabalho"] else "")
                     + ("; doença grave (carência dispensada)" if novo_inc["doenca_grave"] else "")
                     + ("; precisa de ajuda permanente (+25%)" if novo_inc["ajuda_terceiro"] else "") + ". Auxílio-doença e aposentadoria por invalidez foram avaliados.")
@@ -27028,6 +27066,9 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
 class IncapacidadeIn(BaseModel):
     total_permanente: bool = False
     temporaria: bool = False  # auxílio por incapacidade temporária
+    sequela: bool = False  # auxílio-acidente: sequela consolidada que reduz a capacidade
+    acidente_data: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    categoria: str = Field("", pattern=r"^$|^(empregado|domestico|avulso|especial|individual|facultativo)$")
     inicio: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")  # data de início da incapacidade (DII)
     acidente_trabalho: bool = False
     doenca_grave: bool = False
@@ -27039,6 +27080,14 @@ class IncapacidadeIn(BaseModel):
 async def caso_periodos_incapacidade(caso_id: str, b: IncapacidadeIn, user=Depends(get_user)):
     """Dados da incapacidade para a aposentadoria por invalidez (o laudo preenche; aqui o profissional confere e corrige)."""
     dc = await _caso_dono(caso_id, user)
+    for x in (b.inicio, b.acidente_data):
+        if x:
+            try:
+                date.fromisoformat(x)
+            except ValueError:
+                raise HTTPException(status_code=422, detail={"codigo": "TI-03", "texto": f"A data {'/'.join(reversed(x.split('-')))} não existe. Confira dia e mês."})
+    if b.acidente_data and b.acidente_data > datetime.now(TZ).date().isoformat():
+        raise HTTPException(status_code=422, detail={"codigo": "TI-02", "texto": "A data do acidente não pode ser futura."})
     if b.inicio and b.inicio > datetime.now(TZ).date().isoformat():
         raise HTTPException(status_code=422, detail={"codigo": "TI-01", "texto": "A data de início da incapacidade não pode ser futura."})
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"incapacidade": {**b.model_dump(), "origem": "manual"}, "updated_at": now_utc()},
@@ -27272,7 +27321,15 @@ async def caso_invalidez_pdf(ticket: str):
                      + ([{"titulo": "Auxílio por incapacidade temporária", "itens": [{"rotulo": "Valor estimado", "valor": brl(aux.get("valor"))}, {"rotulo": "Fundamento", "valor": aux.get("fundamento") or ""}]}] if aux else []),
            "base_legal": ["Lei 8.213/1991, arts. 15, 25, 26, 42, 44, 45, 59 a 63", "EC 103/2019, art. 26, §§ 2º e 3º", "Decreto 3.048/1999, art. 45 e Anexo I"],
            "aviso": "Estimativa de apoio com base nos documentos e dados informados. A concessão depende da perícia médica do INSS; não é o cálculo oficial."}
-    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Invalidez", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    nome, cpf = "", ""
+    if dc.get("office_id"):
+        cs_ = await db.office_cases.find_one({"case_id": dc["caso_id"], "office_id": dc["office_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (cs_ or {}).get("client_id")}, {"_id": 0, "name": 1, "cpf": 1}) if cs_ else None
+        nome, cpf = (cl or {}).get("name") or "", (cl or {}).get("cpf") or ""
+    else:
+        u = await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+        nome, cpf = u.get("name") or "", u.get("cpf") or ""
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Invalidez", cliente=nome, cpf=str(cpf or ""), emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="invalidez.pdf"'})
 
 

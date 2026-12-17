@@ -8,7 +8,7 @@ import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
 type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; idx_especial: Record<string, Record<string, number>> };
-type Inc = { total_permanente?: boolean; temporaria?: boolean; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
+type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
 const DEF: [string, string][] = [["", "Sem deficiência"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]];
@@ -36,9 +36,10 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [confH, setConfH] = useState("");
   const [verHist, setVerHist] = useState(false);
   const [dii, setDii] = useState("");
+  const [dac, setDac] = useState("");
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
-    api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
+    api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || "")); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
   }, [url]);
   const selP = useMemo(() => d?.periodos.find((p) => p.pid === sel) || null, [d, sel]);
   const salvar = useCallback(async (mud: Partial<Dados>) => {
@@ -58,8 +59,8 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     setBusy(true); setErro("");
     try {
       const atual = d.incapacidade || {};
-      const corpo = { total_permanente: !!atual.total_permanente, temporaria: !!atual.temporaria, inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
-      const x = await api<Dados>(`${url}/incapacidade`, { method: "PUT", body: JSON.stringify(corpo) }); setD(x); setDii(br(x.incapacidade?.inicio || ""));
+      const corpo = { total_permanente: !!atual.total_permanente, temporaria: !!atual.temporaria, sequela: !!atual.sequela, acidente_data: atual.acidente_data || "", categoria: atual.categoria || "", inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
+      const x = await api<Dados>(`${url}/incapacidade`, { method: "PUT", body: JSON.stringify(corpo) }); setD(x); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || ""));
     } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const desfazer = async (hid: string) => {
@@ -118,7 +119,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     ["Excluir", "per-excluir", excluir], [selP?.desconsiderar ? "Voltar a considerar" : "Desconsiderar vínculo", "per-desconsiderar", () => { if (!selP) { setErro("Toque num período da tabela primeiro."); return; } salvar({ periodos: d.periodos.map((p) => (p.pid === sel ? { ...p, desconsiderar: !p.desconsiderar } : p)) }); }], ["Limpar", "per-limpar", () => restaurar("")], ["Ajustar período", "per-ajustar", () => abrir("ajustar")],
   ];
   const sel2 = (v: string, on: (t: string) => void, op: [string, string][], id: string) => (
-    <View style={s.linhaOp}>{op.map(([k, t]) => <Pressable key={k} onPress={() => on(k)} style={[s.op, v === k && s.opOn]} testID={`${id}-${k}`} accessibilityState={{ selected: v === k }}><Text style={[s.opT, v === k && s.opTOn]}>{t}</Text></Pressable>)}</View>
+    <View style={s.linhaOp}>{op.map(([k, t]) => <Pressable key={k} onPress={() => on(k)} style={[s.op, v === k && s.opOn]} testID={`${id}-${k}`} accessibilityState={{ selected: v === k }} aria-selected={v === k}><Text style={[s.opT, v === k && s.opTOn]}>{t}</Text></Pressable>)}</View>
   );
   const tab = d.idx_especial?.[d.sexo === "F" ? "F" : "M"] || {};
   const graus = (v: string, on: (t: string) => void, id: string) => sel2(v, on, ["15", "20", "25"].map((g) => [g, `${g} anos · índice ${String(tab[g] ?? "").replace(".", ",")}`] as [string, string]), id);
@@ -166,6 +167,18 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
               {sel2(inc[k] ? "s" : "n", (t) => salvarInc({ [k]: t === "s" }), [["n", "Não"], ["s", "Sim"]], `per-inc-${k}`)}
             </View>
           ))}
+        </>) : null}
+      </View>
+      <View style={s.dados} testID="per-aux-acidente">
+        <View style={s.rowDica}><Text style={s.lab}>Auxílio-acidente</Text><Dica t="Para quem ficou com sequela de acidente de qualquer natureza, já consolidada, que reduz a capacidade para o trabalho habitual. Não exige carência. Só empregado, doméstico, avulso e segurado especial (Lei 8.213/1991, art. 86). O laudo médico preenche sozinho." /></View>
+        <Text style={s.p}>Ficou sequela de acidente que reduz a capacidade para o trabalho?</Text>
+        {sel2(inc.sequela ? "s" : "n", (t) => salvarInc({ sequela: t === "s" }), [["n", "Não"], ["s", "Sim"]], "per-inc-sequela")}
+        {inc.sequela ? (<>
+          <Text style={s.p}>Data do acidente</Text>
+          <TextInput style={s.in} value={dac} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-acidente-data"
+            onChangeText={(t) => { const m = mascara(t); setDac(m); if (m.length === 10 && iso(m) && iso(m) !== inc.acidente_data) salvarInc({ acidente_data: iso(m) }); }} />
+          <View style={s.rowDica}><Text style={s.p}>Categoria do segurado na data do acidente</Text><Dica t="Contribuinte individual (autônomo, MEI) e facultativo não têm direito ao auxílio-acidente." /></View>
+          {sel2(inc.categoria || "", (t) => salvarInc({ categoria: t }), [["empregado", "Empregado"], ["domestico", "Doméstico"], ["avulso", "Avulso"], ["especial", "Segurado especial (rural)"], ["individual", "Contribuinte individual / MEI"], ["facultativo", "Facultativo"]], "per-inc-categoria")}
         </>) : null}
       </View>
       {inc.total_permanente ? (

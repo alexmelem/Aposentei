@@ -1,0 +1,33 @@
+{
+  "summary": "Tested the Auxílio-acidente rule in Tempo, the PUT incapacidade fields, the laudo with sequela, the client name and CPF in the invalidez PDF, _regras_caso_txt in the parecer and peça, the Tempo card UI and Cancelar on the pending service. New suite test_iter367_aux_acidente.py: 18/19 pass. Regressions iter362 to iter366 pass with -n 0 (73 of 75 tests passed in a combined run; the only failures were in iter367). The one real failure: an impossible date such as 2024-02-30 is accepted as acidente_data (200), and the rule silently uses today instead. All other requirements met. The rule comes right after invalidez with aux_acidente:true and is never resumo.melhor (melhor stays None when only this rule is met). The individual and facultativo categories get 'categoria sem direito'. Graça 12 with ≤120 contributions, 24 with >120, +12 when desempregado. Segurado especial is exempt from qualidade. No carência (4 contributions is enough). Without acidente_data the DII is used. Future acidente_data -> 422 TI-02; invalid categoria or a wrong format -> 422. A planted laudo gives sequela true and acidente_data 2024-02-10, and the mudancas message says 'auxílio-acidente'. The PDF shows the client name and a masked CPF (***.444.777-**, done on purpose by relatorio_pdf._mascara). _regras_caso_txt lists 'Auxílio-acidente: cumpre'. Peça: code review confirms that peca_escritorio (line ~18349) and the user peça (~17784) add _regras_caso_txt to fatos; no real AI call was made. UI (390x844): the per-aux-acidente card has Não/Sim. Sim shows the date field and the 6 categoria options, and Regras avaliadas updates live (✓ with empregado, 'categoria sem direito' with individual, 'falta laudo de sequela' with Não); data persists after reload. Home painel service tap -> /escritorio Serviços with office-servico-pendente; Cancelar (44px tall) clears it, and it does not come back on revisiting Serviços. Control check: without Cancelar it does come back. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/casos/{id}/periodos/incapacidade", "issue": "acidente_data (and inicio) is only checked with the regex ^\\d{4}-\\d{2}-\\d{2}$, so an impossible date like 2024-02-30 is accepted with 200. _regra_aux_acidente then hits ValueError and silently falls back to today (da = hoje), so qualidade de segurado is checked on the wrong date. PUT /periodos already returns TP-05 for this case; do the same here."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tempo de contribuição (PeriodosContribuicao sel2)", "issues": ["The sel2 option Pressables (per-inc-sequela-*, per-inc-categoria-*) use accessibilityState={{selected}} without aria-selected, so on web the selected state is not exposed (aria-selected is null). The selection does show visually. CatalogoServicos already adds aria-selected; do the same here for accessibility and tests."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter367_aux_acidente.py", "/app/test_reports/pytest/pytest_iter367.xml"],
+  "action_items": [
+    "Validate that acidente_data and inicio are real calendar dates in PUT /casos/{id}/periodos/incapacidade (date.fromisoformat -> 422, as TP-05 does).",
+    "Optional: add aria-selected={v===k} to the sel2 options in PeriodosContribuicao.tsx."
+  ],
+  "critical_code_review_comments": [
+    "The invalidez PDF masks the CPF (***.XXX.XXX-**) through relatorio_pdf._mascara. This looks intentional (LGPD); confirm the user does not need the full CPF.",
+    "A laudo merge with only sequela:true sets temporaria and total_permanente to False and overwrites any earlier manual values. categoria is kept. This is acceptable but worth knowing.",
+    "server.py is about 30k lines, well over the 700-line guideline (already known)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter367_aux_acidente.py"],
+  "success_rate": {"backend": "95% (18/19 new; regressions iter362-366 all pass)", "frontend": "100%"},
+  "seed_data_creation": "TEST_ office via ui_setup_iter336_apoio.py and a UI case via ui_setup_iter365.py; both cleaned. The suite deletes only what it created, by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter336_apoio.py setup and then the suites with -n 0. For UI, run ui_setup_iter365.py setup, then set localStorage inss_facil_token = JSON.stringify(token) and open /periodos?caso=<id>. Home painel: tap inicio-escritorio, go_back to '/', then the cards are [data-testid=painel-servicos] [data-testid^=painel-servico-]. The office screen has its own tab bar (Início/Serviços), so get_by_text('Início').last hits the office tab. If you call server._regras_caso_txt in-process a second time in the same pytest session, it returns '' because motor is bound to the first event loop; test_iter367 runs it in a subprocess. The laudo kind 'laudos' works on upload."
+}

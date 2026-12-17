@@ -86,7 +86,15 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
           )}
         </View>
       )}
-      {pendente && !cli ? <Text style={[cs.p, { color: colors.brandPrimary, fontWeight: "800" }]} testID="office-servico-pendente">Escolha ou cadastre o cliente acima para abrir “{pendente.nome}”.</Text> : null}
+      {pendente && !cli ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm }}>
+          <Text style={[cs.p, { flex: 1, minWidth: 200, color: colors.brandPrimary, fontWeight: "800" }]} testID="office-servico-pendente">Escolha ou cadastre o cliente acima para abrir “{pendente.nome}”.</Text>
+          <Pressable onPress={() => setPendente(null)} testID="office-servico-pendente-cancelar" accessibilityRole="button" accessibilityLabel="Cancelar serviço escolhido"
+            style={{ minHeight: 44, paddingHorizontal: spacing.md, justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: colors.border }}>
+            <Text style={{ color: colors.onSurface, fontWeight: "800" }}>Cancelar</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <Text style={[cs.nome, { marginTop: spacing.sm }]}>2. Serviço que o cliente precisa</Text>
       <Text style={cs.p}>{cliente ? "Toque no serviço: abre a próxima etapa no caso do cliente (sem caso aberto, um novo é criado)." : "Toque no serviço e depois escolha o cliente."}</Text>
       {abrindo ? <Text style={cs.p}>Abrindo o caso…</Text> : null}
