@@ -42,8 +42,8 @@ export function PaginaCard({ officeId, owner }: { officeId: string; owner: boole
       {campo("whatsapp", "WhatsApp com DDD (opcional)", { keyboardType: "phone-pad", placeholder: "ex.: 11 98765-4321" })}
       {campo("email", "E-mail de contato (opcional)", { keyboardType: "email-address", autoCapitalize: "none" })}
       {owner ? (
-        <View style={s.row}>
-          <Text style={[s.small, { flex: 1 }]}>{f.publicada ? "Página no ar" : "Página fora do ar"}</Text>
+        <View style={[s.row, { minHeight: 48, alignItems: "center", gap: spacing.md, alignSelf: "flex-start" }]} testID="pagina-publicada-linha">
+          <Text style={[s.small, { flexShrink: 1 }]}>{f.publicada ? "Página no ar" : "Página fora do ar"}</Text>
           <Switch style={{ transform: [{ scale: 1.25 }], marginRight: spacing.sm }} testID="pagina-publicada" value={!!f.publicada} onValueChange={(v) => salvar(v)} disabled={busy} trackColor={{ true: colors.brandPrimary }} />
         </View>
       ) : <Text style={s.small}>Só o dono do escritório altera a página.</Text>}

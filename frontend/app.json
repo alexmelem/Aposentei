@@ -13,7 +13,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Fotografe seus documentos para o pedido",
         "NSPhotoLibraryUsageDescription": "Envie fotos dos seus documentos",
-        "NSMicrophoneUsageDescription": "Fale seu caso ao atendente e ao médico",
+        "NSMicrophoneUsageDescription": "Fale seu caso para o app entender seu pedido",
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
           "processing",
@@ -77,7 +77,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Fale seu caso ao atendente e ao médico",
+          "microphonePermission": "Fale seu caso para o app entender seu pedido",
           "enableBackgroundPlayback": false,
           "enableBackgroundRecording": false
         }

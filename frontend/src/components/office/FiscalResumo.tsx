@@ -23,7 +23,7 @@ export function FiscalResumo() {
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="fiscal-resumo">
       <Text style={cs.nome}>Créditos fiscais do mês</Text>
-      {d.erro ? <Text style={cs.err}>{d.erro}</Text> : !d.itens ? <Text style={cs.p}>Os créditos de nota e de declaração vêm com a assinatura. Assine um plano em Ajustes para emitir.</Text> : null}
+      {d.erro ? <Text style={cs.err}>{d.erro}</Text> : !d.itens ? <Text style={cs.p}>Os créditos de nota e de declaração vêm com a assinatura. Assine um plano em Conta para emitir.</Text> : null}
       {d.isento ? <Text style={cs.p}>Este espaço está isento: nada é cobrado.</Text> : null}
       {d.usos && !d.isento ? (() => {
         const u = d.usos; const br = (n: number) => n.toLocaleString("pt-BR", { maximumFractionDigits: 2 }); const pc = d.pacote || 0; const acabou = u.restam <= 0; const aut = d.itens?.notas?.autorizado || d.itens?.declaracoes?.autorizado;

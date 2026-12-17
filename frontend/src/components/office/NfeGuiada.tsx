@@ -83,7 +83,7 @@ export function NfeGuiada() {
   );
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="nfe-guiada">
-      <Text style={cs.nome}>Nota de produto guiada (NF-e e NFC-e)</Text>
+      <Text style={cs.nome}>Nota de produto guiada (NF‑e e NFC‑e)</Text>
       <View style={[cs.row, { gap: spacing.sm }]}>
         {([[55, "NF-e"], [65, "NFC-e (cupom)"]] as const).map(([m, l]) => (
           <Pressable key={m} testID={`nfeg-modelo-${m}`} disabled={!!conf} onPress={() => setModelo(m)} style={[...chip(modelo === m), { flexGrow: 1 }]}><Text style={[cs.chipT, modelo === m && cs.chipTOn, { textAlign: "center" }]}>{l}</Text></Pressable>

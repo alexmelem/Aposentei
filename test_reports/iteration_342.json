@@ -1,0 +1,22 @@
+{
+  "summary": "Iter342 retest of the iter341 failures: every item now PASSES. Backend: 52 of 52 pytest cases pass (47 existing plus 5 new). The escritório OWNER (role 'proprietario') gets 200 on GET /office/djen, /office/djen/publicacoes, /office/djen/prazos and /office/djen/prazos?mes=2026-12. The invited advogado also gets 200 on /prazos. GET /office/djen/prazos now gives 403 'só do perfil advogado' to apoio, compliance, the contábil owner, a contábil member and the empresa owner, same as the other 8 DJEN routes. Frontend at 390 and 1920: the owner sees the DjenCard and the DJEN calendar on /escritorio Início, and the 3 DJEN calls return 200. The advogado sees them too. The contábil owner, empresa owner and apoio do not see the card and make no DJEN calls. The 'Buscar assunto' placeholder at 390 fits: it needs 124px and has 191px usable. The 1920 sidebar role=tab elements are 52px tall and the top and bottom edges hit the tab (consumer has 4 tabs, professional has 5). Clicking near the bottom edge switches Meu caso, Documentos, Conta and Início; Escritório redirects to /escritorio. PaginaCard: tapping the switch sends exactly 1 POST /office/pagina per tap, toggling on and off at both 390 and 1920, and shows the right message. The switch sits 11px from the 'Página fora do ar' text at 1920 and the row is 48px tall. No page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório Início 390 (DjenCard)", "issues": ["The placeholder 'Nome do advogado como sai no diário (opcional)' is cut to 'Nome do advogado como sai no diá' at 390. Shorten it (e.g. 'Nome no diário (opcional)')."]},
+      {"screen": "Conta > Página do escritório", "issues": ["The Switch itself is about 50x25px (scaled 1.25). The row is 48px tall, but tapping the 'Página fora do ar' text does nothing, so the real touch target is under 44px. Optional: make the text toggle the switch too (with a single POST) or add hitSlop.", "The off-state switch track is very light grey on white, so it has low contrast."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter341_djen_so_advogado.py", "/app/test_reports/pytest/iter342.xml"],
+  "action_items": ["Optional: shorten the DJEN 'Nome do advogado...' placeholder at 390.", "Optional: let the PaginaCard text toggle the switch too, or enlarge the switch hit area."],
+  "critical_code_review_comments": ["_so_advogado (server.py:24551) and escritorio.tsx:267 now use the same rule: kind=='escritorio' and role in (advogado, proprietario).", "The (tabs)/_layout.tsx tabBarButton is a custom Pressable with minHeight 52, so the target is correct."],
+  "updated_files": ["/app/backend/tests/test_iter341_djen_so_advogado.py (added test_djen_dono_leituras_200 x4 and test_djen_prazos_advogado_200)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Used ui_setup_iter341_djen.py and ui_setup_iter336_apoio.py (setup, then clean). All TEST_ users and offices were removed (0 left). The consumer teste@inssfacil.com was used read-only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)), so the token must be JSON-stringified. The /escritorio Conta tab is reached through the office-ajustes button. The consumer token comes from POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} and is returned as session_token. Compliance UI was not checked in the browser (backend 403 is covered by pytest)."
+}

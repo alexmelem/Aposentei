@@ -2531,7 +2531,7 @@ function BlocosServicosPorFinalidade({
           testID="servicos-busca"
           value={busca}
           onChangeText={onChangeBusca}
-          placeholder="Buscar por assunto (teto, NF, IR, CNIS, PPP, fiscal...)"
+          placeholder="Buscar assunto"
           placeholderTextColor={colors.muted}
           style={styles.buscaInput}
           accessibilityLabel="Buscar por assunto"
@@ -4445,7 +4445,7 @@ const styles = StyleSheet.create({
   ritmoLinha: { flexDirection: "row", gap: spacing.xs },
   ritmoBtn: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 48,
     borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,

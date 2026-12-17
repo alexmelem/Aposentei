@@ -24548,6 +24548,12 @@ async def _plano_codigo(ctx: dict) -> str:
     return (_cob.ILIMITADOS.get(sub.get("plano") or "") or {}).get("codigo") or "basico"
 
 
+def _so_advogado(ctx: dict):
+    """Captação de publicações do DJEN: só no perfil advogado (escritório de advocacia, papel advogado)."""
+    if ctx["office"].get("kind") != "escritorio" or ctx["role"] not in ("advogado", "proprietario"):
+        raise HTTPException(status_code=403, detail={"texto": "A captação de publicações do diário é só do perfil advogado."})
+
+
 class DjenOabIn(BaseModel):
     numero: str = Field(min_length=3, max_length=12)
     uf: str = Field(min_length=2, max_length=2)
@@ -24556,6 +24562,7 @@ class DjenOabIn(BaseModel):
 
 @api.get("/office/djen")
 async def djen_estado(ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     oabs = await db.djen_oabs.find({"office_id": ctx["office_id"], "ativa": True}, {"_id": 0, "office_id": 0}).to_list(100)
     plano = await _plano_codigo(ctx)
     ult = await db.djen_coletas.find_one({"office_id": ctx["office_id"]}, {"_id": 0}, sort=[("em", -1)]) or {}
@@ -24566,6 +24573,7 @@ async def djen_estado(ctx=Depends(office_ctx)):
 
 @api.post("/office/djen/oabs")
 async def djen_add(b: DjenOabIn, ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     _no_apoio(ctx)
     if (ctx.get("office") or {}).get("kind") != "escritorio":
         raise HTTPException(status_code=403, detail={"codigo": "DJEN-04", "texto": "O monitoramento do DJEN por OAB é do espaço de escritório de advocacia."})
@@ -24585,6 +24593,7 @@ async def djen_add(b: DjenOabIn, ctx=Depends(office_ctx)):
 
 @api.delete("/office/djen/oabs/{numero}/{uf}")
 async def djen_del(numero: str, uf: str, ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     _no_apoio(ctx)
     r = await db.djen_oabs.update_one({"office_id": ctx["office_id"], "numero": _djen.normalizar_oab(numero), "uf": uf.upper()}, {"$set": {"ativa": False}})
     if not r.matched_count:
@@ -24642,6 +24651,7 @@ async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
 
 @api.post("/office/djen/coletar")
 async def djen_coletar_ja(ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     _no_apoio(ctx)
     r = await _djen_coletar(ctx["office_id"])
     if r["falha"] and not r["novas"]:
@@ -24657,6 +24667,7 @@ class DjenSyncIn(BaseModel):
 
 @api.post("/office/djen/sincronizar")
 async def djen_sincronizar(b: DjenSyncIn, ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     """Recebe as publicações que o aparelho do usuário (no Brasil) consultou no DJEN; limpa o texto, guarda no espaço e não repete."""
     _no_apoio(ctx)
     oab = _djen.Oab(_djen.normalizar_oab(b.numero), b.uf.upper())
@@ -24687,6 +24698,7 @@ async def djen_relay_instalar():
 
 @api.get("/office/djen/publicacoes")
 async def djen_pubs(dias: int = 15, ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     ate = datetime.now(TZ).date()
     de = ate - timedelta(days=min(max(dias, 1), 90))
     itens = await db.djen_publicacoes.find({"office_id": ctx["office_id"], "disponibilizacao": {"$gte": de.isoformat(), "$lte": ate.isoformat()}},
@@ -24705,6 +24717,7 @@ class DjenPrazoIn(BaseModel):
 @api.get("/office/djen/prazos")
 async def djen_prazos(mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
     """Prazos criados a partir do DJEN no mês (calendário), com a urgência: vencido, até 3 dias, até 7 dias, depois ou feito."""
+    _so_advogado(ctx)
     ano, m = _mes_de(mes) if mes else (datetime.now(TZ).year, datetime.now(TZ).month)
     ini = datetime(ano, m, 1, tzinfo=TZ)
     fim = datetime(ano + (m == 12), m % 12 + 1, 1, tzinfo=TZ)
@@ -24733,6 +24746,7 @@ class DjenFeitoIn(BaseModel):
 
 @api.post("/office/djen/prazos/{tid}/feito")
 async def djen_prazo_feito(tid: str, b: DjenFeitoIn, ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     """Marca (ou desmarca) como feito um prazo do DJEN direto do calendário."""
     _no_apoio(ctx)
     r = await db.office_crm_tarefas.update_one({**_repo(ctx).f({"tarefa_id": tid}), "origem": "djen", "apagada_em": None},
@@ -24744,6 +24758,7 @@ async def djen_prazo_feito(tid: str, b: DjenFeitoIn, ctx=Depends(office_ctx)):
 
 @api.post("/office/djen/prazo")
 async def djen_prazo(b: DjenPrazoIn, ctx=Depends(office_ctx)):
+    _so_advogado(ctx)
     _no_apoio(ctx)
     pub = await db.djen_publicacoes.find_one({"office_id": ctx["office_id"], "id": b.publicacao_id}, {"_id": 0})
     if not pub:

@@ -64,12 +64,13 @@ export function FontesTema({ tema = "inss", testID = "fontes-tema" }: { tema?: "
 /** Links oficiais do governo para o cliente consultar, se quiser. */
 export function OfficialLinks({ testID = "official-links" }: { testID?: string }) {
   return (
-    <Text style={styles.t} testID={testID}>
-      Para informações oficiais, acesse o site do INSS:{" "}
-      <Text style={styles.link} onPress={() => Linking.openURL(INSS_URL)} accessibilityRole="link" testID={`${testID}-inss`}>www.gov.br/inss</Text>
-      {" "}ou o{" "}
-      <Text style={styles.link} onPress={() => Linking.openURL(MEU_INSS_URL)} accessibilityRole="link" testID={`${testID}-meuinss`}>meu.inss.gov.br</Text>.
-    </Text>
+    <View testID={testID}>
+      <Text style={styles.t}>Para informações oficiais, acesse o site do INSS ou o Meu INSS:</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: spacing.md }}>
+        <Pressable onPress={() => Linking.openURL(INSS_URL)} accessibilityRole="link" testID={`${testID}-inss`} style={styles.alvo}><Text style={styles.link}>www.gov.br/inss</Text></Pressable>
+        <Pressable onPress={() => Linking.openURL(MEU_INSS_URL)} accessibilityRole="link" testID={`${testID}-meuinss`} style={styles.alvo}><Text style={styles.link}>meu.inss.gov.br</Text></Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -113,5 +114,6 @@ const styles = StyleSheet.create({
   fontesCab: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44, paddingHorizontal: spacing.sm },
   fontesT: { flex: 1, fontSize: fontSize.sm, color: colors.muted, fontWeight: "700" },
   link: { color: colors.brandPrimary, fontWeight: "800", textDecorationLine: "underline" },
+  alvo: { minHeight: 44, justifyContent: "center" },
   linkBlock: { paddingVertical: spacing.sm, minHeight: 44 },
 });

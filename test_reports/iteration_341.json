@@ -1,0 +1,43 @@
+{
+  "summary": "Iter341: tested both the backend and the 390/1920 frontend. Backend (47 pytest cases): 8 of the 9 /office/djen* routes correctly return 403 'A captação de publicações do diário é só do perfil advogado.' for apoio, compliance, the owner of a contábil space, a contábil member and the owner of an empresa space. An invited advogado gets 200. FAIL CRITICAL: the OWNER of the escritório (member role 'proprietario', since POST /offices always creates 'proprietario') now gets 403 on every DJEN route, and the DjenCard/DjenCalendario are hidden for them. Before this change the check was role !== 'apoio'. FAIL: GET /office/djen/prazos has no _so_advogado check and returns 200 for every profile. Frontend 390: DjenCard shows only for the invited advogado (hidden for owner, contábil and empresa); bottom bar shows 5 whole items (App to CRM, right edge 378); Serviços and Início open at the top; OAB card fits (djen-oab-uf right edge 353); 'Estou começando'/'Acesso rápido' are 48px; ai-notice-saiba-mais and ppp-ai-notice-saiba-mais are 44px; profile-official-notice-links-inss/-meuinss are 44px; empty-state text on /periodos fits; e-mails on the Equipe tab stay on one line (nowrap with ellipsis); 'Nota de produto guiada (NF‑e e NFC‑e)' wraps before 'NFC‑e' and not at the hyphen; Fiscal says 'Assine um plano em Conta'. 1920: pagina-publicada-linha is 48px tall and the switch sits 118px from the start of the line. FAIL: the search placeholder 'Buscar (teto, IR, CNIS, PPP...)' is still cut off at 390 ('Buscar (teto, IR, CNIS, I'). FAIL: in the left sidebar at 1920 the wrapper is 52px but the clickable role=tab element is only 30px. Mic text in app.json is updated and no 'médico' is left. No page errors.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "ALL /api/office/djen* (_so_advogado, server.py:24551)", "issue": "The check is ctx['role'] != 'advogado', but the escritório owner's member role is 'proprietario' (created by POST /offices, server.py ~11095). Result: the lawyer who owns the office now gets 403 on GET /office/djen, oabs, coletar, sincronizar, publicacoes, prazo(s). Reproduced: new escritório owner, GET /office/djen gives 403 with the 'só do perfil advogado' text.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/office/djen/prazos (server.py:24717)", "issue": "Missing _so_advogado(ctx). Returns 200 {mes, prazos:[]} for apoio, compliance, contábil and empresa. The other 8 DJEN routes return 403."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx:267 DjenCard/DjenCalendario", "issue": "Condition d.role === 'advogado' hides DJEN from the escritório owner (role 'proprietario'). Before: role !== 'apoio'. Should be (role === 'advogado' || role === 'proprietario') && kind === 'escritorio', kept in sync with the backend.", "testID": "djen-card", "priority": "HIGH"},
+      {"component": "AposenteiTelaServicosTrilha.tsx ~2531 catalog search", "issue": "At 390 the input is 217px wide because the 'Do perfil' button sits beside it. The usable width is about 191px, but the placeholder text at 18px needs 243px, so it is cut to 'Buscar (teto, IR, CNIS, I'. Shorten it to e.g. 'Buscar (teto, IR, CNIS…)', use fontSize 16, or put the 'Do perfil' button on its own row when narrow.", "testID": "servicos-busca", "priority": "MEDIUM"},
+      {"component": "app/(tabs)/_layout.tsx:25 sidebar (lado, tabBarVariant material)", "issue": "At 1920, tabBarItemStyle {minHeight:52,height:52} applies to the wrapper DIV, but the pressable role=tab inside is only 30px tall. elementFromPoint 2px above or below the 30px button does not hit the tab, so the real target is 30px, under 44px. Use a custom tabBarButton (PlatformPressable with style minHeight 52 and justifyContent center) or style the button itself.", "testID": "[role=tab] sidebar", "priority": "MEDIUM"},
+      {"component": "PaginaCard.tsx:45-47", "issue": "The Switch sits inside a Pressable that has its own onPress. Tapping the Switch fires onValueChange and the Pressable's onPress, so 2 POST /office/pagina are sent per tap (seen in network). The final state was correct, but it risks a race or flip-back. Stop the press from bubbling (e.g. pointerEvents on the Switch, or let only the Pressable handle it).", "testID": "pagina-publicada", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Equipe 390", "issues": ["E-mails stay on one line but are cut with an ellipsis (…@ex…). This is acceptable; consider a tooltip or selectable text."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter341_djen_so_advogado.py", "/app/backend/tests/ui_setup_iter341_djen.py", "/app/test_reports/pytest/iter341_djen.xml"],
+  "action_items": [
+    "CRITICAL: _so_advogado should allow role in ('advogado','proprietario') when office.kind == 'escritorio' (or whatever product rule applies, but the escritório owner must not lose DJEN). Mirror this in escritorio.tsx:267.",
+    "Add _so_advogado(ctx) to GET /office/djen/prazos.",
+    "Fix the catalog search placeholder being cut at 390 (servicos-busca).",
+    "Make the 1920 sidebar tab pressable itself at least 44px tall (currently 30px).",
+    "PaginaCard: stop the double POST when the Switch is tapped inside the Pressable."
+  ],
+  "critical_code_review_comments": [
+    "The role-based DJEN gate ignores 'proprietario', which is the role every escritório creator gets. The review request assumed the 'dono advogado' has role 'advogado'.",
+    "The DJEN gate is applied by hand in each route, and one route was missed (prazos). A shared Depends would avoid that."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter341_djen_so_advogado.py (new)", "/app/backend/tests/ui_setup_iter341_djen.py (new)"],
+  "success_rate": {"backend": "87% (41/47; 6 failures = 5x prazos not gated + owner 403)", "frontend": "80% (12/15 checks)"},
+  "seed_data_creation": "TEST_i341 / TEST_i341ui users and offices plus the iter336 setup; all removed by id (0 left over). The consumer teste@inssfacil.com was used read-only.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend: pytest -n 0 backend/tests/test_iter341_djen_so_advogado.py (it builds one office per invited role because of the 2-seat basic plan, AS-01). UI: python backend/tests/ui_setup_iter341_djen.py setup gives /tmp/iter341.json with tokens for escritorio (owner), advogado (invited), contabil and empresa. Web: localStorage inss_facil_token = JSON.stringify(token), then go to /escritorio. Run clean afterwards. Consumer: POST /api/auth/senha/entrar {cpf:99856982901, senha:teste123}, key session_token.",
+  "rca_of_issue": "POST /offices inserts office_members role 'proprietario'. office_ctx sets ctx.role = member role. _so_advogado requires role == 'advogado', so the owner is refused. The frontend makes the same mistake (d.role === 'advogado')."
+}

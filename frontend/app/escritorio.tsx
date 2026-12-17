@@ -194,7 +194,7 @@ export default function Escritorio() {
             {d.members.map((m: any) => (
               <View key={m.email + m.status} style={styles.memberRow}>
                 <View style={styles.memberInfo}>
-                  <Text style={styles.t} numberOfLines={2} ellipsizeMode="middle">{m.email}</Text>
+                  <Text style={styles.t} numberOfLines={1} ellipsizeMode="middle">{m.email}</Text>
                   <Text style={styles.small}>{ROLE_LABEL[m.role]} · {m.status}</Text>
                 </View>
                 {owner && m.role !== "proprietario" && m.status !== "inativo" ? (
@@ -264,7 +264,7 @@ export default function Escritorio() {
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
-          {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}
+          {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}-${fichaCli || ""}`} abrirId={fichaCli} clients={clients} onCadastrar={() => setNovoCli(true)}
             podeApagar={d.role !== "apoio"} onMudou={(t) => { setMsg({ ok: !/Não foi/.test(t), t }); load(); }}

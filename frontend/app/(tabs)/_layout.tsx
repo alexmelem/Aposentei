@@ -1,6 +1,6 @@
 import { Tabs } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { Text, useWindowDimensions } from "react-native";
+import { Pressable, Text, useWindowDimensions } from "react-native";
 import { colors } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 
@@ -22,7 +22,8 @@ export default function TabsLayout() {
           <Text style={{ fontSize: 14, fontWeight: focused ? "700" : "500", color, marginBottom: lado ? 0 : 4, marginLeft: lado ? 12 : 0 }}>{children}</Text>
         ),
         tabBarIconStyle: lado ? {} : { marginTop: 4 },
-        tabBarItemStyle: lado ? { minHeight: 52, flex: 0, justifyContent: "flex-start" } : { alignSelf: "center", minHeight: 56 },
+        tabBarItemStyle: lado ? { minHeight: 52, height: 52, flex: 0, justifyContent: "center" } : { alignSelf: "center", minHeight: 56 },
+        tabBarButton: lado ? ({ style, ...p }: any) => <Pressable {...p} style={[style, { minHeight: 52, height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 16 }]} /> : undefined,
         tabBarStyle: lado ? { backgroundColor: colors.surface, borderRightColor: colors.divider, borderRightWidth: 1, width: 200, minWidth: 200, maxWidth: 200, paddingTop: 24 }
           : { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, minHeight: 64 },
       }}

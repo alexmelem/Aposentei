@@ -112,7 +112,7 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
             <ScrollView horizontal={!largo} contentContainerStyle={!largo ? { minWidth: 720 } : { flex: 1 }}>
               <View style={[s.tab, { flex: 1 }]}>
                 <View style={[s.lin, s.cab]}>{["Nº", "Data inicial", "Data final", "Empresa / Empregador", "Tipo de período", "Origem / Rastreabilidade"].map((c, i) => <Text key={c} style={[s.cel, s.celCab, { flex: [0.5, 1, 1, 1.8, 1.5, 2][i] }]}>{c}</Text>)}</View>
-                {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }]}>Nenhum período ainda. Use “Incluir vínculo” ou anexe o CNIS acima.</Text> : null}
+                {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }, !largo && { maxWidth: 330 }]}>Nenhum período ainda. Use “Incluir vínculo” ou anexe o CNIS acima.</Text> : null}
                 {d.periodos.map((p, i) => {
                   const doc = p.origem === "documento" && !p.ajustado;
                   return (

@@ -1,4 +1,4 @@
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL } from "@/src/utils/api";
@@ -14,10 +14,14 @@ export function AiNotice({ testID = "ai-notice" }: { testID?: string }) {
   return (
     <View style={styles.box} testID={testID}>
       <MaterialCommunityIcons name="robot-outline" size={18} color={colors.muted} />
-      <Text style={styles.text}>
-        Seus documentos e respostas são analisados por inteligência artificial de outras empresas (Anthropic, Google e OpenAI), só para o seu pedido.{" "}
-        <Text style={styles.link} onPress={openPrivacy} accessibilityRole="link">Saiba mais</Text>
-      </Text>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.text}>
+          Seus documentos e respostas são analisados por inteligência artificial de outras empresas (Anthropic, Google e OpenAI), só para o seu pedido.
+        </Text>
+        <Pressable onPress={openPrivacy} accessibilityRole="link" testID={`${testID}-saiba-mais`} style={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}>
+          <Text style={[styles.link, { paddingVertical: 0 }]}>Saiba mais</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
