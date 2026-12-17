@@ -142,6 +142,16 @@ export default function Servico() {
       <ScreenHeader title={pg?.liberado ? "Seu serviço" : pg?.item && !(pg.item.preco_centavos || pg.item.preco_mensal_centavos) ? "Serviço gratuito" : "Contratar serviço"} />
       <ScrollView contentContainerStyle={s.scroll}>
         <OfficialBanner testID="servico-official" />
+        {slug === "bpc-loas" ? (
+          <Pressable testID="servico-abrir-bpc" accessibilityRole="button" onPress={() => router.push({ pathname: "/bpc", params: { caso: "meu-caso" } } as never)} style={s.atalho}>
+            <Text style={s.atalhoT}>Analisar o BPC pelas condições da família (renda, CadÚnico, gastos e relatório social) →</Text>
+          </Pressable>
+        ) : null}
+        {["simulacao-beneficio", "simulacao-aposentadoria"].some((x) => slug.startsWith(x)) ? (
+          <Pressable testID="servico-abrir-planejamento" accessibilityRole="button" onPress={() => router.push({ pathname: "/planejamento", params: { caso: "meu-caso" } } as never)} style={s.atalho}>
+            <Text style={s.atalhoT}>Planejamento previdenciário: quando vai se aposentar e quanto contribuir até lá →</Text>
+          </Pressable>
+        ) : null}
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço não encontrado.</Text> : (<>
           <View style={s.card} testID="servico-resumo">
             <Text style={s.ato}>{item.ato}</Text>
@@ -241,6 +251,8 @@ export default function Servico() {
 }
 
 const s = StyleSheet.create({
+  atalho: { minHeight: 52, justifyContent: "center", padding: spacing.md, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  atalhoT: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 880, alignSelf: "center" },
   card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },

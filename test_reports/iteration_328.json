@@ -1,0 +1,43 @@
+{
+  "summary": "Retest of the 2 HIGH fixes (CNIS no longer saved without the user checking it) plus the screens not tested before: Painel do caso, attach and fill in the trilha, and the lawyer's bottom bar (Tempo and Vínculos). Backend: 20/20 pytest pass. HIGH 1: GET /salarios returns empty items until importar-cnis, for both consumer and office. HIGH 2: GET /periodos is empty after the CNIS upload, previa-cnis lists all 25 as new, incluir-cnis with 1 pid saves exactly 1 and nothing disappears. nascimento in previa and usar_nascimento both work. Office kinds work: declaracao_magisterio gives 422 CD-03, rg/cnh/cpf go to rg_cpf, laudo goes to laudos. UI at 390 and 1920: consumer /periodos (nascimento box checked, includes 1 plus nascimento), consumer /salarios (page load and preview save nothing, the button imports 772), consumer Painel (attaching RG turns the item into ✓), office bar Início/Atendimento/Tempo/Vínculos with sub-tabs, Serviços catalog, Tempo with case chip and CnisAnexo (includes 1 plus nascimento), Vínculos with chip and timeline, apoio (no Financeiro, sees Início), contabilidade unchanged. Found 2 functional bugs: (1) office Painel checklist never turns into ✓ after attaching RG/CPF or a laudo, because the kind is saved under the client-folder name; (2) in the trilha, the attach and fill buttons only appear in the 'Meio' step, after the Início fields they would fill are already required, so they never fill anything. One layout issue: sub-tab labels wrap mid-word at 1920. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/casos/{caso}/painel (office)", "issue": "The office checklist is built from office_client_docs.distinct('kind'), which holds folder kinds (rg_cpf, laudos). _pedido_guiado checks against ['rg','cnh','cpf'] and ['laudo','exame','atestado'], so 'Documento com foto e CPF' (and the PcD laudos item) stays 'falta enviar' forever after attaching. Reproduced: the folder had 4 rg_cpf docs and the checklist still showed enviado=false; the UI painel-anexar-1 upload returned 200 and the item did not turn into ✓.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/casos/{caso}/dados-documentos", "issue": "origem['sexo'] is always 'Tempo de contribuição', even when sexo came from the CNIS reading (server.py:26002)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Trilha – Leitura de documento (AposenteiTelaServicosTrilha.tsx:3024-3053)", "issue": "trilha-anexar and trilha-preencher-docs sit inside the etapaAtiva==='meio' block (line 2986). For 'Leitura de CNIS e Grade de Vínculos', the fields they fill (sexo, data_nascimento, base_cnis) belong to Início, and Início requires all of them before 'Continuar para o Meio' is enabled. So in Meio the fill button always shows 'Nenhum campo vazio pôde ser preenchido…'. Attaching the CNIS from the trilha gives the same result. The 'only empty fields' rule itself works (manual values stay).", "testID": "trilha-preencher-docs", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Office Painel do caso: attach a missing document", "issue": "The upload works, but the item never turns into ✓. The kind mapping is not applied when building the checklist.", "affected_testIDs": ["painel-anexar-1-pdf", "painel-doc-1"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio at 1920px", "issues": ["The sub-tab segmented control (office-subabas) shrinks to content in the wide row layout (escritorio.tsx:149-150 barIn flexDirection row, plus Abas.tsx:49 segI flexBasis 0), so labels break mid-word: 'Financeir/o' and 'Serviço/s'. Give the Segmentado a minWidth/flex in wide mode, or set numberOfLines=1 with a natural width."]},
+      {"screen": "CnisAnexo checkboxes", "issues": ["accessibilityState.checked is not exposed as aria-checked on web (it read None). Use the aria-checked prop for screen readers."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter328_cnis_conferir.py", "/app/test_reports/pytest/iter328.xml", "/app/test_reports/scripts_iter328/reset_per_sal.py"],
+  "action_items": [
+    "HIGH: In caso_painel (server.py ~26803), for office cases map the folder kinds back before calling _pedido_guiado. For example, add 'rg_cpf' to the ['rg','cnh','cpf'] list and 'laudos' to ['laudo','exame','atestado'] in _pedido_guiado, or translate enviados with {'rg_cpf':['rg','cnh','cpf'],'laudos':['laudo','exame','atestado']}.",
+    "HIGH: Move the 'Leitura de documento' attach and fill controls (trilha-anexar / trilha-preencher-docs) into, or also into, the Início step (before trilha-btn-continuar-meio), so the CNIS can fill sexo, data_nascimento and base_cnis before they become mandatory.",
+    "MEDIUM: Fix the office-subabas label wrapping at desktop width (1920).",
+    "LOW: dados-documentos origem for sexo should say 'CNIS' when it comes from the CNIS; use aria-checked on the CnisAnexo checkboxes."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 28.5k lines and AposenteiTelaServicosTrilha.tsx is 5k lines, far above the 700-line guideline.",
+    "_KIND_FICHA mapping (server.py:25957) is applied on upload but not on reads (painel checklist), so the kinds stored for consumers and offices no longer match.",
+    "caso_periodos_incluir calls caso_periodos_previa again, which re-reads the CNIS. It works, but reads twice per include."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter328_cnis_conferir.py", "/app/test_reports/scripts_iter328/reset_per_sal.py"],
+  "success_rate": {"backend": "100% (20/20)", "frontend": "~85% (all requested flows ran; office painel ✓ and trilha fill failed)"},
+  "seed_data_creation": "Used scripts_iter327/setup_iter327.py setup (TEST_ consumer, office lawyer + client/case, apoio, contabilidade). Everything was removed with 'clean' (users and offices count 0 afterwards). Demo account not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python3 /app/test_reports/scripts_iter327/setup_iter327.py setup (state in /tmp/ui_iter327.json), then run pytest tests/test_iter328_cnis_conferir.py -n 0. To re-test the UI with the CNIS kept but periods/salaries cleared, run scripts_iter328/reset_per_sal.py. Web token: localStorage.inss_facil_token = JSON.stringify(token); office pages work without setting X-Office-Id. In the trilha, the service is selected with servico-selecionar-leitura-cnis-e-vinculos; Meio needs Sexo, Data, 'Não' clicked and base_cnis filled. Report iteration_327.json was never written (that iteration was partial).",
+  "rca_of_issue": "Office painel: caso_documento_enviar saves kind=_KIND_FICHA.get(kind) (rg→rg_cpf, laudo→laudos) in office_client_docs. caso_painel reads distinct kinds from there and _pedido_guiado intersects them with the original lists (rg/cnh/cpf, laudo/exame/atestado), so the intersection is always empty. Trilha: the fill block is rendered only when etapaAtiva==='meio', while the fields it fills are required Início fields."
+}

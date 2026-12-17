@@ -8,8 +8,11 @@ import { aoTerminarLeitura, lerEmFundo } from "@/src/utils/leituras";
 import { uploadForm } from "@/src/utils/upload";
 import { FotoGuiada } from "./FotoGuiada";
 
-/** Envio do documento na própria tela do serviço: foto ou PDF, já lido pelo app. */
-export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () => void; testID: string }) {
+export type EnvioCaso = { doc_id: string; kind: string; lido: boolean; vinculos: number };
+
+/** Envio do documento na própria tela do serviço: foto ou PDF, já lido pelo app.
+ * Com `caso`, anexa ao caso (consumidor: Meus documentos; escritório: pasta do cliente) e o CNIS já volta lido. */
+export function EnviarDoc({ kind, onSent, testID, caso }: { kind: string; onSent: (r?: EnvioCaso) => void; testID: string; caso?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [cam, setCam] = useState(false);
@@ -17,13 +20,23 @@ export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () =
     setBusy(true); setErr(null);
     try {
       const t = await getToken();
-      const up = await uploadForm(`${API_URL}/api/upload`, { fields: { kind }, files: { file }, headers: { Authorization: `Bearer ${t || ""}` } });
-      if (!up.ok) throw new Error();
+      const alvo = caso ? `${API_URL}/api/casos/${encodeURIComponent(caso)}/documentos` : `${API_URL}/api/upload`;
+      const up = await uploadForm(alvo, { fields: { kind }, files: { file }, headers: { Authorization: `Bearer ${t || ""}` } });
+      if (!up.ok) {
+        const j: any = await up.json().catch(() => ({}));
+        throw new Error(typeof j?.detail?.texto === "string" ? j.detail.texto : "");
+      }
       const d: any = await up.json();
+      if (caso) {  // o servidor já guardou e leu (CNIS); outros tipos seguem para a leitura em segundo plano só no consumidor
+        onSent(d);
+        if (caso === "meu-caso" && kind !== "cnis") lerEmFundo(d.doc_id, file.name).catch(() => undefined);
+        if (kind === "cnis" && !d.lido) setErr("Recebemos o CNIS, mas não conseguimos ler os vínculos. Envie o PDF baixado do Meu INSS (com remunerações).");
+        return;
+      }
       onSent();  // o arquivo já conta como enviado; a leitura segue em segundo plano e avisa quando terminar
       const pare = aoTerminarLeitura((l) => { if (l.docId === d.doc_id) { pare(); onSent(); } });
       await lerEmFundo(d.doc_id, file.name).catch(() => { pare(); setErr("Recebemos o arquivo, mas não conseguimos ler. Envie o PDF baixado do Meu INSS ou uma foto mais nítida."); });
-    } catch { setErr("Não foi possível enviar. Tente de novo."); } finally { setBusy(false); }
+    } catch (e: any) { setErr(e?.message || "Não foi possível enviar. Tente de novo."); } finally { setBusy(false); }
   };
   const foto = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.7 });
@@ -33,7 +46,7 @@ export function EnviarDoc({ kind, onSent, testID }: { kind: string; onSent: () =
     const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], copyToCacheDirectory: true });
     if (!r.canceled && r.assets?.[0]) await enviar({ uri: r.assets[0].uri, name: r.assets[0].name || "documento.pdf", mimeType: r.assets[0].mimeType || "application/pdf" });
   };
-  if (busy) return <View style={s.row} testID={`${testID}-enviando`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Enviando…</Text></View>;
+  if (busy) return <View style={s.row} testID={`${testID}-enviando`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>{kind === "cnis" ? "Enviando e lendo o CNIS…" : "Enviando…"}</Text></View>;
   return (
     <View style={{ gap: 4 }}>
       <View style={s.row}>

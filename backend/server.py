@@ -25906,30 +25906,162 @@ def _per_regras(d: dict, tipos: dict, total: float, total_sem: float, idade: Opt
     return rs
 
 
+async def _cnis_leitura(dc: dict, sem_ia: bool = True) -> dict:
+    """Leitura do CNIS do caso: no escritório, a do CNIS do cliente; no consumidor, a do CNIS mais recente em Documentos."""
+    if dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        cn = await db.office_client_cnis.find_one({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "leitura": 1}) if c else None
+        return (cn or {}).get("leitura") or {}
+    docs = await _docs_de(dc["user_id"], "cnis") if dc.get("user_id") else []
+    if not docs:
+        return {}
+    with suppress(Exception):
+        return {**((await _ler_doc(docs[0], _ficha.PROMPT_CNIS, "leitura_ficha", sem_ia=sem_ia)) or {}), "arquivo": docs[0].get("filename") or "CNIS"}
+    return {}
+
+
+async def _cnis_vinculos(dc: dict, sem_ia: bool = True) -> list:
+    return (await _cnis_leitura(dc, sem_ia)).get("vinculos") or []
+
+
+def _per_de_vinculos(vinculos: list) -> list:
+    """Converte os vínculos lidos do CNIS em períodos (com a página de origem)."""
+    import calendar
+
+    def _iso(x):
+        x = str(x or "")[:10]
+        m = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", x)
+        return f"{m[3]}-{m[2]}-{m[1]}" if m else x
+    orig = []
+    for i, v in enumerate(vinculos or []):
+        ult = str(v.get("ultima") or "")
+        mm = re.match(r"^(\d{2})/(\d{4})$", ult)
+        if mm and not v.get("fim"):
+            ult = f"{calendar.monthrange(int(mm[2]), int(mm[1]))[1]:02d}/{mm[1]}/{mm[2]}"
+        ini, fim = _iso(v.get("inicio")), _iso(v.get("fim") or ult) or datetime.now(TZ).date().isoformat()
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", ini) and re.match(r"^\d{4}-\d{2}-\d{2}$", fim):
+            orig.append({"pid": f"c{i + 1}", "inicio": ini, "fim": fim, "empresa": str(v.get("empregador") or "")[:160], "tipo": "comum", "indice": 1.0,
+                         "origem": "documento", "documento": "CNIS", "pagina": str(v.get("pagina") or ""), "ajustado": False})
+    return orig
+
+
 async def _per_carregar(d_caso: dict) -> dict:
     f = {"chave": d_caso["chave"], "caso_id": d_caso["caso_id"]}
     doc = await db.casos_periodos.find_one(f, {"_id": 0})
     if doc:
         return doc
-    orig = []
-    if d_caso.get("office_id"):  # caso do escritório: começa pela leitura do CNIS do cliente, com a página de origem
-        c = await db.office_cases.find_one({"case_id": d_caso["caso_id"]}, {"_id": 0, "client_id": 1})
-        cn = await db.office_client_cnis.find_one({"office_id": d_caso["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "leitura.vinculos": 1}) if c else None
-        for i, v in enumerate(((cn or {}).get("leitura") or {}).get("vinculos") or []):
-            def _iso(x):
-                x = str(x or "")[:10]
-                m = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", x)
-                return f"{m[3]}-{m[2]}-{m[1]}" if m else x
-            ult = str(v.get("ultima") or "")
-            mm = re.match(r"^(\d{2})/(\d{4})$", ult)
-            if mm and not v.get("fim"):
-                import calendar
-                ult = f"{calendar.monthrange(int(mm[2]), int(mm[1]))[1]:02d}/{mm[1]}/{mm[2]}"
-            ini, fim = _iso(v.get("inicio")), _iso(v.get("fim") or ult) or datetime.now(TZ).date().isoformat()
-            if re.match(r"^\d{4}-\d{2}-\d{2}$", ini) and re.match(r"^\d{4}-\d{2}-\d{2}$", fim):
-                orig.append({"pid": f"c{i + 1}", "inicio": ini, "fim": fim, "empresa": str(v.get("empregador") or "")[:160], "tipo": "comum", "indice": 1.0,
-                             "origem": "documento", "documento": "CNIS", "pagina": str(v.get("pagina") or ""), "ajustado": False})
-    return {**f, "modo": "periodos", "periodos": orig, "originais": orig, "tempo_direto_dias": 0, "nascimento": "", "sexo": "", "deficiencia_alvo": ""}
+    # o CNIS entra pela prévia conferida (periodos/incluir-cnis)
+    return {**f, "modo": "periodos", "periodos": [], "originais": [], "tempo_direto_dias": 0, "nascimento": "", "sexo": "", "deficiencia_alvo": ""}
+
+
+_KIND_FICHA = {"rg": "rg_cpf", "cnh": "rg_cpf", "cpf": "rg_cpf", "contrato_trabalho": "ctps", "laudo": "laudos", "exame": "laudos", "atestado": "laudos"}
+
+
+@api.post("/casos/{caso_id}/documentos")
+async def caso_documento_enviar(caso_id: str, req: Request, file: UploadFile = File(...), kind: str = Form("outros", max_length=40), user=Depends(get_user)):
+    """Anexa o documento na própria tela do caso: consumidor vai para Meus documentos; escritório vai para a pasta do cliente.
+    CNIS é lido na hora para preencher períodos e salários (a tela mostra para conferir antes de gravar)."""
+    dc = await _caso_dono(caso_id, user)
+    lido, n = False, 0
+    if dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": caso_id}, {"_id": 0, "client_id": 1})
+        if not (c or {}).get("client_id"):
+            raise HTTPException(status_code=422, detail={"codigo": "CD-01", "texto": "Este caso não tem cliente vinculado. Vincule o cliente para anexar documentos."})
+        ctx = await office_ctx(req, user)
+        if ctx["office_id"] != dc["office_id"]:
+            raise HTTPException(status_code=409, detail={"codigo": "CD-02", "texto": "Troque para o espaço deste caso para anexar."})
+        k = _KIND_FICHA.get(kind, kind)
+        if k not in _ficha.KINDS:
+            raise HTTPException(status_code=422, detail={"codigo": "CD-03", "texto": "Este tipo de documento não está na pasta do cliente. Use a ficha do cliente para anexá-lo."})
+        r = await ficha_doc_enviar(c["client_id"], file, k, ctx)
+        if k == "cnis":
+            with suppress(HTTPException):
+                await ficha_cnis_ler(c["client_id"], ctx)
+                lido, n = True, len(await _cnis_vinculos(dc))
+        return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n}
+    out = await upload_document(file=file, kind=kind, user=user)
+    if kind == "cnis":
+        with suppress(HTTPException):
+            n = len(await _cnis_vinculos(dc, sem_ia=False))
+            lido = n > 0
+    return {"doc_id": out.doc_id, "kind": kind, "lido": lido, "vinculos": n}
+
+
+@api.get("/casos/{caso_id}/dados-documentos")
+async def caso_dados_documentos(caso_id: str, user=Depends(get_user)):
+    """Campos que os documentos já lidos do caso preenchem (CNIS, períodos e salários). A tela marca cada um para o usuário conferir."""
+    dc = await _caso_dono(caso_id, user)
+    cn = await _cnis_leitura(dc)
+    per = await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0}) or {}
+    campos, origem = {}, {}
+    nasc = per.get("nascimento") and "/".join(reversed(per["nascimento"].split("-"))) or cn.get("nascimento") or ""
+    if re.match(r"^\d{2}/\d{2}/\d{4}$", nasc):
+        campos["data_nascimento"], origem["data_nascimento"] = nasc, "Tempo de contribuição" if per.get("nascimento") else "CNIS"
+    sx = per.get("sexo") or cn.get("sexo") or ""
+    if sx in ("M", "F"):
+        campos["sexo"], origem["sexo"] = ("Masculino" if sx == "M" else "Feminino"), "Tempo de contribuição" if per.get("sexo") else "CNIS"
+    vs = cn.get("vinculos") or []
+    if vs:
+        ps = _per_de_vinculos(vs)
+        ini = min((p["inicio"] for p in ps), default="")
+        fim = max((p["fim"] for p in ps), default="")
+        br = lambda x: "/".join(reversed(x.split("-"))) if x else ""
+        campos["base_cnis"] = f"CNIS lido: {len(vs)} vínculos, de {br(ini)} a {br(fim)}"[:160]
+        origem["base_cnis"] = "CNIS"
+    if per.get("periodos"):
+        r = _per_resumo(per)
+        sal = await db.casos_salarios.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "itens": 1}) or {}
+        campos["historico_resumo"] = f"Tempo: {r['tempo']['texto']} · {r['carencia']['meses']} contribuições · {len(sal.get('itens') or [])} salários lançados"[:200]
+        origem["historico_resumo"] = "Tempo de contribuição"
+        esp = [p for p in per["periodos"] if p.get("tipo") == "especial"]
+        if esp:
+            campos["periodos_ppp"] = "; ".join(f"{p.get('empresa') or 'Vínculo'} {'/'.join(reversed(p['inicio'].split('-')))} a {'/'.join(reversed(p['fim'].split('-')))}" for p in esp)[:300]
+            origem["periodos_ppp"] = "Tempo de contribuição (períodos especiais)"
+    return {"campos": campos, "origem": origem}
+
+
+@api.get("/casos/{caso_id}/periodos/previa-cnis")
+async def caso_periodos_previa(caso_id: str, user=Depends(get_user)):
+    """Vínculos do CNIS que ainda não estão nos períodos: a tela mostra para conferir antes de incluir."""
+    dc = await _caso_dono(caso_id, user)
+    lidos = _per_de_vinculos(await _cnis_vinculos(dc))
+    salvo = await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "periodos": 1, "nascimento": 1})
+    atuais = (salvo or {}).get("periodos") or []  # ainda não salvo: tudo do CNIS entra como novo para conferir
+    chave = {(p.get("inicio"), (p.get("empresa") or "").lower()[:20]) for p in atuais}
+    novos = [p for p in lidos if (p["inicio"], p["empresa"].lower()[:20]) not in chave]
+    cn = await _cnis_leitura(dc)
+    nasc = str(cn.get("nascimento") or "")
+    nasc = "-".join(reversed(nasc.split("/"))) if re.match(r"^\d{2}/\d{2}/\d{4}$", nasc) else ""
+    return {"lidos": len(lidos), "novos": novos, "ja_incluidos": len(lidos) - len(novos),
+            "nascimento": nasc if nasc and not (salvo or {}).get("nascimento") else ""}
+
+
+class PerIncluirIn(BaseModel):
+    pids: List[str] = Field(default_factory=list, max_length=200)
+    usar_nascimento: bool = False
+
+
+@api.post("/casos/{caso_id}/periodos/incluir-cnis")
+async def caso_periodos_incluir(caso_id: str, b: PerIncluirIn, user=Depends(get_user)):
+    """Inclui nos períodos os vínculos do CNIS conferidos pelo usuário (os já existentes e os lançados à mão ficam como estão)."""
+    dc = await _caso_dono(caso_id, user)
+    prev = await caso_periodos_previa(caso_id, user)
+    esc = [p for p in prev["novos"] if p["pid"] in set(b.pids)]
+    if not esc and not (b.usar_nascimento and prev["nascimento"]):
+        raise HTTPException(status_code=422, detail={"codigo": "TP-07", "texto": "Marque ao menos um vínculo para incluir."})
+    atual = await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0}) or {"modo": "periodos", "periodos": [], "originais": []}
+    usados = {p.get("pid") for p in atual.get("periodos") or []}
+    for p in esc:
+        while p["pid"] in usados:
+            p["pid"] = f"{p['pid']}n"
+        usados.add(p["pid"])
+    orig = (atual.get("originais") or []) + esc
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id},
+                                       {"$set": {**{k: atual.get(k) for k in ("modo", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")},
+                                                 **({"nascimento": prev["nascimento"]} if b.usar_nascimento and prev["nascimento"] else {}),
+                                                 "periodos": (atual.get("periodos") or []) + esc, "originais": orig, "por": user["user_id"], "updated_at": now_utc()},
+                                        "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+    return await caso_periodos(caso_id, user)
 
 
 @api.get("/casos/{caso_id}/periodos")
@@ -26222,11 +26354,7 @@ async def _sal_carregar(dc: dict) -> dict:
     doc = await db.casos_salarios.find_one(f, {"_id": 0})
     if doc:
         return doc
-    orig = await _sal_cnis(dc)
-    novo = {**f, "itens": orig, "originais": orig, "regra": "ec103"}
-    if orig or (not dc.get("office_id") and dc.get("user_id") and await _docs_de(dc["user_id"], "cnis")):  # já leu o CNIS: guarda para não reler a cada abertura
-        await db.casos_salarios.update_one(f, {"$setOnInsert": {**novo, "created_at": now_utc(), "updated_at": now_utc()}}, upsert=True)
-    return novo
+    return {**f, "itens": [], "originais": [], "regra": "ec103"}  # o CNIS só entra depois que o usuário confere a prévia (importar-cnis)
 
 
 async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] = None) -> dict:
@@ -26461,6 +26589,17 @@ def _mesmo_vinculo(x: dict, empresa: str, vinculo: str) -> bool:
     return (vinculo and x.get("vinculo") == vinculo) or (not vinculo and (x.get("empresa") or "").strip().lower() == empresa.strip().lower())
 
 
+@api.get("/casos/{caso_id}/salarios/previa-cnis")
+async def caso_salarios_previa(caso_id: str, user=Depends(get_user)):
+    """Resumo dos salários lidos do CNIS para o usuário conferir antes de trazer para a tela."""
+    dc = await _caso_dono(caso_id, user)
+    orig = await _sal_cnis(dc)
+    comps = sorted({_sal.comp(x["competencia"]) for x in orig if _sal.comp(x["competencia"])})
+    emp = sorted({x.get("empresa") or "" for x in orig} - {""})
+    return {"total": len(orig), "de": _sal.ct(comps[0]) if comps else "", "ate": _sal.ct(comps[-1]) if comps else "",
+            "vinculos": emp[:20], "amostra": [{"competencia": x["competencia"], "valor": x["valor"], "empresa": x.get("empresa") or ""} for x in orig[-6:]]}
+
+
 @api.post("/casos/{caso_id}/salarios/importar-cnis")
 async def caso_salarios_importar(caso_id: str, user=Depends(get_user)):
     """Traz de novo os salários do CNIS mais recente: troca os que vieram de documento e mantém os lançados à mão."""
@@ -26619,7 +26758,7 @@ def _pedido_guiado(melhor: Optional[str], quando: str, per: dict, enviados: Opti
     else:
         serv = next((n for k, n in _SERVICO_MEU_INSS if melhor and melhor.startswith(k)), "Aposentadoria por Tempo de Contribuição")
     tem_esp = any(p.get("tipo") == "especial" for p in per.get("periodos") or [])
-    docs = [("Documento com foto e CPF", ["rg", "cnh", "cpf"]), ("Carteiras de trabalho (todas as páginas com contratos)", ["ctps", "contrato_trabalho"]),
+    docs = [("Documento com foto e CPF", ["rg", "cnh", "cpf", "rg_cpf"]), ("Carteiras de trabalho (todas as páginas com contratos)", ["ctps", "contrato_trabalho"]),
             ("Extrato do CNIS atualizado", ["cnis"])]
     if "especial" in m_ or tem_esp:
         docs += [("PPP (Perfil Profissiográfico Previdenciário) de cada empresa", ["ppp"]), ("LTCAT, se a empresa forneceu", ["ltcat"])]
@@ -26628,7 +26767,7 @@ def _pedido_guiado(melhor: Optional[str], quando: str, per: dict, enviados: Opti
     if "rural" in m_ or "híbrida" in m_:
         docs += [("Autodeclaração do segurado especial (rural)", ["autodeclaracao_rural"]), ("Provas do trabalho rural: notas de produtor, ITR, contrato de arrendamento, ficha do sindicato", ["cadunico", "prova_rural"])]
     if "deficiência" in m_:
-        docs += [("Laudos e exames que mostrem a deficiência e desde quando (haverá avaliação médica e social)", ["laudo", "exame", "atestado"])]
+        docs += [("Laudos e exames que mostrem a deficiência e desde quando (haverá avaliação médica e social)", ["laudo", "exame", "atestado", "laudos"])]
     if any(p.get("ajustado") or p.get("origem") == "manual" for p in per.get("periodos") or []):
         docs += [("Provas dos períodos que não estão certos no CNIS (holerites, rescisão, declaração da empresa)", ["ficha_financeira", "extrato_pagamento", "contrato_trabalho", "ctc"])]
     tem = set(enviados or [])
@@ -26762,6 +26901,221 @@ async def caso_salarios_carta(ticket: str):
                                                        "Valores estimados com os salários e períodos informados, antes de descontos. O valor definitivo é calculado pelo INSS na concessão.",
                                                        assina, _logo_bytes()))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="carta-aposentadoria.pdf"'})
+
+
+# ---------------------------------------------------------------- Planejamento previdenciário e BPC por caso
+import planejamento as _plan  # noqa: E402
+import bpc_caso as _bpcc  # noqa: E402
+
+
+async def _caso_nome(dc: dict) -> tuple:
+    """(nome do cliente, assinatura) do caso: cliente do escritório ou o próprio consumidor."""
+    nome, assina = "", "Equipe Aposentei!"
+    if dc.get("office_id"):
+        c_ = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (c_ or {}).get("client_id")}, {"_id": 0, "name": 1, "nome": 1}) if c_ else None
+        of = await db.offices.find_one({"office_id": dc["office_id"]}, {"_id": 0, "name": 1})
+        nome, assina = (cl or {}).get("name") or (cl or {}).get("nome") or "", (of or {}).get("name") or assina
+    elif dc.get("user_id"):
+        u_ = await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "name": 1})
+        nome = (u_ or {}).get("name") or ""
+    return nome, assina
+
+
+def _dc_ticket(t: dict) -> dict:
+    return {"chave": t["k"], "caso_id": t["c"], "user_id": t.get("u"), **({"office_id": t["k"][2:]} if t["k"].startswith("o:") else {})}
+
+
+class PlanCenarioIn(BaseModel):
+    id: str = Field(min_length=1, max_length=20)
+    nome: str = Field(default="", max_length=80)
+    categoria: str
+    salario: float = Field(default=0, ge=0, le=1_000_000)
+
+
+class PlanIn(BaseModel):
+    cenarios: List[PlanCenarioIn] = Field(min_length=1, max_length=6)
+
+
+async def _plan_saida(dc: dict) -> dict:
+    from datetime import date as _d
+    hoje = datetime.now(TZ).date()
+    c = (hoje.year, hoje.month)
+    piso, teto = _sal.sm(c) or 0, _sal.teto(c) or 0
+    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1}) or {}
+    cens = salvo.get("cenarios") or _plan.padrao(piso, teto)
+    base = {"cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto,
+            "avisos": ["Estimativa de apoio com as regras de hoje (EC 103/2019). O teto, o salário mínimo e a tábua do IBGE ficam os de hoje; o valor definitivo é calculado pelo INSS.",
+                       "No plano simplificado, MEI e baixa renda, as contribuições contam só para a aposentadoria por idade (para as regras por tempo, é preciso complementar até 20%).",
+                       "A média futura soma os salários já lançados (corrigidos) com a nova base de contribuição de cada cenário."]}
+    per = await _per_carregar(dc)
+    falta = []
+    nasc = None
+    with suppress(ValueError):
+        nasc = _d.fromisoformat(per.get("nascimento") or "")
+    if not nasc:
+        falta.append("data de nascimento")
+    if per.get("sexo") not in ("F", "M"):
+        falta.append("sexo")
+    if not per.get("periodos") and per.get("modo") != "direto":
+        falta.append("períodos de contribuição")
+    if falta:
+        return {**base, "falta": falta, "resultados": []}
+    rp = _per_resumo(per)
+    mes = lambda dias: int((dias or 0) / 30.4375)
+    tempos = {x["regra"]: x["tempo"] for x in rp["regras"]}
+    esp = max([t for k, t in tempos.items() if k.startswith("Especial")] or [0])
+    cats = ["geral"] + (["especial"] if esp > 0 else []) + (["professor"] if tempos.get("Professor (EC 103/2019)") else [])
+    extra = {"esp": int(esp * 12), "grau_especial": 25, "mag": int((tempos.get("Professor (EC 103/2019)") or 0) * 12), "tc98": mes((rp.get("ec98") or {}).get("dias"))}
+    sal = await _sal_carregar(dc)
+    res = _sal.resumo(sal.get("itens") or [], per.get("periodos") or [], "ec103", hoje)
+    corr = None
+    with suppress(Exception):
+        corr = _sal.corrigir(res, hoje, await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190)) if res.get("linhas") else None
+    b = corr or res
+    n = res.get("com_contribuicao") or 0
+    m100, m80 = b.get("media_100") or 0, b.get("media_80") or 0
+    resultados = [await run_in_threadpool(lambda c_=c_: _plan.projetar(c_, sexo=per["sexo"], nasc=nasc, tc0=mes(rp["tempo"]["dias_sem"]), tce=mes((rp.get("ec103") or {}).get("dias")),
+                                                                        hoje=hoje, soma_media=m100 * n, n_media=n, m80=m80, cats=cats, extra=extra, piso=piso, teto=teto)) for c_ in cens]
+    return {**base, "falta": [], "resultados": resultados, "media_hoje": m100, "media_corrigida": bool(corr), "competencias": n,
+            "tempo_hoje": rp["tempo"]["texto"], "sem_salarios": not n}
+
+
+@api.get("/casos/{caso_id}/planejamento")
+async def caso_planejamento(caso_id: str, user=Depends(get_user)):
+    """Planejamento: em cada cenário de contribuição, quando cumpre cada regra, o valor estimado e quanto contribui até lá."""
+    return await _plan_saida(await _caso_dono(caso_id, user))
+
+
+@api.put("/casos/{caso_id}/planejamento")
+async def caso_planejamento_put(caso_id: str, b: PlanIn, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    if any(x.categoria not in _plan.CATEGORIAS for x in b.cenarios) or len({x.id for x in b.cenarios}) != len(b.cenarios):
+        raise HTTPException(status_code=422, detail={"codigo": "PL-01", "texto": "Confira os cenários: tipo de contribuição inválido ou repetido."})
+    await db.casos_planejamento.update_one({"chave": dc["chave"], "caso_id": caso_id},
+                                           {"$set": {"cenarios": [x.model_dump() for x in b.cenarios], "por": user["user_id"], "updated_at": now_utc()},
+                                            "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+    return await _plan_saida(dc)
+
+
+@api.post("/casos/{caso_id}/planejamento/relatorio-link")
+async def caso_planejamento_link(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": dc.get("user_id"), "aud": "plan_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/planejamento/pdf/{t}"}
+
+
+@api.get("/planejamento/pdf/{ticket}")
+async def caso_planejamento_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="plan_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "SC-05", "texto": "Link vencido. Gere o relatório de novo."})
+    dc = _dc_ticket(t)
+    o = await _plan_saida(dc)
+    if o["falta"]:
+        raise HTTPException(status_code=422, detail={"codigo": "PL-02", "texto": "Informe " + ", ".join(o["falta"]) + " em Tempo de contribuição para gerar o relatório."})
+    nome, _ = await _caso_nome(dc)
+    pdf = await run_in_threadpool(lambda: _plan.pdf(nome, "Emitido em " + datetime.now(TZ).strftime("%d/%m/%Y"), o["resultados"], o["avisos"], _logo_bytes()))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="planejamento-previdenciario.pdf"'})
+
+
+class BpcDefIn(BaseModel):
+    longo_prazo: bool = False
+    laudos: bool = False
+    descricao: str = Field(default="", max_length=300)
+    cid: str = Field(default="", max_length=40)
+
+
+class BpcCadIn(BaseModel):
+    inscrito: bool = False
+    atualizado_em: str = Field(default="", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+
+
+class BpcGastoIn(BaseModel):
+    categoria: str
+    descricao: str = Field(default="", max_length=120)
+    valor: float = Field(default=0, ge=0, le=100_000)
+    sus: bool = False  # fornecido pelo SUS (não desconta)
+
+
+class BpcMoradiaIn(BaseModel):
+    tipo: str = Field(default="", max_length=60)
+    comodos: int = Field(default=0, ge=0, le=50)
+    sem_saneamento: bool = False
+    risco: bool = False
+    obs: str = Field(default="", max_length=300)
+
+
+class BpcCasoIn(BaseModel):
+    nascimento: str = Field(default="", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    condicao: str = Field(default="idoso", pattern=r"^(idoso|deficiencia)$")
+    deficiencia: BpcDefIn = Field(default_factory=BpcDefIn)
+    cadunico: BpcCadIn = Field(default_factory=BpcCadIn)
+    gastos: List[BpcGastoIn] = Field(default_factory=list, max_length=30)
+    moradia: BpcMoradiaIn = Field(default_factory=BpcMoradiaIn)
+    familia: BpcFamilyIn = Field(default_factory=BpcFamilyIn)
+
+
+async def _bpcc_saida(dc: dict) -> dict:
+    doc = await db.casos_bpc.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0}) or {}
+    d = doc.get("dados") or {}
+    if not d.get("nascimento"):
+        d = {**d, "nascimento": (await _per_carregar(dc)).get("nascimento") or ""}
+    fam_in = doc.get("familia") or {}
+    if not fam_in and not dc.get("office_id") and dc.get("user_id"):  # consumidor: aproveita a família já informada em Família (BPC)
+        fam_in = ((await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "bpc_family": 1})) or {}).get("bpc_family") or {}
+    fam = await _bpc_calc(fam_in)
+    hoje = datetime.now(TZ).date()
+    return {"dados": d, "familia_in": {k: fam_in.get(k) for k in ("own_income", "own_civil", "members")}, "familia": fam,
+            "avaliacao": _bpcc.avaliar(d, fam, hoje), "categorias_gasto": [{"id": k, "nome": v} for k, v in _bpcc.CAT_GASTO.items()],
+            "relations": [{"key": k, "label": v[0]} for k, v in BPC_RELATIONS.items()], "civil": [{"key": k, "label": v} for k, v in BPC_CIVIL.items()],
+            "aviso": "Análise de apoio pelas condições informadas (Lei 8.742/1993 e Decreto 6.214/2007). A concessão depende do INSS, da avaliação social e, na deficiência, da perícia médica."}
+
+
+@api.get("/casos/{caso_id}/bpc")
+async def caso_bpc(caso_id: str, user=Depends(get_user)):
+    """BPC/LOAS do caso: idade ou deficiência, renda por pessoa da família, CadÚnico, gastos, relatório social e documentos."""
+    return await _bpcc_saida(await _caso_dono(caso_id, user))
+
+
+@api.put("/casos/{caso_id}/bpc")
+async def caso_bpc_put(caso_id: str, b: BpcCasoIn, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    hoje_ = datetime.now(TZ).date().isoformat()
+    if (b.nascimento and b.nascimento > hoje_) or (b.cadunico.atualizado_em and b.cadunico.atualizado_em > hoje_):
+        raise HTTPException(status_code=422, detail={"codigo": "BP-03", "texto": "Data no futuro: confira o nascimento e a atualização do CadÚnico."})
+    if any(g.categoria not in _bpcc.CAT_GASTO for g in b.gastos):
+        raise HTTPException(status_code=422, detail={"codigo": "BP-01", "texto": "Tipo de gasto inválido."})
+    f = b.familia
+    if len(f.members) > 30 or any(m.relation not in BPC_RELATIONS or not m.name.strip() or m.civil not in BPC_CIVIL for m in f.members) or (f.own_civil and f.own_civil not in BPC_CIVIL):
+        raise HTTPException(status_code=422, detail={"codigo": "BP-02", "texto": "Confira as pessoas da família: nome, parentesco e estado civil."})
+    fam = {"own_income": max(f.own_income, 0), "own_civil": f.own_civil,
+           "members": [{"name": m.name.strip()[:80], "relation": m.relation, "civil": m.civil, "income": max(m.income, 0), "min_benefit": m.min_benefit} for m in f.members]}
+    dados = b.model_dump(exclude={"familia"})
+    await db.casos_bpc.update_one({"chave": dc["chave"], "caso_id": caso_id},
+                                  {"$set": {"dados": dados, "familia": fam, "por": user["user_id"], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+    return await _bpcc_saida(dc)
+
+
+@api.post("/casos/{caso_id}/bpc/relatorio-link")
+async def caso_bpc_link(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": dc.get("user_id"), "aud": "bpc_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/bpc/pdf/{t}"}
+
+
+@api.get("/bpc/pdf/{ticket}")
+async def caso_bpc_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="bpc_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "SC-05", "texto": "Link vencido. Gere o relatório de novo."})
+    dc = _dc_ticket(t)
+    o = await _bpcc_saida(dc)
+    nome, _ = await _caso_nome(dc)
+    pdf = await run_in_threadpool(lambda: _bpcc.pdf(nome, "Emitido em " + datetime.now(TZ).strftime("%d/%m/%Y"), o["avaliacao"], o["familia"], o["aviso"], _logo_bytes()))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="bpc-loas.pdf"'})
 
 
 @api.get("/salarios/pdf/{ticket}")

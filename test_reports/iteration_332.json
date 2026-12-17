@@ -1,0 +1,37 @@
+{
+  "summary": "Iter332 frontend-only retest of iter331 (390px + 1920px), using TEST_ accounts from setup_iter331.py and cleaned up afterwards. ALL REQUESTED ITEMS PASS. HIGH 1: the escritório office Serviços tab no longer lists auxilio-acidente. All 10 escritório shortcuts were clicked with a case selected (Planejamento -> /planejamento?caso=cs_..., BPC -> /bpc?caso=cs_..., the other 8 -> /espaco-servico/<slug>?caso=cs_...). None showed 'não encontrado' or 'indisponível'. HIGH 2: on the logged-in consumer home (AposenteiTelaServicosTrilha, blocos-servicos-finalidade), every familia-<id> starts collapsed (0 service cards), with a 22px/800 title, 16px subtitle and a header at least 78px tall. Tapping opens and closes a family. Switching between the 4 profiles keeps or resets all families to collapsed (checked after opening one first). Clearing the search collapses them again. MEDIUM 3: the consumer sees 'Benefícios, BPC e Planejamento' with 4 items. Planejamento -> /planejamento?caso=meu-caso, BPC -> /bpc?caso=meu-caso, Triagem -> /servico/diagnostico-caso and Auxílio-Acidente -> /servico/auxilio-acidente all render real pages. Searching 'triagem' finds diagnostico-caso, 'auxílio' finds auxilio-acidente and 'planejamento' finds planejamento-previdenciario. Extra-family subtitles list each profile's own items: escritório Folha/Fiscalização shows only 'Leitura do Auto de Infração'; contábil and empresa show their folha list; empresa Benefícios shows only 'Planejamento do Sócio'. Visitor Vitrine: the 5 consumer goals each have their own icon (no star-outline) and subtitle, start collapsed and open on tap. The backend 'ato' values match the OBJ_PF keys. Office regression: contábil (7 families), empresa (5) and escritório at 1920px (7) start collapsed (aria-expanded=false, 0 items). Clicking tese-defensiva-auto, guia-orientacao-defesa and bpc-loas works. REMAINING MINOR ISSUES: see minor and design entries.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Consumer home > Serviços por área > 'Do perfil'/'Todos' button", "issue": "Still overflows at 390px: the button's right edge is at 398px while the card ends at 374px and the viewport at 390px, so it is clipped. Root cause: on web the TextInput servicos-busca has an intrinsic minimum width and flex:1 does not let it shrink. Fix: add minWidth: 0 (and flexShrink: 1) to styles.buscaInput at AposenteiTelaServicosTrilha.tsx:4603, and/or shorten the placeholder.", "testID": "servicos-escopo-perfil", "priority": "LOW"},
+      {"component": "Consumer home (logged-in consumer browsing the Escritório/Contador/Empresa profile) > extra-family shortcuts", "issue": "For a consumer with no office, the shortcuts without a 'rota' (e.g. diagnostico-caso, acao-justica, mapa-auto-infracao under escritório; folha-pagamento under contador; planejamento-empresario under empresa) open /espaco-servico/<slug> without ?caso and show only 'Serviço indisponível neste espaço.' The page has no call to action. It is a dead end, not 'não encontrado'. abrirAtalho is at AposenteiTelaServicosTrilha.tsx:2479-2483.", "testID": "servico-abrir-<slug>", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Consumer home search (servicos-busca)", "issues": ["The shortcut search is not accent-insensitive: 'auxilio' (no accent) returns 0 results while 'auxílio' finds Auxílio-Acidente. atalhosDoPerfil in catalogoUnificado.ts uses only toLowerCase(); add NFD normalisation, which Vitrine's slugify already uses."]},
+      {"screen": "Vitrine (visitor consumer)", "issues": ["The 'Entender o caso' card says '1 serviço · na assinatura', but its only service (diagnostico-caso) is labelled 'Gratuito' (Vitrine.tsx:144). The suffix should depend on the services in the goal."]},
+      {"screen": "Consumer home families", "issues": ["accessibilityState.expanded on familia-<id> is not rendered as aria-expanded on web (it is null), while the office headers set aria-expanded explicitly. Add aria-expanded={expandido} for consistency and accessibility."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter331/setup_iter331.py", "/app/test_reports/iteration_332.json"],
+  "action_items": [
+    "(MEDIUM) In CatalogoPorFinalidade.abrirAtalho, when the consumer home is showing a professional profile and the user has no office or case, do not open /espaco-servico/<slug> into a dead end ('Serviço indisponível neste espaço.'). Either route to /previa/<slug>?perfil=..., as Vitrine does, or show a CTA to create or open an office.",
+    "(LOW) Add minWidth: 0 to styles.buscaInput (AposenteiTelaServicosTrilha.tsx:4603) so the 'Do perfil' button no longer overflows at 390px.",
+    "(LOW) Make atalhosDoPerfil search accent-insensitive (normalize NFD and strip diacritics on both sides).",
+    "(LOW) In Vitrine, do not append ' · na assinatura' when every service in the goal is free (e.g. 'Entender o caso').",
+    "(LOW) Add aria-expanded to the familia-<id> headers on the consumer home."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is still about 5066 lines, well over the 700-line guideline. CatalogoPorFinalidade should be split into its own module.",
+    "FAMILIAS_EXTRAS[].subtitulo in catalogoUnificado.ts is now unused: both screens build the subtitle from the items. Remove it or use it as a fallback.",
+    "Extra families ignore the 'Todos/Do perfil' scope (they always use the active profile). This is acceptable, but worth knowing."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested items pass; 2 new minor/medium findings plus 1 carried-over minor (button overflow)"},
+  "seed_data_creation": "Used setup_iter331.py setup (TEST_ consumer, escritório, contábil, empresa, apoio). setup_iter331.py clean was run; verified 0 TEST_i327/i331 users and 0 TEST_UI offices remain. The demo account was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The logged-in consumer home is AposenteiTelaServicosTrilha (blocos-servicos-finalidade, familia-<id>, servico-card-<slug>, servico-abrir-<slug>, perfil-btn-<consumidor|escritorio_advogado|contador|empresa>, servicos-busca, servicos-escopo-perfil). Office: office-familia-<id>-abrir, office-servico-<slug>, office-caso-<case_id>. Visitor Vitrine: localStorage perfil_visitante=consumidor|escritorio; goals are caminho-<slug>. Escritório navigation = office-tab-CRM then office-sub-Serviços; contábil/empresa = office-tab-Serviços.",
+  "rca_of_issue": "'Do perfil' overflow: on react-native-web the TextInput renders as an <input> whose default intrinsic width (size=20) acts as a minimum width in a flex row. Without minWidth:0 it cannot shrink, so the sibling button is pushed past the card edge."
+}

@@ -1,0 +1,49 @@
+{
+  "summary": "Iter329 tested the new Planejamento previdenciário and BPC/LOAS per case features, plus the iter328 retests. Backend: 23 pytest tests, 21 passed. Two failed for the same reason: with no salaries entered, the 'Parar de contribuir' scenario gets valor=None on every rule, so primeira and maior are None. Validation works (PL-01, PL-02, the 6-scenario limit, BP-01, BP-02). Both PDFs return 200 %PDF. Users and offices are isolated (404 for another office or a consumer, 401 without login). The BPC status rules work (ok, atencao for income between 1/4 and 1/2 of the minimum wage after health costs not covered by SUS, atencao when CadÚnico is older than 24 months, falta above 1/2). Frontend at 390px and 1920px: plan-falta and plan-ir-periodos work. Scenario edit, remove, add and calcular work, the comparison and detail work, and plan-pdf opens a 200 PDF. BPC form, save, persistence after reload and PDF work. Shortcuts painel-planejamento, painel-bpc, trilha-abrir-planejamento, trilha-abrir-bpc and aba-tempo-ir-planejamento/-bpc work. RETEST iter328 HIGH #1 PASS: 'Documento com foto e CPF' is marked as sent from an rg_cpf upload in the office painel. RETEST HIGH #2 PASS: trilha-anexar and trilha-preencher-docs appear in the Início step, and attaching the CNIS fills Sexo, Data de nascimento and base_cnis, with trilha-preenchidos listed. RETEST MEDIUM PASS: office sub-tabs at 1920px stay on one line (52px high). New bugs: decimal money inputs drop the comma while typing (HIGH). The consumer servico-abrir-planejamento shortcut can't be reached (HIGH). servico-abrir-bpc only shows for paid users. On a fresh BPC case, the result does not match the selected 'Idoso' chip. Parar shows 'nenhuma regra cumprida' when there are no salaries.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{caso}/planejamento", "issue": "When there are no salaries (sem_salarios), the 'parar' scenario sets valor=None on every rule because media=0 (planejamento.py:76 'elif pct and media'). primeira and maior are then None even though rules are met with dates. No benefit can be below the minimum wage, so valor should fall back to at least the piso (or a 'sem média' flag)."},
+      {"endpoint": "GET /api/casos/{caso}/bpc", "issue": "When no data is saved yet, dados has no 'condicao', so avaliar() takes the deficiencia branch (bpc_caso.py:27 'd.get(\"condicao\") == \"idoso\"'). The PUT model and the frontend VAZIO both default to 'idoso'. Use d.get('condicao') or 'idoso'."},
+      {"endpoint": "GET/PUT /api/casos/{caso}/bpc + PDF", "issue": "Money in requisito texts, relatorio_social and the PDF uses the English decimal point (e.g. 'R$ 648.40', 'R$ 130050.00') instead of the Brazilian format R$ 1.234,56 (bpc_caso.py:47-52,73,94,100,131)."},
+      {"endpoint": "PUT /api/casos/{caso}/bpc", "issue": "No sanity checks on dates: a future cadunico.atualizado_em gives 'Atualizado há -N mês(es)' with status ok, and a future nascimento gives a negative age."},
+      {"endpoint": "GET /api/casos/{caso}/bpc", "issue": "Renda between 1/4 and 1/2 of the minimum wage with NO expenses still returns 'atencao', with the text 'descontando R$ 0.00 de gastos'. The wording is odd."},
+      {"endpoint": "_bpc_calc vs _plan_saida", "issue": "BPC reads the minimum wage from app config (DEFAULT_CONFIG salario_minimo), while planejamento reads it from the _sal.sm table. Both give 1621 now, but they could drift apart."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BpcCaso / PlanejamentoPrevidenciario money inputs", "issue": "Controlled inputs turn the text into a number on every keystroke (value={String(n).replace('.', ',')}, onChangeText num(t)). Typing a comma removes it at once, so typing '1300,50' saves 130050 and '2500,75' becomes 250075. This hugely inflates income or salary. Affects bpc-membro-N-renda, bpc-gasto-N-valor and plan-cen-N-salario. Keep a string state per field (as bpc-renda-propria already does) and parse only when saving.", "testID": "bpc-membro-1-renda, bpc-gasto-1-valor, plan-cen-2-salario", "priority": "HIGH"},
+      {"component": "BpcCaso first load", "issue": "On a new case the 'Idoso' chip is selected, but bpc-resultado shows 'Impedimento de longo prazo' (deficiencia) until the user saves. This comes from the backend default (see backend minor).", "testID": "bpc-resultado / bpc-cond-idoso", "priority": "MEDIUM"},
+      {"component": "PlanejamentoPrevidenciario plan-res-N", "issue": "When there are no salaries, the 'Parar de contribuir' card says '1ª aposentadoria: nenhuma regra cumprida neste cenário' but also offers 'Ver as 3 regras', and those rules have dates. The two messages contradict each other.", "testID": "plan-res-6", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Consumidor /servico/simulacao-aposentadoria -> servico-abrir-planejamento", "issue": "GET /api/servicos/simulacao-aposentadoria/pagina returns 404 for both the consumer and the office user, so the page says 'Serviço não encontrado'. The consumer's simulation slug is 'simulacao-beneficio', and the shortcut only renders for slug.startsWith('simulacao-aposentadoria') (app/servico/[slug].tsx:207). Consumers therefore never see the planejamento shortcut.", "affected_testIDs": ["servico-abrir-planejamento"]},
+      {"flow": "Consumidor /servico/bpc-loas -> servico-abrir-bpc", "issue": "The shortcut sits inside the {pg.liberado ? ...} block (app/servico/[slug].tsx:189-206), so it is hidden for users without a subscription (test consumer: liberado=false). Yet /bpc and /api/casos/meu-caso/bpc work without a subscription. Decide whether to show it before the user pays (to help them discover it) or to gate the backend too.", "affected_testIDs": ["servico-abrir-bpc"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter329_planejamento_bpc.py", "/app/test_reports/pytest/iter329.xml", "/app/test_reports/scripts_iter329_dump.py", "/app/test_reports/scripts_iter329_sal.py", "/app/test_reports/scripts_iter329_serv.py", "/app/test_reports/scripts_iter329_clean.py"],
+  "action_items": [
+    "HIGH: Money inputs in BpcCaso.tsx (lines 105, 129) and PlanejamentoPrevidenciario.tsx (line 71) drop the decimal comma while typing, so '1300,50' becomes 130050. Store the raw text in state and convert with num() only on save (or on blur).",
+    "HIGH: Make servico-abrir-planejamento reachable for the consumer. Render it for slug 'simulacao-beneficio' (and/or the consumer simulation slugs), or fix the catalog so /servico/simulacao-aposentadoria exists for the profiles that should see it.",
+    "MEDIUM: In bpc_caso.avaliar, default condicao to 'idoso' when it is missing, to match the PUT model and the frontend.",
+    "MEDIUM: In planejamento.projetar, when media=0 (no salaries), use valor=piso for rules that are met (or mark them 'sem média'), so the 'parar' scenario shows a first retirement date instead of 'nenhuma regra cumprida'.",
+    "LOW: Decide whether servico-abrir-bpc should show before payment; it is currently hidden when liberado=false.",
+    "LOW: Use the Brazilian currency format (R$ 1.234,56) in BPC texts, relatorio_social and the PDF.",
+    "LOW: Reject future dates in BPC cadunico.atualizado_em and nascimento."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 28.8k lines (far above the 700-line guideline); the new modules planejamento.py and bpc_caso.py are well separated.",
+    "PlanejamentoPrevidenciario uses key={g.regra} for the rules list; this is fine today because vistos stops duplicate rules.",
+    "PDF tickets are 5-minute JWTs carrying chave and caso_id. The audience is checked per type (plan_pdf, bpc_pdf). Good."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter329_planejamento_bpc.py"],
+  "success_rate": {"backend": "91% (21/23; the 2 failures are the no-salary 'parar' primeira=None issue)", "frontend": "about 80% (planejamento, BPC, painel, trilha, aba Tempo, retests pass; both consumer servico shortcuts failed, decimal input bug)"},
+  "seed_data_creation": "TEST_ users and offices from scripts_iter327/setup_iter327.py, plus TEST periods, salaries, scenarios, BPC data and office docs (rg_cpf, laudos, CNIS). All removed with scripts_iter329_clean.py followed by setup_iter327.py clean. Demo and seed accounts were not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Setup: python3 /app/test_reports/scripts_iter327/setup_iter327.py setup (state in /tmp/ui_iter327.json). Run pytest -n 0 tests/test_iter329_planejamento_bpc.py. Web token: localStorage.inss_facil_token = JSON.stringify(token). scripts_iter329_sal.py adds TEST salaries to the consumer's meu-caso. To check the decimal fix, type char by char with page.keyboard.type('1300,50') into bpc-membro-1-renda (page.fill hides the bug). The trilha PDF upload button is trilha-anexar-pdf (expect_file_chooser). Clean up with scripts_iter329_clean.py, then setup_iter327.py clean.",
+  "rca_of_issue": "Decimal bug: the inputs are controlled from a number state, so the trailing comma is lost when '1300,' becomes 1300 and is shown again as '1300'; the next digits are appended to the integer. BPC mismatch: avaliar() checks condicao=='idoso' with no default, while the Pydantic model and the UI both default to 'idoso'."
+}

@@ -1,0 +1,49 @@
+{
+  "summary": "Iter331 (frontend, 390px + 1920px): unified service catalogue in the office Serviços tab plus iter330 regression. WORKS: in CasosTrilha all families start collapsed for escritório (7 families), contábil (7) and empresa (5). Titles are 22px/800 with an 'N serviços · subtitle' count line, headers are at least 64px tall, and office-familia-<id>-abrir expands and collapses. The new families beneficios_e_planejamento, pecas_judiciais and folha_e_fiscalizacao appear for the right profiles. Advogado: Planejamento opens /planejamento?caso= and BPC opens /bpc?caso=. Triagem, Pedido de Benefício, Planejamento do Sócio, Contribuições em Atraso, Petição Inicial, Petição de Revisão, Peça Judicial and Auto de Infração open /espaco-servico/<slug>?caso= without 'não encontrado'. Contábil: all 11 folha_e_fiscalizacao items open their page with no error. Empresa: all 11 items are listed and 6 were clicked through; the other 5 were checked through the API (page returns 200 and is not servico_desconhecido). Search (office-servicos-busca) filters, opens the families that have results and shows office-servicos-vazio when nothing matches. With no active case the items are aria-disabled, at 0.6 opacity, and do not navigate. Visitor home (Vitrine): goals start collapsed with 22px titles. Iter330 regression OK: '1300.50' is sent as 1300.5 and '1.250,90' as 1250.9 for bpc-membro-N-renda, bpc-gasto-N-valor and plan-cen-N-salario, and GET returns the same values. The social report has no 'Moradia' line when housing is empty. FAILURES: (1) The Auxílio-Acidente shortcut for escritório opens a page that says 'Serviço não encontrado no catálogo.' (2) The home of a LOGGED-IN consumer is not Vitrine but AposenteiTelaServicosTrilha, and its families still start EXPANDED with small titles (18px), so the user's request was not applied on that screen.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/auxilio-acidente/pagina (escritorio)", "issue": "Returns 200 but with trava.codigo=servico_desconhecido ('Serviço não encontrado no catálogo.'). The slug 'auxilio-acidente' is not in espacos.SERVICOS for any profile; it only exists in catalogo.py (consumer side) and in motores.py. Reference: /app/backend/espacos.py:103-109"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CasosTrilha > Benefícios, BPC e Planejamento > Auxílio-Acidente", "issue": "Opens /espaco-servico/auxilio-acidente?caso=... and shows 'Serviço não encontrado no catálogo.' with the name 'Auxilio acidente' (fallback, no accent). The shortcut points to a slug the office catalogue does not have. Reference: /app/frontend/src/catalogoUnificado.ts:36", "testID": "office-servico-auxilio-acidente", "priority": "HIGH"},
+      {"component": "Logged-in consumer home (AposenteiTelaServicosTrilha, app/(tabs)/index.tsx:74)", "issue": "The home's Serviços view starts with families EXPANDED: grupoAberto has vinculos_e_tempo, regras_e_revisao, defesa_e_parecer and rotina_e_escritorio set to true, and the useEffect re-expands them when the profile changes. The title is fontSize.base (18px) and the subtitle 13px, so titles are not emphasised. The change was applied only to Vitrine, which only visitors see. References: /app/frontend/src/screens/AposenteiTelaServicosTrilha.tsx:2473-2490 and :4609 (grupoTitulo)", "testID": "servicos-busca (family headers have no testID)", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Unified catalogue for the consumer", "issue": "ATALHOS marks diagnostico-caso and auxilio-acidente (as well as planejamento and bpc) for the 'consumidor' profile, but atalhosDoPerfil('consumidor') is never used. On the logged-in consumer home, searching 'triagem' or 'auxílio-acidente' finds nothing; Planejamento and BPC only appear as existing links.", "affected_testIDs": ["servicos-busca"]}
+    ],
+    "design_issues": [
+      {"screen": "CasosTrilha (escritório/contábil/empresa)", "issues": [
+        "Family subtitles are fixed and do not match each profile's contents. Escritório 'Folha, eSocial e Fiscalização' shows '1 serviço · Folha, eventos, retenção, compensação, desoneração…' but only has Auto de Infração. Contábil 'Peças e Ações Judiciais' shows '1 serviço · Petição inicial, revisão judicial…' but only has Peça Judicial. Empresa 'Benefícios, BPC e Planejamento' has 1 item (Planejamento do Sócio) while the subtitle mentions BPC, auxílio-acidente and others.",
+        "At 1920px the service cards have maxWidth 520, so 2 cards fill only about 60% of the row (empty space on the right)."
+      ]},
+      {"screen": "Logged-in consumer home 390px", "issues": ["The row with the search box and the 'Do perfil' button overflows the card: the button is cut off at the right edge of the screen."]},
+      {"screen": "Visitor Vitrine (consumer)", "issues": ["OBJ_PF uses goal names that do not match the 'ato' values from /api/catalogo ('Entender o caso', 'Conferir a prova', 'Calcular', 'Fechar o financeiro'). Those cards fall back to a star icon and an empty subtitle. Reference: /app/frontend/src/components/home/Vitrine.tsx:30-36"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter331/setup_iter331.py", "/app/test_reports/scripts_iter331/check_paginas.py"],
+  "action_items": [
+    "Fix the Auxílio-Acidente shortcut for escritório: register 'auxilio-acidente' in the escritorio service catalogue (espacos.SERVICOS / prateleira) or point the shortcut to an existing route or slug. Today it shows 'Serviço não encontrado no catálogo.'",
+    "Apply the user's request on the real logged-in consumer home (AposenteiTelaServicosTrilha): start grupoAberto empty (all false), including in the useEffect that resets on profile change. Raise grupoTitulo to fontSize.lg (22) and grupoSub to 16, and add testIDs to the family headers.",
+    "Show the 'consumidor' shortcuts (Triagem, Auxílio-Acidente, Planejamento, BPC) in the consumer catalogue/home, or remove 'consumidor' from those ATALHOS entries.",
+    "Make the subtitles of the extra families (FAMILIAS_EXTRAS) depend on the profile, or build them from the items that are actually present.",
+    "(minor) Fix the 'Do perfil' button overflowing at 390px on the consumer home, and align the OBJ_PF keys in Vitrine with the backend 'ato' values."
+  ],
+  "critical_code_review_comments": [
+    "DRY: num() and CampoValor are copied in BpcCaso.tsx:21-29 and PlanejamentoPrevidenciario.tsx:16, and SalariosContribuicao.tsx:27 has its own num(). Extract them into a shared util/component.",
+    "num() handles '1300.50', '1.250,90' and '1.300', but US format '1,250.90' becomes 1.2509 (it removes the dots first). This is unlikely in BR but silent.",
+    "EQUIVALENTE (catalogoUnificado.ts:7) is exported but not used anywhere in the code; its mapping does not take effect.",
+    "AposenteiTelaServicosTrilha.tsx has 5027 lines (more than 700); it should be split.",
+    "The escritorio salary field accepts 1300.5 although the floor (piso) is 1621; check whether the UI warns about this (avisos)."
+  ],
+  "updated_files": ["/app/test_reports/scripts_iter331/setup_iter331.py (new)", "/app/test_reports/scripts_iter331/check_paginas.py (new)"],
+  "success_rate": {"backend": "n/a (frontend only; page check 35/36)", "frontend": "~88% (22 of 25 checks; failures: auxílio-acidente, logged-in consumer home expanded with small titles, consumer shortcuts missing)"},
+  "seed_data_creation": "TEST_ accounts from setup_iter327 plus an empresa office (setup_iter331). Everything was removed with 'clean', including casos_bpc and casos_planejamento for the TEST_ cases. The demo account was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use python3 /app/test_reports/scripts_iter331/setup_iter331.py setup|clean (escritório, contábil and empresa offices with a TEST_ client/case; tokens in /tmp/ui_iter327.json). check_paginas.py checks that each ATALHO opens /espaco/servico/<slug>/pagina without servico_desconhecido. Navigation: escritório = office-tab-CRM then office-sub-Serviços; contábil/empresa = office-tab-Serviços. The logged-in consumer home is AposenteiTelaServicosTrilha (not Vitrine); Vitrine only appears for visitors (localStorage perfil_visitante). One flaky run: the first click on guia-defesa-administrativa left the page on /escritorio, and it passed on retry (timing).",
+  "rca_of_issue": "Auxílio-Acidente: catalogoUnificado.ts lists slug 'auxilio-acidente' for escritorio, but espacos.servico_permitido() only finds slugs in SERVICOS; no profile has it, so it returns servico_desconhecido. Consumer home: the request asked for the home Serviços tab to start collapsed, but the change was made in Vitrine.tsx, which only renders for visitors. Logged-in users see AposenteiTelaServicosTrilha, whose grupoAberto still starts all true."
+}

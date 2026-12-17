@@ -38,6 +38,7 @@ import { FiscalResumo } from "@/src/components/office/FiscalResumo";
 import { AcbrConsole } from "@/src/components/office/AcbrConsole";
 import { NfeGuiada } from "@/src/components/office/NfeGuiada";
 import { FontesTema, OfficialBanner } from "@/src/components/OfficialNotice";
+import { AbaTempoVinculos } from "@/src/components/office/AbaTempoVinculos";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -45,15 +46,16 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "CRM", "Gestão", "Fiscal", "Clientes", "Casos", "Serviços", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Gestão", "Fiscal", "Clientes", "Casos", "Serviços", "Tempo", "Vínculos", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
 const AREAS: Record<string, [string, string, Aba[]][]> = {
-  escritorio: [["Início", "home-outline", ["Carteira"]], ["Atendimento", "account-group-outline", ["CRM", "Clientes", "Casos"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Financeiro", "cash-multiple", ["Gestão"]]],
+  // advogado: Tempo de contribuição e Controle de vínculos na barra; Serviços vai para Atendimento e Financeiro para Início (sub-abas)
+  escritorio: [["Início", "home-outline", ["Carteira", "Gestão"]], ["Atendimento", "account-group-outline", ["CRM", "Clientes", "Casos", "Serviços"]], ["Tempo", "timer-sand", ["Tempo"]], ["Vínculos", "timeline-text-outline", ["Vínculos"]]],
   contabil: [["Início", "home-outline", ["Carteira"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]]],
   empresa: [["Início", "home-outline", ["Carteira", "Gestão"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Clientes", "account-group-outline", ["Clientes", "CRM", "Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]]],  // guia: Financeiro como aba de Início
 };
-const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos", Carteira: "Visão geral", "Gestão": "Financeiro" };
+const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Financeiro" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 
 /** Etapa 1: escritório (ou contábil/empresa), equipe com papéis fechados e clientes isolados por escritório. */
@@ -132,7 +134,8 @@ export default function Escritorio() {
     </>
   );
 
-  const areas = (AREAS[d?.office?.kind] || AREAS.escritorio).filter(([, , ts]) => d?.role !== "apoio" || !ts.some((t) => t === "Gestão" || t === "Fiscal"));
+  const areas = (AREAS[d?.office?.kind] || AREAS.escritorio)  // apoio não vê Financeiro nem Fiscal (sai a sub-aba; a área some se ficar vazia)
+    .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Gestão" && t !== "Fiscal") : ts] as [string, string, Aba[]]).filter(([, , ts]) => ts.length);
   const atual = areas.find(([, , ts]) => ts.includes(tab));
   const subs = atual && atual[2].length > 1 ? atual[2] : null;
   const subRotulo = (t: string) => (t === atual?.[0] ? "Cadastro" : SUB_LABEL[t]);  // a subseção nunca repete o nome da área
@@ -144,7 +147,7 @@ export default function Escritorio() {
       {d && !faltaEspaco && (subs || tab === "Casos") ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
-            {subs ? <Segmentado testID="office-subabas" abas={subs.map((t) => ({ valor: t, titulo: subRotulo(t), testID: `office-sub-${t}` }))} valor={tab} onEscolher={setTab} /> : null}
+            {subs ? <View style={wide ? { flexShrink: 0, minWidth: 130 * subs.length } : undefined}><Segmentado testID="office-subabas" abas={subs.map((t) => ({ valor: t, titulo: subRotulo(t), testID: `office-sub-${t}` }))} valor={tab} onEscolher={setTab} /></View> : null}
             {tab === "Casos" ? <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
               <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
               <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
@@ -218,6 +221,8 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
+          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients}
+            onAbrirCasos={() => setTab(tab === "Tempo" ? "Casos" : "Clientes")} /> : null}
           {tab === "Serviços" && cur ? <CasosTrilha kind={d.office.kind} casos={cases} onAbrirCrm={() => setTab("Casos")} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? (
             <View style={styles.card} testID="office-tools-links">

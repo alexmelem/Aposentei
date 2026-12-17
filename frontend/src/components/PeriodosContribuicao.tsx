@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
+import { CnisAnexo } from "@/src/components/CnisAnexo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
 type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; idx_especial: Record<string, Record<string, number>> };
@@ -98,6 +99,7 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
 
   return (
     <View style={s.wrap} testID="periodos">
+      <CnisAnexo casoId={casoId} alvo="periodos" onAplicado={(x) => { setD(x); setSel(""); }} />
       <Text style={s.h}>Como deseja informar o tempo de contribuição?</Text>
       {sel2(d.modo, (m) => salvar({ modo: m as Dados["modo"] }), [["periodos", "Informar os períodos trabalhados em cada empresa"], ["direto", "Informar diretamente o tempo de contribuição"]], "per-modo")}
       {d.modo === "direto" ? (
@@ -110,7 +112,7 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
             <ScrollView horizontal={!largo} contentContainerStyle={!largo ? { minWidth: 720 } : { flex: 1 }}>
               <View style={[s.tab, { flex: 1 }]}>
                 <View style={[s.lin, s.cab]}>{["Nº", "Data inicial", "Data final", "Empresa / Empregador", "Tipo de período", "Origem / Rastreabilidade"].map((c, i) => <Text key={c} style={[s.cel, s.celCab, { flex: [0.5, 1, 1, 1.8, 1.5, 2][i] }]}>{c}</Text>)}</View>
-                {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }]}>Nenhum período ainda. Use “Incluir vínculo” ou importe o CNIS na área de documentos.</Text> : null}
+                {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }]}>Nenhum período ainda. Use “Incluir vínculo” ou anexe o CNIS acima.</Text> : null}
                 {d.periodos.map((p, i) => {
                   const doc = p.origem === "documento" && !p.ajustado;
                   return (

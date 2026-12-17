@@ -1,18 +1,19 @@
 import { ScreenHeader } from "@/src/components/ScreenHeader";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { brl } from "@/src/components/SalariosContribuicao";
+import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
 
 type Ben = { regra: string; valor: number | null; fundamento: string };
 type Painel = {
   tempo: { texto: string }; carencia: number; salarios: { competencias: number; media: number; corrigida: boolean; dib: string };
   melhor: Ben | null; cumpridas: Ben[]; quando: string; primeira: { mes: string; valor: number | null } | null;
   outros: { beneficio: string; valor: number; cumpre: boolean; duracao?: string }[];
-  pedido: { servico: string; passos: { titulo: string; texto: string }[]; checklist: { documento: string; enviado: boolean }[] }; pendencias: string[];
+  pedido: { servico: string; passos: { titulo: string; texto: string }[]; checklist: { documento: string; enviado: boolean; tipos: string[] }[] }; pendencias: string[];
 };
 
 /** Painel do caso: tempo, salários, melhor regra, benefícios, melhor data e o passo a passo do pedido no Meu INSS. */
@@ -23,7 +24,8 @@ export default function PainelCaso() {
   const insets = useSafeAreaInsets();
   const [d, setD] = useState<Painel | null>(null);
   const [erro, setErro] = useState("");
-  useEffect(() => { api<Painel>(`/casos/${encodeURIComponent(id)}/painel`).then(setD).catch((e) => setErro(String(e?.message || e))); }, [id]);
+  const carregar = useCallback(() => { api<Painel>(`/casos/${encodeURIComponent(id)}/painel`).then(setD).catch((e) => setErro(String(e?.message || e))); }, [id]);
+  useEffect(carregar, [carregar]);
   const ir = (p: string) => router.push({ pathname: p, params: { caso: id } } as never);
   return (
     <View style={s.tela}>
@@ -40,6 +42,10 @@ export default function PainelCaso() {
             <View style={s.linha}>
               <Pressable style={[s.card, s.cardLinha]} onPress={() => ir("/periodos")} testID="painel-tempo"><Text style={s.cardT}>Tempo de contribuição</Text><Text style={s.val}>{d.tempo.texto}</Text><Text style={s.p}>{d.carencia} contribuições · abrir →</Text></Pressable>
               <Pressable style={[s.card, s.cardLinha]} onPress={() => ir("/salarios")} testID="painel-salarios"><Text style={s.cardT}>Salários</Text><Text style={s.val}>{brl(d.salarios.media)}</Text><Text style={s.p}>{d.salarios.competencias} competências · {d.salarios.corrigida ? "média corrigida" : "sem correção"} · abrir →</Text></Pressable>
+            </View>
+            <View style={s.linha}>
+              <Pressable style={[s.card, s.cardLinha]} onPress={() => ir("/planejamento")} testID="painel-planejamento"><Text style={s.cardT}>Planejamento</Text><Text style={s.p}>Quando vai se aposentar, valor e quanto contribuir em cada cenário · abrir →</Text></Pressable>
+              <Pressable style={[s.card, s.cardLinha]} onPress={() => ir("/bpc")} testID="painel-bpc"><Text style={s.cardT}>BPC/LOAS</Text><Text style={s.p}>Renda da família, CadÚnico, gastos e relatório social · abrir →</Text></Pressable>
             </View>
             {d.cumpridas.length > 1 ? (
               <View style={s.card} testID="painel-cumpridas">
@@ -63,9 +69,12 @@ export default function PainelCaso() {
               <View style={s.check} testID="painel-checklist">
                 <Text style={s.lab}>Documentos: {d.pedido.checklist.filter((c) => c.enviado).length} de {d.pedido.checklist.length} já no app</Text>
                 {d.pedido.checklist.map((c, i) => (
-                  <View key={c.documento} style={s.checkLin} testID={`painel-doc-${i + 1}`}>
-                    <Text style={[s.checkIc, { color: c.enviado ? colors.success : colors.warning }]}>{c.enviado ? "✓" : "○"}</Text>
-                    <Text style={[s.item, { flex: 1 }]}>{c.documento}{c.enviado ? "" : " · falta enviar"}</Text>
+                  <View key={c.documento} style={{ gap: spacing.xs }}>
+                    <View style={s.checkLin} testID={`painel-doc-${i + 1}`}>
+                      <Text style={[s.checkIc, { color: c.enviado ? colors.success : colors.warning }]}>{c.enviado ? "✓" : "○"}</Text>
+                      <Text style={[s.item, { flex: 1 }]}>{c.documento}{c.enviado ? "" : " · falta enviar"}</Text>
+                    </View>
+                    {!c.enviado && c.tipos?.[0] ? <EnviarDoc kind={c.tipos[0]} caso={id} onSent={carregar} testID={`painel-anexar-${i + 1}`} /> : null}
                   </View>
                 ))}
                 {d.pedido.checklist.some((c) => !c.enviado) ? (

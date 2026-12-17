@@ -27,12 +27,13 @@ export const GRATIS_SEM_CONTA = ["diagnostico-caso"];
 
 type Obj = { t: string; sub: string; icon: string; slugs?: string[] };
 // objetivos do consumidor seguem o "ato" do catálogo; nos perfis profissionais, agrupados pelo que o profissional quer resolver
-const OBJ_PF: Record<string, Omit<Obj, "t">> = {
-  "Entender o meu caso": { sub: "Descobrir o direito e conferir o CNIS", icon: "magnify" },
-  "Conferir o que já foi concedido": { sub: "Valor do benefício e pagamento atrasado", icon: "cash-check" },
-  "Planejar a aposentadoria": { sub: "Quando e com quanto se aposentar", icon: "chart-line" },
-  "Pedir e recorrer": { sub: "Recurso, perícia e acompanhamento", icon: "gavel" },
-  "Recuperar imposto e contribuição": { sub: "Isenção, restituição e guias", icon: "cash-refund" },
+const OBJ_PF: Record<string, Omit<Obj, "t">> = {  // chaves iguais ao "ato" do catálogo
+  "Entender o caso": { sub: "Descobrir o direito e conferir o caso", icon: "magnify" },
+  "Conferir a prova": { sub: "CNIS, carteira, PPP, carta e pagamentos", icon: "file-search-outline" },
+  "Calcular": { sub: "Quando e com quanto se aposentar, guias em atraso", icon: "chart-line" },
+  "Pedir e recorrer": { sub: "Pedido, recurso, perícia, BPC e acompanhamento", icon: "gavel" },
+  "Entregar": { sub: "Documentos, notas e obrigações", icon: "send-check-outline" },
+  "Fechar o financeiro": { sub: "Isenção de IR e restituição", icon: "cash-refund" },
 };
 const OBJ_PROF: Record<string, Obj[]> = {
   escritorio: [
@@ -140,7 +141,7 @@ export function Vitrine() {
                     <View style={[s.ic, on && { backgroundColor: colors.brandPrimary }]}><MaterialCommunityIcons name={o.icon as any} size={26} color={on ? colors.onBrandPrimary : colors.brandPrimary} /></View>
                     <Text style={s.objT}>{o.t}</Text>
                     <Text style={s.objS}>{o.sub}</Text>
-                    <Text style={s.objN}>{o.lista.length} {o.lista.length === 1 ? "serviço" : "serviços"}{!prof ? " · na assinatura" : ""}</Text>
+                    <Text style={s.objN}>{o.lista.length} {o.lista.length === 1 ? "serviço" : "serviços"}{!prof ? (o.lista.every((i) => GRATIS_SEM_CONTA.includes(i.slug)) ? " · gratuito" : " · na assinatura") : ""}</Text>
                   </Pressable>
                 );
               })}
@@ -233,7 +234,7 @@ const s = StyleSheet.create({
   obj: { minHeight: 150, padding: spacing.md, gap: 6, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
   objOn: { borderColor: colors.brandPrimary, borderWidth: 2, backgroundColor: colors.brandTertiary },
   ic: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandTertiary },
-  objT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, lineHeight: 22 },
+  objT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, lineHeight: 26 },
   objS: { fontSize: 16, color: colors.muted, lineHeight: 19 },
   objN: { fontSize: 16, fontWeight: "700", color: colors.onBrandTertiary },
   painel: { gap: spacing.sm, padding: spacing.sm, paddingBottom: spacing.md, borderRadius: radius.lg, backgroundColor: colors.brandTertiary, borderWidth: 1, borderColor: colors.brandPrimary },

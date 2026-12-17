@@ -1,0 +1,35 @@
+{
+  "summary": "Retest of the iter329 fixes for Planejamento (/planejamento) and BPC per case (/bpc), backend and UI at 390px, using TEST_ accounts from setup_iter327.py (since deleted). All 6 requested items pass. HIGH 1: typing '1300,50' character by character into bpc-membro-N-renda and '648,40' into bpc-gasto-N-valor saved 1300.5 and 648.4 (checked with GET). Typing '2500,75' into plan-cen-2-salario saved 2500.75. HIGH 2: servico-abrir-planejamento shows on /servico/simulacao-beneficio before payment (header says 'Contratar serviço') and opens /planejamento?caso=meu-caso. servico-abrir-bpc shows on /servico/bpc-loas and opens /bpc?caso=meu-caso. MEDIUM: a new BPC case shows 'Idade de 65 anos ou mais' with status 'informar'. MEDIUM: the 'Parar' scenario with no salaries shows its first retirement (05/2033, idade) at R$ 1.621,00, the minimum wage, and every rule has a value. LOW: BPC texts, relatório social and PDF use 'R$ 1.234,56'. A birth date or CadÚnico date in the future returns 422 BP-03, and today's date (Brazil time) is accepted. Regression: plan-calcular, plan-pdf, bpc-salvar and bpc-pdf work, and there is no sideways scroll at 390px. New issues: typing a dot as the decimal separator multiplies the value by 100, and the relatório social shows 'Moradia: .' when no housing data is filled in.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET/PUT /api/casos/{id}/bpc (bpc_caso.relatorio_social)", "issue": "When no housing field is filled in, relatorio_social still includes 'Moradia: .'. The moradia dict from model_dump is always truthy, so `if mo:` passes even when every field is empty. Seen in the UI (bpc-relatorio) and in the PDF. Reference: /app/backend/bpc_caso.py:99-101"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CampoValor / num() in BpcCaso.tsx and PlanejamentoPrevidenciario.tsx", "issue": "num() removes every '.' as a thousands separator. Typing '1300.50' (decimal-pad on iOS with English region and many Android keyboards only offer '.') was saved as 130050; on plan-cen-5-salario the base was then capped at the ceiling (R$ 8.475,55). bpc-renda-propria has the same problem. Reference: BpcCaso.tsx:20, PlanejamentoPrevidenciario.tsx:15", "testID": "plan-cen-N-salario, bpc-membro-N-renda, bpc-gasto-N-valor, bpc-renda-propria", "priority": "MEDIUM"},
+      {"component": "CampoValor initial text", "issue": "Saved values come back as '1300,5' instead of '1300,50' (String(valor).replace). This is cosmetic only.", "testID": "bpc-membro-1-renda", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter330_plan_bpc_retest.py", "/app/backend/tests/test_iter329_planejamento_bpc.py", "/app/test_reports/pytest/pytest_iter330.xml"],
+  "action_items": [
+    "MEDIUM: Make num() accept '.' as the decimal separator when there is no comma and the dot is followed by 1-2 digits (for example '1300.50' becomes 1300.5, while '1.300,50' and '1.300' still mean thousands). Apply it in BpcCaso.tsx and PlanejamentoPrevidenciario.tsx.",
+    "LOW: In bpc_caso.relatorio_social, add the 'Moradia:' sentence only when at least one housing field is filled in.",
+    "LOW (cosmetic): Show saved values in CampoValor with 2 decimals (toFixed(2).replace('.', ','))."
+  ],
+  "critical_code_review_comments": [
+    "BP-03 compares ISO date strings with today in America/Sao_Paulo. This is correct, but around midnight UTC the container's UTC date is one day ahead of Brazil, so tests must use the Brazil date (the iter330 test was fixed for this).",
+    "Member and expense rows use key `${i}-${length}`, so removing a row remounts the CampoValor inputs with the correct values (checked: after removing member 1, the former member 2 kept '1300,5')."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter330_plan_bpc_retest.py (new)"],
+  "success_rate": {"backend": "100% (8/8 iter330 tests on a clean first run; 29/30 of iter329+iter330 together. The 1 failure is because iter330 had already saved a single scenario on the office case, not an app bug)", "frontend": "100% of the requested retest items"},
+  "seed_data_creation": "TEST_ users and office from setup_iter327.py. Deleted afterwards with scripts_iter329_clean.py and setup_iter327.py clean. The demo account was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python3 /app/test_reports/scripts_iter327/setup_iter327.py setup. Run iter330 tests BEFORE iter329 on fresh data (pytest -n 0 tests/test_iter330_plan_bpc_retest.py tests/test_iter329_planejamento_bpc.py -p no:randomly). test_bpc_novo_idoso_padrao and test_parar_sem_salarios need a fresh office case. Web token: localStorage.inss_facil_token = JSON.stringify(token). To check decimals, use page.keyboard.type. Clean up with scripts_iter329_clean.py, then setup_iter327.py clean.",
+  "rca_of_issue": "Dot separator: num = t.replace(/\\./g,'').replace(',','.'), so every dot is treated as a thousands separator. Moradia: model_dump always returns a moradia dict with empty fields, which is truthy."
+}

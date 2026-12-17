@@ -17,6 +17,8 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
+import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+import { atalhosDoPerfil, FAMILIAS_EXTRAS, type Atalho, type PerfilEspaco } from "@/src/catalogoUnificado";
 
 // ============================================================================
 // 1. TIPOS, EMISSÃO FISCAL, MOTOR DE TETO E CAMINHOS
@@ -2469,23 +2471,22 @@ function BlocosServicosPorFinalidade({
   onSelecionarServico: (item: ServicoAposenteiItem) => void;
   onAbrirRotaServico: (item: ServicoAposenteiItem) => void;
 }) {
-  const [grupoAberto, setGrupoAberto] = useState<Record<string, boolean>>({
-    vinculos_e_tempo: true,
-    regras_e_revisao: true,
-    defesa_e_parecer: true,
-    rotina_e_escritorio: true,
-  });
+  // famílias começam recolhidas (o título mostra o que há dentro)
+  const [grupoAberto, setGrupoAberto] = useState<Record<string, boolean>>({});
+  const routerCat = useRouter();
+  const atalhos = atalhosDoPerfil(PERFIL_ESPACO[perfil], busca);
+  const extras = FAMILIAS_EXTRAS.map((f) => ({ f, itens: atalhos.filter((a) => a.familia === f.id) })).filter((x) => x.itens.length);
+  const abrirAtalho = (a: Atalho) => {
+    if (a.rota) routerCat.push({ pathname: a.rota, params: { caso: "meu-caso" } } as never);
+    else if (perfil === "consumidor") routerCat.push({ pathname: "/servico/[slug]", params: { slug: a.slug } } as never);
+    else routerCat.push({ pathname: "/previa/[slug]", params: { slug: a.slug, perfil: PERFIL_ESPACO[perfil] } } as never);  // fora do espaço: prévia com o próximo passo
+  };
 
   const perfilAnteriorRef = useRef<PerfilAposentei>(perfil);
   useEffect(() => {
     if (perfilAnteriorRef.current === perfil) return;
     perfilAnteriorRef.current = perfil;
-    setGrupoAberto({
-      vinculos_e_tempo: true,
-      regras_e_revisao: perfil !== "empresa",
-      defesa_e_parecer: true,
-      rotina_e_escritorio: perfil !== "consumidor",
-    });
+    setGrupoAberto({});
   }, [perfil]);
 
   const alternarGrupo = (id: GrupoFinalidadeId) => {
@@ -2558,10 +2559,12 @@ function BlocosServicosPorFinalidade({
             <View key={grupo.id} style={styles.grupoCaixa}>
               <Pressable
                 onPress={() => alternarGrupo(grupo.id)}
+                testID={`familia-${grupo.id}`}
                 style={styles.grupoCabecalho}
                 accessibilityRole="button"
                 accessibilityLabel={grupo.titulo}
                 accessibilityState={{ expanded: expandido }}
+                aria-expanded={expandido}
               >
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={styles.grupoTitulo}>{grupo.titulo}</Text>
@@ -2647,10 +2650,46 @@ function BlocosServicosPorFinalidade({
             </View>
           );
         })}
+        {extras.map(({ f, itens }) => {
+          const expandido = busca.trim().length > 0 || Boolean(grupoAberto[f.id]);
+          return (
+            <View key={f.id} style={styles.grupoCaixa}>
+              <Pressable onPress={() => setGrupoAberto((x) => ({ ...x, [f.id]: !x[f.id] }))} testID={`familia-${f.id}`} style={styles.grupoCabecalho}
+                accessibilityRole="button" accessibilityLabel={f.titulo} accessibilityState={{ expanded: expandido }} aria-expanded={expandido}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.grupoTitulo}>{f.titulo}</Text>
+                  <Text style={styles.grupoSub} numberOfLines={2}>{itens.map((a) => a.nome).join(" · ")}</Text>
+                </View>
+                <View style={styles.grupoDireita}>
+                  <Text style={styles.grupoQtd}>{itens.length}</Text>
+                  <MaterialCommunityIcons name={expandido ? "chevron-up" : "chevron-down"} size={24} color={colors.onSurface} />
+                </View>
+              </Pressable>
+              {expandido ? (
+                <View style={[styles.gradeServicos, isLayoutWeb && styles.gradeServicosWeb]}>
+                  {itens.map((a) => (
+                    <View key={a.slug} testID={`servico-card-${a.slug}`} style={[styles.blocoServicoCard, isLayoutWeb && styles.blocoServicoCardWeb]}>
+                      <Text style={styles.servicoTitulo}>{a.nome}</Text>
+                      <Text style={styles.servicoResumo}>{a.resumo}</Text>
+                      <View style={styles.rodapeBlocoCard}>
+                        <Pressable onPress={() => abrirAtalho(a)} style={styles.btnMiniEscuro} accessibilityRole="button" accessibilityLabel={`Abrir ${a.nome}`} testID={`servico-abrir-${a.slug}`}>
+                          <Text style={styles.btnMiniEscuroTxt}>Abrir</Text>
+                          <MaterialCommunityIcons name="arrow-right" size={15} color={colors.onBrandPrimary} />
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
       </View>
     </View>
   );
 }
+
+const PERFIL_ESPACO: Record<PerfilAposentei, PerfilEspaco> = { consumidor: "consumidor", escritorio_advogado: "escritorio", contador: "contabil", empresa: "empresa" };
 
 function CartaoTrilha({
   casoId,
@@ -2736,6 +2775,29 @@ function CartaoTrilha({
     servicoAtual,
     finalidadeAcao
   );
+  const [preenchidosDoc, setPreenchidosDoc] = useState<string[]>([]);
+  const [erroDoc, setErroDoc] = useState("");
+  const kindDoc = servicoAtual.slug === "tempo-especial-e-ppp" ? "ppp" : "cnis";
+  const preencherComDocumentos = useCallback(async () => {
+    setErroDoc("");
+    try {
+      const r = await api<{ campos: Record<string, string>; origem: Record<string, string> }>(
+        `/casos/${encodeURIComponent(casoId)}/dados-documentos`
+      );
+      const feitos: string[] = [];
+      for (const c of camposEfetivos) {
+        const v = r.campos[c.key];
+        if (v && !(valoresServico[c.key] || "").trim()) {
+          onChangeCampo(c.key, v);
+          feitos.push(`${c.label} (${r.origem[c.key] || "documento"})`);
+        }
+      }
+      setPreenchidosDoc(feitos);
+      if (!feitos.length) setErroDoc("Nenhum campo vazio pôde ser preenchido pelos documentos deste caso.");
+    } catch {
+      setErroDoc("Não foi possível ler os dados dos documentos agora.");
+    }
+  }, [casoId, camposEfetivos, valoresServico, onChangeCampo]);
 
   const avaliacaoTeto = useMemo(() => {
     if (!servicoAtual.apuracaoTetoDocumental) {
@@ -2856,6 +2918,25 @@ function CartaoTrilha({
           <Text style={styles.etapaDesc}>
             Informe os dados iniciais para começar:
           </Text>
+          {casoId.trim() ? (
+            <View style={styles.leituraCaixa}>
+              <Text style={styles.leituraTitulo}>Anexar e preencher</Text>
+              <Text style={styles.leituraLinha}>
+                <Text style={styles.leituraDestaque}>Documento: </Text>
+                {servicoAtual.leituraDocumento.documentoNecessario}
+              </Text>
+              <EnviarDoc kind={kindDoc} caso={casoId} onSent={() => { preencherComDocumentos(); }} testID="trilha-anexar" />
+              <Pressable onPress={preencherComDocumentos} style={styles.toggleCritico} testID="trilha-preencher-docs" accessibilityRole="button">
+                <Text style={styles.toggleCriticoTxt}>Preencher com os documentos já enviados</Text>
+              </Pressable>
+              {preenchidosDoc.length ? (
+                <Text style={styles.leituraLinha} testID="trilha-preenchidos">
+                  Preenchido pelo documento, confira: {preenchidosDoc.join("; ")}.
+                </Text>
+              ) : null}
+              {erroDoc ? <Text style={styles.leituraLinha}>{erroDoc}</Text> : null}
+            </View>
+          ) : null}
           {camposEfetivos.map((campo) => {
             const val = valoresServico[campo.key] || "";
             const pendente = val.trim().length === 0;
@@ -4241,6 +4322,22 @@ export function AposenteiTelaServicosTrilha({
             >
               <Text style={styles.btnPeriodosTxt}>Painel do caso: resumo e pedido guiado no Meu INSS →</Text>
             </Pressable>
+            <Pressable
+              testID="trilha-abrir-planejamento"
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: "/planejamento", params: { caso: casoId } } as never)}
+              style={styles.btnPeriodos}
+            >
+              <Text style={styles.btnPeriodosTxt}>Planejamento previdenciário: quando vai se aposentar →</Text>
+            </Pressable>
+            <Pressable
+              testID="trilha-abrir-bpc"
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: "/bpc", params: { caso: casoId } } as never)}
+              style={styles.btnPeriodos}
+            >
+              <Text style={styles.btnPeriodosTxt}>BPC/LOAS: condições sociais da família →</Text>
+            </Pressable>
             {casoId !== "meu-caso" ? (
               <IntegraNaTrilha casoId={casoId} codigo={resolverCodigoBackendServico(servicoAtual)} />
             ) : null}
@@ -4506,6 +4603,7 @@ const styles = StyleSheet.create({
   },
   buscaInput: {
     flex: 1,
+    minWidth: 0,
     minHeight: 44,
     borderWidth: 1,
     borderColor: colors.border,
@@ -4544,15 +4642,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    padding: spacing.sm,
+    minHeight: 64,
+    padding: spacing.md,
     backgroundColor: colors.surfaceSecondary,
   },
   grupoTitulo: {
-    fontSize: fontSize.base,
+    fontSize: fontSize.lg,
     fontWeight: "800",
     color: colors.onSurface,
   },
-  grupoSub: { fontSize: 13, color: colors.muted },
+  grupoSub: { fontSize: fontSize.sm, color: colors.muted },
   grupoDireita: { flexDirection: "row", alignItems: "center", gap: 6 },
   grupoQtd: {
     fontSize: 13,
