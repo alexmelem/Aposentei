@@ -7,14 +7,15 @@ const GERAIS: [string, string, string][] = [["Serviços", "Serviços", "toolbox-
   ["Agenda", "Calendário", "calendar-month-outline"], ["Tempo", "Calculadoras", "calculator-variant-outline"]];
 
 /** Menu da esquerda no computador: áreas do app + funções gerais, todos os perfis. */
-export function MenuLateral({ state, navigation, prof }: { state: any; navigation: any; prof: boolean }) {
+export function MenuLateral({ state, navigation, prof, cliente }: { state: any; navigation: any; prof: boolean; cliente?: boolean }) {
   const ativa = state.routes[state.index]?.name;
   const areas = [
-    ...ABAS.map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),
+    ...ABAS.filter(([id]) => !(cliente && id === "meu-caso")).map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),
     ...(prof ? [{ id: "espaco", rotulo: "Escritório", icone: "briefcase-outline", testID: "menu-espaco" }] : []),
-    ...GERAIS.map(([aba, rotulo, icone]) => ({ id: `@${aba}`, rotulo, icone, testID: `menu-geral-${aba}` })),
+    ...(cliente ? [] : GERAIS.map(([aba, rotulo, icone]) => ({ id: `@${aba}`, rotulo, icone, testID: `menu-geral-${aba}` }))),
+    ...(cliente ? [] : [{ id: "/adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "menu-adicionais" }]),
     { id: "profile", rotulo: "Conta", icone: "account-outline", testID: "menu-profile" },
   ];
   return <BarraInferior lateral areas={areas} ativa={ativa}
-    aoTrocar={(id) => (id.startsWith("@") ? router.push({ pathname: "/escritorio", params: { aba: id.slice(1) } } as any) : navigation.navigate(id))} />;
+    aoTrocar={(id) => (id.startsWith("/") ? router.push(id as any) : id.startsWith("@") ? router.push({ pathname: "/escritorio", params: { aba: id.slice(1) } } as any) : navigation?.navigate ? navigation.navigate(id) : router.navigate((id === "index" ? "/(tabs)" : `/(tabs)/${id}`) as any))} />;  // expo-router 58: a barra personalizada não recebe "navigation"
 }

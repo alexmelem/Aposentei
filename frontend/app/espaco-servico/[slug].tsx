@@ -13,6 +13,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
+import { DocLampada } from "@/src/components/DocLampada";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
 import { PropostasLista } from "@/src/components/servico/PropostasLista";
@@ -107,7 +108,7 @@ export default function EspacoServico() {
             {ex.map((d) => (
               <View key={d.kind} style={s.doc} testID={`espaco-exig-${d.kind}`}>
                 <MaterialCommunityIcons name="file-document-outline" size={24} color={colors.brandPrimary} />
-                <View style={{ flex: 1 }}><Text style={s.t}>{d.label}{d.obrigatorio ? "" : " (se houver)"}</Text><Text style={s.small}>{d.formato}</Text></View>
+                <View style={{ flex: 1 }}><Text style={s.t}>{d.label}{d.obrigatorio ? "" : " (se houver)"}</Text><Text style={s.small}>{d.formato}</Text><DocLampada kind={d.kind} nome={d.label} testID={`espaco-lampada-${d.kind}`} /></View>
               </View>
             ))}
           </>) : null}

@@ -10,10 +10,10 @@ import { API_URL, api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
 const OPCOES = [
-  { k: "consumidor", icon: "account-heart-outline", t: "Para mim ou minha família", d: "Entender o meu caso, conferir documentos e pedir o benefício" },
   { k: "escritorio", icon: "scale-balance", t: "Sou advogado ou escritório", d: "Casos de clientes, leitura de CNIS e PPP, recursos e peças" },
   { k: "contabil", icon: "calculator-variant-outline", t: "Sou contador ou contabilidade", d: "Folha, eSocial, retenções e compensações dos clientes" },
   { k: "empresa", icon: "office-building-outline", t: "Sou uma empresa", d: "Exposição, PPP, laudos e autos de infração da empresa" },
+  { k: "cliente", icon: "account-check-outline", t: "Sou cliente de um escritório", d: "Enviar documentos e acompanhar o caso que o escritório cuida" },
 ] as const;
 
 /** Primeiro acesso: a pessoa diz como vai usar o app. Profissional cria o espaço e escolhe a função (ou entra por convite). */
@@ -30,14 +30,14 @@ export default function PerfilInicial() {
     if (!user) {  // visitante: guarda o perfil; profissional precisa de conta para abrir o espaço
       await AsyncStorage.setItem("perfil_visitante", k).catch(() => {});
       setBusy(null);
-      router.replace("/(tabs)" as any);  // tela dos serviços do perfil: o gratuito sem conta, o resto pede cadastro
+      router.replace((k === "cliente" ? "/(auth)/pin" : "/(tabs)") as any);  // tela dos serviços do perfil: o gratuito sem conta, o resto pede cadastro
       return;
     }
     try {
       await AsyncStorage.removeItem("perfil_visitante");
       await api("/me/perfil-inicial", { method: "POST", body: JSON.stringify({ perfil: k }) });
       if (refresh) await refresh();
-      const depois = k === "consumidor" ? await AsyncStorage.getItem("apos_login") : null;  // consumidor volta ao serviço que pediu o cadastro
+      const depois = k === "cliente" ? await AsyncStorage.getItem("apos_login") : null;  // cliente volta à tela que pediu o cadastro
       if (depois) await AsyncStorage.removeItem("apos_login");
       router.replace((depois || "/(tabs)") as any);  // todos os perfis começam na página inicial
     } catch { setErr("Não foi possível salvar agora. Tente de novo."); } finally { setBusy(null); }

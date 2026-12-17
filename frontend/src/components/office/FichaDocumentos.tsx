@@ -1,3 +1,4 @@
+import { DocLampada } from "@/src/components/DocLampada";
 import { useState } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -73,6 +74,7 @@ export function FichaDocumentos({ cid, checklist, onMudou }: { cid: string; chec
                 </Pressable>
               )}
             </View>
+            {it.arquivos.length ? null : <DocLampada kind={it.kind} nome={it.nome} testID={`ficha-lampada-${it.kind}`} />}
             {menu === it.kind ? (
               <View style={s.menu}>
                 <Pressable testID={`ficha-doc-${it.kind}-foto`} onPress={() => { setMenu(null); setFoto(it.kind); }} style={s.op} accessibilityRole="button"><MaterialCommunityIcons name="camera-outline" size={20} color={colors.brandPrimary} /><Text style={s.opT}>Tirar foto</Text></Pressable>

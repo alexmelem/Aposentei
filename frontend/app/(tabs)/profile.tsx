@@ -1,4 +1,5 @@
 import { SwitchProfile } from "@/src/components/SwitchProfile";
+import { IrDiretoEscritorio } from "@/src/components/IrDiretoEscritorio";
 import { ParceiroLink } from "@/src/components/ParceiroLink";
 import { useCallback, useState } from "react";
 import { openPrivacy, TERMS_URL } from "@/src/components/AiNotice";
@@ -119,6 +120,8 @@ export default function Profile() {
 
       <View>
         <SectionLabel>Preferências</SectionLabel>
+        {(user as any)?.perfil_inicial !== "cliente" ? <IrDiretoEscritorio /> : null}
+        {compraNoApp() && (user as any)?.perfil_inicial !== "cliente" ? <ListRow testID="profile-adicionais" title="Adicionais" sub="Comprar créditos e serviços adicionais" onPress={() => router.push("/adicionais" as any)} /> : null}
         <ListRow testID="profile-office" title="Dados do escritório" sub="Equipe, clientes, casos e marca própria" onPress={() => router.push("/escritorio" as any)} />
         {compraNoApp() ? <ListRow testID="profile-plans" title="Planos para escritório" sub="Escritório, Pro e Multi" onPress={goPlans} /> : null}
         {compraNoApp() ? <ListRow testID="profile-referral" title="Indique e ganhe" onPress={() => router.push("/referral")} /> : null}

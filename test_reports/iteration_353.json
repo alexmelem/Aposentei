@@ -1,0 +1,50 @@
+{
+  "summary": "Iter353: tested the profile simplification (no Consumidor), the cliente profile, the Start choice (Estou começando / Ir ao Escritório), the /comecar and /adicionais screens, office Acesso rápido, the Adicionais menus, the DocLampada lamps (espaço/ficha/trilha), ritmo-escritorio, the marca logo and the simplified-report email. Backend 10/10 pytest passed. Frontend: nearly all requested flows work. One HIGH bug: on web, logging in with a professional profile sends the user straight to /escritorio. This skips the required choice screen even when 'Ir direto' is off. Medium/minor: many document kinds have no specific lamp guide, an empty Créditos section without a plan, a misleading lamp hint for cliente, a squeezed lamp box in the ficha at 390px, and /trilha falling back to Perfil: Consumidor. Deprecated packages detected: none. SafeAreaView issues detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/relatorios-simplificados/{rel_id}/enviar", "issue": "Response only returns {enviado_para}, not the provider email_id (managed-email playbook expects a non-empty email_id). Delivery to delivered@resend.dev OK; to/html/subject in body are ignored; 401 without login; 429 on immediate resend; 404 on unknown rel."},
+      {"endpoint": "POST /api/me/perfil-inicial", "issue": "Regex still accepts 'consumidor' (OK for old accounts, but the profile can still be set via API even though it was removed from the UI). 'cliente' accepted, invalid -> 422, no auth -> 401."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "_layout.tsx post-login redirect (web)", "issue": "After a CPF+PIN/senha login on web, a professional (escritorio/contabil/empresa/membro) goes straight to /escritorio because home = '/escritorio' when Platform.OS==='web' (app/_layout.tsx:107, used at :134). This skips escolha-inicio even when the 'Ir direto' preference (ir_direto_escritorio) is off. Reproduced with a TEST_ escritorio account at 1920px: login -> /escritorio, no escolha-inicio. Visiting / afterwards does show escolha-inicio.", "testID": "escolha-inicio", "priority": "HIGH"},
+      {"component": "DocLampada / docGuia.ts", "issue": "Many document kinds used by the ficha and catalog have no DOC_GUIA entry, so the lamp shows the generic text with no official-site link. Missing: rg_cpf, residencia, procuracao, procuracao_ecac, laudos, fiscal, renda, receitas, carta_ppp, informe_rendimentos, peticao. 8 of 13 ficha lamps for a contábil client are generic. Reference: /app/frontend/src/utils/docGuia.ts:7", "testID": "ficha-lampada-<kind>", "priority": "MEDIUM"},
+      {"component": "adicionais.tsx Créditos", "issue": "Without a plan, UsoIaCard returns null, so the 'Créditos' heading shows an empty section with no way to buy credits and no message (UsoIaCard.tsx:18).", "testID": "adicionais", "priority": "MEDIUM"},
+      {"component": "trilha.tsx perfil fallback", "issue": "An unknown perfil param (e.g. /trilha?perfil=contabil&caso=...) falls back to 'consumidor' and shows the chip 'Perfil: Consumidor' plus consumer shortcuts (app/trilha.tsx:20). Since the consumer profile was removed, map contabil->contador, escritorio->escritorio_advogado, or use user.perfil_inicial. The office flow (CasosTrilha) passes the correct value.", "testID": "ritmo-escritorio", "priority": "LOW"},
+      {"component": "ClienteInicio", "issue": "cliente-docs subtitle says 'Toque na lâmpada de cada documento', but /(tabs)/documentos has no DocLampada (only 'Documentos: como obter' accordions).", "testID": "cliente-docs", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Ficha do cliente (escritório) 390px", "issues": ["The opened ficha-lampada-<kind>-conteudo box sits in the narrow middle column between the warning icon and the 'Enviar' button, so the steps wrap almost word by word. Render the content full-width below the row."]},
+      {"screen": "Escritório mobile bottom bar", "issues": ["The 'Início do app' label is truncated ('Início do ...'). office-tab-adicionais is off-screen at 390px (x=896) and only reachable by scrolling the bar horizontally."]},
+      {"screen": "/adicionais desktop", "issues": ["Stack screen without the left menu (MenuLateral) at 1920px. Minor, for consistency with item (5)."]},
+      {"screen": "EscolhaInicio", "issues": ["The inicio-manter checkbox does not expose aria-checked on web (accessibilityState.checked not mapped); add aria-checked."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter353_perfis_adicionais.py", "/app/backend/tests/ui_setup_iter353_login.py", "/app/test_reports/pytest/iter353.xml"],
+  "action_items": [
+    "HIGH: app/_layout.tsx:107/134: on web, do not send professionals to /escritorio after login unless AsyncStorage ir_direto_escritorio==='1'. Otherwise send them to /(tabs) so escolha-inicio is shown.",
+    "Add DOC_GUIA entries (steps + official site) for rg_cpf, residencia, procuracao, procuracao_ecac, laudos, fiscal, renda, receitas, carta_ppp, informe_rendimentos, peticao, or alias them to the existing rg/comprovante/laudo/receita entries.",
+    "/adicionais: when there is no plan, show a message or CTA under 'Créditos' (e.g. 'Assine um plano para comprar créditos' -> /planos) instead of an empty section.",
+    "FichaDocumentos: render the DocLampada content full-width below the item row on mobile.",
+    "trilha.tsx: map perfil aliases (contabil->contador, escritorio->escritorio_advogado) or use the user's perfil instead of falling back to consumidor.",
+    "ClienteInicio: fix the lamp hint text or add DocLampada to the cliente's Documentos screen.",
+    "Optional: reset sessaoInicio on logout (module-level state means a second user in the same tab skips the choice). Return email_id from the report-email route."
+  ],
+  "critical_code_review_comments": [
+    "sessaoInicio (EscolhaInicio.tsx:10) is module-level and never reset on logout or account switch.",
+    "IR_DIRETO is stored per device (AsyncStorage), not per user. A shared computer applies it to every account.",
+    "ritmo-escritorio still gets the ritmoBtnOn 'selected' style when ritmo==='ativo', although it is now a navigation button (AposenteiTelaServicosTrilha.tsx:2554).",
+    "index.tsx:45 redirects any logged user without a professional profile (including staff with no perfil_inicial) to /perfil-inicial."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter353_perfis_adicionais.py", "/app/backend/tests/ui_setup_iter353_login.py"],
+  "success_rate": {"backend": "100% (10/10)", "frontend": "~88% (the requested checks pass except escolha-inicio being skipped after web login; plus medium/minor UX gaps)"},
+  "seed_data_creation": "TEST_ contábil account via ui_setup_iter350_simplificado.py (+ TEST_ client, a TEST subscription with plan ilim_contador, logo upload) and a TEST_i353 escritorio CPF+PIN account via ui_setup_iter353_login.py. All cleaned by id. teste@inssfacil.com perfil_inicial was changed to 'cliente' during the test and restored to the original 'anterior' (with the original perfil_inicial_em).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Contábil UI: python /app/backend/tests/ui_setup_iter350_simplificado.py setup and set localStorage inss_facil_token=JSON.stringify(token). The trilha needs ?caso=<case_id>&perfil=contador (not contabil). Web login redirect test: python /app/backend/tests/ui_setup_iter353_login.py setup (CPF+PIN 4826 in /tmp/iter353_login.json). Set terms_ack_at/ia_consent_at/private_app_ack_at in the DB to skip /consentimento-ia, then run clean. The consumer teste@inssfacil.com original perfil_inicial is 'anterior'. Office tab testIDs: office-tab-Carteira (Início), office-tab-Clientes, office-tab-Serviços, office-tab-CRM, office-tab-Agenda, office-tab-adicionais.",
+  "rca_of_issue": "Escolha-inicio skipped after web login: app/_layout.tsx computes home='/escritorio' for professional profiles on web (legacy behaviour from before item 6) and routes there after auth (line 134). The ir_direto preference is only checked in (tabs)/index.tsx, which is never reached. Repro: log in at 1920px with a TEST_ escritorio account (CPF+PIN) -> lands on /escritorio. Fix: set home='/(tabs)' for professionals, or read ir_direto_escritorio before choosing /escritorio."
+}

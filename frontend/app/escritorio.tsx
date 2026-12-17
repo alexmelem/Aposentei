@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
 import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
 import { GestaoCard } from "@/src/components/office/GestaoCard";
@@ -85,6 +86,8 @@ export default function Escritorio() {
   const [check, setCheck] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<Aba>("Carteira");
   useEffect(() => { rolagem.current?.scrollTo({ y: 0, animated: false }); }, [tab]);  // cada área abre no topo
+  const [recentes, setRecentes] = useState<string[]>([]);  // Acesso rápido: últimas 5 funções usadas
+  useEffect(() => { AsyncStorage.getItem("acesso_rapido").then((v) => setRecentes(v ? JSON.parse(v) : [])).catch(() => {}); }, []);
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
   const [q, setQ] = useState("");
@@ -153,11 +156,21 @@ export default function Escritorio() {
   const subRotulo = (t: string) => (t === atual?.[0] ? "Cadastro" : SUB_LABEL[t]);  // a subseção nunca repete o nome da área
   // computador: o menu rápido vira o menu da esquerda; celular: barra inferior que desliza
   const lado = width >= 1024;
-  const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: "Início do app", icone: "home-outline", testID: "office-tab-app" }, ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={atual?.[0]}
-    aoTrocar={(nome) => { setFichaCli(null); if (nome === "__app") router.replace("/(tabs)" as any); else setTab(areas.find(([n]) => n === nome)![2][0]); }} />;
+  const usar = (nome: string) => {  // guarda a função usada para o Acesso rápido
+    if (nome === "Início") return;
+    const n = [nome, ...recentes.filter((x) => x !== nome)].slice(0, 5);
+    setRecentes(n); AsyncStorage.setItem("acesso_rapido", JSON.stringify(n)).catch(() => {});
+  };
+  const irArea = (nome: string) => { setFichaCli(null); usar(nome); setTab(areas.find(([n]) => n === nome)![2][0]); };
+  const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: "Início do app", icone: "home-outline", testID: "office-tab-app" }, ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` })),
+    { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais" }]} ativa={atual?.[0]}
+    aoTrocar={(nome) => { if (nome === "__app") router.replace("/(tabs)" as any); else if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
+  // sem espaço ainda (tela de criar o escritório): o computador mantém o menu da esquerda do app
+  const menuApp = <BarraInferior lateral areas={[["/(tabs)", "Início", "home-outline"], ["/(tabs)/documentos", "Documentos", "folder-outline"], ["/comecar", "Estou começando", "map-marker-path"], ["/(tabs)/profile", "Conta", "account-outline"]].map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `office-menu-app-${rotulo}` }))}
+    aoTrocar={(id) => router.push(id as any)} />;
   return (
     <View style={[styles.root, lado && { flexDirection: "row" }]}>
-      {d && !faltaEspaco && lado ? barra : null}
+      {d && !faltaEspaco && lado ? barra : lado && mine && (!mine.length || faltaEspaco) ? menuApp : null}
       <View style={{ flex: 1, minWidth: 0 }}>
       <ScreenHeader title={(d?.office?.kind || perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (d?.office?.kind || perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)" as any)}
         acao={tab === "Conta" ? { texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }
@@ -179,6 +192,19 @@ export default function Escritorio() {
           <View style={styles.card} testID="office-assento-bloqueado">
             <Text style={[styles.t, { color: colors.error, fontWeight: "700" }]}>{assento}</Text>
             <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
+          </View>
+        ) : null}
+        {d && !faltaEspaco && tab === "Carteira" ? (
+          <View style={styles.rapido} testID="office-acesso-rapido">
+            <Text style={styles.rapidoT}>Acesso rápido</Text>
+            {recentes.filter((n) => areas.some(([a]) => a === n)).length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
+                {recentes.filter((n) => areas.some(([a]) => a === n)).map((n) => { const a = areas.find(([x]) => x === n)!; return (
+                  <Pressable key={n} testID={`office-rapido-${n}`} onPress={() => irArea(n)} style={styles.rapidoChip} accessibilityRole="button">
+                    <MaterialCommunityIcons name={a[1] as any} size={20} color={colors.brandPrimary} /><Text style={styles.rapidoChipT}>{n}</Text>
+                  </Pressable>); })}
+              </ScrollView>
+            ) : <Text style={styles.small}>As últimas 5 funções que você usar aparecem aqui.</Text>}
           </View>
         ) : null}
         {mine && mine.length && !outro && !faltaEspaco ? (
@@ -335,6 +361,10 @@ export default function Escritorio() {
 }
 
 const styles = StyleSheet.create({
+  rapido: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandTertiary, backgroundColor: colors.surfaceSecondary },
+  rapidoT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  rapidoChip: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  rapidoChipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
   caseCard: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   caseIcon: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },

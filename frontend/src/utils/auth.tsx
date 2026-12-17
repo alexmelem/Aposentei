@@ -1,3 +1,4 @@
+import { sessaoInicio } from "@/src/components/home/EscolhaInicio";
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, clearToken, getToken, saveToken, setActAs } from "./api";
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { refresh(); }, [refresh]);
 
   const signOut = async () => {
+    sessaoInicio.escolheu = false; sessaoInicio.redirecionou = false;  // próximo usuário escolhe de novo
     try { await api("/auth/logout", { method: "POST" }); } catch {}
     await clearToken();
     await setActAs(null);

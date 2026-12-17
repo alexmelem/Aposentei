@@ -1,3 +1,4 @@
+import { DocLampada } from "@/src/components/DocLampada";
 import { RelatorioTrilha } from "@/src/components/pecas/RelatorioTrilha";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1474,7 +1475,8 @@ export function resolverPerfilInicial(
   ) {
     return perfilSalvo;
   }
-  return "consumidor";
+  const alias: Record<string, PerfilAposentei> = { escritorio: "escritorio_advogado", membro: "escritorio_advogado", contabil: "contador" };  // nomes do espaço
+  return alias[String(perfilSalvo || "")] || "escritorio_advogado";  // dez/2026: consumidor saiu da apresentação
 }
 
 export async function carregarHistoricoUso(): Promise<
@@ -2082,6 +2084,7 @@ function AutoPreenchimento({ casoId, principal, documento, onLido, preenchidos, 
             <View style={{ flex: 1 }}>
               <Text style={styles.campoLabel}>{d.nome}{d.kind === principal ? " · essencial" : ""}</Text>
               <Text style={styles.leituraLinha}>{d.desc}</Text>
+              <DocLampada kind={d.kind} nome={d.nome} testID={`trilha-lampada-${d.kind}`} />
             </View>
           </View>
           <EnviarDoc kind={d.kind} caso={casoId} onSent={() => { setEnviados((x) => ({ ...x, [d.kind]: true })); onLido(); }} testID={`trilha-anexar-${d.kind}`} />
@@ -2517,6 +2520,7 @@ function CartaoProgresso({
     rota: Href;
   }) => void;
 }) {
+  const router = useRouter();
   const temUsoRegistrado = atalhosFrequentes.some((a) => a.usos > 0);
 
   return (
@@ -2548,17 +2552,17 @@ function CartaoProgresso({
           </Text>
         </Pressable>
         <Pressable
-          testID="ritmo-ativo"
-          onPress={() => onSelecionarRitmo("ativo")}
+          testID="ritmo-escritorio"
+          onPress={() => router.push("/escritorio" as Href)}
           style={[styles.ritmoBtn, ritmo === "ativo" && styles.ritmoBtnOn]}
           accessibilityRole="button"
-          accessibilityLabel="Acesso rápido aos mais usados"
+          accessibilityLabel="Ir ao Escritório"
           accessibilityState={{ selected: ritmo === "ativo" }}
         >
           <Text
             style={[styles.ritmoTxt, ritmo === "ativo" && styles.ritmoTxtOn]}
           >
-            Acesso rápido
+            Ir ao Escritório
           </Text>
         </Pressable>
       </View>

@@ -1,9 +1,8 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { AposenteiTelaServicosTrilha, type PerfilAposentei } from "@/src/screens/AposenteiTelaServicosTrilha";
+import { AposenteiTelaServicosTrilha, resolverPerfilInicial, type PerfilAposentei } from "@/src/screens/AposenteiTelaServicosTrilha";
 
-const PERFIS: PerfilAposentei[] = ["consumidor", "escritorio_advogado", "contador", "empresa"];
 
 /** Serviços e Trilha de um atendimento: o caso vem sempre da rota (cada caso tem trilha, campos e protocolos próprios). */
 export default function Trilha() {
@@ -18,7 +17,7 @@ export default function Trilha() {
       </View>
     );
   }
-  const p = PERFIS.includes(perfil as PerfilAposentei) ? (perfil as PerfilAposentei) : "consumidor";
+  const p = resolverPerfilInicial(perfil as PerfilAposentei);  // aceita os nomes do espaço (contabil, escritorio, membro)
   return <AposenteiTelaServicosTrilha key={caso} casoId={caso} perfilInicial={p} servicoInicial={servico} jaPossuiContaCadastrada />;
 }
 

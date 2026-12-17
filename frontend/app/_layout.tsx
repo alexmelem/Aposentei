@@ -104,7 +104,7 @@ function Gate() {
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico" || segments[0] === "perfil-inicial" || segments[0] === "previa" || segments[0] === "ilimitado");
     const inAdmin = segments[0] === "admin";
-    const home = user?.role === "admin" ? "/admin" : ["membro", "escritorio", "contabil", "empresa"].includes((user as any)?.perfil_inicial) && Platform.OS === "web" ? "/escritorio" : "/(tabs)";  // escritório e membro abrem no espaço profissional  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
+    const home = user?.role === "admin" ? "/admin" : "/(tabs)";  // dez/2026: todos abrem no Início, que pede "Estou começando" ou "Ir ao Escritório" (ou vai direto, se marcado)  // escritório e membro abrem no espaço profissional  // membro convidado entra direto no escritório (no app nativo o espaço profissional não abre)
     if (isPublic || visitante) return;
     const staff = (user?.real_role || user?.role) === "admin";
     if (user && staff && segments[0] !== "choose-profile") {
@@ -114,7 +114,7 @@ function Gate() {
     if (segments[0] === "choose-profile") { if (!user) router.replace("/(auth)/pin" as any); return; }
     // primeiro acesso: escolher consumidor, escritório/advogado, contabilidade/contador ou empresa
     // o perfil vem antes de tudo: é ele que define quais serviços ficam liberados (inclusive antes de completar o cadastro)
-    if (user && !staff && !inAuth && !(user as any).perfil_inicial && !["perfil-inicial", "convite"].includes(segments[0] as string)
+    if (user && !staff && !inAuth && (!(user as any).perfil_inicial || ["consumidor", "anterior"].includes((user as any).perfil_inicial)) && !["perfil-inicial", "convite"].includes(segments[0] as string)
       && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) {
       AsyncStorage.getItem("convite_pendente").then((t) => {  // convite tem prioridade: o convidado não escolhe perfil
         if (t) { AsyncStorage.multiRemove(["convite_pendente", "convite_email"]); router.replace(`/convite/${t}` as any); } else router.replace("/perfil-inicial" as any);

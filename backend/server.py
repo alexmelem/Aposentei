@@ -649,7 +649,7 @@ async def login(body: LoginIn):
 
 
 class PerfilInicialIn(BaseModel):
-    perfil: str = Field(pattern=r"^(consumidor|escritorio|contabil|empresa)$")
+    perfil: str = Field(pattern=r"^(consumidor|cliente|escritorio|contabil|empresa)$")  # dez/2026: consumidor saiu da apresentação; cliente = acesso simples de quem é atendido por um escritório
 
 
 @api.post("/me/perfil-inicial")
@@ -658,7 +658,7 @@ async def perfil_inicial(body: PerfilInicialIn, req: Request, user=Depends(get_u
     """Também troca de perfil a qualquer momento (sem sair da conta nem pedir senha): o espaço do mesmo tipo, se já existir, vira o ativo."""
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
     espaco = None
-    if body.perfil != "consumidor":
+    if body.perfil not in ("consumidor", "cliente"):
         for m, o in await _vinculos_ativos(user["user_id"]):
             if o.get("kind") == body.perfil:
                 espaco = o["office_id"]
@@ -18297,7 +18297,7 @@ async def relatorio_simplificado_enviar(rel_id: str, ctx=Depends(office_ctx)):
     tok = r.get("share_token") if r.get("share_token") and _aware(r["share_ate"]) > now_utc() else pysecrets.token_urlsafe(24)
     off = ctx["office"]
     logo, cor, ativa = await _marca(off)
-    marca = {"nome": off.get("name") or "", "cor": cor, "logo_url": None} if ativa else None
+    marca = {"nome": off.get("name") or "", "cor": cor, "logo_url": f"{PUBLIC_BASE['url']}/api/marca/{off['office_id']}/logo.png?k={_logo_k(off['office_id'])}" if logo else None} if ativa else None
     resumo = html_lib.escape((r.get("texto") or "")[:900]).replace("\n", "<br>")
     link = f"{PUBLIC_BASE['url']}/api/r/{rel_id}/pdf?t={tok}"
     remet = html_lib.escape(off.get("name") or "seu escritório")
@@ -21473,7 +21473,7 @@ async def admin_ia_margem(admin=Depends(require_admin)):
 
 
 class PrecosPlanosIn(BaseModel):
-    perfil: str = Field(pattern=r"^(consumidor|escritorio|contabil|empresa)$")
+    perfil: str = Field(pattern=r"^(consumidor|cliente|escritorio|contabil|empresa)$")  # dez/2026: consumidor saiu da apresentação; cliente = acesso simples de quem é atendido por um escritório
     mensal: dict  # plano -> novo preço de tabela mensal
     responsavel: str = Field(min_length=3, max_length=120)
 

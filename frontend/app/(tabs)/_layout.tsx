@@ -9,11 +9,12 @@ export default function TabsLayout() {
   const { width } = useWindowDimensions();
   const lado = width >= 1024;
   const { user } = useAuth();
-  const prof = ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial);  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
+  const prof = ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial);
+  const cliente = (user as any)?.perfil_inicial === "cliente";  // acesso simples: Início, Documentos e Conta  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
   return (
     <Tabs
       // computador: menu da esquerda com as áreas do app e as funções gerais (CRM, Calendário, Serviços, Clientes, Calculadoras)
-      tabBar={lado ? (p: any) => <MenuLateral {...p} prof={prof} /> : undefined}
+      tabBar={lado ? (p: any) => <MenuLateral {...p} prof={prof} cliente={cliente} /> : undefined}
       screenOptions={{
         headerShown: false,
         tabBarPosition: lado ? "left" : "bottom",
@@ -33,7 +34,8 @@ export default function TabsLayout() {
     >
       {/* Mapa de abas do consumidor: Início, Meu caso, Documentos e Conta (ícones em contorno, ativo em destaque) */}
       <Tabs.Screen name="index" options={{ title: "Início", tabBarAccessibilityLabel: "Início", tabBarIcon: ({ color, size, focused }) => <MaterialCommunityIcons name={focused ? "home" : "home-outline"} size={size + 2} color={color} /> }} />
-      <Tabs.Screen name="meu-caso" options={{ title: "Meu caso", tabBarAccessibilityLabel: "Meu caso", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="file-document-outline" size={size + 2} color={color} /> }} />
+      <Tabs.Screen name="meu-caso" options={{ title: "Meu caso", tabBarAccessibilityLabel: "Meu caso", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="file-document-outline" size={size + 2} color={color} />,
+        ...(cliente ? { tabBarButton: () => null, tabBarItemStyle: { display: "none" } } : {}) }} />
       <Tabs.Screen name="documentos" options={{ title: "Documentos", tabBarAccessibilityLabel: "Documentos", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="folder-outline" size={size + 2} color={color} /> }} />
       <Tabs.Screen name="espaco" options={{ title: "Escritório", tabBarAccessibilityLabel: "Escritório", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="briefcase-outline" size={size + 2} color={color} />,
         ...(prof ? {} : { tabBarButton: () => null, tabBarItemStyle: { display: "none" } }) }} />

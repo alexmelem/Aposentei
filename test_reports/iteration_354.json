@@ -1,0 +1,36 @@
+{
+  "summary": "Iter354 frontend retest of the iter353 fixes. 1) Web login at 1920 for escritório and contábil TEST_ accounts now opens on Início with escolha-inicio. With 'Ir direto' set, the user lands on /escritorio after login and after a reload: PASS. 2) Logout then login of another user in the same tab (no reload): the choice shows again and the panel is hidden until a choice is made: PASS. To get there I found and fixed a NEW HIGH bug: on desktop the left sidebar of the app tabs (Conta, Meu caso, Documentos, Início) crashed with 'Cannot read properties of undefined (reading navigate)'. The cause: the expo-router 58 custom tabBar gets no 'navigation' prop. 3) Lamps: all 13 ficha kinds for a contábil client (cnis, ctps, rg_cpf, residencia, procuracao, ppp, ltcat, laudos, procuracao_ecac, fiscal, cadunico, renda, receitas) show a specific guide, none generic. In code, informe_rendimentos, peticao and carta_ppp (alias to ppp) also exist: PASS. 4) Ficha at 390px: the lamp box is full width (280px of a 306px row), below the document row: PASS. 5) /adicionais without a plan shows the explanatory text under Créditos: PASS. 6) /trilha?perfil=contabil was STILL showing 'Perfil: Consumidor'. The cause was in app/trilha.tsx; I fixed it and it now shows Contador. Deprecated packages detected: none (not re-checked beyond the scope). SafeAreaView issues detected: none in the files reviewed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MenuLateral (desktop sidebar of tabs)", "issue": "FIXED BY T1. Clicking a tab-route item (Conta/Meu caso/Documentos/Início) threw Uncaught Error 'Cannot read properties of undefined (reading navigate)' and did not navigate. The vendored BottomTabView in expo-router 58 calls tabBar({state, descriptors, emitter, navigateToTab, insets}) with no 'navigation' prop. Reference: /app/frontend/src/components/MenuLateral.tsx:20", "testID": "menu-profile", "priority": "HIGH"},
+      {"component": "Trilha perfil param", "issue": "FIXED BY T1. app/trilha.tsx turned any perfil outside [consumidor, escritorio_advogado, contador, empresa] into 'consumidor' BEFORE calling resolverPerfilInicial, so the alias contabil->contador never ran. It now calls resolverPerfilInicial(perfil). Checked: contabil->Contador, contador->Contador, escritorio->Escritório/Advogado, empresa->Empresa, consumidor->Consumidor, empty->Escritório/Advogado. Reference: /app/frontend/app/trilha.tsx:20", "testID": "", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Ir direto ao Escritório", "issue": "The AsyncStorage key ir_direto_escritorio is device-wide and is not tied to the user. After user B ticked 'Ir direto' and logged out, user A, who never ticked it, logged in on the same browser and went straight to /escritorio without the choice. Store it per user (e.g. key ir_direto_escritorio:<user_id>) or clear it in signOut. Reference: /app/frontend/src/components/home/EscolhaInicio.tsx:8,18; /app/frontend/app/(tabs)/index.tsx:40", "affected_testIDs": ["inicio-manter", "escolha-inicio"]}
+    ],
+    "design_issues": [
+      {"screen": "/adicionais", "issues": ["The text 'Os pacotes de créditos aparecem aqui quando o escritório tem um plano ativo' is unconditional. It is also shown when a plan is active and UsoIaCard renders packs. Show it only when there is no plan, and give it a testID. Reference: /app/frontend/app/adicionais.tsx:20"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter353_login.py", "/app/backend/tests/ui_setup_iter350_simplificado.py"],
+  "action_items": [
+    "Review the two T1 fixes: MenuLateral.tsx (navigation?.navigate fallback to router.navigate('/(tabs)/<id>')) and trilha.tsx (resolverPerfilInicial). If you prefer, use the navigateToTab prop that expo-router 58 passes.",
+    "Make ir_direto_escritorio per user (or clear it on signOut), so a second account on the same device still sees the choice.",
+    "/adicionais: show the 'pacotes aparecem quando há plano' text only when there is no plan."
+  ],
+  "critical_code_review_comments": [
+    "_layout.tsx: home is now '/admin' or '/(tabs)' for everyone. Verified in the browser.",
+    "auth.tsx signOut resets sessaoInicio.escolheu and redirecionou. Verified: the next user sees the choice and the panel is hidden.",
+    "(tabs)/index.tsx: EscolhaInicio is always rendered on Início (even after choosing); only the panel below toggles. That is by design.",
+    "Two stacked (tabs) home screens stay in the DOM after router.push('/(tabs)') from /escritorio (duplicate testIDs). Tests must use the visible filter. Consider router.navigate/replace to avoid stacking."
+  ],
+  "updated_files": ["/app/frontend/src/components/MenuLateral.tsx", "/app/frontend/app/trilha.tsx"],
+  "success_rate": {"backend": "N/A", "frontend": "92% (12/13 checks pass after T1 fixes; 1 open: device-wide ir_direto)"},
+  "seed_data_creation": "Created and then removed: 2 TEST_i353 CPF+PIN users (escritorio, contabil), the TEST_i350 contábil user, office and case, and the TEST_i354 client. Removed by id; the client was also removed from office_clients_lixeira and audit_log.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Desktop sidebar: there are duplicate hidden screens, so use '[data-testid=X] >> visible=true'. Tab sidebar testIDs: menu-index, menu-meu-caso, menu-documentos, menu-espaco, menu-profile, menu-adicionais. Escritório without a space: office-menu-app-Início and office-menu-app-Conta. Ficha client testID: painel-cliente-<client_id> (click its inner role=button), lamps ficha-lampada-<kind>[-conteudo|-site]. Login: /pin with pin-cpf, pin-pin, pin-acao.",
+  "rca_of_issue": "Sidebar crash: expo-router 58 BottomTabView.renderTabBar passes navigateToTab and no navigation, so MenuLateral's navigation.navigate(id) hits undefined. Trilha: the PERFIS whitelist in app/trilha.tsx turned 'contabil' into 'consumidor' before the alias resolver ran."
+}
