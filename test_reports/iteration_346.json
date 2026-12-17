@@ -1,0 +1,38 @@
+{
+  "summary": "Iter346 FRONTEND ONLY (backend already approved). All requested flows work at 390 and 1920. Trilha (consumer home and office Serviços -> /trilha): etapas-indicador shows 7 tappable steps; Tempo/Salários/Painel/Planejamento show trilha-vista-* inside trilha-servico-selecionado with etapa-vista-voltar and etapa-vista-avancar (no Avançar on step 7); Voltar and Avançar chain correctly (7->6->7, 4->Fim); Início/Meio/Fim go back to normal content; no trilha-abrir-* present; in the trilha Painel, painel-tempo/painel-salarios/painel-planejamento switch steps without leaving the URL. /painel-caso, /periodos, /salarios and /planejamento still open as their own screens (standalone painel-tempo -> /periodos?caso=meu-caso). /escritorio at 1920: barra-inferior is a 220px vertical menu on the left ('Início do app' + 10 areas, 48px rows), with no bar at the bottom; at 390 it is a sliding bottom bar (scrollWidth 830 > 390). Casos: caso-{id}-processo shows the number; invalid '123abc' shows the CNJ error; a valid masked number shows 'Processo 1234567-89.2025.8.26.0100' and is still there after reload; Cancel keeps the value; empty clears it to 'Informar o número do processo'; the original value was restored. No page errors. Only minor UX and design issues were found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PlanejamentoPrevidenciario inside the trilha", "issue": "In trilha-vista-planejamento, the 'Abrir Tempo de contribuição' button (plan-ir-periodos) leaves the trilha with router.push('/periodos') instead of switching to step 4. It was verified that the URL changes to /periodos?caso=meu-caso. The fix is the same aoIr/onIr pattern PainelCasoConteudo uses (src/components/PlanejamentoPrevidenciario.tsx:80).", "testID": "plan-ir-periodos", "priority": "medium"},
+      {"component": "AbasEtapa (etapas-indicador)", "issue": "The ✓ 'feita' state depends only on position (k < index of etapaAtiva), not on completion. After tapping Fim, or Voltar from Tempo (which goes to 'fim'), Início and Meio show ✓ while the header still says 'Início 0/5'. Also, navegarEtapa skips the camposPendentes check that avancarEtapa does, so a user can jump to Fim without filling Início. Reference: AposenteiTelaServicosTrilha.tsx:2033-2047 and 4135.", "testID": "etapa-inicio-feita", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Trilha etapas-indicador (390 and 1920)", "issues": ["The 'Planejamento' label breaks mid-word as 'Planejame / nto' because etapaItem width is 64 and fontSize is 12 (styles.etapaItem at line 4887). Widen to about 80, or use a shorter label such as 'Planejar'.", "At 390, steps 6 and 7 are off-screen and the ScrollView has showsHorizontalScrollIndicator=false. 'Salários' is clipped at the edge on first render. Nothing tells the user the row slides, except the clipped item.", "At 1920 the row uses only about 450px of the 663px card. It could spread out with flex instead of fixed 64px items."]},
+      {"screen": "Trilha > Salários (390)", "issues": ["The sal-outros cards ('Outros benefícios', e.g. Pensão por morte) squeeze the text column to about 132px inside the trilha card (166px on the standalone /salarios), next to the R$ value. The result is a very tall, narrow text block. At narrow widths, stack the value under the text."]},
+      {"screen": "Escritório Casos (390)", "issues": ["caso-{id}-processo uses numberOfLines=1, so a 20-digit number is cut ('Processo 0003456112026826…') and the full number is not visible on mobile. Allow 2 lines or a smaller font.", "Formatting is inconsistent: raw digits are stored and shown unmasked, while masked input is shown masked. Consider showing every number in the CNJ mask NNNNNNN-DD.AAAA.J.TR.OOOO."]},
+      {"screen": "Escritório bottom bar (390)", "issues": ["The 'Início do app' label is truncated to 'Início do …' (74px item with numberOfLines=1). Use a shorter label such as 'App'.", "The 5 items fit exactly on screen, so there is no partial item that hints the bar slides to show 6 more areas."]},
+      {"screen": "/trilha opened from the office (1920)", "issues": ["Observation: after opening a service from the office Serviços tab, /trilha has no office left menu. The user returns only with the header back arrow. Main agent should decide if this is acceptable."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_iter346_trilha.py", "/app/backend/tests/test_iter346_caso_processo.py"],
+  "action_items": [
+    "In the trilha, make the PlanejamentoPrevidenciario 'Abrir Tempo de contribuição' (plan-ir-periodos) switch to step 4 (pass an aoIr callback like PainelCasoConteudo) instead of router.push('/periodos').",
+    "Fix the 'Planejamento' word break in etapas-indicador (widen etapaItem or shorten the label). Optionally add a slide hint at 390.",
+    "Base the ✓ 'feita' state in AbasEtapa on real completion (estadoTrilha) instead of position, or do not mark skipped steps.",
+    "ProcessoCaso: show the full number on mobile (2 lines) and display it in the CNJ mask.",
+    "Improve the sal-outros card layout at narrow widths inside the trilha.",
+    "Office bottom bar: use a shorter label for 'Início do app'."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx has 5078 lines, well over the 700-line guideline. Keep splitting it (VistaEtapa/AbasEtapa could live in their own module).",
+    "navegarEtapa (line 4135) does not persist, so tapping steps does not change the saved trilha state. Good: tested data was not altered."
+  ],
+  "updated_files": ["/app/backend/tests/ui_iter346_trilha.py (new helper, reference only)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of the requested flows pass; 1 medium and 1 low UX bug, plus design notes"},
+  "seed_data_creation": "Ran ui_setup_iter341_djen.py setup and ui_seed_iter345_vinculo.py seed (office, client and case case_TEST_i345ui), then ran both clean scripts. The processo of case_TEST_i345ui was restored before cleanup. Two older users, user_TEST_i341uicontabil69d547 and user_TEST_i341uiescritorioe2ff15 (created 11:03, before this run), were not created by me and were left in place. The consumer teste@inssfacil.com was used read-only (step taps do not persist).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Consumer token: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} returns session_token. Set localStorage inss_facil_token=JSON.stringify(token). The consumer home '/' renders the trilha (Restituição acima do teto) with etapas-indicador. Office: ui_setup_iter341_djen.py setup + ui_seed_iter345_vinculo.py seed, token in /tmp/iter341.json escritorio.token. Serviços tab: office-cliente-oc_* -> office-familia-vinculos_e_tempo-abrir -> office-servico-leitura-cnis-e-vinculos opens /trilha?caso=case_TEST_i345ui&perfil=escritorio_advogado&servico=leitura-cnis-e-vinculos. Step testIDs get the suffix -atual or -feita, so use the selector [data-testid^=\"etapa-X\"]."
+}

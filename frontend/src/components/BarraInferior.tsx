@@ -6,9 +6,22 @@ import { colors, spacing } from "@/src/theme";
 export type AreaBarra = { id: string; rotulo: string; icone: string; testID?: string };
 
 /** Barra inferior: até 4 áreas fixas; com mais, vira menu rápido que desliza para os lados (ícone e rótulo sempre visíveis). */
-export function BarraInferior({ areas, ativa, aoTrocar }: { areas: AreaBarra[]; ativa?: string; aoTrocar: (id: string) => void }) {
+export function BarraInferior({ areas, ativa, aoTrocar, lateral }: { areas: AreaBarra[]; ativa?: string; aoTrocar: (id: string) => void; lateral?: boolean }) {
   const ins = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  if (lateral) return (  // computador: menu da esquerda com ícone e nome, como o menu do app
+    <ScrollView style={s.lado} contentContainerStyle={{ paddingVertical: spacing.lg, gap: 2 }} accessibilityRole="tablist" testID="barra-inferior">
+      {areas.map((a) => {
+        const on = a.id === ativa;
+        return (
+          <Pressable key={a.id} testID={a.testID} onPress={() => aoTrocar(a.id)} style={[s.itemLado, on && s.itemLadoOn]} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} accessibilityLabel={a.rotulo}>
+            <MaterialCommunityIcons name={a.icone as any} size={22} color={on ? colors.brandPrimary : colors.muted} />
+            <Text style={[s.rotuloLado, on && s.on]} numberOfLines={1}>{a.rotulo}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
   const larg = width < 700 ? Math.floor((width - spacing.xs * 2) / 5) : 86;  // celular: cabem 5 inteiros; o resto desliza
   return (
     <View style={[s.barra, { paddingBottom: Math.max(ins.bottom, spacing.xs) }]} accessibilityRole="tablist" testID="barra-inferior">
@@ -35,5 +48,9 @@ const s = StyleSheet.create({
   itemRol: { width: 86, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 60 },
   rotulo: { fontSize: 13, fontWeight: "600", color: colors.muted },
   on: { color: colors.brandPrimary, fontWeight: "800" },
+  lado: { width: 220, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderRightColor: colors.border },
+  itemLado: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48, paddingHorizontal: spacing.md, marginHorizontal: spacing.xs, borderRadius: 24 },
+  itemLadoOn: { backgroundColor: colors.brandTertiary },
+  rotuloLado: { flex: 1, fontSize: 15, fontWeight: "600", color: colors.muted },
   traco: { width: 40, height: 3, borderRadius: 2, backgroundColor: colors.brandPrimary, marginTop: 2 },
 });

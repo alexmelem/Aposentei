@@ -1,0 +1,32 @@
+{
+  "summary": "FRONTEND ONLY retest of the trilha at 390 and 1920. Consumer: teste@inssfacil.com, token from POST /api/auth/senha/entrar. Services tested: Tempo Especial e PPP and Revisão e Valores Documentais. Lawyer: TEST_ office from ui_setup_iter341 + ui_seed_iter345, case case_TEST_i345ui, service tempo-especial-e-ppp. WORKING: the indicator shows Início, Tempo, Salários, Dados complementares, Resumo do caso and the service name. No visible 'Meio', 'Fim' or 'Passo x de y' text. Labels are not ellipsized: 'Dados complementares' wraps to 2 lines (scrollWidth equals clientWidth). trilha-btn-ir-fim opens Resumo do caso (trilha-vista-painel, etapa-painel-atual), for both consumer and lawyer. There etapa-vista-avancar opens the service step (etapa-fim-atual, trilha-btn-concluir). Voltar buttons read '← Voltar para Início / Tempo / Salários / Dados complementares / Resumo do caso', and the full backward chain works. The lamp help text (trilha-ajuda-*-texto) appears BELOW the title+lamp+status row, and the status stays on the same row, right of the lamp, at 390 and 1920. Deficiência starts with nothing selected and shows Pendente. 'Sim' without a date stays Pendente, the counter stays at 4/5 and Avançar is disabled (a forced click does nothing). Adding a date gives Preenchido and 5/5. Clearing the date goes back to Pendente. 'Não' gives Preenchido. 'Outro' with an empty or whitespace-only text stays Pendente, the counter does not count it and Avançar is disabled. Typing text gives Preenchido. Lawyer trilha-btn-ir-fim is disabled until Início is complete. REMAINING: the active last step is not scrolled into view in the horizontal step indicator.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AbasEtapa (etapas-indicador)", "issue": "On the service step (etapa-fim-atual) and other far-right steps, the horizontal ScrollView does not scroll the active step into view. At 390 the active step box is at x=369 (container ends at ~357), so step 6 is fully off-screen and 'Resumo do ca' is clipped. At 1920 the trilha column is ~663px and step 6 is clipped ('Tempo Esp / Análise de' cut at x=1816+116 > 1887). The labels are not ellipsized but are still visually cut off. Fix: keep a ScrollView ref and scrollTo the active item (onLayout x) when etapaAtiva/vista changes, or use flexWrap/equal flex columns when the width allows.", "testID": "etapas-indicador", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Resumo do caso → service step persistence", "issue": "After reaching the service step through Resumo do caso → Avançar, casos_trilhas.etapa_atual stays 'meio'. persistirTrilha sends no target step, so the backend derives it. After a reload the trilha reopens at Dados complementares, not at the service step. This existed before (the old direct ir-fim path had the same payload). Minor, only if the last step should be remembered.", "affected_testIDs": ["etapa-vista-avancar", "trilha-btn-ir-fim"]}
+    ],
+    "design_issues": [
+      {"screen": "Trilha step indicator", "issues": ["✓ marks only Início and Dados complementares (service steps). Tempo, Salários and Resumo do caso keep their numbers even after the user has passed them, which can look like those steps are incomplete."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [],
+  "action_items": [
+    "AbasEtapa: auto-scroll the horizontal step ScrollView so the active step (especially the last step, the service name) is fully visible at 390 and 1920.",
+    "Optional: decide whether the service step should be remembered after a reload (backend etapa_atual stays 'meio')."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is 5140 lines; it should be split (AbasEtapa/VistaEtapa/BalaoCampo/CampoInicioDinamico into their own modules).",
+    "The 'Sim — <data>' check accepts any non-empty date text (e.g. '01/'). The data_laudo format is not validated before the field is counted as Preenchido."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "95%"},
+  "seed_data_creation": "Ran ui_setup_iter341_djen.py setup + ui_seed_iter345_vinculo.py seed (cleaned with clean). Created 2 casos_trilhas records (consumer meu-caso/tempo-especial-e-ppp and office case_TEST_i345ui), deleted by _id. casos_trilhas count is back to 0.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Consumer: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} returns session_token; set localStorage inss_facil_token=JSON.stringify(token). On home, typing 'especial' in servicos-busca selects Tempo Especial. Lawyer: ui_setup_iter341_djen.py setup + ui_seed_iter345_vinculo.py seed, then /escritorio > office-tab-Serviços > 'TEST_Maria Vinculo' > office-familia-vinculos_e_tempo > office-servico-tempo-especial-e-ppp. Contabil/empresa owners land on 'Painel do escritório' at '/', with no trilha there. That trilha was not reached in the UI this iteration; 'Dados da empresa' was checked in code only (etapasDoServico).",
+  "rca_of_issue": "Step clipping: AbasEtapa renders a horizontal ScrollView with no ref or scrollTo, so the offset is never set to the active step."
+}

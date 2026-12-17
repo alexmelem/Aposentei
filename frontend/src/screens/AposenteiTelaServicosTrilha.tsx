@@ -11,6 +11,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, type Href } from "expo-router";
+import { PeriodosContribuicao } from "@/src/components/PeriodosContribuicao";
+import { SalariosContribuicao } from "@/src/components/SalariosContribuicao";
+import { PlanejamentoPrevidenciario } from "@/src/components/PlanejamentoPrevidenciario";
+import { PainelCasoConteudo } from "@/src/components/PainelCaso";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { IntegraNaTrilha } from "@/src/components/office/IntegraNaTrilha";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -1589,11 +1593,17 @@ export function listarServicosParaPerfil(
   apenasDoPerfil = true
 ): ServicoAposenteiItem[] {
   const termo = busca.trim().toLowerCase();
+  const compat = (x: ServicoAposenteiItem) => x.perfisAtendidos.includes(perfil);
+  // todos os serviços, sem repetir o mesmo nome; os compatíveis com o perfil vêm primeiro em cada área
+  const unicos = new Map<string, ServicoAposenteiItem>();
+  for (const x of CATALOGO_SERVICOS_APOSENTEI) {
+    const k = x.nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const ja = unicos.get(k);
+    if (!ja || (!compat(ja) && compat(x))) unicos.set(k, x);
+  }
   const base = apenasDoPerfil
-    ? CATALOGO_SERVICOS_APOSENTEI.filter((s) =>
-        s.perfisAtendidos.includes(perfil)
-      )
-    : CATALOGO_SERVICOS_APOSENTEI;
+    ? CATALOGO_SERVICOS_APOSENTEI.filter(compat)
+    : [...unicos.values()].sort((a, b) => Number(compat(b)) - Number(compat(a)));
   if (!termo) return base;
   return base.filter(
     (s) =>
@@ -1668,10 +1678,10 @@ export function avaliarEstadoTrilha(params: {
 
   const totalObrigatorios = camposObrigatoriosLista.length;
   const obrigatoriosPreenchidos = camposObrigatoriosLista.filter(
-    (c) => String(valores[c.key] || "").trim().length > 0
+    (c) => !campoPendente(String(valores[c.key] || ""))
   ).length;
   const camposPendentes = camposObrigatoriosLista.filter(
-    (c) => String(valores[c.key] || "").trim().length === 0
+    (c) => campoPendente(String(valores[c.key] || ""))
   );
 
   const totalFim = checklistLista.length;
@@ -2011,37 +2021,152 @@ function MarcaAposenteiCompacta({ onIrSistema, rotulo }: { onIrSistema: () => vo
   );
 }
 
-function AbasEtapa({ etapaAtiva }: { etapaAtiva: EtapaTrilha }) {
-  const etapas: { id: EtapaTrilha; n: number; rotulo: string }[] = [
-    { id: "inicio", n: 1, rotulo: "Início" },
-    { id: "meio", n: 2, rotulo: "Meio" },
-    { id: "fim", n: 3, rotulo: "Fim" },
-  ];
-  const atual = etapas.findIndex((e) => e.id === etapaAtiva);
+/** Lâmpada do balão: toque para ver a orientação de como preencher. */
+function Lampada({ id, texto, aberta, setAberta }: { id: string; texto?: string; aberta: boolean; setAberta: (v: boolean) => void }) {
+  if (!texto) return null;
   return (
-    <View
-      style={styles.etapasBloco}
-      testID="etapas-indicador"
-      accessible
-      accessibilityLabel={`Etapa ${atual + 1} de 3: ${etapas[atual].rotulo}`}
-    >
-      <Text style={styles.etapasRotulo}>Etapas do serviço</Text>
-      <View style={styles.etapasLinha}>
-        {etapas.map((et, k) => {
-          const feita = k < atual;
+    <>
+      <Pressable onPress={() => setAberta(!aberta)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Ver orientação" accessibilityState={{ expanded: aberta }} testID={`trilha-ajuda-${id}`}
+        style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+        <MaterialCommunityIcons name={aberta ? "lightbulb-on" : "lightbulb-on-outline"} size={22} color={colors.warning} />
+      </Pressable>
+    </>
+  );
+}
+
+/** Balão de um campo: título, lâmpada e situação numa linha; a orientação abre logo abaixo. */
+function BalaoCampo({ id, titulo, ajuda, pendente, children }: { id: string; titulo: string; ajuda?: string; pendente: boolean; children: React.ReactNode }) {
+  const [aberta, setAberta] = useState(false);
+  return (
+    <View style={styles.balaoCampo} testID={`trilha-balao-${id}`}>
+      <View style={styles.topoFlex}>
+        <Text style={[styles.campoLabel, { flex: 1 }]}>{titulo}</Text>
+        <Lampada id={id} texto={ajuda} aberta={aberta} setAberta={setAberta} />
+        <Text style={[styles.statusCampo, !pendente && styles.statusCampoOk]}>{pendente ? "Pendente" : "Preenchido"}</Text>
+      </View>
+      {aberta && ajuda ? <Text style={[styles.leituraLinha, { backgroundColor: colors.warningContainer, padding: spacing.sm, borderRadius: radius.md, overflow: "hidden" }]} testID={`trilha-ajuda-${id}-texto`}>💡 {ajuda}</Text> : null}
+      {children}
+    </View>
+  );
+}
+
+/** Documentos que o app lê para preencher sozinho (cada um com seu anexo). */
+const DOCS_AUTO: { kind: string; nome: string; desc: string }[] = [
+  { kind: "cnis", nome: "CNIS (extrato do Meu INSS)", desc: "Vínculos, períodos e salários de contribuição" },
+  { kind: "ctps", nome: "Carteira de trabalho (CTPS)", desc: "Vínculos que não aparecem no CNIS" },
+  { kind: "ppp", nome: "PPP", desc: "Agentes nocivos e períodos de atividade especial" },
+  { kind: "carta_inss", nome: "Carta de concessão ou extrato do benefício", desc: "Número e valor do benefício" },
+  { kind: "rg", nome: "Documento pessoal (RG ou CNH)", desc: "Nome, data de nascimento e sexo" },
+];
+
+/** Autopreenchimento recolhido: ao abrir, lista os documentos que podem ser lidos, um anexo por documento. */
+function AutoPreenchimento({ casoId, principal, documento, onLido, preenchidos, erro }: { casoId: string; principal: string; documento: string; onLido: () => void; preenchidos: string[]; erro?: string }) {
+  const [aberto, setAberto] = useState(false);
+  const [enviados, setEnviados] = useState<Record<string, boolean>>({});
+  const docs = [...DOCS_AUTO].sort((a, b) => Number(b.kind === principal) - Number(a.kind === principal));
+  return (
+    <View style={styles.leituraCaixa} testID="trilha-autopreenchimento">
+      <Pressable onPress={() => setAberto(!aberto)} style={[styles.topoFlex, { minHeight: 44 }]} accessibilityRole="button" accessibilityState={{ expanded: aberto }} aria-expanded={aberto} testID="trilha-autopreenchimento-abrir">
+        <MaterialCommunityIcons name="file-document-multiple-outline" size={22} color={colors.brandPrimary} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.leituraTitulo}>Autopreenchimento por documentos</Text>
+          <Text style={styles.leituraLinha}>{aberto ? "Anexe um documento por vez; o app lê e preenche os balões para você conferir." : "Toque para anexar documentos e preencher os balões sozinho."}</Text>
+        </View>
+        <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={24} color={colors.onSurface} />
+      </Pressable>
+      {aberto ? docs.map((d) => (
+        <View key={d.kind} style={styles.autoDoc} testID={`trilha-auto-${d.kind}`}>
+          <View style={[styles.topoFlex, { gap: spacing.xs }]}>
+            <MaterialCommunityIcons name={enviados[d.kind] ? "check-circle" : "circle-outline"} size={20} color={enviados[d.kind] ? colors.success : colors.muted} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.campoLabel}>{d.nome}{d.kind === principal ? " · essencial" : ""}</Text>
+              <Text style={styles.leituraLinha}>{d.desc}</Text>
+            </View>
+          </View>
+          <EnviarDoc kind={d.kind} caso={casoId} onSent={() => { setEnviados((x) => ({ ...x, [d.kind]: true })); onLido(); }} testID={`trilha-anexar-${d.kind}`} />
+        </View>
+      )) : null}
+      {aberto ? (
+        <Pressable onPress={onLido} style={styles.toggleCritico} testID="trilha-preencher-docs" accessibilityRole="button">
+          <Text style={styles.toggleCriticoTxt}>Preencher com os documentos já enviados</Text>
+        </Pressable>
+      ) : null}
+      {preenchidos.length ? <Text style={styles.leituraLinha} testID="trilha-preenchidos">Preenchido pelo documento, confira: {preenchidos.join("; ")}.</Text> : null}
+      {erro ? <Text style={styles.leituraLinha}>{erro}</Text> : null}
+    </View>
+  );
+}
+
+export type VistaExtra = "periodos" | "salarios" | "painel" | "planejamento";
+type EtapaDef = { id: EtapaTrilha | VistaExtra; rotulo: string };
+const nomeCurto = (n: string) => { const t = n.split(/ — | - |: |\(/)[0].trim(); return t.length > 34 ? `${t.slice(0, 32).trim()}…` : t; };
+/** Etapas com nome do que se faz em cada uma: Início, os passos do caso (Tempo, Salários, Dados complementares ou Dados da empresa, Resumo) e, por último, o serviço contratado. */
+function etapasDoServico(servico: ServicoAposenteiItem, perfil: PerfilAposentei): EtapaDef[] {
+  const prev = perfil === "consumidor" || perfil === "escritorio_advogado";
+  return [
+    { id: "inicio", rotulo: "Início" },
+    ...(prev ? [{ id: "periodos", rotulo: "Tempo" }, { id: "salarios", rotulo: "Salários" }] as EtapaDef[] : []),
+    { id: "meio", rotulo: prev ? "Dados complementares" : "Dados da empresa" },
+    ...(prev ? [{ id: "painel", rotulo: "Resumo do caso" }] as EtapaDef[] : []),
+    { id: "fim", rotulo: nomeCurto(servico.nome) },
+  ];
+}
+const ORDEM_BASE: Record<string, number> = { inicio: 0, meio: 1, fim: 2 };
+
+/** Etapas da trilha (nomes do que se faz em cada uma), tocáveis. Antes: Painel do caso e Planejamento. Toque em qualquer uma para ir até ela. */
+function AbasEtapa({ etapas, etapaAtiva, vista, onIr }: { etapas: EtapaDef[]; etapaAtiva: EtapaTrilha; vista: VistaExtra | null; onIr: (id: EtapaTrilha | VistaExtra) => void }) {
+  const ETAPAS_TODAS = etapas;
+  const atualId = vista || etapaAtiva;
+  const atual = Math.max(ETAPAS_TODAS.findIndex((e) => e.id === atualId), 0);
+  return (
+    <View style={styles.etapasBloco} testID="etapas-indicador" accessibilityLabel={`Etapa ${atual + 1} de ${ETAPAS_TODAS.length}: ${ETAPAS_TODAS[atual].rotulo}`}>
+      <Text style={styles.etapasRotulo}>Sequência do serviço · toque para ir</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.etapasLinha}>
+        {ETAPAS_TODAS.map((et, k) => {
           const ativa = k === atual;
+          const feita = et.id in ORDEM_BASE && ORDEM_BASE[et.id] < ORDEM_BASE[etapaAtiva];  // ✓ só nas etapas do serviço já passadas
           return (
             <React.Fragment key={et.id}>
               {k > 0 ? <View style={[styles.etapaTraco, k <= atual && styles.etapaTracoOn]} /> : null}
-              <View style={styles.etapaItem} testID={`etapa-${et.id}${ativa ? "-atual" : feita ? "-feita" : ""}`}>
+              <Pressable onPress={() => onIr(et.id)} style={styles.etapaItem} accessibilityRole="tab" accessibilityState={{ selected: ativa }} aria-selected={ativa}
+                accessibilityLabel={`${k + 1}. ${et.rotulo}`} testID={`etapa-${et.id}${ativa ? "-atual" : feita ? "-feita" : ""}`}>
                 <View style={[styles.etapaBola, (feita || ativa) && styles.etapaBolaOn, ativa && styles.etapaBolaAtual]}>
-                  <Text style={[styles.etapaBolaTxt, (feita || ativa) && styles.etapaBolaTxtOn]}>{feita ? "✓" : et.n}</Text>
+                  <Text style={[styles.etapaBolaTxt, (feita || ativa) && styles.etapaBolaTxtOn]}>{feita ? "✓" : k + 1}</Text>
                 </View>
-                <Text style={[styles.etapaNome, ativa && styles.etapaNomeOn]}>{et.rotulo}</Text>
-              </View>
+                <Text style={[styles.etapaNome, ativa && styles.etapaNomeOn]} numberOfLines={2}>{et.rotulo}</Text>
+              </Pressable>
             </React.Fragment>
           );
         })}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** Conteúdo das etapas 4 a 7 dentro da própria trilha, com Voltar e Avançar. */
+function VistaEtapa({ etapas, casoId, vista, onIr }: { etapas: EtapaDef[]; casoId: string; vista: VistaExtra; onIr: (id: EtapaTrilha | VistaExtra) => void }) {
+  const ETAPAS_TODAS = etapas;
+  const router = useRouter();
+  const k = ETAPAS_TODAS.findIndex((e) => e.id === vista);
+  const ant = ETAPAS_TODAS[k - 1];
+  const prox = ETAPAS_TODAS[k + 1];
+  const rotaParaVista: Record<string, VistaExtra> = { "/periodos": "periodos", "/salarios": "salarios", "/planejamento": "planejamento", "/painel-caso": "painel" };
+  return (
+    <View style={{ gap: spacing.md }} testID={`trilha-vista-${vista}`}>
+      <Text style={styles.tituloSecao}>{k + 1}. {ETAPAS_TODAS[k].rotulo}</Text>
+      {vista === "periodos" ? <PeriodosContribuicao casoId={casoId} /> : null}
+      {vista === "salarios" ? <SalariosContribuicao casoId={casoId} /> : null}
+      {vista === "painel" ? <PainelCasoConteudo casoId={casoId} aoIr={(r) => (rotaParaVista[r] && etapas.some((e) => e.id === rotaParaVista[r]) ? onIr(rotaParaVista[r]) : router.push({ pathname: r, params: { caso: casoId } } as never))} /> : null}
+      {vista === "planejamento" ? <PlanejamentoPrevidenciario casoId={casoId} aoIrTempo={() => onIr("periodos")} /> : null}
+      <View style={{ flexDirection: "row", gap: spacing.sm }}>
+        <Pressable testID="etapa-vista-voltar" onPress={() => onIr(ant.id)} style={[styles.etapaVoltar, { flex: 1 }]} accessibilityRole="button" accessibilityLabel="Voltar">
+          <Text style={styles.etapaVoltarTxt}>← Voltar para {ant.rotulo}</Text>
+        </Pressable>
+        {prox ? (
+          <Pressable testID="etapa-vista-avancar" onPress={() => onIr(prox.id)} style={[styles.btnPrimario, { flex: 1 }]} accessibilityRole="button" accessibilityLabel="Avançar">
+            <Text style={styles.btnPrimarioTxt}>Avançar</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -2183,6 +2308,37 @@ function SeletorFinalidadeAcao({
   );
 }
 
+/** Mesmo critério no balão, no contador e no Avançar: vazio, "Sim" sem a data do laudo ou "Outro" sem texto ainda é pendente. */
+export const campoPendente = (v: string) => { const t = v.trim(); return !t || t === "Sim" || /^Outro:?$/.test(t); };
+
+/** Orientação de apoio de cada balão (lâmpada). Sem texto próprio, usa o exemplo do campo. */
+const AJUDA_CAMPO: Record<string, string> = {
+  sexo: "Toque na opção que consta nos documentos pessoais. Ela define a idade mínima e o tempo exigido em cada regra.",
+  data_nascimento: "Digite a data como está no RG ou na certidão (dia/mês/ano). Ela define quando a idade mínima é atingida.",
+  deficiencia_laudo: "Responda se há deficiência reconhecida. Se sim, informe a data do primeiro laudo médico, que marca o início do tempo com deficiência.",
+  base_cnis: "Anexe o CNIS no autopreenchimento ou escreva o vínculo principal (empresa e período).",
+  agente_risco: "Escreva o agente nocivo que aparece no PPP, como ruído, calor ou produto químico.",
+  periodos_ppp: "Informe o início e o fim do período trabalhado com o agente nocivo, como no PPP.",
+  competencia_teto: "Informe o mês e o ano da contribuição a conferir (MM/AAAA). Só vale dos últimos 5 anos.",
+  soma_bases_teto: "Some os salários de todos os vínculos do mesmo mês, como aparecem nos holerites ou no CNIS.",
+  carta_beneficio: "Informe o número do benefício (NB) que está na carta de concessão ou no extrato.",
+  contribuinte_emissao: "Digite o CPF ou CNPJ de quem vai pagar ou emitir.",
+  identificador_fiscal: "Digite o CPF ou CNPJ de quem vai pagar ou emitir.",
+  competencia_emissao: "Informe o mês e o ano de referência (MM/AAAA).",
+  competencia: "Informe o mês e o ano de referência (MM/AAAA).",
+  numero_protocolo: "Copie o número do protocolo do Meu INSS ou do órgão.",
+};
+/** Balões que se preenchem só tocando numa opção. */
+const OPCOES_CAMPO: Record<string, string[]> = {
+  tipo_emissao_fiscal: ["Nota fiscal", "Guia de recolhimento", "Comprovante fiscal"],
+  tipo_guia_comprovante: ["Guia (GPS/DARF)", "Comprovante de pagamento", "Recibo"],
+  tipo_solicitacao: ["Declaração", "Comprovante", "Certidão"],
+  motivo_retificacao: ["Data do laudo", "Vínculo", "Salário", "Dado pessoal", "Outro"],
+  motivo_cancelamento: ["Pedido em duplicidade", "Erro no registro", "Desistência", "Outro"],
+  ponto_revisao: ["Valor do benefício", "Tempo de contribuição", "Data de início", "Outro"],
+  assunto_caso: ["Recurso", "Perícia", "Parecer", "Revisão", "Outro"],
+};
+
 function CampoInicioDinamico({
   campo,
   valor,
@@ -2192,7 +2348,7 @@ function CampoInicioDinamico({
   valor: string;
   onChangeValor: (val: string) => void;
 }) {
-  const [temDeficiencia, setTemDeficiencia] = useState<RespostaSimNao>("Não");
+  const [temDeficiencia, setTemDeficiencia] = useState<RespostaSimNao | "">("");  // nada marcado até a pessoa tocar
   const [dataLaudo, setDataLaudo] = useState<string>("");
 
   useEffect(() => {
@@ -2221,6 +2377,7 @@ function CampoInicioDinamico({
               accessibilityRole="button"
               accessibilityLabel={op}
               accessibilityState={{ selected: selecionado }}
+              testID={`trilha-campo-${campo.key}-${op}`}
             >
               <Text style={[styles.ritmoTxt, selecionado && styles.ritmoTxtOn]}>
                 {op}
@@ -2261,6 +2418,7 @@ function CampoInicioDinamico({
                 accessibilityRole="button"
                 accessibilityLabel={`Deficiência ${resp}`}
                 accessibilityState={{ selected: ativo }}
+                testID={`trilha-campo-${campo.key}-${resp}`}
               >
                 <Text style={[styles.ritmoTxt, ativo && styles.ritmoTxtOn]}>
                   {resp}
@@ -2269,6 +2427,7 @@ function CampoInicioDinamico({
             );
           })}
         </View>
+        {temDeficiencia === "Sim" && <Text style={styles.campoLabel}>Data do primeiro laudo</Text>}
         {temDeficiencia === "Sim" && (
           <TextInput
             value={dataLaudo}
@@ -2280,12 +2439,34 @@ function CampoInicioDinamico({
               dataLaudo.trim().length === 0 && styles.inputPendente,
             ]}
             accessibilityLabel="Data do primeiro laudo da deficiência"
+            testID={`trilha-campo-${campo.key}-data`}
           />
         )}
       </View>
     );
   }
 
+  const opcoes = OPCOES_CAMPO[campo.key];
+  if (opcoes) {
+    const outro = opcoes.includes("Outro") && !!valor && !opcoes.slice(0, -1).includes(valor);
+    return (
+      <View style={{ gap: 8 }}>
+        <View style={[styles.ritmoLinha, { flexWrap: "wrap" }]}>
+          {opcoes.map((op) => {
+            const on = op === "Outro" ? outro : valor === op;
+            return (
+              <Pressable key={op} onPress={() => onChangeValor(op === "Outro" ? "Outro: " : op)} style={[styles.ritmoBtn, { flexGrow: 1, flexBasis: 130 }, on && styles.ritmoBtnOn]}
+                accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={op} testID={`trilha-campo-${campo.key}-${op}`}>
+                <Text style={[styles.ritmoTxt, on && styles.ritmoTxtOn]}>{op}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        {outro ? <TextInput value={valor.replace(/^Outro: ?/, "")} onChangeText={(t) => onChangeValor(`Outro: ${t}`)} placeholder="Escreva qual" placeholderTextColor={colors.muted}
+          style={styles.input} accessibilityLabel={`${campo.label}: outro`} testID={`trilha-campo-${campo.key}-outro`} /> : null}
+      </View>
+    );
+  }
   const pendente = valor.trim().length === 0;
   return (
     <TextInput
@@ -2301,32 +2482,6 @@ function CampoInicioDinamico({
   );
 }
 
-const PERFIS_OPCOES: {
-  id: PerfilAposentei;
-  titulo: string;
-  foco: string;
-}[] = [
-  {
-    id: "consumidor",
-    titulo: "Consumidor",
-    foco: "Acompanhe sua análise, documentos e próximos passos de forma simples.",
-  },
-  {
-    id: "escritorio_advogado",
-    titulo: "Escritório / Advogado",
-    foco: "Organize casos, vínculos, conferências, recursos, CRM e pareceres.",
-  },
-  {
-    id: "contador",
-    titulo: "Contador",
-    foco: "Confira documentos, vínculos, serviços fiscais e rotinas com agilidade.",
-  },
-  {
-    id: "empresa",
-    titulo: "Empresa",
-    foco: "Gerencie PPP, períodos, serviços fiscais e rotinas administrativas.",
-  },
-];
 
 const PERFIL_LABEL: Record<PerfilAposentei, string> = {
   consumidor: "Consumidor",
@@ -2502,30 +2657,6 @@ function BlocosServicosPorFinalidade({
         </Text>
       </View>
 
-      <View style={styles.perfisGrid}>
-        {PERFIS_OPCOES.map((p) => {
-          const ativo = perfil === p.id;
-          return (
-            <Pressable
-              key={p.id}
-              testID={`perfil-btn-${p.id}`}
-              onPress={() => onSelecionarPerfil(p.id)}
-              style={[styles.perfilCard, ativo && styles.perfilCardOn]}
-              accessibilityRole="button"
-              accessibilityLabel={p.titulo}
-              accessibilityState={{ selected: ativo }}
-            >
-              <Text
-                style={[styles.perfilNome, ativo && styles.perfilNomeOn]}
-              >
-                {p.titulo}
-              </Text>
-              <Text style={styles.perfilFoco}>{p.foco}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
       <View style={styles.filtroLinha}>
         <TextInput
           testID="servicos-busca"
@@ -2536,19 +2667,6 @@ function BlocosServicosPorFinalidade({
           style={styles.buscaInput}
           accessibilityLabel="Buscar por assunto"
         />
-        <Pressable
-          testID="servicos-escopo-perfil"
-          onPress={onAlternarEscopo}
-          style={styles.filtroBtn}
-          accessibilityRole="button"
-          accessibilityLabel={
-            apenasDoPerfil ? "Mostrar todos" : "Mostrar do perfil"
-          }
-        >
-          <Text style={styles.filtroBtnTxt}>
-            {apenasDoPerfil ? "Do perfil" : "Todos"}
-          </Text>
-        </Pressable>
       </View>
 
       <View style={styles.gruposStack}>
@@ -2601,6 +2719,7 @@ function BlocosServicosPorFinalidade({
                       >
                         <View style={styles.topoFlex}>
                           <Text style={styles.servicoTitulo}>{item.nome}</Text>
+                          {item.perfisAtendidos.includes(perfil) ? <Text style={styles.perfilAtivoBadge} testID={`servico-indicado-${item.slug}`}>Para o seu perfil</Text> : null}
                           <Text style={styles.tagBaseSutil}>
                             {item.origemBase === "incluso"
                               ? "Disponível"
@@ -2727,7 +2846,11 @@ function CartaoTrilha({
   onCancelarConfirmacaoProtocolo,
   onConfirmarEnvioProtocolo,
   onConcluirServico,
+  vista,
+  onIrEtapa,
 }: {
+  vista: VistaExtra | null;
+  onIrEtapa: (id: EtapaTrilha | VistaExtra) => void;
   casoId: string;
   servicoAtual: ServicoAposenteiItem;
   perfil: PerfilAposentei;
@@ -2857,27 +2980,29 @@ function CartaoTrilha({
     valoresServico.consentimento_dados_sensiveis ===
     TERMO_CONSENTIMENTO_SAUDE_VERSAO;
 
+  const etapas = etapasDoServico(servicoAtual, perfil);
+  const iEtapa = etapas.findIndex((e) => e.id === etapaAtiva);
   return (
     <View style={styles.cardSutil} testID="trilha-servico-selecionado">
       <View style={styles.topoFlex}>
         <Text style={styles.tituloSecao}>{servicoAtual.nome}</Text>
         <Text style={styles.metaProgresso}>
-          Início {estadoTrilha.obrigatoriosPreenchidos}/
-          {estadoTrilha.totalObrigatorios} · Fim{" "}
-          {estadoTrilha.itensFimConferidos}/{estadoTrilha.totalFim}
+          Dados iniciais {estadoTrilha.obrigatoriosPreenchidos}/{estadoTrilha.totalObrigatorios} · Conferência {estadoTrilha.itensFimConferidos}/{estadoTrilha.totalFim}
         </Text>
       </View>
 
-      <AbasEtapa etapaAtiva={etapaAtiva} />
+      <AbasEtapa etapas={etapas} etapaAtiva={etapaAtiva} vista={vista} onIr={onIrEtapa} />
+      {vista ? <VistaEtapa etapas={etapas} casoId={casoId} vista={vista} onIr={onIrEtapa} /> : null}
+      {vista ? null : (<>
       {etapaAtiva !== "inicio" ? (
         <Pressable
           testID="etapa-voltar"
-          onPress={() => onNavegarEtapa(etapaAtiva === "fim" ? "meio" : "inicio")}
+          onPress={() => onIrEtapa(etapas[iEtapa - 1].id)}
           style={styles.etapaVoltar}
           accessibilityRole="button"
           accessibilityLabel="Voltar à etapa anterior"
         >
-          <Text style={styles.etapaVoltarTxt}>← Voltar para {etapaAtiva === "fim" ? "o Meio" : "o Início"}</Text>
+          <Text style={styles.etapaVoltarTxt}>← Voltar para {etapas[iEtapa - 1]?.rotulo}</Text>
         </Pressable>
       ) : null}
 
@@ -2906,7 +3031,6 @@ function CartaoTrilha({
       {passoAtual && (
         <View style={styles.passosCaixa}>
           <Text style={styles.passosTitulo}>
-            Passo {passoAtual.ordem} de {servicoAtual.passosDetalhados.length}:{" "}
             {passoAtual.titulo}
           </Text>
           <Text style={styles.passoDetalhe}>{passoAtual.detalhe}</Text>
@@ -2919,46 +3043,21 @@ function CartaoTrilha({
             Informe os dados iniciais para começar:
           </Text>
           {casoId.trim() ? (
-            <View style={styles.leituraCaixa}>
-              <Text style={styles.leituraTitulo}>Anexar e preencher</Text>
-              <Text style={styles.leituraLinha}>
-                <Text style={styles.leituraDestaque}>Documento: </Text>
-                {servicoAtual.leituraDocumento.documentoNecessario}
-              </Text>
-              <EnviarDoc kind={kindDoc} caso={casoId} onSent={() => { preencherComDocumentos(); }} testID="trilha-anexar" />
-              <Pressable onPress={preencherComDocumentos} style={styles.toggleCritico} testID="trilha-preencher-docs" accessibilityRole="button">
-                <Text style={styles.toggleCriticoTxt}>Preencher com os documentos já enviados</Text>
-              </Pressable>
-              {preenchidosDoc.length ? (
-                <Text style={styles.leituraLinha} testID="trilha-preenchidos">
-                  Preenchido pelo documento, confira: {preenchidosDoc.join("; ")}.
-                </Text>
-              ) : null}
-              {erroDoc ? <Text style={styles.leituraLinha}>{erroDoc}</Text> : null}
-            </View>
+            <AutoPreenchimento casoId={casoId} principal={kindDoc} documento={servicoAtual.leituraDocumento.documentoNecessario}
+              onLido={preencherComDocumentos} preenchidos={preenchidosDoc} erro={erroDoc} />
           ) : null}
           {camposEfetivos.map((campo) => {
             const val = valoresServico[campo.key] || "";
-            const pendente = val.trim().length === 0;
+            const pendente = campoPendente(val);
             return (
-              <View key={campo.key} style={{ gap: 4 }}>
-                <View style={styles.topoFlex}>
-                  <Text style={styles.campoLabel}>{campo.label}</Text>
-                  <Text
-                    style={[
-                      styles.statusCampo,
-                      !pendente && styles.statusCampoOk,
-                    ]}
-                  >
-                    {pendente ? "Pendente" : "Preenchido"}
-                  </Text>
-                </View>
+              <BalaoCampo key={campo.key} id={campo.key} titulo={campo.label} ajuda={AJUDA_CAMPO[campo.key] || campo.placeholder}
+                pendente={campoPendente(val)}>
                 <CampoInicioDinamico
                   campo={campo}
                   valor={val}
                   onChangeValor={(novoVal) => onChangeCampo(campo.key, novoVal)}
                 />
-              </View>
+              </BalaoCampo>
             );
           })}
 
@@ -3218,14 +3317,13 @@ function CartaoTrilha({
 
           {temCamposPendentes && (
             <Text style={styles.avisoCampoApoio}>
-              Preencha os campos iniciais antes de avançar
-              final.
+              Preencha os campos iniciais antes de avançar.
             </Text>
           )}
 
           <Pressable
             disabled={salvando || temCamposPendentes}
-            onPress={() => onAvancarEtapa("fim")}
+            onPress={() => (etapas.some((e) => e.id === "painel") ? onIrEtapa("painel") : onAvancarEtapa("fim"))}  // previdenciário: passa pelo Resumo do caso
             style={[
               styles.btnPrimario,
               (salvando || temCamposPendentes) && styles.btnDesabilitado,
@@ -3381,6 +3479,7 @@ function CartaoTrilha({
       <View style={styles.escopoCaixa}>
         <Text style={styles.escopoTxt}>{AVISO_ESCOPO_APOSENTEI}</Text>
       </View>
+      </>)}
     </View>
   );
 }
@@ -3412,7 +3511,7 @@ export function AposenteiTelaServicosTrilha({
   const [ritmo, setRitmo] = useState<RitmoUsuario>(
     jaPossuiContaCadastrada ? "ativo" : "novo"
   );
-  const [apenasDoPerfil, setApenasDoPerfil] = useState<boolean>(true);
+  const [apenasDoPerfil, setApenasDoPerfil] = useState<boolean>(false);  // tabela única por área; compatíveis com o perfil no topo
   const [busca, setBusca] = useState<string>("");
   const [slugSelecionado, setSlugSelecionado] = useState<string>(
     CATALOGO_SERVICOS_APOSENTEI.some((x) => x.slug === servicoInicial) ? String(servicoInicial) : CATALOGO_SERVICOS_APOSENTEI[0].slug
@@ -3439,6 +3538,7 @@ export function AposenteiTelaServicosTrilha({
   );
   const [saldoCreditos, setSaldoCreditos] = useState<number | null>(null);
 
+  const [vista, setVista] = useState<VistaExtra | null>(null);  // etapas 4 a 7 (Tempo, Salários, Painel, Planejamento) dentro da trilha
   const [etapaAtiva, setEtapaAtiva] = useState<EtapaTrilha>(
     jaPossuiContaCadastrada ? "meio" : "inicio"
   );
@@ -4045,6 +4145,7 @@ export function AposenteiTelaServicosTrilha({
   const selecionarServico = useCallback(
     (item: ServicoAposenteiItem) => {
       selecionarServicoPorSlug(item.slug);
+      setVista(null);
       if (isLayoutWeb) trilhaAoTopo();
       if (!isLayoutWeb) {
         requestAnimationFrame(() =>
@@ -4103,6 +4204,8 @@ export function AposenteiTelaServicosTrilha({
         );
         return;
       }
+      // sequência: depois do Início vêm Tempo e Salários (previdenciário) antes dos Dados complementares
+      if (etapaAtiva === "inicio" && proxima === "meio" && (perfil === "consumidor" || perfil === "escritorio_advogado")) setVista("periodos");
       void persistirTrilha(
         proxima,
         false,
@@ -4117,6 +4220,8 @@ export function AposenteiTelaServicosTrilha({
       valoresServico,
       checklistServico,
       modoEfetivo,
+      etapaAtiva,
+      perfil,
     ]
   );
 
@@ -4290,31 +4395,19 @@ export function AposenteiTelaServicosTrilha({
               onCancelarConfirmacaoProtocolo={cancelarConfirmacaoProtocolo}
               onConfirmarEnvioProtocolo={protocolarOuConsultar}
               onConcluirServico={concluirEtapaServico}
+              vista={vista}
+              onIrEtapa={(id) => {
+                if (id === "fim" && vista === "painel") { setVista(null); avancarEtapa("fim"); }  // Resumo do caso → serviço: grava o avanço
+                else if (id === "inicio" || id === "meio" || id === "fim") { setVista(null); navegarEtapa(id); }
+                else setVista(id);
+                trilhaAoTopo();
+              }}
             />
             {servicoAtual.apuracaoTetoDocumental && fonteIndices ? (
               <Text testID="trilha-indices-auto" style={{ fontSize: fontSize.sm, color: colors.onSurface, backgroundColor: colors.warningContainer, padding: spacing.sm, borderRadius: radius.md, overflow: "hidden" }}>
                 💡 {fonteIndices} Você pode corrigir os valores; o que digitar não é trocado.
               </Text>
             ) : null}
-            <Text style={styles.seqTitulo}>Sequência do pedido</Text>
-            {([
-              ["periodos", "/periodos", "Tempo de contribuição", "Vínculos e períodos", "clock-time-four-outline", colors.brandPrimary],
-              ["salarios", "/salarios", "Salários de contribuição", "Mês a mês e em lote", "cash-multiple", colors.success],
-              ["painel", "/painel-caso", "Painel do caso", "Resumo e pedido guiado no Meu INSS", "clipboard-check-outline", colors.warning],
-            ] as const).map(([id, rota, t, sub, ic, cor], k) => (
-              <Pressable key={id} testID={`trilha-abrir-${id}`} accessibilityRole="button" accessibilityLabel={t}
-                onPress={() => router.push({ pathname: rota, params: { caso: casoId } } as never)}
-                style={({ pressed }) => [styles.seqCard, pressed && { opacity: 0.85 }]}>
-                <View style={[styles.seqIc, { backgroundColor: colors.surfaceSecondary }]}>
-                  <MaterialCommunityIcons name={ic} size={28} color={cor} />
-                </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.seqT}>{k + 1}. {t}</Text>
-                  <Text style={styles.seqSub}>{sub}</Text>
-                </View>
-                <MaterialCommunityIcons name="chevron-right" size={28} color={cor} />
-              </Pressable>
-            ))}
             {casoId !== "meu-caso" ? (
               <IntegraNaTrilha casoId={casoId} codigo={resolverCodigoBackendServico(servicoAtual)} />
             ) : null}
@@ -4459,6 +4552,7 @@ const styles = StyleSheet.create({
     borderColor: colors.brandPrimary,
   },
   ritmoTxt: {
+    textAlign: "center",
     fontSize: fontSize.sm,
     fontWeight: "700",
     color: colors.onSurface,
@@ -4851,7 +4945,9 @@ const styles = StyleSheet.create({
   },
   etapasRotulo: { fontSize: 12, fontWeight: "800", color: colors.muted, textTransform: "uppercase", letterSpacing: 0.5 },
   etapasLinha: { flexDirection: "row", alignItems: "flex-start" },
-  etapaItem: { alignItems: "center", gap: 4, width: 64 },
+  balaoCampo: { gap: 6, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignSelf: "stretch" },
+  autoDoc: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  etapaItem: { alignItems: "center", gap: 4, width: 116, minHeight: 44 },
   etapaTraco: { flex: 1, height: 2, marginTop: 15, backgroundColor: colors.border },
   etapaTracoOn: { backgroundColor: colors.brandPrimary },
   etapaBola: {
@@ -4881,12 +4977,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   btnPeriodosTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
-  seqTitulo: { fontSize: fontSize.base, fontWeight: "700", color: colors.muted, marginTop: spacing.md },
-  seqCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 84, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.surface, shadowColor: "#000", shadowOpacity: 0.06, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
-  seqIc: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center" },
-  seqT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
-  seqSub: { fontSize: fontSize.base, color: colors.muted },
   etapaVoltar: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   etapaVoltarTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
 

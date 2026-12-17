@@ -1276,13 +1276,19 @@ def _ia_guard():
 
 async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: Optional[list] = None) -> str:
     _ia_guard()
-    """Leitura de fotos e PDFs de documentos. Usa a chave Gemini própria da equipe, se houver; senão (ou se falhar) a IA da plataforma (Claude)."""
+    """Leitura de fotos e PDFs: 1º a chave Gemini própria da equipe (se houver); se falhar, a IA da plataforma (chave Emergent)."""
     from ia_compat.chat import LlmChat, UserMessage, FileContentWithMimeType, ImageContent
     files = [(image_bytes, mime)] + list(extra or [])
     chave = _hashlib.sha256(b"".join(_hashlib.sha256(b).digest() for b, _ in files) + prompt.encode()).hexdigest()
     salvo = await db.leitura_cache.find_one({"_id": chave}, {"out": 1})
     if salvo and salvo.get("out"):  # o mesmo arquivo com o mesmo pedido já foi lido: resposta na hora
         return salvo["out"]
+    own = await _gemini_own_key()
+    if own:
+        out = await _ler_gemini_proprio(own, files, prompt)
+        if out:
+            await db.leitura_cache.update_one({"_id": chave}, {"$set": {"out": out, "em": now_utc()}}, upsert=True)
+            return out
     imgs, textos = [], []
     for b, m in files:
         im, tx = await run_in_threadpool(_vision_prep, b, m)
@@ -1292,7 +1298,7 @@ async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: O
     texto_pdf = ("\n\nTEXTO DO PDF (camada de texto do arquivo, fiel ao documento; a imagem anexa é só a 1ª página — use o texto para ler todas as páginas):\n"
                  + "\n\n".join(textos)[:80000]) if textos else ""
     chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"vision_{uuid.uuid4().hex[:8]}", system_message=SYSTEM_PROMPT).with_model(*PLATFORM_MODEL)
-    try:  # IA da plataforma primeiro
+    try:  # 2ª opção: IA da plataforma (chave Emergent)
         r = await chat.send_message(UserMessage(text=prompt + texto_pdf, file_contents=[ImageContent(base64.b64encode(x).decode()) for x in imgs[:12]]))
         out = (r.text if hasattr(r, "text") else str(r)).strip()
         if not out:
@@ -1301,13 +1307,15 @@ async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: O
         await db.leitura_cache.update_one({"_id": chave}, {"$set": {"out": out, "em": now_utc()}}, upsert=True)
         return out
     except Exception as e:
-        erro = e
         if _ia_sem_saldo(e):
             await _ia_saldo_acabou(e)
-    own = await _gemini_own_key()
-    if not own:
-        raise erro
-    import tempfile  # reserva: Gemini próprio da equipe lê o arquivo original (PDF inteiro ou foto)
+        raise
+
+
+async def _ler_gemini_proprio(own: str, files: list, prompt: str) -> Optional[str]:
+    """Leitura pela chave Gemini própria (1ª opção). Devolve None se falhar, para seguir na IA da plataforma."""
+    from ia_compat.chat import LlmChat, UserMessage, FileContentWithMimeType
+    import tempfile  # 1ª opção: Gemini próprio da equipe lê o arquivo original (PDF inteiro ou foto)
     ext_map = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf"}
     tmps = []
     try:
@@ -1320,16 +1328,19 @@ async def _analyze_image_ai(image_bytes: bytes, mime: str, prompt: str, extra: O
         r = await g.send_message(UserMessage(text=prompt, file_contents=[FileContentWithMimeType(file_path=p, mime_type=m) for p, m in tmps]))
         out = (r.text if hasattr(r, "text") else str(r)).strip()
         if out:
-            await _ia_registrar("gemini", GEMINI_OWN_MODEL, True, "Leitura de documento (reserva)", 0, True)
+            await _ia_registrar("gemini", GEMINI_OWN_MODEL, True, "Leitura de documento (Gemini próprio, 1ª opção)", 0, True)
             return out
         raise RuntimeError("resposta vazia")
     except Exception as e:
         await _gemini_own_failed(e)
-        raise erro
+        logger.warning("leitura: Gemini próprio falhou, segue para a IA da plataforma: %s", e)
+        return None
     finally:
         for p, _ in tmps:
             with suppress(Exception):
                 os.unlink(p)
+
+
 
 
 @api.post("/ai/ask")
@@ -11660,6 +11671,11 @@ async def _case_event(case_id: str, office_id: str, kind: str, ref: str, author_
 class CaseIn(BaseModel):
     title: str = Field(min_length=2, max_length=160)
     client_id: Optional[str] = None
+    processo: str = Field(default="", max_length=60)
+
+
+class CaseProcessoIn(BaseModel):
+    processo: str = Field(default="", max_length=60)
 
 
 class VersionIn(BaseModel):
@@ -11688,9 +11704,21 @@ async def case_create(body: CaseIn, ctx=Depends(office_ctx)):
     if body.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": body.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
     cid = f"cs_{uuid.uuid4().hex[:12]}"
-    await db.office_cases.insert_one(_repo(ctx).doc({"case_id": cid, "client_id": body.client_id, "title": body.title.strip(), "created_at": now_utc(), "created_by": ctx["user_id"]}))
+    await db.office_cases.insert_one(_repo(ctx).doc({"case_id": cid, "client_id": body.client_id, "title": body.title.strip(), "processo": body.processo.strip(), "created_at": now_utc(), "created_by": ctx["user_id"]}))
     await _case_event(cid, ctx["office_id"], "caso.criado", cid, ctx["user_id"])
     return {"case_id": cid}
+
+
+@api.put("/office/cases/{case_id}/processo")
+async def case_processo(case_id: str, body: CaseProcessoIn, ctx=Depends(office_ctx)):
+    """Número do processo do caso: com ele as publicações do DJEN se ligam sozinhas ao cliente e ao caso."""
+    num = body.processo.strip()
+    if num and len(re.sub(r"\D", "", num)) not in (15, 20):
+        raise HTTPException(status_code=422, detail={"texto": "Número do processo inválido. Use o padrão do CNJ, com 20 dígitos (ex.: 0010423-88.2024.5.02.0001)."})
+    r = await db.office_cases.update_one(_repo(ctx).f({"case_id": case_id}), {"$set": {"processo": num, "updated_at": now_utc(), "updated_by": ctx["user_id"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True, "processo": num}
 
 
 @api.get("/office/cases")
@@ -15496,9 +15524,17 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
     try:
         if natureza == "nativo":  # PDF com texto: lê o texto inteiro (até 40 páginas), mais fiel que a imagem
             from ia_compat.chat import LlmChat, UserMessage
-            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"leit_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
-            r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
-            raw = r.text if hasattr(r, "text") else str(r)
+            own, raw = await _gemini_own_key(), ""
+            if own:  # 1ª opção: chave Gemini própria; se falhar, a chave Emergent
+                try:
+                    r = await LlmChat(api_key=own, session_id=f"leit_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model("gemini", GEMINI_OWN_MODEL).send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
+                    raw = r.text if hasattr(r, "text") else str(r)
+                except Exception as e:
+                    await _gemini_own_failed(e)
+            if not raw.strip():
+                chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"leit_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
+                r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
+                raw = r.text if hasattr(r, "text") else str(r)
         else:
             raw = await _analyze_image_ai(data, mime, f"{LEITURA_SYSTEM}\n\n{prompt}")
     except Exception as e:

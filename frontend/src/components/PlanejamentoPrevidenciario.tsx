@@ -24,7 +24,7 @@ function CampoValor({ valor, onValor, placeholder, testID, style }: { valor: num
 }
 
 /** Planejamento previdenciário: foco em quando vai se aposentar, quanto vai receber e quanto contribuir até lá, comparando cenários. */
-export function PlanejamentoPrevidenciario({ casoId }: { casoId: string }) {
+export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: string; aoIrTempo?: () => void }) {
   const router = useRouter();
   const url = `/casos/${encodeURIComponent(casoId)}/planejamento`;
   const [d, setD] = useState<Plano | null>(null);
@@ -77,7 +77,7 @@ export function PlanejamentoPrevidenciario({ casoId }: { casoId: string }) {
       {d.falta.length ? (
         <View style={s.card} testID="plan-falta">
           <Text style={s.erro}>Para planejar, informe em Tempo de contribuição: {d.falta.join(", ")}.</Text>
-          <Pressable onPress={() => router.push({ pathname: "/periodos", params: { caso: casoId } } as never)} style={s.bt} testID="plan-ir-periodos" accessibilityRole="button">
+          <Pressable onPress={() => (aoIrTempo ? aoIrTempo() : router.push({ pathname: "/periodos", params: { caso: casoId } } as never))} style={s.bt} testID="plan-ir-periodos" accessibilityRole="button">
             <Text style={s.btT}>Abrir Tempo de contribuição</Text>
           </Pressable>
         </View>

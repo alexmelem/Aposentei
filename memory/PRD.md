@@ -920,3 +920,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Aviso 3 dias: _djen_aviso_3dias (e-mail + aviso no app, uma vez, campo aviso3d_em). Relay v3: UA não-navegador (CNJ redirecionava p/ HTML PJe com Mozilla).
 - DJEN resumo do dia (DjenResumo, novas_hoje) e prazo no calendário do celular (expo-calendar/legacy, agenda.ts).
 - DJEN: vínculo publicação→cliente/caso por dígitos do processo (_djen_vinculos); clique automático diário (buscaAutomaticaDoDia, chave aposentei_djen_auto_dia, 1 tentativa/dia).
+- Trilha com 7 etapas tocáveis (Início/Meio/Fim/Tempo/Salários/Painel/Planejamento) embutidas (VistaEtapa); PainelCasoConteudo em src/components/PainelCaso.tsx; escritório web ≥1024 menu à esquerda (BarraInferior lateral); número do processo no caso (PUT /office/cases/{id}/processo, ProcessoCaso).
+- Trilha: balões com lâmpada de orientação (AJUDA_CAMPO), opções por toque (OPCOES_CAMPO), autopreenchimento recolhido com 1 anexo por documento (AutoPreenchimento). Catálogo: tabela única por área sem repetir, compatíveis com o perfil no topo (selo 'Para o seu perfil'), sem seletor de perfil.
+- Trilha sem 'Meio/Fim': etapas = Início, Tempo, Salários, Dados complementares/Dados da empresa, Resumo do caso, [Cenários], <nome do serviço> (etapasDoServico).
+- Leitura de documentos por IA: 1º chave Gemini própria (app_settings gemini_own), 2º chave Emergent (_analyze_image_ai/_ler_gemini_proprio e leitura de PDF com texto).

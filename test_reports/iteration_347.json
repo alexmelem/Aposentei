@@ -1,0 +1,44 @@
+{
+  "summary": "FRONTEND ONLY, 390 and 1920. The consumer home catalog and the office /trilha catalog (blocos-servicos-finalidade) work: no perfil-btn-* or servicos-escopo-perfil, 0 repeated names (25 cards for the consumer, 31 for the office), and in every area the compatible services come first with the servico-indicado-{slug} badge. Início step: every field sits in its own trilha-balao-{key} with a 44x44 lamp whose trilha-ajuda-{key}-texto opens on tap. Sexo and Deficiência are tap-only, and Sim shows the 'Data do primeiro laudo' field. ponto_revisao, assunto_caso and tipo_emissao_fiscal are tap buttons, and Outro opens a text input. Autopreenchimento starts collapsed and opens cnis, ctps, ppp, carta_inss and rg, each with Câmera/Galeria/PDF. The essential document comes first (CNIS normally, PPP for tempo-especial). trilha-preencher-docs shows when open. Planejamento: plan-ir-periodos switches to trilha-vista-periodos and etapa-periodos-atual on the same URL. The 'Planejamento' and 'Painel do caso' labels stay on 1 line at 92px. No horizontal scroll at 390 or 1920. Open issues: the balloon layout (inputs of different widths, status pill not right-aligned, the lamp text pushes the status down); the office Serviços tab (office-familia-*) still lists only compatible services with no badge; the extra areas are filtered by profile; and some copy/status details.",
+  "backend_issues": {"critical": [], "minor": [{"endpoint": "POST /api/office/djen/coletar", "issue": "Returns 424 in the console on the office screen (DJEN is external and was out of scope here)."}]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "balaoCampo style (AposenteiTelaServicosTrilha.tsx:~4935)", "issue": "balaoCampo uses flexWrap:'wrap' on a column container. Each flex line then takes the width of its content, so children do not stretch. Inputs end up with different widths (data_nascimento 270px, base_cnis 298px in a 324px balloon; at 1920 the Competência input is about half width). The Pendente/Preenchido pill is not right-aligned and Sexo buttons stay narrow (93px) while Deficiência buttons stretch. Fix: remove flexWrap from balaoCampo.", "testID": "trilha-balao-*", "priority": "MEDIUM"},
+      {"component": "Lampada (AposenteiTelaServicosTrilha.tsx:2025-2037)", "issue": "The help text is rendered inside the header row (topoFlex), between the lamp and the status. When it opens, the 'Pendente/Preenchido' pill wraps below the orange help box. Render the text outside the header row, below the label line.", "testID": "trilha-ajuda-{key}-texto", "priority": "MEDIUM"},
+      {"component": "CampoInicioDinamico deficiencia", "issue": "'Sim' with no laudo date already shows 'Preenchido' (value 'Sim'). Before any tap, 'Não' is highlighted (initial state 'Não') while the status says Pendente, which is inconsistent.", "testID": "trilha-campo-deficiencia_laudo-Sim", "priority": "LOW"},
+      {"component": "Option buttons with Outro", "issue": "Tapping 'Outro' sets the value to 'Outro: ', so the balloon shows 'Preenchido' and the step can advance with nothing written.", "testID": "trilha-campo-assunto_caso-Outro", "priority": "LOW"},
+      {"component": "AutoPreenchimento collapsed text (line ~2059)", "issue": "The copy breaks: '...documentos probatórios do caso. e preencher sozinho.' because documentoNecessario already ends with a period.", "testID": "trilha-autopreenchimento-abrir", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Office Serviços tab (/escritorio > office-tab-Serviços)", "issue": "This tab uses its own list (office-familia-*), not blocos-servicos-finalidade. It still shows only the compatible services (Emissão Fiscal area 9 vs 11 in the catalog) and has no servico-indicado badge. If requirement (4) applies to this tab too, it is not implemented there. The new catalog is only on the consumer home and on /trilha.", "affected_testIDs": ["office-servicos-lista", "office-familia-rotina_e_escritorio"]},
+      {"flow": "Catalog extra areas (FAMILIAS_EXTRAS: beneficios_e_planejamento, pecas_judiciais, folha_e_fiscalizacao)", "issue": "They come from atalhosDoPerfil, so they are filtered by profile (Benefícios has 4 items for the consumer, 6 for the office) and never get the 'Para o seu perfil' badge. This goes against 'every area lists all services'.", "affected_testIDs": ["familia-beneficios_e_planejamento"]}
+    ],
+    "design_issues": [
+      {"screen": "Trilha Início", "issues": ["Lamp falls back to the placeholder when AJUDA_CAMPO has no entry, so the help shown is weak: data_evento_teto 'Vazio = hoje', aliquota_teto 'Ex.: 14', selic_estimada_pct 'Ex.: 5.40'; historico_resumo and item_conferencia also have no help text.", "ritmoTxt has no textAlign:'center'. A wrapped option ('Guia de recolhimento') is left-aligned in its button.", "The deficiency balloon label 'Deficiência e data do primeiro laudo' still names two pieces of information. Consider 'Possui deficiência?' with the laudo date in its own balloon."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter341_djen.py", "/app/backend/tests/ui_seed_iter345_vinculo.py"],
+  "action_items": [
+    "Remove flexWrap:'wrap' from styles.balaoCampo so inputs, buttons and the status pill fill the balloon width.",
+    "Lampada: render the help text below the header row, not inside topoFlex, so the status pill stays on the label line.",
+    "Deficiência: show Pendente until a laudo date is given when Sim is chosen, and do not pre-highlight 'Não' before a choice.",
+    "Option fields: treat an empty 'Outro: ' as pending.",
+    "Fix the AutoPreenchimento collapsed copy (strip the trailing period from documentoNecessario before ' e preencher sozinho').",
+    "Decide whether the office Serviços tab (office-familia-*) must also list all services with compatible ones first and the badge. Today it only lists compatible ones.",
+    "Make the FAMILIAS_EXTRAS areas follow the same rule (all services, compatible first, with badge), or document that they are profile-specific.",
+    "Add AJUDA_CAMPO entries for data_evento_teto, aliquota_teto, selic_estimada_pct, historico_resumo and item_conferencia, and add textAlign:'center' to ritmoTxt."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is 5125 lines and should be split (catalog, trilha fields, AutoPreenchimento, styles).",
+    "BlocosServicosPorFinalidade still receives the unused props onSelecionarPerfil and onAlternarEscopo, and apenasDoPerfil is now dead state.",
+    "The 'Outro' option testID (trilha-campo-X-Outro) and its input (trilha-campo-X-outro) differ only by letter case, which makes them easy to confuse."
+  ],
+  "updated_files": ["/app/frontend/src/screens/AposenteiTelaServicosTrilha.tsx (added testIDs only: trilha-campo-{key}-{Masculino|Feminino}, trilha-campo-deficiencia_laudo-{Sim|Não}, trilha-campo-deficiencia_laudo-data)"],
+  "success_rate": {"backend": "N/A", "frontend": "85%"},
+  "seed_data_creation": "ui_setup_iter341_djen.py setup and ui_seed_iter345_vinculo.py seed were run, then cleaned (clean ok). The consumer token came from POST /api/auth/senha/entrar; only Início field values were typed in the UI and none were saved.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Consumer: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} and set localStorage inss_facil_token=JSON.stringify(token). The home '/' shows blocos-servicos-finalidade plus the trilha. Office: ui_setup_iter341_djen.py setup + ui_seed_iter345_vinculo.py seed. Open /trilha?caso=case_TEST_i345ui&perfil=escritorio_advogado&servico={slug} directly; servico can be leitura-cnis-e-vinculos, tempo-especial-e-ppp, recurso-pericia-e-parecer or emissao-fiscal-e-guias. Step testIDs take the suffix -atual/-feita, so use [data-testid^=\"etapa-X\"]. The office home '/' is 'Painel do escritório' with no catalog. The office Serviços tab is /escritorio > office-tab-Serviços (office-familia-*).",
+  "rca_of_issue": "Balloon misalignment: styles.balaoCampo has flexWrap:'wrap' on a column. With wrapping, the flex line's cross size is the widest child, so align-items:stretch only stretches to that size and not to the balloon width. The lamp text pushes the status down because it is a width:100% child of the header row (topoFlex, flexWrap wrap)."
+}

@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { Segmentado } from "@/src/components/ui/Abas";
 import { BarraInferior } from "@/src/components/BarraInferior";
+import { ProcessoCaso } from "@/src/components/office/ProcessoCaso";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -148,8 +149,14 @@ export default function Escritorio() {
   const atual = areas.find(([, , ts]) => ts.includes(tab));
   const subs = atual && atual[2].length > 1 ? atual[2] : null;
   const subRotulo = (t: string) => (t === atual?.[0] ? "Cadastro" : SUB_LABEL[t]);  // a subseção nunca repete o nome da área
+  // computador: o menu rápido vira o menu da esquerda; celular: barra inferior que desliza
+  const lado = width >= 1024;
+  const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: "Início do app", icone: "home-outline", testID: "office-tab-app" }, ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={atual?.[0]}
+    aoTrocar={(nome) => { setFichaCli(null); if (nome === "__app") router.replace("/(tabs)" as any); else setTab(areas.find(([n]) => n === nome)![2][0]); }} />;
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, lado && { flexDirection: "row" }]}>
+      {d && !faltaEspaco && lado ? barra : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
       <ScreenHeader title={(d?.office?.kind || perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (d?.office?.kind || perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)" as any)}
         acao={tab === "Conta" ? { texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }
           : { texto: "Ajustes", icone: "account-cog-outline", testID: "office-ajustes", onPress: () => setTab("Conta") }} />
@@ -284,6 +291,7 @@ export default function Escritorio() {
                     <Text style={styles.small}>{c.versions} versão(ões) da análise</Text>
                   </View>
                 </View>
+                <ProcessoCaso caseId={c.case_id} processo={c.processo} headers={oh(cur)} />
                 <PrimaryButton testID={`office-verify-${c.case_id}`} title={check[c.case_id] === undefined ? "Verificar integridade" : check[c.case_id] ? "Íntegro ✓" : "Adulterado ✗"}
                   variant={check[c.case_id] === false ? "danger" : "outline"}
                   onPress={() => api<any>(`/office/cases/${c.case_id}/verify`, oh(cur)).then((r) => setCheck((k) => ({ ...k, [c.case_id]: r.ok })))
@@ -317,8 +325,8 @@ export default function Escritorio() {
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
-      {d && !faltaEspaco ? <BarraInferior areas={[{ id: "__app", rotulo: "App", icone: "cellphone", testID: "office-tab-app" }, ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={atual?.[0]}
-        aoTrocar={(nome) => { setFichaCli(null); if (nome === "__app") router.replace("/(tabs)" as any); else setTab(areas.find(([n]) => n === nome)![2][0]); }} /> : null}
+      </View>
+      {d && !faltaEspaco && !lado ? barra : null}
     </View>
   );
 }

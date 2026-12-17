@@ -1,0 +1,48 @@
+{
+  "summary": "FRONTEND ONLY at 390 and 1920. Tested the consumer home trilha (teste@inssfacil.com), the lawyer office trilha (/trilha?perfil=escritorio_advogado and office-tab-Serviços > client > office-servico-tempo-especial-e-ppp) and the contabil/empresa trilha. WORKING: etapas-indicador shows 'Sequência do serviço · toque para ir' with Início, Tempo, Salários, Dados complementares, Resumo do caso and the short service name (consumer and lawyer). Contabil and empresa show Início, Dados da empresa and Emissão Fiscal. No visible 'Meio' or 'Fim' text. Header shows 'Dados iniciais x/y · Conferência a/b'. etapa-voltar reads '← Voltar para <previous step>'. Início Avançar is disabled until the required fields are filled, then opens Tempo (trilha-vista-periodos). Avançar goes Tempo → Salários → Dados complementares. Tapping any step goes to it. ✓ shows only on Início, Dados complementares and the service step. Balloons are full width (324/326 at 390, 663 at 1920). Lamps are 44x44. Option buttons are centered (equal L/R gaps). Autopreenchimento starts collapsed. No horizontal page overflow. FAILING: (1) 'Cenários' (etapa-planejamento) and the 'Planejamento' last step never appear: none of the 21 trilha services matches /planej|simulac/, and the planning services open /planejamento or /espaco-servico/planejamento-empresario outside the trilha. (2) Avançar on Dados complementares (trilha-btn-ir-fim) jumps straight to the service step and skips Resumo do caso. (3) Opening a lamp pushes the Pendente/Preenchido status below the help text and to the left. (4) In the in-trilha views the Voltar button only says '← Voltar'. (5) Step labels are cut off ('Dados complementa…', 'Restituição de Contrib…') even at 1920, and at 390 the active step is not scrolled into view. (6) Deficiência shows 'Não' as selected but the field stays Pendente.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CartaoTrilha meio > trilha-btn-ir-fim", "issue": "Avançar on 'Dados complementares' calls onAvancarEtapa('fim') and jumps to step 6, skipping step 5 'Resumo do caso' (and Cenários). Then 'Voltar para Resumo do caso' points to a step the user never saw. Reproduced for both the consumer (restituição) and the lawyer (tempo-especial). Reference: AposenteiTelaServicosTrilha.tsx:3324", "testID": "trilha-btn-ir-fim", "priority": "HIGH"},
+      {"component": "etapasDoServico planejamento", "issue": "Neither 'Cenários' (etapa-planejamento) nor the last step 'Planejamento' ever renders. The regex /planej|simulac/ matches no trilha service: the 21 services are restituicao, emissao-fiscal, isencao-ir, leitura-cnis, tempo-especial, regras-transicao, etc. Planejamento Previdenciário opens /planejamento and Planejamento do Sócio opens /espaco-servico/... outside the trilha. /trilha?servico=planejamento-empresario or simulacao-aposentadoria falls back to Restituição. Reference: AposenteiTelaServicosTrilha.tsx:2092, 3341", "testID": "etapa-planejamento", "priority": "HIGH"},
+      {"component": "Lampada in trilha-balao-*", "issue": "Tapping the lamp (trilha-ajuda-sexo) renders the width:100% help Text inside the same topoFlex row. The status pill wraps to a new line under the help text, left-aligned: right gap goes from 13px to 240px and top from 28px to 151px. The help text needs to render below the header row, outside the row. Reference: AposenteiTelaServicosTrilha.tsx:2029-2035, 3040-3050", "testID": "trilha-ajuda-sexo", "priority": "MEDIUM"},
+      {"component": "VistaEtapa Voltar", "issue": "In the Tempo, Salários, Resumo do caso and Cenários views the back button only says '← Voltar' instead of '← Voltar para <previous step>'. Reference: AposenteiTelaServicosTrilha.tsx:2151", "testID": "etapa-vista-voltar", "priority": "MEDIUM"},
+      {"component": "CampoInicioDinamico deficiencia_primeiro_laudo", "issue": "'Não' is drawn as selected by default (useState 'Não') but the value is empty, so the balloon shows 'Pendente', Dados iniciais counts 4/5 and Avançar stays disabled ('Preencha: Deficiência...'). The user has to tap the already-selected Não. Reference: AposenteiTelaServicosTrilha.tsx:2336", "testID": "trilha-campo-deficiencia_laudo-Não", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "etapas-indicador", "issues": [
+        "Step labels are truncated even at 1920 with plenty of free space: 'Dados complementa…', 'Restituição de Contrib…', 'Tempo Especial e Análi…', 'Leitura de CNIS e Grad…'. nomeCurto cuts at 22 chars and the item width is fixed at about 92px. Use a curated short name per service and allow a wider item.",
+        "At 390 the horizontal ScrollView does not scroll to the active step. After Avançar to 'Dados complementares' the active step is half cut off ('Dado / com'). Call scrollTo on change of the active step."
+      ]},
+      {"screen": "Trilha passos", "issues": [
+        "The 'Passo 1 de 3 / Passo 2 de 3 / Passo 3 de 3' box clashes with the 6-step sequence (for example 'Passo 2 de 3' on step 4 'Dados complementares').",
+        "Copy bug: 'Preencha os campos iniciais antes de avançar final.' (AposenteiTelaServicosTrilha.tsx:3316-3318)."
+      ]},
+      {"screen": "Tempo view at 1920", "issues": ["The periods table header 'Origem / Rastreabilidade' is clipped by the '+ Incluir vínculo' side column."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter341_djen.py", "/app/backend/tests/ui_seed_iter345_vinculo.py"],
+  "action_items": [
+    "Make Avançar on 'Dados complementares' follow the sequence: open the 'painel' view (and then 'planejamento'), and only reach 'fim' from the last view (consumer/advogado).",
+    "Make the planning steps reachable: either bring the planning/simulation services into the trilha catalog or change the planej regex to match a real trilha service. Otherwise etapa-planejamento and the 'Planejamento' last step are dead code.",
+    "Lampada: render the help text below the label/status row (lift the open state up or return the text separately) so the status pill stays right-aligned.",
+    "VistaEtapa: change the button text to '← Voltar para {ant.rotulo}'.",
+    "deficiencia_primeiro_laudo: start with no option selected, or write 'Não' into the value on mount.",
+    "etapas-indicador: give every service a curated short name, avoid ellipsis at desktop, and auto-scroll to the active step on mobile.",
+    "Fix the copy 'antes de avançar final.' and reconcile 'Passo x de 3' with the 6-step sequence."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is 5139 lines. Split it: the trilha components (AbasEtapa, VistaEtapa, CartaoTrilha, Lampada, AutoPreenchimento) into src/components/trilha/*.",
+    "The docblock on AbasEtapa still says 'Início, Meio e Fim'. ORDEM_BASE only tracks inicio/meio/fim, so after the user passes them, Tempo, Salários and Resumo never get ✓ while Dados complementares does (this matches the spec but looks inconsistent visually).",
+    "Navigating through the step tabs or VistaEtapa Avançar to 'meio'/'fim' uses navegarEtapa and skips the required-field validation. Only the backend gate (and the disabled conclude button) protects it.",
+    "The contabil/empresa trilha opened directly at 'Dados da empresa' with Início ✓ while Dados iniciais was 0/3. The caso in that test belonged to another office, so obterTrilha returned CS-01. Check the initial etapa when trilha load fails."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "70%"},
+  "seed_data_creation": "Ran ui_setup_iter341_djen.py setup + ui_seed_iter345_vinculo.py seed. Both were cleaned at the end. Also deleted the 2 casos_trilhas records this run created: teste@inssfacil.com meu-caso/restituicao (created 12:40:17) and case_TEST_i345ui/tempo-especial-e-ppp.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Consumer: POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} returns session_token; set localStorage inss_facil_token=JSON.stringify(token). Home '/' shows the trilha (default service Restituição). Office: ui_setup_iter341_djen.py setup + ui_seed_iter345_vinculo.py seed. Then /escritorio > office-tab-Serviços > click 'TEST_Maria Vinculo' > office-familia-vinculos_e_tempo > office-servico-tempo-especial-e-ppp opens /trilha?caso=case_TEST_i345ui&perfil=escritorio_advogado. Step testIDs take the suffix -atual/-feita (use ^=). Required tempo-especial fields: sexo, data_nascimento, deficiencia_laudo (tap Não), agente_risco, periodos_ppp. Advancing persists casos_trilhas (backend only moves forward), so delete the records you create by their exact keys. Clean at the end."
+}
