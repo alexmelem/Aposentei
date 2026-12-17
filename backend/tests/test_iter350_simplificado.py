@@ -110,6 +110,9 @@ def test_job_contabil_simplificado(contas):
     assert j.get("simplificado") is True and j.get("aviso") and len(j.get("texto") or "") > 100
     assert not j.get("peca_id")
     assert db.pecas.count_documents({"office_id": c["oid"]}) == 0
+    salvo = requests.get(f"{API}/office/cases/{cid}/relatorio-simplificado", headers=c["h"], params={"slug": "peca-judicial-recurso"}, timeout=30).json()
+    assert salvo and salvo["texto"] == j["texto"]  # continua disponível ao recarregar
+    db.relatorios_simplificados.delete_many({"office_id": c["oid"]})
 
 
 @pytest.mark.parametrize("kind", ["escritorio", "contabil", "empresa"])

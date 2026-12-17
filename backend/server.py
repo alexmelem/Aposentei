@@ -17377,7 +17377,8 @@ async def _relatorio_simplificado(fatos: str, slug: str, aviso: str) -> dict:
     from ia_compat.chat import LlmChat, UserMessage
     sysm = ("Você escreve um RELATÓRIO SIMPLIFICADO em português simples para quem não é advogado. Estrutura: 1) Resumo do caso; 2) O que os documentos mostram; "
             "3) O que falta ou precisa ser conferido; 4) Próximos passos práticos. É proibido: dar parecer jurídico, recomendar tese, redigir petição, recurso ou peça, "
-            "ou citar artigos como fundamento de pedido. No fim, escreva: 'Para parecer jurídico ou peça, procure um advogado.'")
+            "ou citar artigos como fundamento de pedido. Cite só documentos que aparecem nos fatos; se não houver documento, diga que nenhum foi enviado. "
+            "Texto puro, sem markdown (sem asteriscos, sem #) e sem frase de abertura. No fim, escreva: 'Para parecer jurídico ou peça, procure um advogado.'")
     own = await _gemini_own_key()
     texto = ""
     for key, prov, model in ([(own, "gemini", GEMINI_OWN_MODEL)] if own else []) + [(EMERGENT_LLM_KEY, *PLATFORM_MODEL)]:
@@ -17390,6 +17391,9 @@ async def _relatorio_simplificado(fatos: str, slug: str, aviso: str) -> dict:
             logger.warning("relatório simplificado falhou (%s): %s", prov, e)
     if not texto:
         raise HTTPException(status_code=502, detail="ia_indisponivel")
+    texto = re.sub(r"^\s*(aqui está|segue)[^\n]*:\s*\n", "", texto, flags=re.I)  # sem frase de abertura
+    texto = re.sub(r"^#+\s*", "", re.sub(r"\*\*|__", "", texto), flags=re.M)
+    texto = re.sub(r"^\s*[*\-]\s+", "• ", texto, flags=re.M).strip()
     return {"simplificado": True, "aviso": aviso, "texto": _no_inss(texto, False), "slug": slug}
 
 
@@ -18218,6 +18222,14 @@ async def peca_job_estado(job_id: str, user=Depends(get_user)):
     return _iso_all(j)
 
 
+@api.get("/office/cases/{case_id}/relatorio-simplificado")
+async def relatorio_simplificado_salvo(case_id: str, slug: str, ctx=Depends(office_ctx)):
+    """Último relatório simplificado do caso para o serviço (sobrevive ao recarregar a página)."""
+    await _case_of(case_id, ctx)
+    r = await db.relatorios_simplificados.find_one({"office_id": ctx["office_id"], "case_id": case_id, "slug": slug}, {"_id": 0}, sort=[("created_at", -1)])
+    return _iso_all(r) if r else None
+
+
 @api.post("/office/cases/{case_id}/pecas")
 async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
@@ -18244,7 +18256,10 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     especie = body.especie or esp_lida
     tr = _esp.servico_permitido(ctx["office"]["kind"], body.slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
     if tr.get("simplificado"):  # sem advogado/OAB: relatório simplificado no lugar do parecer ou da peça (não conta como peça do caso)
-        return await _relatorio_simplificado(fatos, body.slug, tr["texto"])
+        r = await _relatorio_simplificado(fatos, body.slug, tr["texto"])
+        await db.relatorios_simplificados.insert_one({"rel_id": f"rs_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug,
+                                                      "user_id": ctx["user_id"], "aviso": r["aviso"], "texto": r["texto"], "created_at": now_utc()})
+        return r
     await _peca_unica({"office_id": ctx["office_id"], "case_id": case_id, "tipo": tipo}, especie)
     if body.especie:
         fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"

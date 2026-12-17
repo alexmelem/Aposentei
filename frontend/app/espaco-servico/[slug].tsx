@@ -113,7 +113,7 @@ export default function EspacoServico() {
           </>) : null}
           {ehPeca && (feito || (recente && !outro) || pg.isento) ? (<>
             <Text style={s.h2}>Caso</Text>
-            {!casos.length ? <Text style={s.small}>Crie um caso em Escritório &gt; Casos para guardar a minuta.</Text> : (
+            {!casos.length ? <Text style={s.small}>Crie um caso em Escritório &gt; Casos para guardar o resultado.</Text> : (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
                 {casos.slice(0, 12).map((c) => (
                   <Pressable key={c.case_id} testID={`peca-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.title}</Text></Pressable>
@@ -128,7 +128,7 @@ export default function EspacoServico() {
                 ))}
               </View>
             </>) : null}
-            {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar testID="espaco-peca" /> : null}
+            {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar simplificado={!!pg.trava?.simplificado} testID="espaco-peca" /> : null}
           </>) : null}
           {doCliente ? (
             <View style={s.ok} testID="espaco-do-cliente">
@@ -147,7 +147,7 @@ export default function EspacoServico() {
           {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" prefill={doCliente?.prefill} /> : null}
           {slug === "folha-pagamento" ? <Pressable testID="espaco-folha-abrir" onPress={() => router.push("/folha" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a folha de pagamento</Text></Pressable> : null}
           {slug === "diagnostico-caso" ? <Pressable testID="espaco-triagem-abrir" onPress={() => router.push({ pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a triagem do caso do cliente</Text></Pressable> : null}
-          <GuiaUso slug={slug} testID="espaco-servico-guia" />
+          {pg.trava?.simplificado ? null : <GuiaUso slug={slug} testID="espaco-servico-guia" />}
           <GuiaDocs testID="espaco-servico-docs" />
         </>)}
       </ScrollView>

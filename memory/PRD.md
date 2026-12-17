@@ -925,3 +925,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Trilha sem 'Meio/Fim': etapas = Início, Tempo, Salários, Dados complementares/Dados da empresa, Resumo do caso, [Cenários], <nome do serviço> (etapasDoServico).
 - Leitura de documentos por IA: 1º chave Gemini própria (app_settings gemini_own), 2º chave Emergent (_analyze_image_ai/_ler_gemini_proprio e leitura de PDF com texto).
 - Acesso: todos os perfis acessam todos os serviços (_FUNCAO_TRAVA vazio; TR-01/TR-02 viram pode=true). Única trava pontual: peça/ação/parecer sem advogado nem OAB → relatório simplificado (_relatorio_simplificado, PecaGuiada mostra cartão).
+- Dez/2026 (iter351): relatório simplificado salvo em db.relatorios_simplificados (GET /api/office/cases/{id}/relatorio-simplificado?slug=), sem questionário, textos próprios, sem guia de petição; texto limpo de markdown.

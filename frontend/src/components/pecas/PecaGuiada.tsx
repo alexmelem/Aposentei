@@ -20,7 +20,7 @@ const ERROS: Record<string, string> = {
   ia_indisponivel: "A IA não respondeu agora. Tente de novo em instantes.", fora_do_escopo: "O cliente não compartilhou o relatório deste caso.",
 };
 
-type Props = { slug: string; gerar: string; listar: string; arquivo: (id: string) => string; extra?: Record<string, any>; pedeRelato?: boolean; revisar?: boolean; guiada?: boolean; testID?: string };
+type Props = { slug: string; gerar: string; listar: string; arquivo: (id: string) => string; extra?: Record<string, any>; pedeRelato?: boolean; revisar?: boolean; guiada?: boolean; simplificado?: boolean; testID?: string };
 
 /** Peça guiada por IA: monta a minuta com os documentos e a conferência do caso; o que falta vira pendência. */
 function msgErro(m: string) {
@@ -40,7 +40,7 @@ export function PecaGuiada(props: Props & { grau?: "primeiro_grau" | "segundo_gr
   return <PecaGuiadaCorpo {...props} user={user} />;
 }
 
-function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelato, revisar, guiada, grau = "primeiro_grau", testID = "peca" }: Props & { grau?: "primeiro_grau" | "segundo_grau"; user: any }) {
+function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelato, revisar, guiada, simplificado, grau = "primeiro_grau", testID = "peca" }: Props & { grau?: "primeiro_grau" | "segundo_grau"; user: any }) {
   const [editando, setEditando] = useState(false);
   const [especie, setEspecie] = useState("");
   const [outra, setOutra] = useState(false);
@@ -57,6 +57,10 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
   const [simp, setSimp] = useState<{ aviso: string; texto: string } | null>(null);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
   const load = useCallback(() => { api<any[]>(listar).then((r) => setPecas(r.filter((p) => p.slug === slug && (p.grau || "primeiro_grau") === grau))).catch(() => setPecas([])); }, [listar, slug, grau]);
   useEffect(load, [load]);
+  useEffect(() => {  // relatório simplificado salvo no caso: continua visível ao recarregar
+    if (!simplificado || !gerar.startsWith("/office/cases/")) return;
+    api<any>(`${gerar.replace(/\/pecas$/, "/relatorio-simplificado")}?slug=${encodeURIComponent(slug)}`).then((r) => { if (r?.texto) setSimp({ aviso: r.aviso, texto: r.texto }); }).catch(() => {});
+  }, [simplificado, gerar, slug]);
   const montar = async () => {
     setBusy(true); setErr(null);
     try {
@@ -82,8 +86,8 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
   const p = pecas.find((x) => (x.especie_chave || "nao_informada") === (sel || especies[0])) || pecas[0];
   return (
     <View style={s.card} testID={testID}>
-      <View style={s.row}><MaterialCommunityIcons name="file-sign" size={26} color={colors.brandPrimary} /><Text style={s.h}>{guiada ? "Recurso guiado" : "Montar a peça com IA"}</Text></View>
-      <Text style={s.small}>{pedeRelato ? "A IA monta a minuta com o relato que você escrever abaixo." : "A IA usa os documentos e a conferência do caso."} O que faltar aparece marcado para completar antes de protocolar.</Text>
+      <View style={s.row}><MaterialCommunityIcons name="file-sign" size={26} color={colors.brandPrimary} /><Text style={s.h}>{simplificado ? "Relatório simplificado com IA" : guiada ? "Recurso guiado" : "Montar a peça com IA"}</Text></View>
+      <Text style={s.small}>{simplificado ? "A IA resume o caso: o que os documentos mostram, o que falta conferir e os próximos passos." : pedeRelato ? "A IA monta a minuta com o relato que você escrever abaixo." : "A IA usa os documentos e a conferência do caso."}{simplificado ? "" : " O que faltar aparece marcado para completar antes de protocolar."}</Text>
       <TextInput testID={`${testID}-relato`} value={relato} onChangeText={setRelato} multiline maxLength={3000} placeholderTextColor={colors.muted} style={s.input}
         placeholder={pedeRelato ? "Conte os fatos do caso: o que foi pedido, quando, o que o INSS respondeu" : "Quer acrescentar algo? (opcional) Ex.: o que aconteceu, datas que lembra"} />
       {p && !outra ? (
@@ -98,7 +102,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
         {gerando ? (
           <View style={s.gerando} testID={`${testID}-gerando`}>
             <ActivityIndicator color={colors.brandPrimary} />
-            <Text style={s.small}>Montando o seu documento com a IA. Isso leva de 1 a 3 minutos; pode deixar esta tela aberta.</Text>
+            <Text style={s.small}>{simplificado ? "Preparando o relatório com a IA." : "Montando o seu documento com a IA."} Isso leva de 1 a 3 minutos; pode deixar esta tela aberta.</Text>
           </View>
         ) : null}
         {simp ? (
@@ -112,16 +116,16 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
         {quest && !aviso ? null : aviso ? (
           <View style={s.aviso} testID={`${testID}-antes`}>
             <Text style={s.t}>Antes de gerar</Text>
-            <Text style={s.small}>O documento é montado a partir dos documentos que você enviou. Ele mostra o que foi comprovado, com página e trecho, e o que ficou pendente.</Text>
-            <Text style={s.small}>Este documento não é parecer jurídico e não substitui a análise de advogado.</Text>
-            {guiada ? null : <Text style={s.small}>O valor da causa e a estratégia processual são definidos pelo responsável técnico.</Text>}
+            <Text style={s.small}>{simplificado ? "O relatório é feito a partir dos documentos e do relato do caso, em linguagem simples." : "O documento é montado a partir dos documentos que você enviou. Ele mostra o que foi comprovado, com página e trecho, e o que ficou pendente."}</Text>
+            <Text style={s.small}>{simplificado ? "Não é parecer jurídico nem peça: para isso, procure um advogado." : "Este documento não é parecer jurídico e não substitui a análise de advogado."}</Text>
+            {guiada || simplificado ? null : <Text style={s.small}>O valor da causa e a estratégia processual são definidos pelo responsável técnico.</Text>}
             <Pressable testID={`${testID}-gerar-ok`} disabled={busy} onPress={montar} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
-              {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Entendi, gerar documento</Text>}
+              {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>{simplificado ? "Entendi, gerar relatório" : "Entendi, gerar documento"}</Text>}
             </Pressable>
             <Pressable testID={`${testID}-gerar-voltar`} disabled={busy} onPress={() => setAviso(false)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Voltar</Text></Pressable>
           </View>
-        ) : <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={() => (!qr ? setQuest(true) : setAviso(true))} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
-          <Text style={s.btnT}>{p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>
+        ) : <Pressable testID={`${testID}-montar`} disabled={busy || (!!p && !especie.trim())} onPress={() => (!qr && !simplificado ? setQuest(true) : setAviso(true))} style={[s.btn, (busy || (!!p && !especie.trim())) && { opacity: 0.6 }]} accessibilityRole="button">
+          <Text style={s.btnT}>{simplificado ? (simp ? "Gerar novo relatório" : "Gerar relatório simplificado") : p ? "Montar peça para esta espécie" : "Montar minuta"}</Text>
         </Pressable>}
       </>)}
       {busy && !gerando ? <Text style={s.small}>Preparando o pedido...</Text> : null}

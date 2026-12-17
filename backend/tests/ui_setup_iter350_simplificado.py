@@ -36,7 +36,7 @@ if sys.argv[1] == "setup":
 else:
     d = json.load(open(ST))
     oid = d["office_id"]
-    for col in ("office_cases", "office_members", "case_events", "assento_presenca", "acesso_espaco_log", "consumos", "peca_jobs", "pecas", "subscriptions", "peca_questionarios"):
+    for col in ("office_cases", "office_members", "case_events", "assento_presenca", "acesso_espaco_log", "consumos", "peca_jobs", "pecas", "subscriptions", "peca_questionarios", "relatorios_simplificados"):
         db[col].delete_many({"office_id": oid})
     db.offices.delete_one({"office_id": oid, "name": {"$regex": "^TEST_i350"}})
     db.user_sessions.delete_many({"user_id": d["uid"]})

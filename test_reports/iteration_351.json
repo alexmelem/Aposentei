@@ -1,0 +1,31 @@
+{
+  "summary": "Tested only the frontend, at 390px and 1920px, for the 3 fixes to the simplified report (contabil account with no OAB) on /espaco-servico/peca-judicial-recurso, plus a quick check of acao-justica. All 3 fixes pass. (1) Saved report: after a real AI generation (about 10 s) espaco-peca-simplificado appears. After reloading the page and picking the same case, the report comes back and the button changes to 'Gerar novo relatório', at both 390 and 1920. (2) No questionnaire: 'Gerar relatório simplificado' (espaco-peca-montar) opens espaco-peca-antes directly with no quest testID, and the same happens with 'Gerar novo relatório'. (3) Texts: the card title is 'Relatório simplificado com IA', the warning box has no 'estratégia processual', the button reads 'Entendi, gerar relatório', and 'Montar minuta', 'Como usar a petição' (espaco-servico-guia) and 'Abrir PDF/Baixar Word' do not appear. acao-justica shows the same simplified behavior, and the saved peca-judicial-recurso report does not leak into it. Regression with a TEST_ escritório account passes: 'Montar a peça com IA', 'Montar minuta', the questionnaire 'Você decide o rumo do documento' (espaco-peca-quest) and the guide 'Como usar a petição' all still show. No page errors.",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "tests/ui_setup_iter350_simplificado.py clean", "issue": "The clean step does not delete the 'relatorios_simplificados' collection, so it leaves orphan TEST_ data behind. I deleted it manually by office_id."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PecaGuiada simplified report", "issue": "The LLM text is shown with raw markdown ('**1) Resumo do caso**', '* **Dados Pessoais:**') and opens with the filler line 'Aqui está o relatório simplificado sobre o seu caso:'. The fix is to strip markdown on the backend or render it. Reference: PecaGuiada.tsx:112", "testID": "espaco-peca-simplificado-texto", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "espaco-servico simplified mode", "issues": ["The loading text espaco-peca-gerando says 'Montando o seu documento com a IA' instead of mentioning the report (cosmetic, PecaGuiada.tsx:105)", "The report was generated with no documents in the case, yet the text claims a 'Comunicação de Decisão' document exists. The LLM is inventing documents."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter350_simplificado.py", "/app/backend/tests/ui_setup_iter351_escritorio.py"],
+  "action_items": [
+    "Strip markdown (** and leading '* ') and the filler opening line from the simplified report text, or render it as formatted text",
+    "Add 'relatorios_simplificados' to the collection list in ui_setup_iter350_simplificado.py clean",
+    "Optional: show report-specific loading text in simplified mode (PecaGuiada.tsx:105)"
+  ],
+  "critical_code_review_comments": [
+    "SERVICOS_JURIDICOS includes 'recurso-pericia-e-parecer' and 'parecer-juridico', but neither is in PECA_SLUGS, so the simplified card from PecaGuiada never shows for them. Their simplified handling was not tested in this iteration."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter351_escritorio.py (new setup/clean script for the TEST_ escritório regression account)"],
+  "success_rate": {"backend": "not tested (per request)", "frontend": "100% of the requested checks"},
+  "seed_data_creation": "TEST_ contabil office/case (iter350 setup) and TEST_ escritório office/case (iter351 setup). Both were cleaned, and relatorios_simplificados was deleted by office_id. A questionnaire LLM call started in the escritório test may still have written peca_questionarios after the cleanup ran.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web token: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The token must be JSON-stringified; a raw string redirects to /pin. Case chips on the peca pages use testID peca-caso-{case_id}. Simplified generation took about 10 s. In _servico_permitido_v1, kind 'escritorio' is never simplified."
+}
