@@ -1,4 +1,5 @@
 import { Tabs } from "expo-router";
+import { MenuLateral } from "@/src/components/MenuLateral";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { Pressable, Text, useWindowDimensions } from "react-native";
 import { colors } from "@/src/theme";
@@ -11,6 +12,8 @@ export default function TabsLayout() {
   const prof = ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial);  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
   return (
     <Tabs
+      // computador: menu da esquerda com as áreas do app e as funções gerais (CRM, Calendário, Serviços, Clientes, Calculadoras)
+      tabBar={lado ? (p: any) => <MenuLateral {...p} prof={prof} /> : undefined}
       screenOptions={{
         headerShown: false,
         tabBarPosition: lado ? "left" : "bottom",

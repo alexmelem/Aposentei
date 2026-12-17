@@ -48,16 +48,16 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "CRM", "Gestão", "Fiscal", "Clientes", "Casos", "Serviços", "Tempo", "Vínculos", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Agenda", "Gestão", "Fiscal", "Clientes", "Casos", "Serviços", "Tempo", "Vínculos", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
 // Menu rápido inferior (desliza para os lados): todas as áreas do perfil; "App" volta à página inicial.
 const AREAS: Record<string, [string, string, Aba[]][]> = {
-  escritorio: [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["CRM", "view-column-outline", ["CRM"]],
-    ["Casos", "briefcase-outline", ["Casos"]], ["Tempo", "timer-sand", ["Tempo"]], ["Vínculos", "timeline-text-outline", ["Vínculos"]], ["Financeiro", "cash-multiple", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]],
-  contabil: [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["CRM", "view-column-outline", ["CRM"]],
-    ["Casos", "briefcase-outline", ["Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]], ["Tempo", "timer-sand", ["Tempo"]], ["Vínculos", "timeline-text-outline", ["Vínculos"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]],
-  empresa: [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["CRM", "view-column-outline", ["CRM"]],
+  escritorio: [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["CRM", "view-column-outline", ["CRM"]], ["Calendário", "calendar-month-outline", ["Agenda"]],
+    ["Casos", "briefcase-outline", ["Casos"]], ["Calculadoras", "calculator-variant-outline", ["Tempo"]], ["Vínculos", "timeline-text-outline", ["Vínculos"]], ["Financeiro", "cash-multiple", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]],
+  contabil: [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["CRM", "view-column-outline", ["CRM"]], ["Calendário", "calendar-month-outline", ["Agenda"]],
+    ["Casos", "briefcase-outline", ["Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]], ["Calculadoras", "calculator-variant-outline", ["Tempo"]], ["Vínculos", "timeline-text-outline", ["Vínculos"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]],
+  empresa: [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["CRM", "view-column-outline", ["CRM"]], ["Calendário", "calendar-month-outline", ["Agenda"]],
     ["Casos", "briefcase-outline", ["Casos"]], ["Fiscal", "file-document-outline", ["Fiscal"]], ["Financeiro", "cash-multiple", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]],
 };
 const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Financeiro" };
@@ -89,7 +89,9 @@ export default function Escritorio() {
   const [voltarServicos, setVoltarServicos] = useState(false);  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
-  const { perfil: perfilParam, servico: servicoParam } = useLocalSearchParams<{ perfil?: string; servico?: string }>();
+  const { perfil: perfilParam, servico: servicoParam, aba: abaParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string }>();
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { if (abaParam && (TABS as readonly string[]).includes(abaParam)) setTab(abaParam as Aba); }, [abaParam]);  // atalho do menu da esquerda
   const { user: eu } = useAuth() as any;
   const perfilIni = perfilParam || (["escritorio", "contabil", "empresa"].includes(eu?.perfil_inicial) ? eu.perfil_inicial : undefined);  // não pergunta de novo o que já foi escolhido
   const [encerrado, setEncerrado] = useState(false);
@@ -254,6 +256,7 @@ export default function Escritorio() {
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
           {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <DjenResumo onVer={() => rolagem.current?.scrollTo({ y: Math.max(djenY.current - spacing.md, 0), animated: true })} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <AgendaEscritorio clients={clients} /> : null}
+          {tab === "Agenda" ? <><AgendaEscritorio clients={clients} />{(d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <DjenCalendario /> : null}</> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}

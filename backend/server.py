@@ -18230,6 +18230,91 @@ async def relatorio_simplificado_salvo(case_id: str, slug: str, ctx=Depends(offi
     return _iso_all(r) if r else None
 
 
+_REL_CAMPOS = {"_id": 0, "rel_id": 1, "case_id": 1, "slug": 1, "aviso": 1, "texto": 1, "created_at": 1, "enviado_em": 1, "enviado_para": 1}
+
+
+@api.get("/office/cases/{case_id}/relatorios-simplificados")
+async def relatorios_simplificados_caso(case_id: str, slug: Optional[str] = None, ctx=Depends(office_ctx)):
+    """Histórico: todas as versões do relatório simplificado do caso, da mais nova para a mais antiga."""
+    await _case_of(case_id, ctx)
+    f = {"office_id": ctx["office_id"], "case_id": case_id, **({"slug": slug} if slug else {})}
+    rows = await db.relatorios_simplificados.find(f, _REL_CAMPOS).sort("created_at", DESCENDING).to_list(100)
+    return [{**_iso_all(r), "versao": len(rows) - i} for i, r in enumerate(rows)]
+
+
+@api.get("/office/clients/{client_id}/relatorios-simplificados")
+async def relatorios_simplificados_cliente(client_id: str, ctx=Depends(office_ctx)):
+    """Ficha do cliente: relatórios simplificados de todos os casos dele, com data de cada versão."""
+    casos = await db.office_cases.find(_repo(ctx).f({"client_id": client_id}), {"_id": 0, "case_id": 1, "title": 1}).to_list(300)
+    nomes = {c["case_id"]: c.get("title") or "Caso" for c in casos}
+    rows = await db.relatorios_simplificados.find({"office_id": ctx["office_id"], "case_id": {"$in": list(nomes)}}, _REL_CAMPOS).sort("created_at", DESCENDING).to_list(300)
+    return [{**_iso_all(r), "caso": nomes.get(r["case_id"])} for r in rows]
+
+
+async def _rel_pdf(r: dict) -> bytes:
+    off = await db.offices.find_one({"office_id": r["office_id"]}, {"_id": 0}) or {}
+    logo, cor, ativa = await _marca(off) if off else (None, None, False)
+    marca = {"nome": off.get("name") or "", "logo": logo, "cor": cor} if ativa else None  # white label: sai com a marca do escritório
+    data = r["created_at"].astimezone(TZ).strftime("%d/%m/%Y %H:%M") if isinstance(r.get("created_at"), datetime) else ""
+    paras = [f"Gerado em {data}.", r.get("aviso") or "", ""] + [ln for ln in (r.get("texto") or "").split("\n")]
+    return await run_in_threadpool(_render_pdf, "Relatório simplificado", paras, None, "Relatório simplificado. Não é parecer jurídico nem peça; para isso, procure um advogado.", marca)
+
+
+@api.get("/office/relatorios-simplificados/{rel_id}/pdf")
+async def relatorio_simplificado_pdf(rel_id: str, ctx=Depends(office_ctx)):
+    r = await db.relatorios_simplificados.find_one({"rel_id": rel_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    return Response(content=await _rel_pdf(r), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="relatorio-{rel_id}.pdf"'})
+
+
+@api.get("/r/{rel_id}/pdf")
+async def relatorio_simplificado_pdf_cliente(rel_id: str, t: str):
+    """Link do e-mail: o cliente abre o PDF com o código do envio (vale 30 dias)."""
+    r = await db.relatorios_simplificados.find_one({"rel_id": rel_id}, {"_id": 0})
+    if not r or not r.get("share_token") or not _hmac.compare_digest(r["share_token"], t) or _aware(r["share_ate"]) < now_utc():
+        raise HTTPException(status_code=404, detail="not_found")
+    return Response(content=await _rel_pdf(r), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="relatorio-{rel_id}.pdf"'})
+
+
+@api.post("/office/relatorios-simplificados/{rel_id}/enviar")
+async def relatorio_simplificado_enviar(rel_id: str, ctx=Depends(office_ctx)):
+    """Manda ao e-mail do cliente do caso (cadastro do escritório) um resumo e o link do PDF."""
+    r = await db.relatorios_simplificados.find_one({"rel_id": rel_id, "office_id": ctx["office_id"]}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    if r.get("enviado_em") and _aware(r["enviado_em"]) > now_utc() - timedelta(minutes=2):
+        raise HTTPException(status_code=429, detail={"codigo": "RS-03", "texto": "Este relatório acabou de ser enviado. Aguarde um pouco para reenviar."})
+    caso = await db.office_cases.find_one(_repo(ctx).f({"case_id": r["case_id"]}), {"_id": 0, "client_id": 1})
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": (caso or {}).get("client_id")}), {"_id": 0, "name": 1, "contact": 1, "email": 1}) if (caso or {}).get("client_id") else None
+    if not cli:
+        raise HTTPException(status_code=422, detail={"codigo": "RS-01", "texto": "Este caso não tem cliente. Ligue o caso a um cliente para enviar."})
+    email = next((x.strip().lower() for x in (cli.get("email"), cli.get("contact")) if x and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", x.strip())), None)
+    if not email:
+        raise HTTPException(status_code=422, detail={"codigo": "RS-02", "texto": "O cliente não tem e-mail no cadastro. Edite o cliente e informe o e-mail."})
+    if not PUBLIC_BASE["url"]:
+        raise HTTPException(status_code=503, detail="email_indisponivel")
+    tok = r.get("share_token") if r.get("share_token") and _aware(r["share_ate"]) > now_utc() else pysecrets.token_urlsafe(24)
+    off = ctx["office"]
+    logo, cor, ativa = await _marca(off)
+    marca = {"nome": off.get("name") or "", "cor": cor, "logo_url": None} if ativa else None
+    resumo = html_lib.escape((r.get("texto") or "")[:900]).replace("\n", "<br>")
+    link = f"{PUBLIC_BASE['url']}/api/r/{rel_id}/pdf?t={tok}"
+    remet = html_lib.escape(off.get("name") or "seu escritório")
+    corpo = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;font-size:15px;color:#1F1F1F'>"
+             f"<p>Olá, {html_lib.escape(cli.get('name') or '')}.</p><p>{remet} preparou um relatório simplificado do seu caso. Resumo:</p>"
+             f"<p style='background:#F2F6F9;padding:12px;border-radius:6px'>{resumo}{'…' if len(r.get('texto') or '') > 900 else ''}</p>"
+             f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#FFFFFF;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:700'>Abrir o relatório em PDF</a></p>"
+             f"<p style='font-size:12px;color:#666'>O link vale 30 dias. Este relatório não é parecer jurídico. Enviado por {remet} pelo Aposentei!. Nunca pedimos senha por e-mail.</p>"
+             "</td></tr></table>")
+    eid = await send_email(to=email, subject=f"Relatório simplificado do seu caso — {off.get('name') or 'Aposentei!'}", html=corpo, marca=marca)
+    if not eid:
+        raise HTTPException(status_code=502, detail={"codigo": "RS-04", "texto": "Não foi possível enviar o e-mail agora. Tente de novo em instantes."})
+    await db.relatorios_simplificados.update_one({"rel_id": rel_id}, {"$set": {"share_token": tok, "share_ate": now_utc() + timedelta(days=30), "enviado_em": now_utc(), "enviado_para": email}})
+    await _case_event(r["case_id"], ctx["office_id"], "relatorio.enviado", rel_id, ctx["user_id"])
+    return {"enviado_para": email}
+
+
 @api.post("/office/cases/{case_id}/pecas")
 async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
@@ -26387,6 +26472,44 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     d = await _per_carregar(await _caso_dono(caso_id, user))
     return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
             "resumo": _per_resumo(d), "indices": _INDICES}
+
+
+async def _trilha_simplificada(dc: dict, user: dict, codigo: str) -> dict:
+    """Parecer na trilha: sem perfil de advogado nem OAB, sai relatório simplificado."""
+    off = await db.offices.find_one({"office_id": dc["office_id"]}, {"_id": 0, "kind": 1, "cnpj": 1}) if dc.get("office_id") else None
+    return _esp.servico_permitido((off or {}).get("kind") or "consumidor", codigo, (off or {}).get("cnpj"), await _registro_estado(user["user_id"], "OAB"))
+
+
+@api.get("/casos/{caso_id}/servicos/{codigo}/relatorio-simplificado")
+async def trilha_relatorio_simplificado(caso_id: str, codigo: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    tr = await _trilha_simplificada(dc, user, codigo)
+    if not tr.get("simplificado"):
+        return {"simplificado": False, "relatorios": []}
+    rows = await db.relatorios_simplificados.find({"chave": dc["chave"], "caso_id": caso_id, "slug": codigo}, {"_id": 0, "rel_id": 1, "texto": 1, "aviso": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(50)
+    return {"simplificado": True, "aviso": tr["texto"], "relatorios": [{**_iso_all(r), "versao": len(rows) - i} for i, r in enumerate(rows)]}
+
+
+@api.post("/casos/{caso_id}/servicos/{codigo}/relatorio-simplificado")
+async def trilha_relatorio_simplificado_gerar(caso_id: str, codigo: str = FPath(..., pattern=_SLUG_RE), user=Depends(get_user)):
+    """Gera (e guarda como nova versão) o relatório simplificado com os dados da trilha e as pendências dos vínculos."""
+    dc = await _caso_dono(caso_id, user)
+    tr = await _trilha_simplificada(dc, user, codigo)
+    if not tr.get("simplificado"):
+        raise HTTPException(status_code=409, detail={"codigo": "RS-05", "texto": "Com OAB cadastrada, este serviço emite o parecer completo."})
+    if await db.relatorios_simplificados.count_documents({"chave": dc["chave"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 10:
+        raise HTTPException(status_code=429, detail={"codigo": "RS-06", "texto": "Limite de relatórios do dia atingido. Tente amanhã."})
+    t = await db.casos_trilhas.find_one({"chave": dc["chave"], "caso_id": caso_id, "codigo": codigo}, {"_id": 0, "dados_informados": 1}) or {}
+    ph = await caso_parecer_hibrido(caso_id, user)
+    fatos = (f"Dados informados na trilha: {json.dumps(t.get('dados_informados') or {}, ensure_ascii=False, default=str)[:20000]}\n"
+             f"Vínculos no tempo de contribuição: {ph['total_vinculos']}\n"
+             f"Pendências dos vínculos: {'; '.join((p['vinculo'] + ': ' if p['vinculo'] else '') + p['texto'] for p in ph['pendencias_criticas']) or 'nenhuma'}")
+    r = await _relatorio_simplificado(fatos, codigo, tr["texto"])
+    doc = {"rel_id": f"rs_{uuid.uuid4().hex[:10]}", "chave": dc["chave"], "caso_id": caso_id, "slug": codigo, "user_id": user["user_id"],
+           "office_id": dc.get("office_id"), "case_id": caso_id if dc.get("office_id") else None, "aviso": r["aviso"], "texto": r["texto"], "created_at": now_utc()}
+    await db.relatorios_simplificados.insert_one(dict(doc))
+    n = await db.relatorios_simplificados.count_documents({"chave": dc["chave"], "caso_id": caso_id, "slug": codigo})
+    return _iso_all({k: doc[k] for k in ("rel_id", "caso_id", "slug", "aviso", "texto", "created_at")} | {"versao": n})
 
 
 @api.get("/casos/{caso_id}/parecer-hibrido")

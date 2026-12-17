@@ -5,6 +5,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { PecaApoio, PecaFundamentos, ValidarPeca } from "@/src/components/pecas/PecaApoio";
 import { QuestResp, Questionario } from "@/src/components/pecas/Questionario";
+import { RelatoriosSimplificados } from "@/src/components/pecas/RelatoriosSimplificados";
 import { PecaEditor } from "@/src/components/pecas/PecaEditor";
 import { EmitirPeca } from "@/src/components/pecas/EmitirPeca";
 import { Protocolo } from "@/src/components/pecas/Protocolo";
@@ -54,7 +55,9 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
   const [quest, setQuest] = useState(false);  // recurso guiado: o segurado decide pelo questionário antes de montar
   const [qr, setQr] = useState<QuestResp | null>(null);
   const [gerando, setGerando] = useState(false);
-  const [simp, setSimp] = useState<{ aviso: string; texto: string } | null>(null);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
+  const [simp, setSimp] = useState<{ aviso: string; texto: string } | null>(null);
+  const [rv, setRv] = useState(0);  // recarrega o histórico do relatório simplificado
+  const noCaso = gerar.startsWith("/office/cases/");  // "Antes de gerar": aviso de escopo obrigatório antes do botão
   const load = useCallback(() => { api<any[]>(listar).then((r) => setPecas(r.filter((p) => p.slug === slug && (p.grau || "primeiro_grau") === grau))).catch(() => setPecas([])); }, [listar, slug, grau]);
   useEffect(load, [load]);
   useEffect(() => {  // relatório simplificado salvo no caso: continua visível ao recarregar
@@ -73,7 +76,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
         if (i === 119) throw new Error("Está demorando mais que o normal. Toque em atualizar daqui a pouco: se o documento ficar pronto, ele aparece aqui.");
         if (!st || st.estado === "gerando") continue;
         if (st.estado === "erro") throw new Error(typeof st.detail === "string" ? st.detail : JSON.stringify(st.detail));
-        if (st.simplificado) setSimp({ aviso: st.aviso, texto: st.texto });  // sem advogado/OAB: relatório simplificado
+        if (st.simplificado) { setSimp({ aviso: st.aviso, texto: st.texto }); setRv((v) => v + 1); }  // sem advogado/OAB: relatório simplificado
         break;
       }
       setOutra(false); setEspecie(""); setQr(null); load();
@@ -105,7 +108,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
             <Text style={s.small}>{simplificado ? "Preparando o relatório com a IA." : "Montando o seu documento com a IA."} Isso leva de 1 a 3 minutos; pode deixar esta tela aberta.</Text>
           </View>
         ) : null}
-        {simp ? (
+        {simplificado && noCaso ? <RelatoriosSimplificados url={`${gerar.replace(/\/pecas$/, "/relatorios-simplificados")}?slug=${encodeURIComponent(slug)}`} versao={rv} testID={`${testID}-simplificado`} /> : simp ? (
           <View style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }} testID={`${testID}-simplificado`}>
             <Text style={s.t}>Relatório simplificado</Text>
             <Text style={{ fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 }}>{simp.aviso}</Text>

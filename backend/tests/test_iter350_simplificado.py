@@ -112,6 +112,24 @@ def test_job_contabil_simplificado(contas):
     assert db.pecas.count_documents({"office_id": c["oid"]}) == 0
     salvo = requests.get(f"{API}/office/cases/{cid}/relatorio-simplificado", headers=c["h"], params={"slug": "peca-judicial-recurso"}, timeout=30).json()
     assert salvo and salvo["texto"] == j["texto"]  # continua disponível ao recarregar
+    hist = requests.get(f"{API}/office/cases/{cid}/relatorios-simplificados", headers=c["h"], params={"slug": "peca-judicial-recurso"}, timeout=30).json()
+    assert len(hist) == 1 and hist[0]["versao"] == 1 and "*" not in hist[0]["texto"]
+    pdf = requests.get(f"{API}/office/relatorios-simplificados/{hist[0]['rel_id']}/pdf", headers=c["h"], timeout=30)
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    sem = requests.post(f"{API}/office/relatorios-simplificados/{hist[0]['rel_id']}/enviar", headers=c["h"], timeout=30)
+    assert sem.status_code == 422 and "RS-01" in sem.text  # caso sem cliente
+    cli = requests.post(f"{API}/office/clients", headers=c["h"], json={"name": "TEST_i350 Cliente", "contact": "delivered@resend.dev"}, timeout=30).json()
+    db.office_cases.update_one({"case_id": cid}, {"$set": {"client_id": cli["client_id"]}})
+    env = requests.post(f"{API}/office/relatorios-simplificados/{hist[0]['rel_id']}/enviar", headers=c["h"], timeout=60)
+    print("envio", env.status_code, env.text[:200])
+    assert env.status_code == 200 and env.json()["enviado_para"] == "delivered@resend.dev"
+    rel = db.relatorios_simplificados.find_one({"rel_id": hist[0]["rel_id"]})
+    pub = requests.get(f"{API}/r/{rel['rel_id']}/pdf", params={"t": rel["share_token"]}, timeout=30)
+    assert pub.status_code == 200 and pub.content[:4] == b"%PDF"
+    assert requests.get(f"{API}/r/{rel['rel_id']}/pdf", params={"t": "errado"}, timeout=30).status_code == 404
+    ficha = requests.get(f"{API}/office/clients/{cli['client_id']}/relatorios-simplificados", headers=c["h"], timeout=30).json()
+    assert len(ficha) == 1 and ficha[0]["caso"] == "TEST_i350 caso"
+    db.office_clients.delete_many({"client_id": cli["client_id"]})
     db.relatorios_simplificados.delete_many({"office_id": c["oid"]})
 
 

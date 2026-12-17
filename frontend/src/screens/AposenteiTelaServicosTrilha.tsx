@@ -1,3 +1,4 @@
+import { RelatorioTrilha } from "@/src/components/pecas/RelatorioTrilha";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
@@ -3399,6 +3400,8 @@ function CartaoTrilha({
             </Pressable>
           )}
 
+          {servicoAtual.travaApenasParecerCritico ? <RelatorioTrilha casoId={casoId} slug={servicoAtual.slug} /> : null}
+
           {servicoAtual.travaApenasParecerCritico && (
             <Pressable
               testID="toggle-pendencia-critica"
@@ -4441,7 +4444,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: spacing.md,
   },
-  colunaEsquerdaWeb: { flex: 1.4, minWidth: 0 },
+  colunaEsquerdaWeb: { flex: 1, minWidth: 0 },  // computador: 50% escolha do serviço, 50% trilha
   // no computador a trilha acompanha a rolagem da lista (fica sempre à vista ao lado)
   colunaDireitaWeb: {
     flex: 1,

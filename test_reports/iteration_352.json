@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the backend and the frontend at 1920, 1024 and 390 px. New backend (trilha recurso-pericia-e-parecer simplified report): 7/7 pytest pass. A consumer on meu-caso gets simplificado=true. An advocacia office case gets simplificado=false and POST returns 409 RS-05. A contabil case gets simplificado=true. Another user's case returns 404 CS-01 and no login returns 401. Generating twice gives versao 2,1 newest first, and users are isolated. Extra API checks: a contabil trilha-generated report appears in /office/cases/{id}/relatorios-simplificados?slug= and in the client file, and its PDF returns 200 %PDF. Sending returns 200 to delivered@resend.dev, and to/subject/html in the body are ignored. Another user gets 403 on enviar and pdf, no login gets 401. The public link /api/r/{id}/pdf?t= returns 200, a bad token returns 404. UI: consumer at 1920 has a left menu with Início, Meu caso, Documentos, Serviços, Clientes, CRM, Calendário, Calculadoras, Conta (testIDs menu-*, menu-geral-*). Each general function opens /escritorio?aba=X, which shows space creation (accepted). The services columns are 50/50 (378/378 px at 1024, about 673/673 at 1920). Trilha recurso-pericia-e-parecer for the consumer: the trilha-relatorio-simplificado box appears at the last step. trilha-relatorio-gerar shows a busy state and then trilha-relatorio-texto (real AI, about 8 s each). Contabil without OAB: the office menu has Calendário (office-tab-Agenda), which shows the appointment calendar. On /espaco-servico/peca-judicial-recurso, generating twice shows a history with 'Versão 2 · 17/12/2026, 14:16' and 'Versão 1 · ...'. Choosing a version changes the text. 'Enviar ao cliente' on a case with no client shows 'Este caso não tem cliente. Ligue o caso a um cliente para enviar.' With a client it shows 'Enviado para delivered@resend.dev.' and the '· enviado' tag. Abrir PDF opens a popup. The client file shows ficha-relatorios with the history. Mobile 390: the bottom bar is normal (Início, Meu caso, Documentos, Conta, about 98x62) with no menu-geral, and tabs navigate. Only minor gaps were found (below). Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/casos/{caso_id}/servicos/{codigo}/relatorio-simplificado", "issue": "The response returns internal fields chave ('u:<user_id>'/'o:<office_id>') and user_id. It also has no 'versao', which the GET list has."},
+      {"endpoint": "POST /api/office/relatorios-simplificados/{rel_id}/enviar", "issue": "The response and the DB record do not include email_id (the playbook expects a non-empty email_id). The e-mail marca uses logo_url None, so the white-label e-mail has no office logo even though the PDF has it."},
+      {"endpoint": "middleware _remember_base (server.py:137-142)", "issue": "PUBLIC_BASE['url'] is taken from the X-Forwarded-Host/Host header of the last request. A spoofed header can make the next client e-mail link (with share_token) point to an attacker's domain. This pattern already existed (30 usages); it was reviewed in code only, not exploited."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Consumer trilha simplified report history", "issue": "In meu-caso (consumer) RelatorioTrilha shows only the latest text (trilha-relatorio-texto). There is no version history with dates, though the GET returns all versions with versao and created_at. Request (6) asks for every version with a date. Office cases do get history through RelatoriosSimplificados.", "affected_testIDs": ["trilha-relatorio-simplificado", "trilha-relatorio-texto"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio for a consumer with no space", "issues": ["After tapping a general menu item (CRM, Calendário, Calculadoras...) the lateral menu disappears: a full-width creation page with only a back arrow. Accepted by spec, but Calculadoras could open the calculators without creating a space."]},
+      {"screen": "FichaCliente > Relatórios simplificados", "issues": ["History rows show 'Caso · data' with no version number or service name. Several versions of the same case look the same apart from the time."]},
+      {"screen": "Menu naming", "issues": ["The app menu says 'Calculadoras' (opens aba Tempo), but the office menu says 'Tempo'. The naming is inconsistent."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter352_trilha_simplificado.py", "/app/test_reports/pytest/iter352.xml"],
+  "action_items": [
+    "RelatorioTrilha (meu-caso): show the version history with dates (reuse the RelatoriosSimplificados list UI without the PDF/send actions, or add a consumer PDF route).",
+    "Trilha POST relatorio-simplificado: drop chave/user_id from the response and add versao.",
+    "enviar: return email_id (and save it); consider passing the office logo URL in the e-mail marca for white label.",
+    "Security (already existed): do not derive PUBLIC_BASE from request headers; use a configured env base URL for e-mail links."
+  ],
+  "critical_code_review_comments": [
+    "src/screens/AposenteiTelaServicosTrilha.tsx is 5143 lines; server.py is very large. Both should be split.",
+    "The PDF opens with the session JWT in the query (?token=), so it can leak into browser history and proxy logs. Consider a short-lived signed link.",
+    "RelatoriosSimplificados/RelatorioTrilha parse error text with a regex on e.message. This is fragile but works."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter352_trilha_simplificado.py"],
+  "success_rate": {"backend": "100% (7/7 new + manual API checks)", "frontend": "100% of requested flows; 1 minor gap (consumer history)"},
+  "seed_data_creation": "Used ui_setup_iter350_simplificado.py setup/clean (cleaned) and a TEST_i352 office client with delivered@resend.dev (deleted by client_id). The 2 trilha reports the UI generated on the real consumer teste@inssfacil.com (rs_7f0d48564d, rs_0a5ac50493) were deleted by rel_id. The pytest fixture deletes its TEST_i352 users/offices/reports. 2 e-mails sent to delivered@resend.dev.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "For a consumer, log in through the UI (pin-modo-senha, pin-cpf 99856982901, pin-senha teste123, pin-acao). Injecting only the token shows /perfil-inicial because inss_facil_user is missing. For the contabil account, localStorage inss_facil_token = JSON.stringify(token) works. On peca-judicial-recurso the relato needs at least 2 sentences (espaco-peca-relato) before espaco-peca-montar, then espaco-peca-gerar-ok. Trilha: familia-defesa_e_parecer > servico-selecionar-recurso-pericia-e-parecer > etapa-fim > trilha-relatorio-gerar. To link a client: POST /office/clients {name, contact:'delivered@resend.dev'} and set office_cases.client_id."
+}
