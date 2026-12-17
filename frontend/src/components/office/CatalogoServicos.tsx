@@ -6,6 +6,7 @@ import { GRUPOS_FINALIDADE, listarServicosParaPerfil, type PerfilAposentei } fro
 import { atalhosDoPerfil, FAMILIAS_EXTRAS, type Atalho, type PerfilEspaco } from "@/src/catalogoUnificado";
 import { cs } from "./crm/estilo";
 import { CatalogoIntegracoes } from "./CatalogoIntegracoes";
+import { definirAlvo } from "@/src/utils/servicoAlvo";
 
 const PERFIL: Record<string, PerfilAposentei> = { escritorio: "escritorio_advogado", contabil: "contador", empresa: "empresa" };
 // tipo de cada família de serviços (todos os perfis têm acesso a todos)
@@ -78,7 +79,7 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
         style={{ minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, color: colors.onSurface, backgroundColor: colors.surface }} />
       {vis.length === 0 ? <Text style={cs.p} testID={`${p}-servicos-vazio`}>Nenhum serviço encontrado{t ? ` para “${busca}”` : ""}.</Text> : null}
       {tipo === "cont" && !semIntegracoes && !t ? (
-        <CatalogoIntegracoes idPrefixo={`${p}-intcat`} onAbrir={(fiscal, nome) => !desativado && onTocar({ slug: `int-${fiscal}`, nome, resumo: "", at: null, tipo: "cont", aba: "Fiscal", fiscal })} />
+        <CatalogoIntegracoes idPrefixo={`${p}-intcat`} onAbrir={(fiscal, nome) => desativado ? definirAlvo("") : onTocar({ slug: `int-${fiscal}`, nome, resumo: "", at: null, tipo: "cont", aba: "Fiscal", fiscal })} />
       ) : null}
       <View style={{ gap: spacing.md }} testID={`${p}-servicos-lista`}>
         {vis.map((f) => (

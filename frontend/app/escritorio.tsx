@@ -44,6 +44,7 @@ import { NfeGuiada } from "@/src/components/office/NfeGuiada";
 import { FontesTema, OfficialBanner } from "@/src/components/OfficialNotice";
 import { AbaTempoVinculos } from "@/src/components/office/AbaTempoVinculos";
 import { CatalogoIntegracoes } from "@/src/components/office/CatalogoIntegracoes";
+import { definirAlvo } from "@/src/utils/servicoAlvo";
 import { GuiaEtapas } from "@/src/components/office/GuiaEtapas";
 import { gravarGuia, lerGuia } from "@/src/utils/guia";
 
@@ -103,6 +104,7 @@ export default function Escritorio() {
     catch { setMsg({ ok: false, t: "Não foi possível cadastrar agora." }); return null; }
   };  // caso aberto a partir de Casos
   const [fiscalSel, setFiscalSel] = useState<string | null>(null);  // Fiscal: um serviço por vez
+  const [alvoK, setAlvoK] = useState(0);  // tour com serviço-alvo: reabre a tela da integração já nesse serviço
   const [tourDestaque, setTourDestaque] = useState<string | null>(null);  // passo do tour fora das áreas (Adicionais)  // Acesso rápido: últimas 5 funções usadas
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);
@@ -243,7 +245,7 @@ export default function Escritorio() {
         ) : null}
         {d && !faltaEspaco && guia > 0 ? <GuiaEtapas etapa={guia} onIr={irEtapa} onSair={() => guiaPara(0)}
           onProxima={() => { if (guia >= 5) { guiaPara(0); setMsg({ ok: true, t: "Guia concluído. Você pode reabrir em Estou começando." }); } else { guiaPara(guia + 1); irEtapa(guia + 1); } }} /> : null}
-        {d && !faltaEspaco && tourParam === "1" ? <TourEscritorio uid={eu?.user_id} forcar onAba={(a) => { setFichaCli(null); setTourDestaque(a === "__adicionais" ? a : null); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
+        {d && !faltaEspaco && tourParam === "1" ? <TourEscritorio uid={eu?.user_id} forcar kind={d.office?.kind || "escritorio"} onAba={(a, f, al) => { setFichaCli(null); setTourDestaque(a === "__adicionais" ? a : null); if (al) { definirAlvo(al); setAlvoK((k) => k + 1); } if (f) setFiscalSel(f); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
         {mine && mine.length && !outro && !faltaEspaco ? (
           <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
@@ -338,10 +340,10 @@ export default function Escritorio() {
             {fiscalSel === "nfe" ? <NfeGuiada /> : null}
             {fiscalSel === "nfse" || fiscalSel === "integra" ? <CrmAutomacoes /> : null}
             {fiscalSel === "nfse" ? <GestaoCard key={`f-${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba || "nfse"} tipoInicial={gestIni?.tipo} fiscal /> : null}
-            {fiscalSel === "esocial" ? <EsocialCard /> : null}
-            {fiscalSel === "fgts" ? <FgtsCard /> : null}
-            {fiscalSel === "integra" ? <IntegraContadorCard owner={owner} /> : null}
-            {fiscalSel === "acbr" ? <AcbrConsole /> : null}
+            {fiscalSel === "esocial" ? <EsocialCard key={`es-${alvoK}`} /> : null}
+            {fiscalSel === "fgts" ? <FgtsCard key={`fg-${alvoK}`} /> : null}
+            {fiscalSel === "integra" ? <IntegraContadorCard key={`ic-${alvoK}`} owner={owner} /> : null}
+            {fiscalSel === "acbr" ? <AcbrConsole key={`acbr-${alvoK}`} /> : null}
             {fiscalSel === "fontes" ? <FontesTema tema="fiscal" testID="fiscal-fontes" /> : null}
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}

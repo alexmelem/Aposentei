@@ -1,0 +1,43 @@
+{
+  "summary": "Frontend retest (390x844), iter376. Everything requested works. (1) Catalog card to service: in Fiscal (fiscal-intcat), searching 'CEP' and tapping the card opens AcbrConsole with the CEP group expanded and acbr-form showing. The same works from Serviços > Contábeis (office-intcat). Tapping the Integra Contador 'Gerar DAS' card (with a planted client that has an active procuração) opens the client and shows ic-v-painel-pgdasd_das with the Período field. eSocial S-1200 card puts s1200 in the event field. FGTS guias / guia_rapida cards select the right FGTS type. (2) Tours: contábil has 6 steps (Clientes > Fiscal/Integra > step 3 'Gere o DAS do Simples' opens the pgdasd_das panel, also after going back > Agenda > CRM > Adicionais). Empresa has 6 steps (Fiscal NFS-e 'Notas e guias' selected > Clientes > Fiscal > Gestão > Agenda > Adicionais, then Concluir). Advocacia is unchanged (Clientes > Serviços > Clientes > Clientes > Agenda > Adicionais). (3) Pensão: dependents can be added and removed and they persist. per-pen-relatorio opens /api/pensao/pdf/<ticket> (200, application/pdf). The PDF has the instituidor average (R$ 3.175,00, 96 salários), 2 dependents com direito, cota 70%, and a cota and duration per dependent, including the adult son at R$ 0,00 with 'não tem direito: já tinha 21 anos no óbito'. sal-pensao-instituidor stacks on mobile (flex-direction column), lists sal-pensao-dep-0..2 with R$ 0 and the reason for the son without right, and sal-dep-lista replaces the sal-dep-N chips. Problems found: the 'Nasc. DD/MM/AAAA' placeholder IS cut at 390px, plus a few minor UX and PDF text issues. All test data was cleaned.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/pensao/pdf/{ticket}", "issue": "Section 02 (Auditoria): the generic renderer (server.py ~14229, item = first sentence [:110]) cuts the pensão 'requisitos' text after 'Óbito em 01/06/2026; última contribuição do instituidor 12/2022;'. So the real reason for the pendency ('sem qualidade de segurado no óbito (mais de N meses sem contribuir)') never appears in the PDF: 'qualidade' occurs 0 times in the extracted text. The 'O que foi encontrado' column only shows 'Filhos recebem até 21 anos.'. Meanwhile the panel says 'Requisito pendente'."},
+      {"endpoint": "GET /api/pensao/pdf/{ticket}", "issue": "When the óbito date is missing but dependents are filled in, section 04 says 'Cônjuge: Informe os dependentes no Tempo de contribuição.', which is misleading because the dependents were already informed (it should ask for the óbito date). The header also reads 'óbito em não informada' (grammar), and the painel shows 'DEPENDENTES COM DIREITO 1' even though nothing could be calculated."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PeriodosContribuicao pensão dependents editor", "issue": "At 390px the 'Nasc. DD/MM/AAAA' placeholder is CUT: it renders as 'Nasc. DD/MM'. The input is 130px wide with 16px padding on each side, leaving 98px of content for 147px of text. Name (minWidth 160) and nasc (minWidth 130) still fit on one row, so the field never wraps. The same applies to 'Óbito DD/MM/AAAA' (per-pen-obito, minWidth 140 next to minWidth 180), which renders as 'Óbito DD/MM/A'. Fix: make the date inputs minWidth >= 170-180 so they wrap to a full row on mobile, or use shorter placeholders. Reference: PeriodosContribuicao.tsx:192,213", "testID": "per-pen-dep-nasc", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Média > Outros benefícios (pensão mode)", "issues": ["With per-dependent data, the hint still says 'Informe quantos dependentes o segurado tem.' (SalariosContribuicao.tsx:416), and the old 'Nascimento do cônjuge / Anos de união' inputs plus the 'Calcular duração da pensão' button (lines 422-438) still show. They duplicate and can conflict with the cônjuge data already entered per dependent in Tempo. Hide them or adjust the copy when pen.dependentes.length > 0.", "The sal-pensao-instituidor title says '(2 dependentes)' while 3 were informed. It counts only those with direito, so it should read '2 com direito' to avoid confusion."]},
+      {"screen": "GradeAcoes (ACBr / Integra Contador consoles)", "issues": ["Tapping the selected tile again to close its form also collapses its group, because the selection changes to null and aberto resets to null. Reproduced: CEP tile tapped again makes acbr-form disappear and the CEP tile is no longer visible. The user loses their place. Keep the group of the previous selection open, e.g. set aberto to the old group on deselect. Reference: GradeAcoes.tsx:16,47"]},
+      {"screen": "Contábil tour", "issues": ["Going back from step 3 to step 2 (Procuração) leaves the 'Gerar DAS' panel open, because IntegraContadorCard is only remounted when a step has an alvo. This is minor."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter375.py", "/app/backend/tests/ui_plant_iter376.py", "/app/backend/tests/ui_setup_iter373.py"],
+  "action_items": [
+    "Fix the cut placeholders at 390px: per-pen-dep-nasc 'Nasc. DD/MM/AAAA' and per-pen-obito 'Óbito DD/MM/AAAA' (PeriodosContribuicao.tsx:192,213). Raise minWidth so they wrap, or shorten the text.",
+    "Pensão PDF section 02: don't cut 'requisitos' at 110 chars and the first sentence. Show the qualidade de segurado reason (server.py ~14229 / caso_pensao_pdf achados).",
+    "Pensão PDF without an óbito date: section 04 should ask for the óbito date instead of 'Informe os dependentes'. Fix 'óbito em não informada'.",
+    "Média > Outros benefícios: when dependents were entered one by one, hide the old cônjuge nascimento/união inputs and the 'Informe quantos dependentes' hint.",
+    "GradeAcoes: keep the group open when the selected tile is tapped again to deselect.",
+    "Optional: AcbrConsole calls tomarAlvo only inside the successful /office/acbr/operacoes .then. If that request fails, the target stays pending and opens later unexpectedly. Consume it before the request or also in catch."
+  ],
+  "critical_code_review_comments": [
+    "servicoAlvo is a module-level one-shot variable. CatalogoServicos clears it on a disabled tap (definirAlvo('')), which is correct. AcbrConsole, though, only consumes it when the request succeeds (AcbrConsole.tsx:30), so a failed load leaves a stale target.",
+    "GradeAcoes uses the render-phase setState pattern (selPrev !== selecionada), which is valid. Expansion from an outside target works, including after manual toggles.",
+    "PeriodosContribuicao.tsx (514 lines) and SalariosContribuicao.tsx (556 lines) are under 700 lines. server.py is a very large single file (28k+ lines)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "~92% (all requested flows pass; 1 confirmed UI bug, placeholder cut at 390px)"},
+  "seed_data_creation": "Used ui_setup_iter375.py setup (contábil and empresa TEST_ offices), ui_plant_iter376.py plant (vinc_TEST_i376), ui_setup_iter373.py setup (TEST_i373ui client and case in test_owner_desat office, plus 3 TEST_ dependents). All cleaned afterwards (plant clean -> 1 deleted, 373 clean, 375 clean). A DB check showed 0 leftovers.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: localStorage inss_facil_token = JSON.stringify(token). The test_owner_desat token comes from POST /api/auth/login -> session_token. Catalog testIDs contain ':', '/' and '{}', so quote them (e.g. [data-testid=\"fiscal-intcat-sv-acbr-get:/cep/{Cep}\"]). Media tab: click by text 'Média'. per-extras toggles, so only click it if per-pen-nome is absent. Stub window.open via add_init_script to capture the PDF URL, then curl it and run pdftotext. FGTS type is a SeletorVista dropdown: read the text of [data-testid=fgts-tipo].",
+  "rca_of_issue": "The placeholder cut comes from flex:1 + minWidth 130 with paddingHorizontal 16. The row still fits both inputs at a 332px content width, so the input stays at 130px, which is narrower than the 147px placeholder. The PDF reason is lost because of the generic achado->table split (first sentence truncated to 110 chars)."
+}

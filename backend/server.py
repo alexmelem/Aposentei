@@ -27251,6 +27251,13 @@ async def caso_periodos_regra(caso_id: str, b: RegraEscolhaIn, user=Depends(get_
     return await caso_periodos(caso_id, user)
 
 
+class DependentePensaoIn(BaseModel):
+    nome: str = Field("", max_length=120)
+    parentesco: str = Field("conjuge", pattern=r"^(conjuge|filho|filho_invalido|pais|irmao)$")
+    nascimento: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    uniao_anos: float = Field(0, ge=0, le=90)  # só cônjuge ou companheiro
+
+
 class PensaoIn(BaseModel):
     ativo: bool = False  # pensão por morte: o tempo e os salários lançados são do instituidor (quem faleceu)
     obito: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
@@ -27258,6 +27265,7 @@ class PensaoIn(BaseModel):
     aposentado: bool = False
     valor_aposentadoria: float = Field(0, ge=0, le=1_000_000)
     acidente_trabalho: bool = False
+    dependentes: List[DependentePensaoIn] = Field(default_factory=list, max_length=12)
 
 
 @api.put("/casos/{caso_id}/periodos/pensao")
@@ -27496,6 +27504,54 @@ async def _per_pdf(dc: dict):
 
 
 # ---------------------------------------------------------------- Relatório da invalidez (requisitos, valor e acréscimo de 25%) para entregar ao cliente
+@api.post("/casos/{caso_id}/pensao/relatorio-link")
+async def caso_pensao_link(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": user["user_id"], "aud": "pen_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/pensao/pdf/{t}"}
+
+
+@api.get("/pensao/pdf/{ticket}")
+async def caso_pensao_pdf(ticket: str):
+    """Relatório da pensão por morte: média do instituidor até o óbito, valor, cota e duração de cada dependente."""
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="pen_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "TP-04", "texto": "Link vencido. Gere o relatório de novo."})
+    dc = {"chave": t["k"], "caso_id": t["c"], "user_id": t["u"], **({"office_id": t["k"][2:]} if t["k"].startswith("o:") else {})}
+    sal = await _sal_saida(dc)
+    pn = sal["pensao"] or {}
+    pi = next((x for x in sal["beneficios"].get("outros") or [] if x.get("instituidor")), None)
+    if not pn.get("ativo") or not pi:
+        raise HTTPException(status_code=422, detail={"codigo": "PM-02", "texto": "Marque a pensão por morte no Tempo de contribuição antes de gerar o relatório."})
+    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    ob = "/".join(reversed(pn["obito"].split("-"))) if pn.get("obito") else "não informada"
+    deps = pi.get("por_dependente") or []
+    rel = {"titulo": "Pensão por morte", "subtitulo": f"Instituidor: {pn.get('nome') or 'não informado'} · " + (f"óbito em {ob}" if pn.get("obito") else "data do óbito não informada"),
+           "resumo": [{"rotulo": "Valor estimado da pensão", "valor": brl(pi["valor"]), "nota": "Requisitos atingidos" if pi["cumpre"] else "Requisito pendente"},
+                      {"rotulo": "Média do instituidor até o óbito", "valor": brl(pi.get("media_instituidor") or 0), "nota": f"{pi.get('salarios_instituidor') or 0} salários"},
+                      {"rotulo": "Dependentes com direito", "valor": str(sum(1 for x in deps if x.get("tem_direito")) if deps else (sal.get("dependentes") or 1))},
+                      {"rotulo": "Base do cálculo", "valor": "Aposentadoria do instituidor" if pn.get("aposentado") else "Aposentadoria por incapacidade que ele teria"}],
+           "achados": [{"nivel": "ok" if pi["cumpre"] else "alerta", "texto": pi["requisitos"]}],
+           "blocos": [{"titulo": "Requisitos", "itens": [{"rotulo": "Situação na data do óbito", "valor": pi["requisitos"]}]},
+                      {"titulo": "Como o valor foi calculado", "itens": [{"rotulo": "Fundamento", "valor": pi["fundamento"]}]},
+                      {"titulo": "Cota e duração de cada dependente", "itens": [{"rotulo": f"{x['nome']} · {x['parentesco']}" + (f" ({x['idade_obito']} anos no óbito)" if x.get("idade_obito") is not None else ""),
+                                                                                "valor": f"{brl(x['cota'])} por mês · {x['duracao']}"} for x in deps]
+                       or [{"rotulo": "Dependentes", "valor": ("Informe a data do óbito no Tempo de contribuição para calcular a cota de cada um." if pn.get("dependentes") and not pn.get("obito") else pi.get("duracao") or "Informe os dependentes no Tempo de contribuição.")}]}],
+           "base_legal": ["Lei 8.213/1991, arts. 15, 16, 74 a 77", "EC 103/2019, art. 23", "Portaria ME 424/2020 (idades da duração da cota do cônjuge)"],
+           "aviso": "Estimativa de apoio com base nos dados do instituidor informados. A cota de quem perde o direito não passa aos demais (EC 103/2019, art. 23, § 1º). Não é o cálculo oficial do INSS."}
+    nome, cpf = "", ""
+    if dc.get("office_id"):
+        cs_ = await db.office_cases.find_one({"case_id": dc["caso_id"], "office_id": dc["office_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (cs_ or {}).get("client_id")}, {"_id": 0, "name": 1, "cpf": 1}) if cs_ else None
+        nome, cpf = (cl or {}).get("name") or "", (cl or {}).get("cpf") or ""
+    else:
+        u = await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+        nome, cpf = u.get("name") or "", u.get("cpf") or ""
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Pensão", cliente=nome, cpf=str(cpf or ""), emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="pensao-por-morte.pdf"'})
+
+
 @api.post("/casos/{caso_id}/invalidez/relatorio-link")
 async def caso_invalidez_link(caso_id: str, user=Depends(get_user)):
     dc = await _caso_dono(caso_id, user)
@@ -27966,6 +28022,10 @@ def _sal_pensao_instituidor(per: dict, pn: dict, res: dict, piso: float, teto: f
     """Pensão por morte calculada com o instituidor (quem faleceu): média e tempo até o óbito, qualidade de segurado na data do óbito
     (EC 103/2019, art. 23; Lei 8.213/1991, arts. 15, 74 e 75). Os dados do Tempo e da Média são os do instituidor."""
     from datetime import date as _dd
+    lista = pn.get("dependentes") or []
+    if lista and pn.get("obito"):  # dependentes informados um a um: a cota familiar usa só quem tem direito
+        dep = sum(1 for _, m in _pensao_direito(lista, _dd.fromisoformat(pn["obito"])) if not m)
+        cota = min(1.0, 0.5 + 0.1 * dep) if dep else 0.0  # ninguém com direito: sem pensão
     if not pn.get("obito"):
         return {"beneficio": f"Pensão por morte · instituidor{(' ' + pn['nome']) if pn.get('nome') else ''}", "valor": 0, "cumpre": False, "instituidor": True,
                 "fundamento": "Informe a data do óbito no Tempo de contribuição para calcular com a média do instituidor até essa data.",
@@ -27978,6 +28038,8 @@ def _sal_pensao_instituidor(per: dict, pn: dict, res: dict, piso: float, teto: f
     meses_sem = (ob.year - int(ult[3:])) * 12 + ob.month - int(ult[:2]) - 1 if ult else 999
     graca = 12 + (12 if len(lin) > 120 else 0)
     qualidade = bool(pn.get("aposentado")) or (bool(ult) and meses_sem <= graca)
+    if lista and not cota:  # nenhum dependente com direito na data do óbito
+        qualidade = False
     if pn.get("aposentado") and pn.get("valor_aposentadoria"):
         base_p, como = float(pn["valor_aposentadoria"]), f"sobre a aposentadoria que o instituidor recebia ({_mot._brl(float(pn['valor_aposentadoria']))})"
     elif pn.get("acidente_trabalho"):
@@ -27991,10 +28053,78 @@ def _sal_pensao_instituidor(per: dict, pn: dict, res: dict, piso: float, teto: f
     q_txt = "instituidor aposentado (mantém a qualidade)" if pn.get("aposentado") else (
         f"última contribuição do instituidor {ult}; " + ("tinha qualidade de segurado no óbito" if qualidade else f"sem qualidade de segurado no óbito (mais de {graca} meses sem contribuir)") if ult else "sem salários do instituidor antes do óbito")
     return {"beneficio": f"Pensão por morte · instituidor{(' ' + pn['nome']) if pn.get('nome') else ''} ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})",
-            "valor": lim(base_p * cota) if base_p else 0, "cumpre": qualidade, "instituidor": True, "media_instituidor": round(m_o, 2), "salarios_instituidor": ox.get("salarios") if ox else len(lin),
+            "valor": lim(base_p * cota) if base_p and cota else 0, "cumpre": qualidade, "instituidor": True, "media_instituidor": round(m_o, 2), "salarios_instituidor": ox.get("salarios") if ox else len(lin),
             "fundamento": f"Cota de {int(cota * 100)}% (50% + 10% por dependente, EC 103/2019, art. 23) {como}. Média e tempo contados só até o óbito ({br}).",
             "requisitos": f"Óbito em {br}; {q_txt}; dependentes na data do óbito. Filhos recebem até 21 anos.",
-            "duracao": _pensao_duracao({**per, "contribuicoes_obito": len(lin)}, ob)}
+            "duracao": _pensao_duracao({**per, "contribuicoes_obito": len(lin)}, ob),
+            "por_dependente": _pensao_por_dependente(lista, ob, max(len(lin), 18 if pn.get("aposentado") else 0), lim(base_p * cota) if base_p else 0, bool(pn.get("acidente_trabalho")))}
+
+
+def _pensao_fim21(nb):
+    """Data em que completa 21 anos (nascido em 29/02: 28/02)."""
+    try:
+        return nb.replace(year=nb.year + 21)
+    except ValueError:
+        return nb.replace(year=nb.year + 21, day=28)
+
+
+def _pensao_direito(lista: list, ob) -> list:
+    """Quem tem direito na data do óbito (Lei 8.213/1991, art. 16): classe 1 (cônjuge, filhos menores de 21 ou inválidos) exclui pais (classe 2),
+    que excluem irmãos (classe 3); filho ou irmão com 21 anos ou mais no óbito não tem direito, salvo inválido. Devolve (dependente, motivo da exclusão)."""
+    from datetime import date as _dd
+    out = []
+    for x in lista or []:
+        motivo = ""
+        if x.get("parentesco") in ("filho", "irmao"):
+            with suppress(ValueError):
+                nb = _dd.fromisoformat(x.get("nascimento") or "")
+                if _pensao_fim21(nb) <= ob:
+                    motivo = "não tem direito: já tinha 21 anos no óbito"
+        out.append([x, motivo])
+    cls = lambda p: 1 if p in ("conjuge", "filho", "filho_invalido") else 2 if p == "pais" else 3
+    vivos = [cls(x.get("parentesco") or "conjuge") for x, m in out if not m]
+    menor = min(vivos) if vivos else 1
+    for par in out:
+        if not par[1] and cls(par[0].get("parentesco") or "conjuge") > menor:
+            par[1] = "não tem direito: há dependente de classe anterior (art. 16, § 1º)"
+    return out
+
+
+def _pensao_por_dependente(lista: list, ob, contrib: int, total: float, acidente: bool) -> list:
+    """Rateio em partes iguais entre quem tem direito e duração da cota de cada dependente (Lei 8.213/1991, arts. 16, 77 e 77, § 2º; EC 103/2019, art. 23)."""
+    from datetime import date as _dd
+    if not lista:
+        return []
+    dl = _pensao_direito(lista, ob)
+    n = sum(1 for _, m in dl if not m) or 1
+    parte = round(total / n, 2)
+    out = []
+    for x, motivo in dl:
+        try:
+            nb = _dd.fromisoformat(x.get("nascimento") or "")
+        except ValueError:
+            nb = None
+        idade = (ob.year - nb.year - ((ob.month, ob.day) < (nb.month, nb.day))) if nb else None
+        par = x.get("parentesco") or "conjuge"
+        if motivo:
+            dur = motivo
+        elif par == "conjuge":
+            if idade is None:
+                dur = "Informe o nascimento para saber a duração."
+            elif ((x.get("uniao_anos") or 0) < 2 or contrib < 18) and not acidente:
+                dur = "4 meses (menos de 18 contribuições ou menos de 2 anos de união)"
+            else:
+                dur = next((t for lim_, t in [(22, "3 anos"), (28, "6 anos"), (31, "10 anos"), (42, "15 anos"), (45, "20 anos")] if idade < lim_), "vitalícia")
+                dur = dur if dur == "vitalícia" else f"{dur} a partir do óbito"
+        elif par in ("filho", "irmao"):
+            dur = f"até {_pensao_fim21(nb).strftime('%d/%m/%Y')} (21 anos)" if nb else "até completar 21 anos (informe o nascimento)"
+        elif par == "filho_invalido":
+            dur = "enquanto durar a invalidez ou a deficiência (confirmada em perícia)"
+        else:
+            dur = "vitalícia, se provada a dependência econômica"
+        rot = {"conjuge": "Cônjuge ou companheiro(a)", "filho": "Filho(a)", "filho_invalido": "Filho(a) inválido ou com deficiência", "pais": "Pai ou mãe", "irmao": "Irmão(ã)"}[par]
+        out.append({"nome": x.get("nome") or rot, "parentesco": rot, "idade_obito": idade, "cota": 0 if motivo else parte, "duracao": dur, "tem_direito": not motivo})
+    return out
 
 
 def _sal_elegibilidade(per: dict) -> dict:

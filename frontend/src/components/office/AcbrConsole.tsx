@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { tomarAlvo } from "@/src/utils/servicoAlvo";
 import { msgErro } from "@/src/utils/erro";
 import { cs } from "./crm/estilo";
 import { GradeAcoes, iconeAcao } from "@/src/components/GradeAcoes";
@@ -24,7 +25,12 @@ export function AcbrConsole() {
   const [res, setRes] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    api<any>("/office/acbr/operacoes").then((r) => setOps(r.operacoes)).catch((e) => { setOps([]); setErr(msgErro(e)); });
+    api<any>("/office/acbr/operacoes").then((r) => {
+      setOps(r.operacoes);
+      const a = tomarAlvo("acbr-");  // serviço tocado no catálogo: já abre o formulário dele
+      const o = a ? (r.operacoes as Op[]).find((x) => x.id === a) : null;
+      if (o) setOp(o);
+    }).catch((e) => { tomarAlvo("acbr-"); setOps([]); setErr(msgErro(e)); });
     api<any>("/office/nfse/estado").then((x) => { setEmits(x.emitentes || []); if (x.emitentes?.[0]) setCnpj(x.emitentes[0].cnpj); }).catch(() => {});
   }, []);
   const ICONE_G: Record<string, string> = { "NF-e": "file-document-outline", "NFC-e": "receipt", "MDF-e": "truck-outline", "CT-e": "truck-delivery-outline", "CT-e OS": "bus",

@@ -10,12 +10,12 @@ type It = { sid: string; competencia: string; valor: number; empresa: string; vi
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
 type Ben = { regra: string; cumpre: boolean; valor: number | null; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean; transicao?: boolean; adquirido?: boolean; acrescimo_25?: number; valor_sem_acrescimo?: number };
-type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string; duracao?: string; instituidor?: boolean };
+type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string; duracao?: string; instituidor?: boolean; por_dependente?: { nome: string; parentesco: string; cota: number; duracao: string }[] };
 type MelhorData = { serie: { mes: string; valor: number | null; regra: string | null }[]; melhor: { mes: string; valor: number; regra: string; espera_meses: number; ganho_mensal?: number; compensa_em_meses?: number } | null; recomendacao?: string | null; hoje: number | null; primeira: { mes: string; valor: number | null } | null; nota: string } | null;
 type Dados = {
   beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number; outros: Outro[]; melhor_data: MelhorData };
   dependentes: number; conjuge_nascimento: string; uniao_anos: number | null;
-  tempo_ok?: boolean; regra_escolhida?: string; pensao?: { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean };
+  tempo_ok?: boolean; regra_escolhida?: string; pensao?: { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean; dependentes?: unknown[] };
   importados?: number;
   dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
@@ -364,12 +364,13 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       ) : null}
       {envioMsg ? <Text style={s.info} testID="sal-enviar-msg">{envioMsg}</Text> : null}
       {pensaoItem ? (
-        <View style={[s.ben, pensaoItem.cumpre ? s.benMelhor : { borderStyle: "dashed" }]} testID="sal-pensao-instituidor">
+        <View style={[s.ben, pensaoItem.cumpre ? s.benMelhor : { borderStyle: "dashed" }, !largo && { flexDirection: "column", alignItems: "stretch" }]} testID="sal-pensao-instituidor">
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={s.lab}>{pensaoItem.cumpre ? "✓ " : "○ "}{pensaoItem.beneficio}</Text>
             <Text style={s.p}>{pensaoItem.fundamento}</Text>
             <Text style={s.p}>{pensaoItem.requisitos}</Text>
-            {pensaoItem.duracao ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>Duração: {pensaoItem.duracao}</Text> : null}
+            {pensaoItem.duracao && !pensaoItem.por_dependente?.length ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>Duração: {pensaoItem.duracao}</Text> : null}
+            {(pensaoItem.por_dependente || []).map((x, k) => <Text key={k} style={[s.p, { color: colors.onSurface }]} testID={`sal-pensao-dep-${k}`}>• {x.nome} ({x.parentesco}): {brl(x.cota)} · {x.duracao}</Text>)}
           </View>
           <Text style={[s.benV, pensaoItem.cumpre && { color: colors.success }]}>{brl(pensaoItem.valor)}</Text>
         </View>
@@ -412,13 +413,13 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       </>}
       <View style={s.form} testID="sal-outros">
         <Text style={s.h}>Outros benefícios: auxílio-doença, auxílio-acidente e pensão</Text>
-        <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente. Informe quantos dependentes o segurado tem.</Text>
-        <View style={s.linhaOp}>{[1, 2, 3, 4, 5].map((n) => (
+        <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente{pen?.dependentes?.length ? "." : ". Informe quantos dependentes o segurado tem."}</Text>
+        {pen?.dependentes?.length ? <Text style={s.p} testID="sal-dep-lista">{pen.dependentes.length} dependente(s) informado(s) no Tempo de contribuição; a cota conta só quem tem direito.</Text> : <View style={s.linhaOp}>{[1, 2, 3, 4, 5].map((n) => (
           <Pressable key={n} onPress={() => rodar(api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", dependentes: n }) }))} style={[s.op, d.dependentes === n && s.opOn]} testID={`sal-dep-${n}`} accessibilityRole="button" accessibilityState={{ selected: d.dependentes === n }} aria-selected={d.dependentes === n}>
             <Text style={[s.opT, d.dependentes === n && s.opTOn]}>{n === 5 ? "5 ou mais" : `${n} dependente${n > 1 ? "s" : ""}`}</Text>
           </Pressable>
-        ))}</View>
-        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+        ))}</View>}
+        {pen?.dependentes?.length ? null : <><View style={{ flexDirection: "row", gap: spacing.sm }}>
           <Text style={[s.lab, { flex: 1 }]}>Nascimento do cônjuge</Text><Text style={[s.lab, { flex: 1 }]}>Anos de união</Text>
         </View>
         <View style={{ flexDirection: "row", gap: spacing.sm }}>
@@ -436,7 +437,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
               .then((x) => { setD(x); setConj(null); setErroConj(""); }).catch((e) => setErroConj(erroTxt(e)));
           }}><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Calcular duração da pensão</Text></Pressable>
         ) : null}
-        {erroConj ? <Text style={s.erro} testID="sal-conj-erro">{erroConj}</Text> : null}
+        {erroConj ? <Text style={s.erro} testID="sal-conj-erro">{erroConj}</Text> : null}</>}
         {d.beneficios.outros.filter((o) => !o.instituidor).map((o, i) => (
           <View key={o.beneficio} style={[s.ben, !o.cumpre && { borderStyle: "dashed" }]} testID={`sal-outro-${i}`}>
             <View style={{ flex: 1, gap: 2 }}>

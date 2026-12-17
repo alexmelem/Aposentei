@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
+import { tomarAlvo } from "@/src/utils/servicoAlvo";
 import { SeletorVista } from "@/src/components/ui/SeletorVista";
 import { etapasEstilo as es } from "@/src/components/ui/Etapas";
 import { CaixaErro, lerErro, type Erro } from "./EsocialCard";
@@ -15,7 +16,7 @@ const brl = (v: any) => (v === null || v === undefined || v === "" ? "—" : Str
 /** FGTS pela Infosimples: CRF da Caixa e guias do FGTS Digital, com conferência antes de consultar (cada consulta concluída usa crédito fiscal). */
 export function FgtsCard() {
   const [d, setD] = useState<any>(null);
-  const [tipo, setTipo] = useState("crf");
+  const [tipo, setTipo] = useState(() => tomarAlvo("info-") || "crf");
   const [f, setF] = useState({ cnpj: "", periodo: "", login_cpf: "", login_senha: "" });
   const [previa, setPrevia] = useState<any>(null);
   const [erro, setErro] = useState<Erro>(null);

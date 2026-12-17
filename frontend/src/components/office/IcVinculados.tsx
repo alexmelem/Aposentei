@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { tomarAlvo } from "@/src/utils/servicoAlvo";
 import { msgErro } from "@/src/utils/erro";
 import { GradeAcoes, iconeAcao } from "@/src/components/GradeAcoes";
 
@@ -35,8 +36,17 @@ export function IcVinculados({ ativo, servicos, onConsumo, compacto }: { ativo: 
   const jsonOk = (t?: string) => { try { const v = JSON.parse(t || "{}"); return !!v && typeof v === "object" && !Array.isArray(v); } catch { return false; } };
   const falta = (x: any) => (x.campos || []).some((c: any) => !(campos[c.id] || "").trim()) || (x.livre && !jsonOk(campos.__json)) || false;
   const [confIc, setConfIc] = useState(false);  // tela de conferência antes de transmitir declaração
+  const [alvo] = useState(() => tomarAlvo("ic-"));  // serviço tocado no catálogo: abre o 1º cliente com procuração ativa nesse serviço
 
-  const carregar = useCallback(() => { api<any>("/office/integra-contador/vinculados").then((r) => setVs(r.vinculados || [])).catch(() => setVs([])); }, []);
+  const carregar = useCallback(() => {
+    api<any>("/office/integra-contador/vinculados").then((r) => {
+      const lst = r.vinculados || [];
+      setVs(lst);
+      if (!alvo) return;
+      const at = lst.find((v: any) => v.procuracao?.status === "ativa");
+      if (at) { setAberto(at.vinc_id); setSrv(alvo); } else setMsg("Para usar este serviço, cadastre abaixo um cliente e verifique a procuração ativa no e-CAC.");
+    }).catch(() => setVs([]));
+  }, [alvo]);
   useEffect(carregar, [carregar]);
 
   const run = async (k: string, fn: () => Promise<void>) => {

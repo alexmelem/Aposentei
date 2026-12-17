@@ -12,6 +12,8 @@ export function GradeAcoes({ acoes, frequentes, selecionada, onEscolher, busca =
 }) {
   const [q, setQ] = useState("");
   const [aberto, setAberto] = useState<string | null>(null);
+  const [selPrev, setSelPrev] = useState(selecionada);
+  if (selPrev !== selecionada) { setSelPrev(selecionada); setAberto(selecionada ? null : acoes.find((a) => a.id === selPrev)?.grupo ?? null); }  // nova escolha (inclusive de fora): o grupo dela abre
   const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const filtradas = q.trim() ? acoes.filter((a) => norm(`${a.nome} ${a.sub || ""} ${a.grupo}`).includes(norm(q.trim()))) : acoes;
   const grupos = Array.from(new Set(filtradas.map((a) => a.grupo)));
@@ -42,10 +44,10 @@ export function GradeAcoes({ acoes, frequentes, selecionada, onEscolher, busca =
       <Text style={s.h}>{q.trim() ? `Resultado da busca (${filtradas.length})` : "Todas as ações"}</Text>
       {grupos.map((g) => {
         const lista = filtradas.filter((a) => a.grupo === g);
-        const on = !!q.trim() || aberto === g;
+        const on = !!q.trim() || aberto === g || (aberto === null && aberta?.grupo === g);  // serviço escolhido de fora (catálogo, tour): o grupo já abre
         return (
           <View key={g} style={{ gap: spacing.sm }}>
-            <Pressable testID={`${testID}-grupo-${g}`} onPress={() => setAberto(aberto === g ? null : g)} style={s.grupo} accessibilityRole="button" accessibilityState={{ expanded: on }}>
+            <Pressable testID={`${testID}-grupo-${g}`} onPress={() => setAberto(on ? "__fechado" : g)} style={s.grupo} accessibilityRole="button" accessibilityState={{ expanded: on }}>
               <MaterialCommunityIcons name={(iconeGrupo?.(g) || "folder-outline") as any} size={26} color={colors.brandPrimary} />
               <Text style={s.grupoT}>{g}</Text>
               <Text style={s.n}>{lista.length}</Text>

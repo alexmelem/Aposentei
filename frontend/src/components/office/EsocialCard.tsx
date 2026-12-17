@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-nativ
 import * as DocumentPicker from "expo-document-picker";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { tomarAlvo } from "@/src/utils/servicoAlvo";
 import { SeletorVista } from "@/src/components/ui/SeletorVista";
 import { etapasEstilo as es } from "@/src/components/ui/Etapas";
 import { base64 } from "./CertificadoIc";
@@ -29,14 +30,15 @@ export function CaixaErro({ erro, onDispensar, testID }: { erro: Erro; onDispens
 
 /** eSocial pela eMensageria: certificados, empresas (transmissores) e eventos, com conferência antes de enviar. */
 export function EsocialCard() {
+  const [alvo] = useState(() => tomarAlvo("es-"));  // serviço tocado no catálogo
   const [d, setD] = useState<any>(null);
-  const [vista, setVista] = useState("eventos");
+  const [vista, setVista] = useState(alvo === "certificado" ? "certificados" : alvo === "transmissor" ? "empresas" : "eventos");
   const [erro, setErro] = useState<Erro>(null);
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
   const [cert, setCert] = useState({ nome: "", nrinsc: "", senha: "", b64: "", arq: "" });
   const [tr, setTr] = useState({ nome_empresa: "", nrinsc: "", transmissor_nrinsc: "", certificado: "" });
-  const [ev, setEv] = useState({ evento: "s2200", nrinsc: "", xml: "" });
+  const [ev, setEv] = useState({ evento: /^s\d{4}$/.test(alvo) ? alvo : "s2200", nrinsc: "", xml: "" });
   const [previa, setPrevia] = useState<any>(null);
   const load = useCallback(() => { api<any>("/office/esocial/resumo").then(setD).catch((e) => { setD({ certificados: [], transmissores: [], eventos: [] }); setErro(lerErro(e)); }); }, []);
   useEffect(() => { load(); }, [load]);

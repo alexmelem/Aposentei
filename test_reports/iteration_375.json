@@ -1,0 +1,47 @@
+{
+  "summary": "Iter375: tested the 3 new items: catalog card opens the right service, tour per office kind, and the pensão report with dependents. Backend: new pytest test_iter375_pensao_dependentes.py has 10/11 passing. The failure is a real 500 on GET /casos/{id}/salarios when a filho/irmão dependent was born on 29/02. Regression suites iter373 and iter374 pass 20/20. Frontend at 390px and 1920px: tours for contabil, empresa and escritorio are correct (titles, 6 steps, step 2 contabil opens Fiscal > Integra Contador, step 3 empresa selects NFS-e, Concluir on the last step). Catalog: eMensageria es-s2200 prefills evento=s2200, es-certificado opens the certificados view, Infosimples info-guias and info-guia_rapida preselect the FGTS tipo, and Integra Contador with no clients shows the 'cadastre um cliente' message. These work from both office-intcat and fiscal-intcat. FAILED: an ACBr card (acbr-get:/cep/{Cep}) opens AcbrConsole but acbr-form is NOT shown. Integra Contador with an active-procuração client opens that client but the service panel (ic-v-painel-*) is NOT shown. Both share the same root cause in GradeAcoes. Pensão UI: adding, listing and removing dependents works. per-pen-relatorio opens /api/pensao/pdf/... (200 application/pdf, 2 pages, with each dependent's cota and duração). The Média card sal-pensao-instituidor lists sal-pensao-dep-0/1 with equal cotas (70% cota, R$ 1.044,58 each). No deprecated Expo packages were touched in this iteration.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/casos/{id}/salarios (and GET /api/pensao/pdf/{t})", "issue": "500 UnboundLocalError 'dur' in _pensao_por_dependente when a filho/irmão dependent was born on 29/02. nb.replace(year=nb.year+21) raises ValueError, which is suppressed, so dur is never assigned. If that dependent is first, the request fails with 500. Otherwise the dependent silently gets the previous dependent's duração. Repro: PUT /periodos/pensao with dependentes=[{parentesco:'filho', nascimento:'2008-02-29'}] then GET /salarios. Fix: compute fim with a fallback to 01/03 (e.g. try replace, except ValueError: date(nb.year+21,3,1)).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_pensao_por_dependente / _sal_pensao_instituidor", "issue": "Dependents with no right still count: a filho already 21+ at the óbito ('não tem direito') still adds +10% to the cota and gets an equal share. Pais and irmão are also split together with cônjuge and filhos, but under Lei 8.213 art.16 §1º a higher class excludes the lower classes. Recommend excluding non-entitled and lower-class dependents from dep and from the split, and listing them with cota 0."},
+      {"endpoint": "server.py:27506", "issue": "Comment above /casos/{id}/pensao/relatorio-link says 'Relatório da invalidez' (copy-paste)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "GradeAcoes (src/components/GradeAcoes.tsx) used by AcbrConsole and IcVinculados", "issue": "Catalog 'abrir serviço certo' does not show the form for ACBr and Integra Contador services that are not in 'frequentes'. AcbrConsole sets op from tomarAlvo and IcVinculados sets srv, but GradeAcoes only renders renderAberta for a non-frequent action when its group is expanded (line 63: `on = q || aberto === g`). The internal `aberto` state stays null. Result: acbr-get:/cep/{Cep} shows only the group list, with no acbr-form. ic-pgdasd_das opens the client grade but no ic-v-painel. Fix: in GradeAcoes add useEffect(() => { const a = acoes.find(x => x.id === selecionada); if (a && !frequentes.includes(a.id)) setAberto(a.grupo); }, [selecionada, acoes.length]) and scroll the opened form into view.", "testID": "acbr-form / ic-v-painel-{vinc_id}", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Tour Contabilidade step 3 (alvo ic-pgdasd_das)", "issue": "Step 2 already mounts IcVinculados with fiscal=integra. On step 3, definirAlvo('ic-pgdasd_das') is never consumed, because IcVinculados reads tomarAlvo only in its useState initializer. The alvo stays pending in module memory and fires later on the next IcVinculados mount: it auto-opens DAS or shows the 'cadastre um cliente' message unexpectedly. The same stale alvo happens in CatalogoServicos when the card is disabled (definirAlvo is called before the `!desativado &&` guard). Consume the alvo via an effect keyed on a nonce, or clear it when the tour ends.", "affected_testIDs": ["tour-proximo", "ic-vinculados"]}
+    ],
+    "design_issues": [
+      {"screen": "Tempo > Outros benefícios > Pensão (390px)", "issues": ["The per-pen-dep-nasc placeholder 'Nascimento DD/MM/AAAA' is cut off ('Nascimento D'). Use a shorter placeholder or put the field on its own line.", "No visible limit of 12 dependents; the backend returns 422 above 12."]},
+      {"screen": "Média > sal-pensao-instituidor (390px)", "issues": ["Long fundamento and dependent lines are squeezed into a narrow column beside the value. Consider stacking the value above the text on mobile.", "The 'Outros benefícios' card still asks 'Informe quantos dependentes', which conflicts with the new per-dependent list (the list overrides the count)."]},
+      {"screen": "Fiscal > Integra Contador opened from the catalog", "issues": ["The screen does not scroll to the opened client or service, so the user lands at the top of the IC requirements card."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter375_pensao_dependentes.py", "/app/backend/tests/ui_setup_iter375.py", "/app/test_reports/pytest/pytest_iter375.xml"],
+  "action_items": [
+    "HIGH: Fix the 29/02 birth crash in _pensao_por_dependente (server.py ~28083-28086): dur is unassigned when replace() raises.",
+    "HIGH: GradeAcoes: expand the group of `selecionada` when it is set from outside, so the ACBr form (acbr-form) and the Integra Contador service panel (ic-v-painel-*) appear when a catalog card is tapped.",
+    "Tour contabil step 3 / stale alvo: make the alvo be consumed by an already-mounted IcVinculados, or clear it; also avoid definirAlvo when the catalog card is disabled.",
+    "Pensão rules: exclude dependents with no right (filho 21+) and lower classes (pais/irmão when cônjuge or filho exists) from the +10% cota and the split.",
+    "Minor UI: nascimento placeholder cut off at 390px; stack the value on the Média pensão card; remove or align the old 'quantos dependentes' input when the list is used."
+  ],
+  "critical_code_review_comments": [
+    "servicoAlvo is a module-level mutable singleton. tomarAlvo only clears on a prefix match, so an alvo that is never consumed lingers for the rest of the session.",
+    "IcVinculados opens the first active-procuração client whatever the service is. Acceptable, but with several clients the user cannot tell which client was chosen.",
+    "Portaria 424/2020 brackets (<22: 3, 22-27: 6, 28-30: 10, 31-41: 15, 42-44: 20, 45+: vitalícia), the 4-month rule and the acidente waiver are implemented correctly.",
+    "server.py is 30.5k lines and should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter375_pensao_dependentes.py (new)", "/app/backend/tests/ui_setup_iter375.py (new)"],
+  "success_rate": {"backend": "91% (10/11 new; 20/20 regression)", "frontend": "80% (tour 3/3 kinds OK; catalog: eSocial/FGTS/IC-no-client OK, ACBr form and IC service panel FAIL; pensão editor, PDF and Média card OK)"},
+  "seed_data_creation": "Temporary data, all cleaned up by id: test_owner_desat client/case (ui_setup_iter373 setup/clean), TEST_i375 contabil and empresa users and offices (ui_setup_iter375 setup/clean), and a planted integra_vinculados doc vic_TEST_i375 with procuração ativa (deleted).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Tour offices: python /app/backend/tests/ui_setup_iter375.py setup|clean (JWT tokens in /tmp/iter375.json; web: localStorage inss_facil_token=JSON.stringify(token); open /escritorio?tour=1). Pensão UI data: ui_setup_iter373.py setup, then /escritorio?aba=Tempo, aba-tempo-cli-{cli}, aba-tempo-item-{caso}, per-extras, per-pen-ativo-s. window.open is used for the PDF: stub window.open in Playwright to capture the URL. To test IC with a client: insert into db.integra_vinculados {vinc_id, office_id (contabil office), nome, documento, removido_em:None, procuracao:{status:'ativa'}} and delete it by vinc_id afterwards. Catalog card testIDs contain ':', '/' and '{}', so quote them in attribute selectors.",
+  "rca_of_issue": "ACBr and Integra Contador catalog open: GradeAcoes keeps its own `aberto` group state, initialised to null. Line 63 renders renderAberta for a non-frequent action only when `on` (search text present or aberto===group). External selection (op/srv from tomarAlvo) never expands the group, so the form stays hidden. Pensão 500: in _pensao_por_dependente, `with suppress(ValueError): fim = nb.replace(year=nb.year+21); dur = ...` skips the dur assignment for 29/02 births (birth year leap, +21 is never leap), which raises UnboundLocalError (seen in backend.err.log)."
+}

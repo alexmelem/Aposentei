@@ -967,3 +967,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Melhor regra = maior RMI entre as cumpridas na DER (_per_resumo_rmi); regra escolhida no Tempo ajusta a regra da Média.
 - EtapasCalculo liga Tempo e Média (resultado final só com os dois preenchidos).
 - Glossário (src/utils/glossario.ts) nas lâmpadas via Dica termos=[...].
+
+## Dez/2026 — iter375/376
+- Cartão do catálogo abre o serviço exato (src/utils/servicoAlvo.ts: definirAlvo/tomarAlvo) em ACBr, Integra Contador, eSocial e FGTS; GradeAcoes abre o grupo do serviço escolhido.
+- Tour por perfil (TourEscritorio kind): advocacia (atual), contabilidade (DAS pelo Integra Contador), empresa (NFS-e).
+- Pensão: dependentes um a um (PensaoIn.dependentes), direito por classe (art. 16) e 21 anos, rateio igual, duração por dependente; PDF POST /api/casos/{id}/pensao/relatorio-link.

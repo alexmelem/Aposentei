@@ -7,7 +7,9 @@ import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
-type Pen = { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean; valor_aposentadoria?: number; acidente_trabalho?: boolean };
+type Dep = { nome: string; parentesco: string; nascimento: string; uniao_anos: number };
+type Pen = { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean; valor_aposentadoria?: number; acidente_trabalho?: boolean; dependentes?: Dep[] };
+const PARENTESCO: [string, string][] = [["conjuge", "Cônjuge"], ["filho", "Filho(a)"], ["filho_invalido", "Filho(a) inválido"], ["pais", "Pai ou mãe"], ["irmao", "Irmão(ã)"]];
 type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; regra_escolhida?: string; pensao?: Pen; idx_especial: Record<string, Record<string, number>> };
 type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; pericia_data?: string; pericia_hora?: string; dcb?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
@@ -40,6 +42,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [dac, setDac] = useState("");
   const [per2, setPer2] = useState({ data: "", hora: "", dcb: "" });  // perícia e fim do auxílio-doença (vão para o calendário)
   const [pen, setPen] = useState({ obito: "", nome: "", valor: "" });  // pensão por morte: dados do instituidor
+  const [dep, setDep] = useState({ nome: "", parentesco: "conjuge", nasc: "", uniao: "" });
   const [verExtras, setVerExtras] = useState<boolean | null>(null);
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
@@ -79,7 +82,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     setBusy(true); setErro("");
     try {
       const a = d.pensao || {};
-      const corpo = { ativo: !!a.ativo, obito: a.obito || "", nome: a.nome || "", aposentado: !!a.aposentado, valor_aposentadoria: a.valor_aposentadoria || 0, acidente_trabalho: !!a.acidente_trabalho, ...mud };
+      const corpo = { ativo: !!a.ativo, obito: a.obito || "", nome: a.nome || "", aposentado: !!a.aposentado, valor_aposentadoria: a.valor_aposentadoria || 0, acidente_trabalho: !!a.acidente_trabalho, dependentes: a.dependentes || [], ...mud };
       setD(await api<Dados>(`${url}/pensao`, { method: "PUT", body: JSON.stringify(corpo) }));
     } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
@@ -123,11 +126,12 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     salvar({ periodos: ps, modo: "periodos" });
   };
   const excluir = () => { if (!selP) { setErro("Toque num período da tabela primeiro."); return; } salvar({ periodos: d.periodos.filter((p) => p.pid !== sel) }); setSel(""); };
-  const relatorioInv = async () => {
+  const relatorioInv = async (tipo = "invalidez") => {
     let u = "";
-    try { u = `${API_URL}${(await api<{ url: string }>(`/casos/${encodeURIComponent(casoId)}/invalidez/relatorio-link`, { method: "POST" })).url}`; } catch (e) { setErro(erroTxt(e)); return; }
+    try { u = `${API_URL}${(await api<{ url: string }>(`/casos/${encodeURIComponent(casoId)}/${tipo}/relatorio-link`, { method: "POST" })).url}`; } catch (e) { setErro(erroTxt(e)); return; }
     if (Platform.OS === "web") (globalThis as any).open(u, "_blank"); else await Linking.openURL(u);
   };
+  const relatorioPen = () => relatorioInv("pensao");
   const relatorio = async () => {
     let u = "";
     try { u = `${API_URL}${(await api<{ url: string }>(`${url}/relatorio-link`, { method: "POST" })).url}`; } catch (e) { setErro(erroTxt(e)); return; }
@@ -185,7 +189,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           <View style={s.lin2}>
             <TextInput style={[s.in, { flex: 2, minWidth: 180 }]} value={pen.nome} placeholder="Nome do instituidor" placeholderTextColor={colors.muted} testID="per-pen-nome"
               onChangeText={(t) => setPen({ ...pen, nome: t })} onBlur={() => { if (pen.nome !== (pn.nome || "")) salvarPen({ nome: pen.nome }); }} />
-            <TextInput style={[s.in, { flex: 1, minWidth: 140 }]} value={pen.obito} keyboardType="number-pad" placeholder="Óbito DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-pen-obito"
+            <TextInput style={[s.in, { flex: 1, minWidth: 170 }]} value={pen.obito} keyboardType="number-pad" placeholder="Óbito DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-pen-obito"
               onChangeText={(t) => { const m = mascara(t); setPen({ ...pen, obito: m }); if ((m.length === 10 && iso(m) && iso(m) !== pn.obito) || (!m && pn.obito)) salvarPen({ obito: m ? iso(m) : "" }); }} />
           </View>
           <Text style={s.p}>O instituidor já era aposentado?</Text>
@@ -197,6 +201,24 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           <Text style={s.p}>O óbito foi por acidente ou doença do trabalho?</Text>
           {sel2(pn.acidente_trabalho ? "s" : "n", (t) => salvarPen({ acidente_trabalho: t === "s" }), [["n", "Não"], ["s", "Sim: 100% da média"]], "per-pen-acidente")}
           <Text style={[s.p, s.penAviso]} testID="per-pen-aviso">Os vínculos, o nascimento e o sexo acima devem ser os do instituidor. O valor da pensão aparece em Média e rendimentos.</Text>
+          <View style={s.rowDica}><Text style={s.lab}>Dependentes</Text><Dica t="Inclua cada dependente: a cota é dividida em partes iguais e cada um tem a sua duração (cônjuge pela idade e tempo de união; filhos e irmãos até 21 anos; inválidos enquanto durar a invalidez)." termos={["Cota familiar"]} /></View>
+          {(pn.dependentes || []).map((x, k) => (
+            <View key={`${x.nome}-${k}`} style={s.depLin} testID={`per-pen-dep-${k}`}>
+              <Text style={[s.p, { flex: 1, color: colors.onSurface }]}>{x.nome || "Sem nome"} · {PARENTESCO.find(([v]) => v === x.parentesco)?.[1]}{x.nascimento ? ` · ${br(x.nascimento)}` : ""}{x.parentesco === "conjuge" && x.uniao_anos ? ` · ${x.uniao_anos} anos de união` : ""}</Text>
+              <Pressable onPress={() => salvarPen({ dependentes: (pn.dependentes || []).filter((_, j) => j !== k) })} style={s.depRm} testID={`per-pen-dep-rm-${k}`} accessibilityRole="button"><Text style={[s.p, { color: colors.error, fontWeight: "800" }]}>Remover</Text></Pressable>
+            </View>
+          ))}
+          <View style={s.lin2}>
+            <TextInput style={[s.in, { flex: 2, minWidth: 160 }]} value={dep.nome} placeholder="Nome do dependente" placeholderTextColor={colors.muted} testID="per-pen-dep-nome" onChangeText={(t) => setDep({ ...dep, nome: t })} />
+            <TextInput style={[s.in, { flex: 1, minWidth: 170 }]} value={dep.nasc} keyboardType="number-pad" placeholder="Nasc. DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-pen-dep-nasc" onChangeText={(t) => setDep({ ...dep, nasc: mascara(t) })} />
+          </View>
+          {sel2(dep.parentesco, (t) => setDep({ ...dep, parentesco: t }), PARENTESCO, "per-pen-dep-par")}
+          {dep.parentesco === "conjuge" ? <TextInput style={s.in} value={dep.uniao} keyboardType="decimal-pad" placeholder="Anos de casamento ou união" placeholderTextColor={colors.muted} testID="per-pen-dep-uniao" onChangeText={(t) => setDep({ ...dep, uniao: t.replace(/[^\d,]/g, "") })} /> : null}
+          <Pressable disabled={busy || (!!dep.nasc && !iso(dep.nasc)) || (pn.dependentes || []).length >= 12} onPress={() => { salvarPen({ dependentes: [...(pn.dependentes || []), { nome: dep.nome.trim(), parentesco: dep.parentesco, nascimento: iso(dep.nasc), uniao_anos: Number(dep.uniao.replace(",", ".")) || 0 }] }); setDep({ nome: "", parentesco: "filho", nasc: "", uniao: "" }); }}
+            style={[s.ac, (!!dep.nasc && !iso(dep.nasc)) && { opacity: 0.5 }]} testID="per-pen-dep-incluir" accessibilityRole="button"><Text style={s.acT}>+ Incluir dependente</Text></Pressable>
+          <Pressable onPress={relatorioPen} disabled={busy} testID="per-pen-relatorio" accessibilityRole="button" style={[s.ac, s.acPrim]}>
+            <Text style={[s.acT, { color: colors.onBrandPrimary }]}>📄 Relatório da pensão (PDF)</Text>
+          </Pressable>
         </>) : null}
       </View>
       <View style={s.dados} testID="per-incapacidade">
@@ -247,7 +269,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           <View style={s.rowDica}><Text style={s.lab}>Adicional de 25% (grande invalidez)</Text><Dica t="Para quem se aposenta por invalidez e precisa da ajuda permanente de outra pessoa nas atividades do dia a dia (Lei 8.213/1991, art. 45; Decreto 3.048/1999, Anexo I). Pode passar do teto." /></View>
           <Text style={s.p}>Precisa da ajuda permanente de outra pessoa?</Text>
           {sel2(inc.ajuda_terceiro ? "s" : "n", (t) => salvarInc({ ajuda_terceiro: t === "s" }), [["n", "Não"], ["s", "Sim: somar 25%"]], "per-inc-ajuda_terceiro")}
-          <Pressable onPress={relatorioInv} disabled={busy} testID="per-inv-relatorio" accessibilityRole="button" style={[s.ac, s.acPrim]}>
+          <Pressable onPress={() => relatorioInv()} disabled={busy} testID="per-inv-relatorio" accessibilityRole="button" style={[s.ac, s.acPrim]}>
             <Text style={[s.acT, { color: colors.onBrandPrimary }]}>📄 Relatório da invalidez (PDF) para o cliente</Text>
           </Pressable>
         </View>
@@ -483,6 +505,8 @@ const s = StyleSheet.create({
   regraV: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, fontVariant: ["tabular-nums"] },
   extrasBt: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   penAviso: { padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.warningContainer, color: colors.onSurface },
+  depLin: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary },
+  depRm: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
   relat: { minHeight: 56, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.success, paddingHorizontal: spacing.lg },
   relatT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSuccess },
   erro: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { definirAlvo } from "@/src/utils/servicoAlvo";
 
 type Sv = { id: string; nome: string; grupo: string; descricao: string; custo: string; abre: string };
 type Int = { id: string; nome: string; resumo: string; servicos: Sv[] };
@@ -48,7 +49,7 @@ export function CatalogoIntegracoes({ onAbrir, busca: buscaExt = "", idPrefixo =
       <Text style={s.p} testID={`${p}-total`}>{lista.length} serviço(s){t ? ` para “${t}”` : ""}</Text>
       <View style={s.grade}>
         {lista.slice(0, ver).map((x) => (
-          <Pressable key={x.id} onPress={() => onAbrir(x.abre, x.nome)} style={({ pressed }) => [s.card, pressed && { opacity: 0.8 }]} testID={`${p}-sv-${x.id}`} accessibilityRole="button" accessibilityLabel={x.nome}>
+          <Pressable key={x.id} onPress={() => { definirAlvo(x.id); onAbrir(x.abre, x.nome); }} style={({ pressed }) => [s.card, pressed && { opacity: 0.8 }]} testID={`${p}-sv-${x.id}`} accessibilityRole="button" accessibilityLabel={x.nome}>
             <Text style={s.grupo} numberOfLines={1}>{x.int ? `${x.int} · ` : ""}{x.grupo}</Text>
             <Text style={s.nome} numberOfLines={2}>{x.nome}</Text>
             <Text style={s.p} numberOfLines={2}>{x.descricao}</Text>
