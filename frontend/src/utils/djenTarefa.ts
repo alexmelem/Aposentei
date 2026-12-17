@@ -57,3 +57,26 @@ export async function desligarDjenDiario() {
 export async function ultimaBuscaDjen(): Promise<string | null> {
   return storage.getItem<string | null>(ULTIMA, null);
 }
+
+const AUTO = "aposentei_djen_auto";
+/** "Clique automático": ao abrir o escritório, faz 1 busca por dia sozinho (servidor primeiro; no celular, o próprio aparelho se o servidor não conseguir). */
+export const buscaAutoLigada = () => storage.getItem<boolean>(AUTO, true);
+export const ligarBuscaAuto = (v: boolean) => storage.setItem(AUTO, v);
+
+const AUTO_DIA = "aposentei_djen_auto_dia";  // tentativa automática do dia (separada da última busca feita)
+
+export async function buscaAutomaticaDoDia(): Promise<boolean> {
+  if ((await buscaAutoLigada()) === false) return false;
+  const hoje = hojeBr();
+  if ((await storage.getItem<string | null>(AUTO_DIA, null)) === hoje || (await storage.getItem<string | null>(ULTIMA, null)) === hoje) return false;
+  const d = await api<any>("/office/djen").catch(() => null);
+  if (!d?.ativas) return false;  // sem OAB monitorada, nada a buscar
+  await storage.setItem(AUTO_DIA, hoje);  // grava antes: dê certo ou não, só 1 tentativa automática por dia
+  try {
+    await api<any>("/office/djen/coletar", { method: "POST" });
+  } catch {
+    if (Platform.OS === "web") return false;  // no site, sem o servidor, fica para o botão
+    await buscarDjenAgora().catch(() => undefined);
+  }
+  return true;
+}

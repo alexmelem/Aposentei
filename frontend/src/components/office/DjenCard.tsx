@@ -8,7 +8,7 @@ import { msgErro } from "@/src/utils/erro";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { cs } from "./crm/estilo";
 import { FontesTema } from "@/src/components/OfficialNotice";
-import { buscarDjenAgora, ligarDjenDiario, ultimaBuscaDjen } from "@/src/utils/djenTarefa";
+import { buscaAutoLigada, buscarDjenAgora, ligarBuscaAuto, ligarDjenDiario, ultimaBuscaDjen } from "@/src/utils/djenTarefa";
 import { salvarPrazoNoCalendario } from "@/src/utils/agenda";
 import { avisarDjenMudou } from "./DjenResumo";
 
@@ -24,6 +24,8 @@ export function DjenCard() {
   const [busy, setBusy] = useState("");
   const [venc, setVenc] = useState<Record<string, string>>({});
   const [diario, setDiario] = useState<{ st: string; ult: string | null } | null>(null);
+  const [auto, setAuto] = useState(true);
+  useEffect(() => { buscaAutoLigada().then((v) => setAuto(v !== false)); }, []);
   const load = useCallback(() => Promise.all([api<any>("/office/djen"), api<any>("/office/djen/publicacoes")])
     .then(([a, b]) => { setD(a); setPubs(b.publicacoes); }).catch((e) => setMsg({ ok: false, t: msgErro(e) })), []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -74,6 +76,13 @@ export function DjenCard() {
             return `${lidas} publicação(ões) encontrada(s) nos últimos 3 dias; ${novas} nova(s).`;
           }
         })} /> : null}
+      {d.ativas ? (
+        <Pressable testID="djen-auto" onPress={() => { const v = !auto; setAuto(v); ligarBuscaAuto(v); }} accessibilityRole="switch" accessibilityState={{ checked: auto }} aria-checked={auto}
+          style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48 }}>
+          <MaterialCommunityIcons name={auto ? "checkbox-marked" : "checkbox-blank-outline"} size={26} color={auto ? colors.brandPrimary : colors.muted} />
+          <Text style={[cs.p, { flex: 1 }]}>Buscar sozinho 1 vez por dia ao abrir o escritório</Text>
+        </Pressable>
+      ) : null}
       {d.ativas && (diario?.ult || d.ultima_coleta) ? <Text testID="djen-diario" style={[cs.label, { textAlign: "center" }]}>Última busca: {d.ultima_coleta || br(diario!.ult!)}.</Text> : null}
       {msg ? <Text testID="djen-msg" style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700", textAlign: "center" }]}>{msg.t}</Text> : null}
       {pubs.map((p) => (
@@ -81,6 +90,12 @@ export function DjenCard() {
           {p.nova_hoje ? <Text style={[cs.label, { color: colors.success, fontWeight: "800" }]} testID={`djen-pub-${p.id}-nova`}>Nova hoje</Text> : null}
           <Text style={cs.nome}>{p.tipo || "Comunicação"} · {p.tribunal} · {br(p.disponibilizacao)}</Text>
           <Text style={cs.p}>Processo {p.processo}{p.orgao ? ` · ${p.orgao}` : ""}</Text>
+          {p.vinculo ? (
+            <View style={[cs.row, { gap: spacing.xs }]} testID={`djen-pub-${p.id}-vinculo`}>
+              <MaterialCommunityIcons name="account-check-outline" size={18} color={colors.success} />
+              <Text style={[cs.p, { flex: 1, color: colors.onSurface, fontWeight: "700" }]}>{p.vinculo.cliente || "Cliente"}{p.vinculo.caso ? ` · ${p.vinculo.caso}` : ""}</Text>
+            </View>
+          ) : <Text style={cs.label} testID={`djen-pub-${p.id}-sem-vinculo`}>Nenhum cliente com este número de processo. Informe o número no cadastro ou no caso do cliente.</Text>}
           <Text style={cs.p} numberOfLines={4}>{p.texto}</Text>
           {p.certidao ? <Pressable onPress={() => Linking.openURL(p.certidao)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="link"><Text style={[cs.p, { color: colors.brandPrimary, fontWeight: "700" }]}>Ver certidão oficial</Text></Pressable> : null}
           {p.prazo_criado ? (<>

@@ -24699,6 +24699,24 @@ async def djen_relay_instalar():
     return Response(content=(ROOT_DIR / "scripts" / "instalar_relay_djen.sh").read_text(encoding="utf-8"), media_type="text/x-shellscript")
 
 
+async def _djen_vinculos(ctx: dict, processos: list) -> dict:
+    """Número do processo (só dígitos) -> cliente e caso do escritório com o mesmo número (caso tem prioridade; senão, o processo do cadastro do cliente)."""
+    alvo = {re.sub(r"\D", "", p or "") for p in processos} - {""}
+    if not alvo:
+        return {}
+    out: dict = {}
+    nomes = {c["client_id"]: c.get("name") or "" async for c in db.office_clients.find(_repo(ctx).f(), {"_id": 0, "client_id": 1, "name": 1, "processo": 1})}
+    async for c in db.office_clients.find(_repo(ctx).f({"processo": {"$nin": [None, ""]}}), {"_id": 0, "client_id": 1, "processo": 1}):
+        k = re.sub(r"\D", "", c["processo"])
+        if k in alvo:
+            out[k] = {"client_id": c["client_id"], "cliente": nomes.get(c["client_id"], ""), "case_id": None, "caso": None}
+    async for c in db.office_cases.find(_repo(ctx).f({"processo": {"$nin": [None, ""]}}), {"_id": 0, "case_id": 1, "client_id": 1, "processo": 1, "title": 1}).sort("created_at", 1):  # mesmo número em 2 casos: fica o mais recente
+        k = re.sub(r"\D", "", c["processo"])
+        if k in alvo:
+            out[k] = {"client_id": c.get("client_id"), "cliente": nomes.get(c.get("client_id"), ""), "case_id": c["case_id"], "caso": c.get("title") or "Caso"}
+    return out
+
+
 @api.get("/office/djen/publicacoes")
 async def djen_pubs(dias: int = 15, ctx=Depends(office_ctx)):
     _so_advogado(ctx)
@@ -24711,7 +24729,9 @@ async def djen_pubs(dias: int = 15, ctx=Depends(office_ctx)):
                                              {"_id": 0, "publicacao_id": 1, "prazo": 1}):
         vence[t["publicacao_id"]] = _aware(t["prazo"]).astimezone(TZ).date().isoformat()
     ini_hoje = datetime.combine(datetime.now(TZ).date(), datetime.min.time(), tzinfo=TZ)
+    vinc = await _djen_vinculos(ctx, [i.get("processo") for i in itens])
     for i in itens:
+        i["vinculo"] = vinc.get(re.sub(r"\D", "", i.get("processo") or ""))  # cliente e caso com o mesmo número do processo
         i["prazo_vence"] = vence.get(i["id"])  # data do prazo criado (para levar ao calendário do celular)
         i["nova_hoje"] = bool(i.get("em") and _aware(i["em"]) >= ini_hoje)
         i.pop("em", None)
@@ -24778,8 +24798,9 @@ async def djen_prazo(b: DjenPrazoIn, ctx=Depends(office_ctx)):
             return {"ok": True, "tarefa_id": (ja or {}).get("tarefa_id"), "ja_existia": True}  # dois toques ou dois advogados: um prazo só
         raise HTTPException(status_code=404, detail="not_found")
     tid = f"tf_{uuid.uuid4().hex[:12]}"
-    await db.office_crm_tarefas.insert_one(_repo(ctx).doc({"tarefa_id": tid, "titulo": f"Prazo DJEN — {pub.get('processo') or pub['id']}"[:150], "categoria": "prazo",
-                                                           "client_id": None, "processo": (pub.get("processo") or "")[:60], "responsavel": ctx["user_id"],
+    v = (await _djen_vinculos(ctx, [pub.get("processo")])).get(re.sub(r"\D", "", pub.get("processo") or "")) or {}
+    await db.office_crm_tarefas.insert_one(_repo(ctx).doc({"tarefa_id": tid, "titulo": f"Prazo DJEN — {v['cliente'] + ' · ' if v.get('cliente') else ''}{pub.get('processo') or pub['id']}"[:150], "categoria": "prazo",
+                                                           "client_id": v.get("client_id"), "case_id": v.get("case_id"), "processo": (pub.get("processo") or "")[:60], "responsavel": ctx["user_id"],
                                                            "prazo": datetime.combine(b.vence, datetime.min.time().replace(hour=12), tzinfo=TZ).astimezone(timezone.utc),
                                                            "lembrete_email": True, "feito": False, "avisado_em": None, "origem": "djen", "publicacao_id": pub["id"],
                                                            "created_by": ctx["user_id"], "created_at": now_utc()}))

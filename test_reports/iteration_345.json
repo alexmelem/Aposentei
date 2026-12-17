@@ -1,0 +1,34 @@
+{
+  "summary": "Iter345: tested linking DJEN publications to the client and case by process number, deadlines carrying the link, and the daily automatic search (djen-auto). Backend: 10/10 new pytest pass, plus 68/68 regression tests for DJEN iter341/343/344. vinculo matches on digits only (dots and dashes ignored). The case wins over the client record. It is null when nothing matches and never links to another office. The invited advogado sees it too. The task created by POST /office/djen/prazo gets client_id and case_id and the title 'Prazo DJEN — <cliente> · <processo>'. With no link the title is 'Prazo DJEN — <processo>' and client_id/case_id are null. A repeat call does not create a second task. UI at 390 and 1920: djen-pub-{id}-vinculo shows 'TEST_Maria Vinculo · TEST_Caso Aposentadoria' and djen-pub-{id}-sem-vinculo shows the hint text. djen-auto shows the right text, is checked by default, toggles aria-checked, saves aposentei_djen_auto=false in localStorage, and keeps the choice after reload. When it is off, no call to coletar is made. Creating a deadline from the UI on a linked publication creates a task with client_id and case_id. FAILED: 'at most 1 per day'. On web, when POST /office/djen/coletar returns 424 (the expected state today, CNJ 403), every reopen or reload of the office repeats POST /coletar. The network log showed 2 calls on the same day, and the server ran 2 collections ('Última busca' changed from 08:47 to 08:48). With coletar mocked as 200, ULTIMA is saved and the reload does not repeat. So the bug is only in the failure path. No deprecated Expo packages found (expo-background-task is used).",
+  "backend_issues": {"critical": [], "minor": [
+    {"endpoint": "_djen_vinculos", "issue": "If two cases in the office have the same process number, the last one read wins (no defined order). Same for two clients with the same number. Consider sorting by created_at or returning a list."}
+  ]},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Daily auto search (buscaAutomaticaDoDia)", "issue": "src/utils/djenTarefa.ts:66-76: on web, if POST /office/djen/coletar fails (424 today), the function returns false BEFORE saving aposentei_djen_ultima. Every time the office Início opens (reload, or unmount/remount of DjenResumo when switching tabs), it calls coletar again: a real CNJ request plus a new djen_coletas record. This breaks the 'no máximo 1 vez por dia' requirement. On native the same happens if buscarDjenAgora also fails.", "affected_testIDs": ["djen-auto", "djen-resumo"]}
+    ],
+    "design_issues": [
+      {"screen": "DjenCard 1920", "issues": ["The 'Retirar' button (djen-del-*) stretches to the full row width on desktop (existing issue; it should be a compact chip)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter345_djen_vinculo.py", "/app/backend/tests/ui_seed_iter345_vinculo.py", "/app/test_reports/pytest/iter345.xml"],
+  "action_items": [
+    "HIGH: in buscaAutomaticaDoDia, record the day's attempt whether it succeeds or fails. Use a separate key (e.g. 'aposentei_djen_auto_dia'), so the native background task, which uses ULTIMA, still runs. Save it before calling /office/djen/coletar (or in a finally block) and check this key at the start. Then reopening on the same day will not call coletar again, even after a 424.",
+    "Optional: only call buscaAutomaticaDoDia when /office/djen returns ativas>0. Today it fires even with no monitored OAB.",
+    "Optional: give a deterministic order when several cases or clients share the same process number."
+  ],
+  "critical_code_review_comments": [
+    "djenTarefa.ts:67-71: the web catch returns false without saving the day, which causes the repeat calls described above.",
+    "DjenResumo.tsx:20: the auto-search effect runs on every mount of the strip, so switching tabs Carteira → other → Carteira fires it again while the failure is not recorded.",
+    "server.py _djen_vinculos: loads every client in the office to build the names map (no projection by the matched ids). Fine for now, but O(n) on each GET /publicacoes."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter345_djen_vinculo.py (new)", "/app/backend/tests/ui_seed_iter345_vinculo.py (new)"],
+  "success_rate": {"backend": "100% (10/10 new + 68/68 regression)", "frontend": "~85% (vinculo/sem-vinculo/toggle/persistence/off-path OK; once-per-day check fails when coletar returns 424)"},
+  "seed_data_creation": "TEST_ offices/users via ui_setup_iter341_djen.py setup; TEST_ client/case/publications via ui_seed_iter345_vinculo.py seed. All cleaned (seed clean + setup clean); the pytest fixture deletes its own records by id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: python backend/tests/ui_setup_iter341_djen.py setup, then python backend/tests/ui_seed_iter345_vinculo.py seed (adds OAB 123456/SP, client oc_TEST_i345ui, case case_TEST_i345ui with processo 00034561120268260100, pubs TEST_i345uiCom/TEST_i345uiSem). Web auth: localStorage inss_facil_token=JSON token from /tmp/iter341.json escritorio.token. To check once per day: clear localStorage 'aposentei_djen_ultima', open /escritorio, count POST /api/office/djen/coletar, reload; it should stay at 1 even with a 424. Clean with ui_seed_iter345_vinculo.py clean and ui_setup_iter341_djen.py clean.",
+  "rca_of_issue": "Repeated auto search: buscaAutomaticaDoDia saves ULTIMA only after a success (or after the native fallback). On web, the catch returns false early, so the next mount sees no ULTIMA for today and calls again. Reproduce: 390 viewport, clear ULTIMA, open /escritorio (1 call, 424), reload (2nd call, 424). Fix: save the auto-attempt date before or regardless of the result, under its own key."
+}

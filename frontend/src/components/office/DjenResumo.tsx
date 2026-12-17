@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { buscaAutomaticaDoDia } from "@/src/utils/djenTarefa";
 
 const ouvintes = new Set<() => void>();
 /** Chamado depois de uma busca no DJEN: a faixa recarrega o número sem trocar de aba. */
@@ -16,6 +17,7 @@ export function DjenResumo({ onVer }: { onVer: () => void }) {
   const load = useCallback(() => { api<any>("/office/djen").then((d) => setN(d.ativas ? d.novas_hoje || 0 : null)).catch(() => setN(null)); }, []);
   useFocusEffect(load);
   useEffect(() => { ouvintes.add(load); return () => { ouvintes.delete(load); }; }, [load]);
+  useEffect(() => { buscaAutomaticaDoDia().then((feita) => { if (feita) avisarDjenMudou(); }).catch(() => undefined); }, []);  // clique automático do dia
   if (n === null) return null;
   return (
     <Pressable onPress={onVer} style={[s.box, n > 0 && s.boxNova]} accessibilityRole="button" testID="djen-resumo"

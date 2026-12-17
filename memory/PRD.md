@@ -919,3 +919,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - DJEN_RELAY_URL = endpoint completo /djen/api/v1/comunicacao (token fallback EMENSAGERIA_RELAY_TOKEN). Repasse VPS responde /djen/saude 200, mas consulta retorna 308 do CNJ: relay v2 (follow_redirects) precisa ser instalado na VPS.
 - Aviso 3 dias: _djen_aviso_3dias (e-mail + aviso no app, uma vez, campo aviso3d_em). Relay v3: UA não-navegador (CNJ redirecionava p/ HTML PJe com Mozilla).
 - DJEN resumo do dia (DjenResumo, novas_hoje) e prazo no calendário do celular (expo-calendar/legacy, agenda.ts).
+- DJEN: vínculo publicação→cliente/caso por dígitos do processo (_djen_vinculos); clique automático diário (buscaAutomaticaDoDia, chave aposentei_djen_auto_dia, 1 tentativa/dia).
