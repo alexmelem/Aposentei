@@ -8,7 +8,7 @@ import { api } from "@/src/utils/api";
 const brl = (v?: number | null) => (v || v === 0 ? v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "—");
 
 /** Topo do Tempo de contribuição: regra indicada, pendências e prévia da RMI (ou convite para lançar os rendimentos). */
-export function ResumoTempo({ casoId, versao = 0, onAbrirMedia }: { casoId: string; versao?: number; onAbrirMedia?: () => void }) {
+export function ResumoTempo({ casoId, versao = 0, onAbrirMedia }: { casoId: string; versao?: number | string; onAbrirMedia?: () => void }) {
   const [p, setP] = useState<any>(null);
   useFocusEffect(useCallback(() => { api<any>(`/casos/${encodeURIComponent(casoId)}/painel`).then(setP).catch(() => setP(false)); }, [casoId, versao]));
   if (p === null) return <ActivityIndicator color={colors.brandPrimary} />;

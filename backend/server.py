@@ -26629,7 +26629,7 @@ async def caso_documento_enviar(caso_id: str, req: Request, file: UploadFile = F
                 await ficha_cnis_ler(c["client_id"], ctx)
                 lido, n = True, len(await _cnis_vinculos(dc))
         return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n}
-    out = await upload_document(file=file, kind=kind, user=user)
+    out = await upload_document(file=file, kind=_TEMPO_KIND_PF.get(kind, kind), user=user)
     if kind == "cnis":
         with suppress(HTTPException):
             n = len(await _cnis_vinculos(dc, sem_ia=False))
@@ -26714,9 +26714,242 @@ async def caso_periodos_incluir(caso_id: str, b: PerIncluirIn, user=Depends(get_
     return await caso_periodos(caso_id, user)
 
 
+TEMPO_ESP_PROMPT = (
+    "Você lê um PPP (Perfil Profissiográfico Previdenciário) ou um LTCAT. Responda SOMENTE JSON: "
+    '{"empregador":"","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio","agentes":[""],"especial":true,"grau":"25","motivo":""}]}. '
+    "Um item por período ou setor com exposição descrita. especial=true só quando a exposição dá direito a tempo especial: ruído acima de 80 dB até 05/03/1997, "
+    "acima de 90 dB de 06/03/1997 a 18/11/2003 e acima de 85 dB depois; agentes químicos cancerígenos (benzeno, amianto, sílica) ou acima dos limites; "
+    "agentes biológicos em contato permanente (hospital, coleta de lixo); eletricidade acima de 250 V. grau='15' para mineração subterrânea na frente de produção, "
+    "'20' para mineração subterrânea afastada da frente ou amianto, '25' nos demais. motivo: frase curta com o agente e o nível. Não invente datas.")
+TEMPO_CERT_PROMPT = (
+    "Você lê uma certidão ou declaração de tempo de órgão público (CTC, DTC ou DTS). Responda SOMENTE JSON: "
+    '{"orgao":"","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa","cargo":"","professor":false}]}. '
+    "Liste cada período certificado como aproveitável; professor=true quando o cargo for de magistério na educação básica. Não invente datas.")
+TEMPO_LAUDO_PROMPT = (
+    "Você lê um laudo médico ou avaliação biopsicossocial. Responda SOMENTE JSON: "
+    '{"deficiencia":false,"grau":"leve|moderada|grave|","inicio":"dd/mm/aaaa ou vazio","cid":"","resumo":""}. '
+    "deficiencia=true só quando o laudo descreve impedimento de longo prazo (físico, mental, intelectual ou sensorial) que limita o trabalho. "
+    "grau como o laudo indicar (se não indicar, estime pela limitação descrita). inicio = data de início da deficiência ou do diagnóstico. resumo: uma frase. Não invente.")
+_TEMPO_DOCS = {"ppp": ("PPP", TEMPO_ESP_PROMPT), "ltcat": ("LTCAT", TEMPO_ESP_PROMPT), "dts": ("DTS", TEMPO_CERT_PROMPT), "dtc": ("DTC", TEMPO_CERT_PROMPT),
+               "ctc": ("CTC", TEMPO_CERT_PROMPT), "ctps": ("CTPS", SIM_CTPS_PROMPT), "laudos": ("Laudo médico", TEMPO_LAUDO_PROMPT)}
+_TEMPO_KIND_PF = {"laudos": "laudo"}  # no consumidor o laudo fica em Documentos como "laudo"
+
+
+def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
+    """Leitura positiva de PPP/LTCAT vira período especial (divide o vínculo no trecho exposto); CTC/DTC/DTS e CTPS incluem os períodos que faltam;
+    laudo com deficiência marca o grau a partir da data de início. Devolve (períodos atualizados, o que mudou)."""
+    from datetime import date as _d, timedelta as _td
+    ps = [dict(p) for p in per.get("periodos") or []]
+    nome, msgs, hoje = _TEMPO_DOCS[kind][0], [], datetime.now(TZ).date().isoformat()
+    sx = "F" if per.get("sexo") == "F" else "M"
+
+    def iso(x):
+        m = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", str(x or "").strip()[:10])
+        try:
+            return _d(int(m[3]), int(m[2]), int(m[1])).isoformat() if m else ""
+        except ValueError:
+            return ""
+
+    def br(x):
+        return "/".join(reversed(x.split("-")))
+
+    def dia(x, n):
+        return (_d.fromisoformat(x) + _td(days=n)).isoformat()
+
+    def nrm(e):
+        return re.sub(r"\b(ltda|s/?a|me|epp|eireli)\b|[^a-z0-9 ]", " ", (e or "").lower()).split()
+
+    def mesma(a, b):
+        a, b = nrm(a), nrm(b)
+        return bool(a and b) and (a[:len(b)] == b or b[:len(a)] == a)
+
+    def pid():
+        return f"d{uuid.uuid4().hex[:7]}"
+
+    def novo(ini, fim, empresa, tipo="comum", grau=""):
+        return {"pid": pid(), "inicio": ini, "fim": fim, "empresa": empresa[:160], "tipo": tipo, "grau": grau, "indice": _IDX_ESPECIAL[sx][grau] if tipo == "especial" else 1.0,
+                "deficiencia": "", "def_inicio": "", "origem": "documento", "documento": nome, "pagina": "", "ajustado": False}
+    if kind in ("ppp", "ltcat"):
+        emp = str(lt.get("empregador") or "")
+        for x in lt.get("periodos") or []:
+            if not isinstance(x, dict) or not x.get("especial"):
+                continue
+            ini, fim = iso(x.get("inicio")), iso(x.get("fim")) or hoje
+            grau = str(x.get("grau") or "25") if str(x.get("grau") or "25") in ("15", "20", "25") else "25"
+            if not ini or fim < ini:
+                continue
+            alvo = [p for p in ps if p["inicio"] <= fim and p["fim"] >= ini and not p.get("desconsiderar")]
+            if emp:  # PPP de uma empresa só muda o vínculo dela (ou um sem nome no mesmo período)
+                alvo = [p for p in alvo if mesma(p.get("empresa"), emp)] or [p for p in alvo if not (p.get("empresa") or "").strip()]
+            mot = f" ({str(x.get('motivo'))[:80]})" if x.get("motivo") else ""
+            if not alvo:
+                ps.append(novo(ini, fim, emp or "Vínculo do " + nome, "especial", grau))
+                msgs.append(f"{emp or 'Vínculo'}: {br(ini)} a {br(fim)} incluído como especial ({grau} anos) pelo {nome}{mot}.")
+                continue
+            for p in alvo:
+                if p.get("tipo") == "especial" and p.get("grau") == grau and p["inicio"] >= ini and p["fim"] <= fim:
+                    continue
+                a, b = max(p["inicio"], ini), min(p["fim"], fim)
+                partes = [{**p, "fim": dia(a, -1)}] if p["inicio"] < a else []
+                partes.append({**p, "pid": pid() if partes else p["pid"], "inicio": a, "fim": b, "tipo": "especial", "grau": grau, "indice": _IDX_ESPECIAL[sx][grau],
+                               "origem": "documento", "documento": nome, "pagina": "", "ajustado": False})
+                if b < p["fim"]:
+                    partes.append({**p, "pid": pid(), "inicio": dia(b, 1)})
+                for q in partes:  # a data da deficiência fica dentro de cada pedaço
+                    if q.get("def_inicio"):
+                        if q["def_inicio"] > q["fim"]:
+                            q["deficiencia"], q["def_inicio"] = "", ""
+                        elif q["def_inicio"] < q["inicio"]:
+                            q["def_inicio"] = q["inicio"]
+                ps = [y for z in ps for y in (partes if z["pid"] == p["pid"] else [z])]
+                msgs.append(f"{p.get('empresa') or 'Vínculo'}: {br(a)} a {br(b)} passou a especial ({grau} anos) pelo {nome}{mot}.")
+    elif kind in ("ctc", "dtc", "dts", "ctps"):
+        lista = lt.get("vinculos") if kind == "ctps" else lt.get("periodos")
+        for x in lista or []:
+            if not isinstance(x, dict):
+                continue
+            ini, fim = iso(x.get("inicio")), iso(x.get("fim")) or hoje
+            emp = str(x.get("empregador") or x.get("orgao") or lt.get("orgao") or nome)
+            if not ini or fim < ini or any((p["inicio"] == ini and p["fim"] == fim) or (p["inicio"] <= fim and p["fim"] >= ini and mesma(p.get("empresa"), emp)) for p in ps):
+                continue
+            ps.append(novo(ini, fim, emp + (f" · {x['cargo']}" if x.get("cargo") else ""), "professor" if x.get("professor") else "comum"))
+            msgs.append(f"{emp}: {br(ini)} a {br(fim)} incluído pela {nome}.")
+    elif kind == "laudos" and lt.get("deficiencia") and lt.get("grau") in ("leve", "moderada", "grave"):
+        ini, g = iso(lt.get("inicio")), lt["grau"]
+        n = 0
+        for p in ps:
+            if not ini or p["fim"] >= ini:
+                p["deficiencia"], p["def_inicio"] = g, max(p["inicio"], ini) if ini else p["inicio"]
+                n += 1
+        per = {**per, "deficiencia_alvo": per.get("deficiencia_alvo") or g}
+        msgs.append(f"Laudo: deficiência {g}{' desde ' + br(ini) if ini else ''} marcada em {n} período(s); a aposentadoria da pessoa com deficiência entrou nas regras.")
+    return {**per, "periodos": ps}, msgs
+
+
+async def _tempo_docs_raw(dc: dict) -> list:
+    """Documentos do cliente que mexem no tempo (PPP, LTCAT, CTC, DTC, DTS, CTPS e laudo), do mais antigo ao mais novo."""
+    if dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        if not (c or {}).get("client_id"):
+            return []
+        rows = await db.office_client_docs.find({"office_id": dc["office_id"], "client_id": c["client_id"], "kind": {"$in": list(_TEMPO_DOCS)}, "deleted_at": None},
+                                                {"_id": 0}).sort("created_at", 1).to_list(100)
+        return [{**r, "k": r["kind"], "ofc": True} for r in rows]
+    inv = {v: k for k, v in _TEMPO_KIND_PF.items()}
+    rows = await db.documents.find({"user_id": dc["user_id"], "kind": {"$in": [_TEMPO_KIND_PF.get(k, k) for k in _TEMPO_DOCS]}, "deleted_at": None},
+                                   {"_id": 0}).sort("created_at", 1).to_list(100) if dc.get("user_id") else []
+    return [{**r, "k": inv.get(r["kind"], r["kind"])} for r in rows]
+
+
+async def _tempo_salvar(dc: dict, per: dict, feitos: set, user: dict):
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"]},
+                                       {"$set": {**{k: per.get(k) for k in ("tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "modo": per.get("modo") or "periodos",
+                                                 "periodos": per.get("periodos") or [], "originais": per.get("originais") or [], "docs_aplicados": sorted(feitos),
+                                                 "por": user["user_id"], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+
+
+async def _tempo_sync(dc: dict, user: dict):
+    """Documento lido em qualquer lugar (pasta do cliente, serviço ou esta tela) entra sozinho no tempo e nos salários do caso, uma vez por arquivo:
+    não precisa anexar de novo. O que o usuário apagou depois não volta (o arquivo fica marcado como aplicado)."""
+    per = await _per_carregar(dc)
+    feitos, mudou = set(per.get("docs_aplicados") or []), False
+    if dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        cn = await db.office_client_cnis.find_one({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "doc_id": 1, "leitura": 1}) if (c or {}).get("client_id") else None
+        cnis_id, leit = (cn or {}).get("doc_id"), (cn or {}).get("leitura") or {}
+    else:
+        ds = await _docs_de(dc["user_id"], "cnis") if dc.get("user_id") else []
+        cnis_id = ds[0]["doc_id"] if ds else None
+        sal0 = await db.casos_salarios.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cnis_sync": 1}) if cnis_id else None
+        pendente = cnis_id and (f"cnis:{cnis_id}" not in feitos or (sal0 or {}).get("cnis_sync") != cnis_id)
+        leit = await _cnis_leitura(dc) if pendente else {}  # já aplicado: não lê o CNIS de novo a cada abertura
+    if cnis_id and leit.get("vinculos") and f"cnis:{cnis_id}" not in feitos and per.get("originais") and "docs_aplicados" not in per:
+        feitos.add(f"cnis:{cnis_id}")  # caso antigo já conferido à mão: não traz de volta o que foi tirado
+        mudou = True
+    if cnis_id and leit.get("vinculos") and f"cnis:{cnis_id}" not in feitos:
+        atuais = per.get("periodos") or []
+        chave = {(p.get("inicio"), (p.get("empresa") or "").lower()[:20]) for p in atuais}
+        usados = {p.get("pid") for p in atuais}
+        novos = []
+        for p in _per_de_vinculos(leit["vinculos"]):
+            if (p["inicio"], p["empresa"].lower()[:20]) in chave:
+                continue
+            while p["pid"] in usados:
+                p["pid"] = f"{p['pid']}n"
+            usados.add(p["pid"])
+            novos.append(p)
+        nasc = str(leit.get("nascimento") or "")
+        per = {**per, "periodos": atuais + novos, "originais": (per.get("originais") or []) + novos}
+        if not per.get("nascimento") and re.match(r"^\d{2}/\d{2}/\d{4}$", nasc):
+            per["nascimento"] = "-".join(reversed(nasc.split("/")))
+        if not per.get("sexo") and leit.get("sexo") in ("F", "M"):
+            per["sexo"] = leit["sexo"]
+        feitos.add(f"cnis:{cnis_id}")
+        mudou = True
+    for d in await _tempo_docs_raw(dc):
+        if d.get("leitura_tempo") and d["doc_id"] not in feitos:
+            per, msgs = _tempo_aplicar(per, d["k"], d["leitura_tempo"])
+            feitos.add(d["doc_id"])
+            await (db.office_client_docs if d.get("ofc") else db.documents).update_one(
+                {"doc_id": d["doc_id"]}, {"$set": {"leitura_tempo_resumo": (" ".join(msgs) or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos).")[:600]}})
+            mudou = True
+    if mudou:
+        await _tempo_salvar(dc, per, feitos, user)
+    if cnis_id and leit.get("vinculos"):
+        sal = await db.casos_salarios.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cnis_sync": 1})
+        if (sal or {}).get("cnis_sync") != cnis_id:
+            with suppress(HTTPException):
+                await caso_salarios_importar(dc["caso_id"], user)
+            await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"$set": {"cnis_sync": cnis_id}}, upsert=True)
+
+
+@api.get("/casos/{caso_id}/tempo-docs")
+async def tempo_docs(caso_id: str, user=Depends(get_user)):
+    """Autopreenchimento do tempo: um espaço por documento (vários arquivos em cada), com o que a leitura mudou."""
+    dc = await _caso_dono(caso_id, user)
+    raw = await _tempo_docs_raw(dc)
+    feitos = set((await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "docs_aplicados": 1}) or {}).get("docs_aplicados") or [])
+    itens = [{"kind": k, "nome": n, "arquivos": [{"doc_id": d["doc_id"], "arquivo": d.get("filename") or n, "lido": bool(d.get("leitura_tempo")), "aplicado": d["doc_id"] in feitos,
+                                                 "resumo": d.get("leitura_tempo_resumo") or ""} for d in raw if d["k"] == k]} for k, (n, _) in _TEMPO_DOCS.items()]
+    cn = any(x.startswith("cnis:") for x in feitos)
+    return {"cnis_aplicado": cn, "itens": itens}
+
+
+@api.post("/casos/{caso_id}/tempo-docs/{doc_id}/ler")
+async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, user=Depends(get_user)):
+    """Lê o documento (1 crédito de leitura; o mesmo arquivo não cobra de novo) e já aplica no tempo do caso."""
+    dc = await _caso_dono(caso_id, user)
+    d = next((x for x in await _tempo_docs_raw(dc) if x["doc_id"] == doc_id), None)
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "TD-01", "texto": "Documento não encontrado neste caso."})
+    lt = d.get("leitura_tempo")
+    if not lt:
+        if d.get("ofc"):
+            ctx = await office_ctx(req, user)
+            cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}
+        else:
+            cota = {"user_id": user["user_id"]}
+        await _motor_limite_leitura(cota)
+        lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, _TEMPO_DOCS[d["k"]][1], "leitura_tempo") or {"vazio": True}
+        await _cobrar_leitura_ia(cota, f"tempo-{d['k']}", [(doc_id.encode(), "")])
+    per = await _per_carregar(dc)
+    feitos = set(per.get("docs_aplicados") or [])
+    msgs = []
+    if doc_id not in feitos:
+        per, msgs = _tempo_aplicar(per, d["k"], lt)
+        feitos.add(doc_id)
+        await _tempo_salvar(dc, per, feitos, user)
+    resumo = " ".join(msgs) or d.get("leitura_tempo_resumo") or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos)."
+    col = db.office_client_docs if d.get("ofc") else db.documents
+    await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600]}})
+    return {"mudancas": msgs, "resumo": resumo, "periodos": await caso_periodos(caso_id, user)}
+
+
 @api.get("/casos/{caso_id}/periodos")
 async def caso_periodos(caso_id: str, user=Depends(get_user)):
-    d = await _per_carregar(await _caso_dono(caso_id, user))
+    dc = await _caso_dono(caso_id, user)
+    await _tempo_sync(dc, user)
+    d = await _per_carregar(dc)
     return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
             "resumo": _per_resumo(d), "indices": _INDICES}
 
@@ -27261,7 +27494,9 @@ async def _sal_gravar(dc: dict, atual: dict, itens: list, regra: Optional[str] =
 
 @api.get("/casos/{caso_id}/salarios")
 async def caso_salarios(caso_id: str, user=Depends(get_user)):
-    return await _sal_saida(await _caso_dono(caso_id, user))
+    dc = await _caso_dono(caso_id, user)
+    await _tempo_sync(dc, user)
+    return await _sal_saida(dc)
 
 
 @api.put("/casos/{caso_id}/salarios")

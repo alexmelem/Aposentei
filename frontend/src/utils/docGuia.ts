@@ -41,7 +41,7 @@ export const DOC_GUIA: Record<string, DocGuia> = {
   cartao_cnpj: { nome: "Cartão CNPJ", oQue: "Comprovante de inscrição da empresa na Receita.", site: RECEITA, passos: ["No site da Receita, emita o Comprovante de Inscrição e Situação Cadastral.", "Anexe aqui."] },
 };
 
-const ALIAS: Record<string, string> = { rg_cpf: "rg", residencia: "comprovante", laudos: "laudo", receitas: "receita", carta_ppp: "ppp" };
+const ALIAS: Record<string, string> = { rg_cpf: "rg", residencia: "comprovante", laudos: "laudo", receitas: "receita", carta_ppp: "ppp", dts: "dtc" };
 Object.assign(DOC_GUIA, {
   procuracao: { nome: "Procuração", oQue: "Autoriza o profissional a agir em nome do cliente perante o INSS, a Receita ou a Justiça.", passos: ["Use o modelo do escritório ou do órgão.", "O cliente assina (à mão ou pelo gov.br).", "Anexe aqui."], site: { rotulo: "Assinar pelo gov.br", url: "https://www.gov.br/pt-br/servicos/assinatura-eletronica" } },
   procuracao_ecac: { nome: "Procuração eletrônica no e-CAC", oQue: "Dá ao contador acesso aos dados fiscais do cliente na Receita.", site: { rotulo: "Abrir o e-CAC", url: "https://cav.receita.fazenda.gov.br" }, passos: ["O cliente entra no e-CAC com a conta gov.br.", "Abra Senhas e Procurações > Cadastro de Procuração.", "Informe o CPF/CNPJ do procurador e marque os serviços.", "Anexe o comprovante aqui."] },

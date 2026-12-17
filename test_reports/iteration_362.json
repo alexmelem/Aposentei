@@ -1,0 +1,43 @@
+{
+  "summary": "Tested the Office 'Tempo de contribuição' rework (backend and frontend at web widths 390 and 1280). Backend: 17/17 new pytest tests pass. They cover GET tempo-docs (7 kinds), upload of ppp/ctc/dts/dtc/ltcat/ctps/laudo to the client folder, /ler with planted PPP (period split into comum/especial/comum, not applied again on a second call), CTC auto-applied on GET /periodos, laudo (deficiency from its start date plus deficiencia_alvo), CNIS auto-sync of periods and salaries (a deleted period does not come back, cnis_sync is set) and cross-office isolation (404). Frontend checks that passed: no 'Todos' chip; no Planejamento/BPC/Painel buttons; first client auto-selected; Incluir/Alterar/Dividir open in a Modal and Cancel, X and Save work (a new row was added); only one deficiency selector outside the modal; Resultados with tempo-resumo is below the table; table, actions and Tempo/Carência/Idade cards sit in one panel (actions beside the table at 1280, below it at 390); autopreenchimento starts collapsed and opens to 8 slots, each with a lamp; planted PPP and CNIS show up in the table, and the CNIS salaries show up in Média. Bugs found: (1) the 'Dividir vínculo' modal pre-selects 'Moderada' deficiency for the 1st half of a period that has no deficiency, and saving marks that half 'deficiência moderada'; (2) the PPP/LTCAT employer match is too loose: matching on the first word only means a PPP for 'Banco Beta SA' also turned an overlapping 'Banco Alfa SA' period into especial.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_tempo_aplicar (POST /api/casos/{id}/tempo-docs/{doc}/ler and auto-sync on GET /periodos)", "issue": "mesma() treats two employers as the same if their first word matches (a[0]==b[0]). Reproduced: with overlapping periods 'Banco Alfa SA' and 'Banco Beta SA', a PPP for 'Banco Beta SA' split BOTH into especial. Other employer names would hit this too, e.g. 'Prefeitura de X' and 'Prefeitura de Y', or 'Construtora A' and 'Construtora B'. On top of that, when no employer matches, the code falls back to every overlapping period ('... or alvo'), so a PPP for one company can make another company's period especial. reference server.py:26762-26764 and 26782", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_tempo_aplicar ctc/dtc/dts/ctps", "issue": "The duplicate check skips a certificate period when ANY existing period starts on the same date (p['inicio']==ini), even for a different employer or órgão, and it also relies on the same loose first-word match. reference server.py:26812"},
+      {"endpoint": "_tempo_sync", "issue": "Docs applied automatically on GET (not via /ler) never get leitura_tempo_resumo, so the autopreenchimento slot shows a check icon but no text saying what changed."},
+      {"endpoint": "_tempo_aplicar laudos", "issue": "When 0 periods are marked (all periods end before the laudo start date), the message still says 'a aposentadoria da pessoa com deficiência entrou nas regras'. deficiencia_alvo is only set when it was empty, so a laudo with a different grade does not update it. Decide whether this is intended."},
+      {"endpoint": "_tempo_sync (consumer)", "issue": "_cnis_leitura/_docs_de run on every GET /periodos and /salarios, even after the CNIS has already been applied. The check against feitos could short-circuit before the read."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PeriodosContribuicao 'Dividir vínculo' modal", "issue": "The 1st half's deficiency defaults to d.deficiencia_alvo || 'moderada' even when the period has no deficiency (abrir(): def: ... || d.deficiencia_alvo || 'moderada'), and confirmar() uses form.def for half A. Result: dividing a normal period marks the first half 'deficiência moderada' with an empty def_inicio (reproduced at 1280). The 2nd half correctly defaults to 'Sem deficiência'. Fix: when modo==='dividir', use def: p?.deficiencia || ''. reference PeriodosContribuicao.tsx:57,77", "testID": "per-div-def1-moderada", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Office > Tempo (390)", "issues": ["Table is horizontally scrollable (minWidth 720); acceptable, but the user gets no scroll hint", "Client/case chips use accessibilityState selected but no accessibilityRole tab or radio, so aria-selected is not rendered on web (minor accessibility issue)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter362_tempo_autodocs.py", "/app/backend/tests/ui_setup_iter362_tempo.py", "/app/test_reports/pytest/pytest_iter362.xml"],
+  "action_items": [
+    "Fix the Dividir modal default deficiency (PeriodosContribuicao.tsx:57): for dividir use p?.deficiencia || '' instead of falling back to deficiencia_alvo or 'moderada'",
+    "Tighten mesma() in _tempo_aplicar so it does not match on the first word alone. Reconsider the fallback that applies a PPP/LTCAT to all overlapping periods when no employer matches: prefer only the periods that match, or add a new especial period, or ask the user",
+    "Optional: set leitura_tempo_resumo when _tempo_sync applies a doc automatically, so the autopreenchimento slot can show what changed",
+    "Stale test /app/backend/tests/test_iter250_criterios_tempo_manual.py (4 failures: crit.lista now returns more than 2-tuples, and the PDF no longer has 'Critérios do pedido'). Unrelated to this iteration; update or retire it"
+  ],
+  "critical_code_review_comments": [
+    "The PUT /periodos $set leaves docs_aplicados untouched, so periods deleted after a CNIS or doc was applied do not come back (verified)",
+    "tempo_doc_ler charges an AI credit before applying; with leitura_tempo already present it is not charged again (good)",
+    "Expo check: no expo-av or expo-barcode-scanner in the reviewed files"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter362_tempo_autodocs.py (new)", "/app/backend/tests/ui_setup_iter362_tempo.py (new)"],
+  "success_rate": {"backend": "100% (17/17 new tests; regressions iter359 and iter274 pass; the iter250 failures are stale and unrelated)", "frontend": "~92% (1 UI bug in the Dividir modal)"},
+  "seed_data_creation": "Only TEST_ data: the iter336 office plus TEST_i362 clients, cases, ficha docs and a planted office_client_cnis. All of it was removed by id (ui_setup_iter362_tempo.py clean, iter336 clean, pytest fixture teardown). GET /periodos, /salarios and /tempo-docs were called on 'meu-caso' for teste@inssfacil.com as a read smoke test (all 200, no periods there).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter336_apoio.py setup, then python tests/ui_setup_iter362_tempo.py setup (writes /tmp/iter362.json). On web, set localStorage inss_facil_token, open /escritorio, click office-tab-Tempo, then aba-tempo-cli-<client_id>. To avoid AI, plant office_client_docs.leitura_tempo, or office_client_cnis {office_id, client_id, doc_id, leitura:{vinculos, nascimento}}; GET /periodos auto-applies them, so plant AFTER any PUT if you want to test /ler. Run: pytest -n 0 tests/test_iter362_tempo_autodocs.py. Clean: both scripts with 'clean'.",
+  "rca_of_issue": "Dividir bug: abrir() builds one Form for every mode, and def uses the 'novo/alterar' default (deficiencia_alvo or 'moderada', meant for the 'Tem deficiência? Sim' picker). In dividir mode there is no temDef switch, so that default is saved directly as half A's deficiency. PPP bug: nrm() drops the company suffixes, and then mesma() returns true when a[0]==b[0], i.e. when the first word matches."
+}

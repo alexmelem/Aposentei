@@ -1,9 +1,10 @@
 import { Dica } from "@/src/components/ui/Dica";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
-import { CnisAnexo } from "@/src/components/CnisAnexo";
+import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
+import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
 type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; idx_especial: Record<string, Record<string, number>> };
@@ -19,7 +20,7 @@ const OP_TIPOS: [string, string][] = [["comum", "Comum"], ["especial", "Especial
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return String(e?.message || "Não foi possível salvar."); } };
 
 /** Tempo de contribuição do caso, no modelo da tela de períodos: tabela com origem rastreável e ações ao lado. Apoio à conferência, não cálculo oficial. */
-export function PeriodosContribuicao({ casoId }: { casoId: string }) {
+export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }: { casoId: string; comResumo?: boolean; onAbrirMedia?: () => void }) {
   const { width } = useWindowDimensions();
   const largo = width >= 960;
   const [d, setD] = useState<Dados | null>(null);
@@ -53,7 +54,7 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
     if (modo !== "novo" && !p) { setErro("Toque num período da tabela primeiro."); return; }
     setErro("");
     setForm({ modo, empresa: p && modo !== "novo" ? p.empresa : "", inicio: p && modo !== "novo" ? br(p.inicio) : "", fim: p && modo !== "novo" ? br(p.fim) : "",
-      tipo: p && modo !== "novo" ? p.tipo : "comum", grau: (p && modo !== "novo" && p.grau) || "25", def: (p && modo !== "novo" && p.deficiencia) || d.deficiencia_alvo || "moderada", temDef: !!(p && modo !== "novo" && p.deficiencia),
+      tipo: p && modo !== "novo" ? p.tipo : "comum", grau: (p && modo !== "novo" && p.grau) || "25", def: modo === "dividir" ? (p?.deficiencia || "") : (p && modo !== "novo" && p.deficiencia) || d.deficiencia_alvo || "moderada", temDef: !!(p && modo !== "novo" && p.deficiencia),
       defIni: br((p && modo !== "novo" && (p.def_inicio || p.inicio)) || ""), corte: "", inicio2: "",
       tipo2: p?.tipo || "comum", grau2: p?.grau || "25", def2: p?.deficiencia || "" });  // na divisão, a 2ª metade começa igual ao original
   };
@@ -98,21 +99,46 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
   const graus = (v: string, on: (t: string) => void, id: string) => sel2(v, on, ["15", "20", "25"].map((g) => [g, `${g} anos · índice ${String(tab[g] ?? "").replace(".", ",")}`] as [string, string]), id);
   const defs = (v: string, on: (t: string) => void, id: string, semNenhum = false) => sel2(v, on, semNenhum ? DEF.slice(1) : DEF, id);
 
+  const cartoes = (
+    <View style={[s.cards, !largo && s.cardsCol]} testID="per-cartoes">
+      <Cartao t={r.tempo.projetado ? "Tempo de contribuição (com projeção)" : "Tempo de contribuição"} v={r.tempo.texto} extra={r.tempo.projetado ? `Sem projeção: ${r.tempo.sem_texto}` : ""} falta={r.tempo.falta ? `Faltam ${r.tempo.falta}` : ""} ok={!r.tempo.falta} nec={`Necessário: ${r.tempo.necessario}`} id="per-c-tempo" />
+      <Cartao t="Carência" v={`${r.carencia.meses} contribuições`} falta={r.carencia.falta ? `Faltam ${r.carencia.falta} contribuições` : ""} ok={!r.carencia.falta} nec="Necessário: 180 contribuições" id="per-c-carencia" meio={largo} />
+      <Cartao t="Idade" v={r.idade ? r.idade.texto : "Informe o nascimento"} falta={r.idade && !r.idade.atingido ? `Faltam ${r.idade.falta_texto || `${r.idade.necessario - r.idade.anos} anos`}` : ""} ok={!!r.idade?.atingido} nec={`Necessário: ${r.idade?.necessario || (d.sexo === "F" ? 62 : 65)} anos${r.idade?.data_atinge ? ` · atinge em ${r.idade.data_atinge}` : ""}`} id="per-c-idade" />
+    </View>
+  );
+  const versao = `${r.tempo?.texto}|${r.melhor}|${d.periodos.length}|${d.deficiencia_alvo}|${d.nascimento}`;
+
   return (
     <View style={s.wrap} testID="periodos">
       <Text style={s.h}>Como deseja informar o tempo de contribuição?</Text>
       {sel2(d.modo, (m) => salvar({ modo: m as Dados["modo"] }), [["periodos", "Informar os períodos trabalhados em cada empresa"], ["direto", "Informar diretamente o tempo de contribuição"]], "per-modo")}
-      {d.modo === "direto" ? (
+      <View style={s.dados} testID="per-dados">
+        <Text style={s.lab}>Dados do segurado</Text>
+        <View style={s.lin2}>
+          <TextInput style={[s.in, { flex: 1, minWidth: 180 }]} placeholder="Nascimento DD/MM/AAAA" placeholderTextColor={colors.muted} value={nasc} keyboardType="number-pad" testID="per-nasc"
+            onChangeText={(t) => { const m = mascara(t); setNasc(m); if (m.length === 10 && iso(m) !== d.nascimento) salvar({ nascimento: iso(m) }); }}
+            onBlur={() => { const v = iso(nasc); if (v !== d.nascimento) salvar({ nascimento: v }); }} />
+          {sel2(d.sexo, (x) => salvar({ sexo: x }), [["F", "Mulher"], ["M", "Homem"]], "per-sexo")}
+        </View>
+        <View style={s.rowDica}><Text style={s.lab}>Aposentadoria da pessoa com deficiência</Text><Dica t="Escolha o grau da aposentadoria pretendida. O grau de cada período fica no próprio vínculo (Alterar). Vínculos sem deficiência são convertidos pelos índices oficiais." /></View>
+        {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
+      </View>
+      {d.modo === "direto" ? (<>
         <TextInput style={s.in} keyboardType="number-pad" placeholder="Tempo total em dias" placeholderTextColor={colors.muted} value={direto} onChangeText={(t) => setDireto(t.replace(/\D/g, ""))}
           onBlur={() => { const n = Number(direto) || 0; if (n !== d.tempo_direto_dias) salvar({ tempo_direto_dias: n }); }} onSubmitEditing={() => salvar({ tempo_direto_dias: Number(direto) || 0 })} testID="per-direto" />
-      ) : (
-        <View style={[s.area, largo && { flexDirection: "row", alignItems: "flex-start" }]}>
-          <View style={{ flex: 1, gap: spacing.sm, minWidth: 0 }}>
-            <Text style={s.h}>Períodos de contribuição</Text>
+        <View style={s.painel}>{cartoes}</View>
+      </>) : (
+        <View style={s.painel} testID="per-painel">
+          <View style={s.painelCab}>
+            <Text style={[s.h, { flex: 1 }]}>Períodos de contribuição</Text>
+            <Dica t="Toque num período da tabela e depois numa ação ao lado. “Desconsiderar” tira o período do tempo e dos salários (ex.: tempo levado a outro regime por certidão)." />
+          </View>
+          <View style={[largo && { flexDirection: "row", alignItems: "stretch" }]}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <ScrollView horizontal={!largo} contentContainerStyle={!largo ? { minWidth: 720 } : { flex: 1 }}>
               <View style={[s.tab, { flex: 1 }]}>
                 <View style={[s.lin, s.cab]}>{["Nº", "Data inicial", "Data final", "Empresa / Empregador", "Tipo de período", "Origem / Rastreabilidade"].map((c, i) => <Text key={c} style={[s.cel, s.celCab, { flex: [0.5, 1, 1, 1.8, 1.5, 2][i] }]}>{c}</Text>)}</View>
-                {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }, !largo && { maxWidth: 330 }]}>Nenhum período ainda. Use “Incluir vínculo” ou anexe o CNIS acima.</Text> : null}
+                {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }, !largo && { maxWidth: 330 }]}>Nenhum período ainda. Use “+ Incluir vínculo” ou anexe o CNIS no autopreenchimento, abaixo.</Text> : null}
                 {d.periodos.map((p, i) => {
                   const doc = p.origem === "documento" && !p.ajustado;
                   return (
@@ -132,95 +158,97 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
               </View>
             </ScrollView>
           </View>
-          <View style={[s.acoes, largo && { width: 240 }]}>
+          <View style={[s.acoes, largo ? s.acoesLado : s.acoesBaixo]} testID="per-acoes">
+            <Text style={s.acCab}>{selP ? `Selecionado: ${selP.empresa || "vínculo"}` : "Ações"}</Text>
             {acoes.map(([t, id, fn, prim]) => (
               <Pressable key={id} onPress={fn} disabled={busy} testID={id} accessibilityRole="button" style={[s.ac, prim && s.acPrim, id === "per-excluir" && s.acExc, busy && { opacity: 0.6 }]}>
                 <Text style={[s.acT, prim && { color: colors.onBrandPrimary }, id === "per-excluir" && { color: colors.error }]}>{t}</Text>
               </Pressable>
             ))}
           </View>
+          </View>
+          {cartoes}
         </View>
       )}
-      {form ? (
-        <View style={s.form} testID="per-form">
-          <Text style={s.h}>{{ novo: "Incluir vínculo", alterar: "Alterar vínculo", ajustar: "Ajustar período", dividir: "Dividir vínculo" }[form.modo]}</Text>
-          {form.modo === "dividir" && selP ? (<>
-            <Text style={s.p}>{selP.empresa || "Vínculo"} · {br(selP.inicio)} a {br(selP.fim)}. Preencha uma metade: a outra se completa sozinha.</Text>
-            <Text style={s.lab}>1ª metade: {br(selP.inicio)} até</Text>
-            <TextInput style={s.in} value={form.corte} placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-div-corte"
-              onChangeText={(t) => { const c = mascara(t); setForm({ ...form, corte: c, inicio2: c.length === 10 ? somaDia(c, 1) : form.inicio2 }); }} />
-            {sel2(form.tipo, (t) => setForm({ ...form, tipo: t }), OP_TIPOS, "per-div-tipo1")}
-            {form.tipo === "especial" ? graus(form.grau, (g) => setForm({ ...form, grau: g }), "per-div-grau1") : null}
-            {defs(form.def, (t) => setForm({ ...form, def: t }), "per-div-def1")}
-            <Text style={s.lab}>2ª metade: a partir de · até {br(selP.fim)}</Text>
-            <TextInput style={s.in} value={form.inicio2} placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-div-inicio2"
-              onChangeText={(t) => { const c = mascara(t); setForm({ ...form, inicio2: c, corte: c.length === 10 ? somaDia(c, -1) : form.corte }); }} />
-            {sel2(form.tipo2, (t) => setForm({ ...form, tipo2: t }), OP_TIPOS, "per-div-tipo2")}
-            {form.tipo2 === "especial" ? graus(form.grau2, (g) => setForm({ ...form, grau2: g }), "per-div-grau2") : null}
-            {defs(form.def2, (t) => setForm({ ...form, def2: t }), "per-div-def2")}
-          </>) : (<>
-            {form.modo !== "ajustar" ? <TextInput style={s.in} value={form.empresa} onChangeText={(t) => setForm({ ...form, empresa: t })} placeholder="Empresa / empregador" placeholderTextColor={colors.muted} testID="per-f-empresa" /> : null}
-            <View style={{ flexDirection: "row", gap: spacing.sm }}>
-              <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={form.inicio} onChangeText={(t) => setForm({ ...form, inicio: mascara(t) })} placeholder="Data inicial" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-inicio" />
-              <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={form.fim} onChangeText={(t) => setForm({ ...form, fim: mascara(t) })} placeholder="Data final" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-fim" />
-            </View>
-            {form.modo !== "ajustar" ? sel2(form.tipo, (t) => setForm({ ...form, tipo: t }), OP_TIPOS, "per-f-tipo") : null}
-            {form.modo !== "ajustar" && form.tipo === "especial" ? graus(form.grau, (g) => setForm({ ...form, grau: g }), "per-f-grau") : null}
-            {form.modo !== "ajustar" ? <Dica t="Especial: escolha pelo tempo exigido da atividade (15, 20 ou 25 anos); o índice oficial entra sozinho. Professor e Rural contam para as regras próprias." /> : null}
-            {form.modo !== "ajustar" ? <Text style={s.lab}>Tem deficiência neste período?</Text> : null}
-            {form.modo !== "ajustar" ? sel2(form.temDef ? "s" : "n", (t) => setForm({ ...form, temDef: t === "s", defIni: form.defIni || form.inicio }), [["n", "Não"], ["s", "Sim"]], "per-f-temdef") : null}
-            {form.modo !== "ajustar" && form.temDef ? (<>
-              <TextInput style={s.in} value={form.defIni} onChangeText={(t) => setForm({ ...form, defIni: mascara(t) })} placeholder="Desde quando? DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-defini" />
-              {defs(form.def, (t) => setForm({ ...form, def: t || "leve" }), "per-f-def", true)}
-              <Dica t="Antes dessa data o tempo usa o índice oficial de período sem deficiência; a partir dela, o índice do grau informado (LC 142/2013, art. 70-E)." />
-            </>) : null}
-          </>)}
-          <View style={{ flexDirection: "row", gap: spacing.sm }}>
-            <Pressable onPress={() => setForm(null)} style={[s.ac, { flex: 1 }]} testID="per-f-cancelar"><Text style={s.acT}>Cancelar</Text></Pressable>
-            <Pressable onPress={confirmar} disabled={busy} style={[s.ac, s.acPrim, { flex: 1 }]} testID="per-f-salvar"><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Salvar</Text></Pressable>
-          </View>
+      <Modal visible={!!form} transparent animationType="fade" onRequestClose={() => setForm(null)}>
+        <View style={s.veu}>
+          <ScrollView contentContainerStyle={s.modalC} keyboardShouldPersistTaps="handled">
+            {form ? (
+              <View style={s.form} testID="per-form">
+                <View style={s.painelCab}>
+                  <Text style={[s.h, { flex: 1 }]}>{{ novo: "Incluir vínculo", alterar: "Alterar vínculo", ajustar: "Ajustar período", dividir: "Dividir vínculo" }[form.modo]}</Text>
+                  <Pressable onPress={() => setForm(null)} style={s.fechar} testID="per-f-fechar" accessibilityRole="button" accessibilityLabel="Fechar"><Text style={s.acT}>✕</Text></Pressable>
+                </View>
+                {form.modo === "dividir" && selP ? (<>
+                  <Text style={s.p}>{selP.empresa || "Vínculo"} · {br(selP.inicio)} a {br(selP.fim)}. Preencha uma metade: a outra se completa sozinha.</Text>
+                  <Text style={s.lab}>1ª metade: {br(selP.inicio)} até</Text>
+                  <TextInput style={s.in} value={form.corte} placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-div-corte"
+                    onChangeText={(t) => { const c = mascara(t); setForm({ ...form, corte: c, inicio2: c.length === 10 ? somaDia(c, 1) : form.inicio2 }); }} />
+                  {sel2(form.tipo, (t) => setForm({ ...form, tipo: t }), OP_TIPOS, "per-div-tipo1")}
+                  {form.tipo === "especial" ? graus(form.grau, (g) => setForm({ ...form, grau: g }), "per-div-grau1") : null}
+                  <Text style={s.lab}>Deficiência na 1ª metade</Text>
+                  {defs(form.def, (t) => setForm({ ...form, def: t }), "per-div-def1")}
+                  <Text style={s.lab}>2ª metade: a partir de · até {br(selP.fim)}</Text>
+                  <TextInput style={s.in} value={form.inicio2} placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-div-inicio2"
+                    onChangeText={(t) => { const c = mascara(t); setForm({ ...form, inicio2: c, corte: c.length === 10 ? somaDia(c, -1) : form.corte }); }} />
+                  {sel2(form.tipo2, (t) => setForm({ ...form, tipo2: t }), OP_TIPOS, "per-div-tipo2")}
+                  {form.tipo2 === "especial" ? graus(form.grau2, (g) => setForm({ ...form, grau2: g }), "per-div-grau2") : null}
+                  <Text style={s.lab}>Deficiência na 2ª metade</Text>
+                  {defs(form.def2, (t) => setForm({ ...form, def2: t }), "per-div-def2")}
+                </>) : (<>
+                  {form.modo !== "ajustar" ? <TextInput style={s.in} value={form.empresa} onChangeText={(t) => setForm({ ...form, empresa: t })} placeholder="Empresa / empregador" placeholderTextColor={colors.muted} testID="per-f-empresa" /> : null}
+                  <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                    <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={form.inicio} onChangeText={(t) => setForm({ ...form, inicio: mascara(t) })} placeholder="Data inicial" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-inicio" />
+                    <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={form.fim} onChangeText={(t) => setForm({ ...form, fim: mascara(t) })} placeholder="Data final" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-fim" />
+                  </View>
+                  {form.modo !== "ajustar" ? <View style={s.rowDica}><Text style={s.lab}>Tipo de período</Text><Dica t="Especial: escolha pelo tempo exigido da atividade (15, 20 ou 25 anos); o índice oficial entra sozinho. Professor e Rural contam para as regras próprias." /></View> : null}
+                  {form.modo !== "ajustar" ? sel2(form.tipo, (t) => setForm({ ...form, tipo: t }), OP_TIPOS, "per-f-tipo") : null}
+                  {form.modo !== "ajustar" && form.tipo === "especial" ? graus(form.grau, (g) => setForm({ ...form, grau: g }), "per-f-grau") : null}
+                  {form.modo !== "ajustar" ? <Text style={s.lab}>Tem deficiência neste período?</Text> : null}
+                  {form.modo !== "ajustar" ? sel2(form.temDef ? "s" : "n", (t) => setForm({ ...form, temDef: t === "s", defIni: form.defIni || form.inicio }), [["n", "Não"], ["s", "Sim"]], "per-f-temdef") : null}
+                  {form.modo !== "ajustar" && form.temDef ? (<>
+                    <View style={s.rowDica}><Text style={s.lab}>Desde quando e qual grau?</Text><Dica t="Antes dessa data o tempo usa o índice oficial de período sem deficiência; a partir dela, o índice do grau informado (LC 142/2013, art. 70-E)." /></View>
+                    <TextInput style={s.in} value={form.defIni} onChangeText={(t) => setForm({ ...form, defIni: mascara(t) })} placeholder="Desde quando? DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-defini" />
+                    {defs(form.def, (t) => setForm({ ...form, def: t || "leve" }), "per-f-def", true)}
+                  </>) : null}
+                </>)}
+                {erro ? <Text style={s.erro} testID="per-f-erro">{erro}</Text> : null}
+                <View style={{ flexDirection: "row", gap: spacing.sm }}>
+                  <Pressable onPress={() => setForm(null)} style={[s.ac, { flex: 1 }]} testID="per-f-cancelar"><Text style={s.acT}>Cancelar</Text></Pressable>
+                  <Pressable onPress={confirmar} disabled={busy} style={[s.ac, s.acPrim, { flex: 1 }]} testID="per-f-salvar"><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Salvar</Text></Pressable>
+                </View>
+              </View>
+            ) : null}
+          </ScrollView>
         </View>
-      ) : null}
-      {erro ? <Text style={s.erro} testID="per-erro">{erro}</Text> : null}
-      <View style={s.lin2}>
-        <TextInput style={[s.in, { flex: 1, minWidth: 180 }]} placeholder="Nascimento DD/MM/AAAA" placeholderTextColor={colors.muted} value={nasc} keyboardType="number-pad" testID="per-nasc"
-          onChangeText={(t) => { const m = mascara(t); setNasc(m); if (m.length === 10 && iso(m) !== d.nascimento) salvar({ nascimento: iso(m) }); }}
-          onBlur={() => { const v = iso(nasc); if (v !== d.nascimento) salvar({ nascimento: v }); }} />
-        {sel2(d.sexo, (x) => salvar({ sexo: x }), [["F", "Mulher"], ["M", "Homem"]], "per-sexo")}
+      </Modal>
+      {erro && !form ? <Text style={s.erro} testID="per-erro">{erro}</Text> : null}
+      <View style={s.resultados} testID="per-resultados">
+        <Text style={s.h}>Resultados</Text>
+        {comResumo ? <ResumoTempo casoId={casoId} versao={versao} onAbrirMedia={onAbrirMedia} /> : null}
+        {r.ec103 ? <Text style={s.info} testID="per-ec103">ⓘ Tempo em 13/11/2019 (EC 103/2019): {r.ec103.texto} ({r.ec103.contribuicoes} contribuições)</Text> : null}
+        <View style={s.regras} testID="per-regras">
+          <View style={s.rowDica}><Text style={s.lab}>Regras avaliadas</Text><Dica t="Confere tempo especial, rural, híbrida, professor e deficiência com o que foi informado. Marque o tipo de cada vínculo para a avaliação ficar completa." /></View>
+          {(r.regras || []).map((x: any, i: number) => (
+            <View key={x.regra} style={[s.regra, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}>
+              <Text style={s.regraT}>{x.cumpre ? "✓" : "○"} {x.regra}{x.regra === r.melhor ? " · melhor opção hoje" : ""}</Text>
+              <Text style={s.p}>Necessário: {x.necessario}{x.falta ? ` · Falta: ${x.falta}` : " · Requisitos atingidos"}</Text>
+            </View>
+          ))}
+        </View>
+        <Pressable onPress={relatorio} disabled={busy} testID="per-relatorio" accessibilityRole="button" style={s.relat}>
+          <Text style={s.relatT}>📄 Gerar relatório (com e sem projeção)</Text>
+        </Pressable>
       </View>
-      <Dica t="“Desconsiderar vínculo” tira o período do tempo e dos salários (ex.: tempo levado a outro regime por certidão). Os salários mês a mês ficam em “Salários de contribuição”." />
-      <Text style={s.lab}>Aposentadoria da pessoa com deficiência pretendida</Text>
-      <Dica t="Escolha o grau da aposentadoria. Os vínculos sem deficiência (e o tempo antes da deficiência) são convertidos pelos índices oficiais." />
-      {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
-      <Pressable onPress={relatorio} disabled={busy} testID="per-relatorio" accessibilityRole="button" style={s.relat}>
-        <Text style={s.relatT}>📄 Gerar relatório (com e sem projeção)</Text>
-      </Pressable>
-      {r.ec103 ? <Text style={s.info} testID="per-ec103">ⓘ Tempo em 13/11/2019 (EC 103/2019): {r.ec103.texto} ({r.ec103.contribuicoes} contribuições)</Text> : null}
-      <View style={[s.cards, !largo && s.cardsCol]}>
-        <Cartao t={r.tempo.projetado ? "Tempo de contribuição (com projeção)" : "Tempo de contribuição"} v={r.tempo.texto} extra={r.tempo.projetado ? `Sem projeção: ${r.tempo.sem_texto}` : ""} falta={r.tempo.falta ? `Faltam ${r.tempo.falta}` : ""} ok={!r.tempo.falta} nec={`Necessário: ${r.tempo.necessario}`} id="per-c-tempo" />
-        <Cartao t="Carência" v={`${r.carencia.meses} contribuições`} falta={r.carencia.falta ? `Faltam ${r.carencia.falta} contribuições` : ""} ok={!r.carencia.falta} nec="Necessário: 180 contribuições" id="per-c-carencia" />
-        <Cartao t="Idade" v={r.idade ? r.idade.texto : "Informe o nascimento"} falta={r.idade && !r.idade.atingido ? `Faltam ${r.idade.falta_texto || `${r.idade.necessario - r.idade.anos} anos`}` : ""} ok={!!r.idade?.atingido} nec={`Necessário: ${r.idade?.necessario || (d.sexo === "F" ? 62 : 65)} anos${r.idade?.data_atinge ? ` · atinge em ${r.idade.data_atinge}` : ""}`} id="per-c-idade" />
-      </View>
-      <View style={s.regras} testID="per-regras">
-        <Text style={s.h}>Regras avaliadas</Text>
-        <Dica t="Confere tempo especial, rural, híbrida, professor e deficiência com o que foi informado. Marque o tipo de cada vínculo para a avaliação ficar completa." />
-        {(r.regras || []).map((x: any, i: number) => (
-          <View key={x.regra} style={[s.regra, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}>
-            <Text style={s.regraT}>{x.cumpre ? "✓" : "○"} {x.regra}{x.regra === r.melhor ? " · melhor opção hoje" : ""}</Text>
-            <Text style={s.p}>Necessário: {x.necessario}{x.falta ? ` · Falta: ${x.falta}` : " · Requisitos atingidos"}</Text>
-          </View>
-        ))}
-      </View>
-      <Text style={s.h}>Importar dos documentos (autopreenchimento)</Text>
-      <CnisAnexo casoId={casoId} alvo="periodos" onAplicado={(x) => { setD(x); setSel(""); }} />
+      <AutoDocsTempo casoId={casoId} onAplicado={(x) => { setD(x); setSel(""); }} />
       <Text style={s.aviso}>Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão.</Text>
     </View>
   );
 }
 
-function Cartao({ t, v, falta, ok, nec, id, extra = "" }: { t: string; v: string; falta: string; ok: boolean; nec: string; id: string; extra?: string }) {
+function Cartao({ t, v, falta, ok, nec, id, extra = "", meio = false }: { t: string; v: string; falta: string; ok: boolean; nec: string; id: string; extra?: string; meio?: boolean }) {
   return (
-    <View style={s.card} testID={id}>
+    <View style={[s.card, meio && s.cardMeio]} testID={id}>
       <Text style={s.cardT}>{t}</Text>
       <Text style={s.cardV}>{v}</Text>
       {extra ? <Text style={s.p} testID={`${id}-sem`}>{extra}</Text> : null}
@@ -241,7 +269,19 @@ const s = StyleSheet.create({
   opT: { fontSize: fontSize.sm, color: colors.onSurface },
   opTOn: { fontWeight: "800", color: colors.brandPrimary },
   area: { gap: spacing.md },
-  tab: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, overflow: "hidden" },
+  dados: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  rowDica: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: spacing.sm },
+  painel: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, overflow: "hidden" },
+  painelCab: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
+  acoesLado: { width: 220, padding: spacing.sm, borderLeftWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  acoesBaixo: { flexDirection: "row", flexWrap: "wrap", padding: spacing.sm, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  acCab: { width: "100%", fontSize: 12, fontWeight: "800", color: colors.muted, textTransform: "uppercase" },
+  cardMeio: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.border },
+  resultados: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  veu: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)" },
+  modalC: { flexGrow: 1, justifyContent: "center", padding: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
+  fechar: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  tab: { backgroundColor: colors.surface, overflow: "hidden" },
   lin: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderColor: colors.border, minHeight: 52 },
   linSel: { backgroundColor: colors.warningContainer, borderLeftWidth: 3, borderLeftColor: colors.brandPrimary },
   cab: { borderTopWidth: 0, backgroundColor: colors.surfaceSecondary },
@@ -261,9 +301,9 @@ const s = StyleSheet.create({
   in: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   lin2: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, alignItems: "center" },
   info: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, fontSize: fontSize.sm, color: colors.onSurface },
-  cards: { flexDirection: "row", gap: spacing.md },
+  cards: { flexDirection: "row", borderTopWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surfaceSecondary },
   cardsCol: { flexDirection: "column", alignItems: "stretch" },
-  card: { flex: 1, gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  card: { flex: 1, gap: spacing.xs, padding: spacing.md },
   cardT: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "700" },
   cardV: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
   tagR: { alignSelf: "stretch", flexShrink: 0, fontSize: 12, fontWeight: "700", color: colors.onSurface, backgroundColor: colors.surfaceSecondary, padding: spacing.xs, borderRadius: radius.sm, overflow: "hidden" },

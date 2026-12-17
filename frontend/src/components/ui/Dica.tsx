@@ -7,7 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 export function Dica({ t, testID }: { t: string; testID?: string }) {
   const [on, setOn] = useState(false);
   return (
-    <View style={{ gap: 4 }}>
+    <View style={{ gap: 4, flexShrink: 1, maxWidth: "100%" }}>
       <Pressable onPress={() => setOn(!on)} style={s.btn} accessibilityRole="button" accessibilityLabel="Ver orientação" accessibilityState={{ expanded: on }} testID={testID}>
         <MaterialCommunityIcons name={on ? "lightbulb-on" : "lightbulb-on-outline"} size={20} color={colors.warning} />
         <Text style={s.btnT}>{on ? "Ocultar orientação" : "Orientação"}</Text>
