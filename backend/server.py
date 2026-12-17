@@ -11306,7 +11306,7 @@ _esp_permitido_base = _esp.servico_permitido
 # dez/2026: todo perfil acessa todo serviço. A única trava é pontual: parecer jurídico e peça judicial
 # são atos de advogado (Lei 8.906/1994, art. 1). Sem perfil de advogado nem OAB cadastrada, o serviço sai
 # como relatório simplificado (sem parecer e sem peça), em vez de bloqueado.
-SERVICOS_JURIDICOS = frozenset({"peca-judicial-recurso", "acao-justica", "recurso-pericia-e-parecer", "parecer-juridico"})
+SERVICOS_JURIDICOS = frozenset({"peca-judicial-recurso", "acao-justica", "recurso-pericia-e-parecer", "parecer-juridico", "peca-judicial-previdenciaria", "recurso-judicial-previdenciario", "peca-judicial-fiscal", "parecer-exigencia-mob"})
 
 
 def _servico_permitido_v1(kind: str, slug: str, cnpj=None, oab=None) -> dict:
@@ -18342,8 +18342,10 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         fatos, motor_id, esp_lida = _pc.fatos_do_caso(None, None, {}, None, [], body.relato), None, None
     especie = body.especie or esp_lida
     tr = _esp.servico_permitido(ctx["office"]["kind"], body.slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
+    if body.slug == "analise-documental":  # análise isolada de documentos: guiada pelo objetivo declarado (relato)
+        tr = {"simplificado": True, "texto": "Análise documental: o que os documentos mostram para o objetivo informado. Não é parecer jurídico."}
     if tr.get("simplificado"):  # sem advogado/OAB: relatório simplificado no lugar do parecer ou da peça (não conta como peça do caso)
-        r = await _relatorio_simplificado(fatos, body.slug, tr["texto"])
+        r = await _relatorio_simplificado(fatos + (f"\nObjetivo da análise declarado pelo usuário: {body.relato.strip()[:1500]}" if body.relato else ""), body.slug, tr["texto"])
         await db.relatorios_simplificados.insert_one({"rel_id": f"rs_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug,
                                                       "user_id": ctx["user_id"], "aviso": r["aviso"], "texto": r["texto"], "created_at": now_utc()})
         return r
@@ -19267,6 +19269,76 @@ async def cliente_painel(user=Depends(get_user)):
                     "pedidos": [{"kind": k, "label": KIND_LABEL.get(k, k), "enviado": k in enviados} for k in t.get("docs_pedidos") or []],
                     "andamento": andamento, "devolutivas": [_iso_all(d) for d in t.get("devolutivas") or []]})
     return out
+
+
+# ---------------------------------------------------------------- Financeiro do escritório: conta Asaas própria (chave cifrada, só leitura)
+def _fin_aes() -> "_AESGCM":
+    base = os.environ.get("JWT_SECRET") or ""
+    return _AESGCM(_hashlib.sha256(("fin-asaas:" + base).encode()).digest())
+
+
+class FinAsaasIn(BaseModel):
+    api_key: str = Field(min_length=20, max_length=300)
+    ambiente: str = Field("producao", pattern=r"^(producao|sandbox)$")
+
+
+def _fin_base(amb: str) -> str:
+    return "https://api.asaas.com/v3" if amb == "producao" else "https://api-sandbox.asaas.com/v3"
+
+
+@api.put("/office/financeiro/asaas")
+async def fin_asaas_ligar(body: FinAsaasIn, ctx=Depends(office_ctx)):
+    """O dono liga a conta Asaas do próprio escritório; a chave é conferida no Asaas e guardada cifrada."""
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    async with httpx.AsyncClient(timeout=20) as hc:
+        r = await hc.get(f"{_fin_base(body.ambiente)}/finance/balance", headers={"access_token": body.api_key.strip()})
+    if r.status_code != 200:
+        raise HTTPException(status_code=422, detail={"codigo": "FA-01", "texto": "O Asaas recusou a chave. Confira a chave de API e o ambiente."})
+    nonce = pysecrets.token_bytes(12)
+    enc = nonce + _fin_aes().encrypt(nonce, body.api_key.strip().encode(), ctx["office_id"].encode())
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"fin_asaas": {"enc": enc, "ambiente": body.ambiente, "em": now_utc(), "fim": body.api_key.strip()[-4:]}}})
+    return {"ok": True}
+
+
+@api.delete("/office/financeiro/asaas")
+async def fin_asaas_desligar(ctx=Depends(office_ctx)):
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$unset": {"fin_asaas": ""}})
+    return {"ok": True}
+
+
+@api.get("/office/financeiro")
+async def fin_resumo(ctx=Depends(office_ctx)):
+    """Saldo, recebido no mês, a receber e vencidas da conta Asaas do escritório."""
+    _no_apoio(ctx)
+    off = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "fin_asaas": 1}) or {}
+    fa = off.get("fin_asaas")
+    if not fa:
+        return {"ligado": False}
+    try:
+        chave = _fin_aes().decrypt(fa["enc"][:12], fa["enc"][12:], ctx["office_id"].encode()).decode()
+    except Exception:
+        return {"ligado": False, "erro": "Ligue a conta Asaas de novo."}
+    base, h = _fin_base(fa["ambiente"]), {"access_token": chave}
+    hoje = now_utc().astimezone(TZ).date()
+    ini = hoje.replace(day=1).isoformat()
+    async with httpx.AsyncClient(timeout=20) as hc:
+        async def soma(params):
+            r = await hc.get(f"{base}/payments", headers=h, params={"limit": 100, **params})
+            d = r.json() if r.status_code == 200 else {}
+            return sum(float(x.get("value") or 0) for x in d.get("data", [])), d.get("totalCount", 0), d.get("data", [])
+        try:
+            bal = await hc.get(f"{base}/finance/balance", headers=h)
+            saldo = (bal.json() or {}).get("balance") if bal.status_code == 200 else None
+            rec, nrec, _ = await soma({"status": "RECEIVED", "paymentDate[ge]": ini})
+            pend, npend, _ = await soma({"status": "PENDING"})
+            venc, nvenc, lv = await soma({"status": "OVERDUE"})
+        except httpx.HTTPError:
+            return {"ligado": True, "erro": "O Asaas não respondeu agora. Tente de novo em instantes."}
+    return {"ligado": True, "ambiente": fa["ambiente"], "fim": fa.get("fim"), "saldo": saldo, "recebido_mes": rec, "n_recebido_mes": nrec, "a_receber": pend, "n_a_receber": npend,
+            "vencidas": venc, "n_vencidas": nvenc, "lista_vencidas": [{"valor": x.get("value"), "vencimento": x.get("dueDate"), "descricao": x.get("description")} for x in lv[:10]]}
 
 
 def _planos_resumo(kind: str) -> list:
@@ -23254,8 +23326,7 @@ async def admin_base_anexo(file: UploadFile = File(...), tipo: str = Form("tese"
 CRM_MODELOS = {
     "escritorio": {
         "funis": {"captacao": ("Captação", {"triagem": "Triagem", "proposta": "Proposta", "contrato": "Contrato"}),
-                  "trabalho": ("Trabalho", {"documentacao": "Documentação", "analise": "Análise e cálculo", "protocolo": "Protocolo / ajuizamento",
-                                            "acompanhamento": "Acompanhamento", "recurso": "Recurso"}),
+                  "trabalho": ("Trabalho", {"prep_adm": "Preparando pedido administrativo", "adm_feito": "Pedido administrativo feito", "aguardando": "Aguardando resultado", "exigencia": "Exigência", "pericia": "Perícia", "julg_adm": "Julgamento administrativo", "prep_judicial": "Preparando ação judicial", "judicial_andamento": "Ação judicial em andamento", "pericia_judicial": "Perícia judicial", "julgamento": "Julgamento", "recursos": "Recursos"}),  # dez/2026: etapas administrativas e judiciais
                   "pos": ("Pós-atendimento", {"ativo": "Clientes ativos", "concluido": "Processos finalizados"})},
         "categorias": {"peticao": "Petições", "audiencia": "Audiências", "diligencia": "Diligências", "prazo": "Prazos", "outro": "Outras"},
         "areas": ["Previdenciário", "Trabalhista", "Direito Civil", "Família", "Tributário", "Empresarial", "Outra"],
@@ -23265,8 +23336,7 @@ CRM_MODELOS = {
                    "tarefa_ex": "Ex.: Protocolar contestação"}},
     "contabil": {
         "funis": {"captacao": ("Prospecção", {"triagem": "Contato inicial", "proposta": "Proposta de honorários", "contrato": "Contrato"}),
-                  "trabalho": ("Carteira", {"documentacao": "Implantação", "analise": "Escrituração do mês", "protocolo": "Obrigações e guias",
-                                            "acompanhamento": "Fechamento", "recurso": "Pendências com o cliente"}),
+                  "trabalho": ("Carteira", {"prep_adm": "Preparando pedido à Receita/órgão", "adm_feito": "Pedido protocolado", "aguardando": "Aguardando resultado", "exigencia": "Exigência ou intimação", "pericia": "Diligência ou fiscalização", "julg_adm": "Julgamento adm. (DRJ/CARF)", "prep_judicial": "Preparando ação judicial", "judicial_andamento": "Ação judicial em andamento", "pericia_judicial": "Perícia contábil judicial", "julgamento": "Julgamento", "recursos": "Recursos"}),  # dez/2026: etapas administrativas e judiciais
                   "pos": ("Relacionamento", {"ativo": "Clientes ativos", "concluido": "Desligados (contrato encerrado)"})},
         "categorias": {"peticao": "Obrigações acessórias", "audiencia": "Guias e impostos", "diligencia": "Folha e eSocial", "prazo": "Documentos do cliente", "outro": "Outras"},
         "areas": ["MEI", "Simples Nacional", "Lucro Presumido", "Lucro Real", "Pessoa física (IRPF)", "Abertura de empresa", "Folha de pagamento", "Outra"],
@@ -23276,8 +23346,7 @@ CRM_MODELOS = {
                    "tarefa_ex": "Ex.: Enviar DAS de dezembro"}},
     "empresa": {
         "funis": {"captacao": ("Vendas", {"triagem": "Novo contato", "proposta": "Orçamento enviado", "contrato": "Negociação"}),
-                  "trabalho": ("Atendimento", {"documentacao": "Pedido fechado", "analise": "Em execução / entrega", "protocolo": "Faturar (emitir nota)",
-                                               "acompanhamento": "Cobrança", "recurso": "Pendências do cliente"}),
+                  "trabalho": ("Atendimento", {"prep_adm": "Preparando defesa ou pedido", "adm_feito": "Pedido ou defesa protocolado", "aguardando": "Aguardando resultado", "exigencia": "Exigência ou notificação", "pericia": "Fiscalização ou vistoria", "julg_adm": "Julgamento administrativo", "prep_judicial": "Preparando ação judicial", "judicial_andamento": "Ação judicial em andamento", "pericia_judicial": "Perícia judicial", "julgamento": "Julgamento", "recursos": "Recursos"}),  # dez/2026: etapas administrativas e judiciais
                   "pos": ("Pós-venda", {"ativo": "Clientes ativos", "concluido": "Inativos"})},
         "categorias": {"peticao": "Vendas e orçamentos", "audiencia": "Entrega e serviço", "diligencia": "Financeiro e cobrança", "prazo": "Documentos do cliente", "outro": "Outras"},
         "areas": ["Serviço", "Produto", "Contrato recorrente", "Projeto", "Outra"],
@@ -23286,14 +23355,14 @@ CRM_MODELOS = {
                    "titulo_tarefas": "Rotina da empresa", "sub_tarefas": "Entregas, cobranças e prazos da equipe", "status_ex": "Ex.: Aguardando aprovação do orçamento",
                    "tarefa_ex": "Ex.: Enviar orçamento revisado"}},
 }
-_CRM_ANTIGAS = {"em_curso": "documentacao"}  # etapa da versão anterior
+_CRM_ANTIGAS = {"em_curso": "prep_adm", "documentacao": "prep_adm", "analise": "prep_adm", "protocolo": "adm_feito", "acompanhamento": "aguardando", "recurso": "recursos"}  # etapas das versões anteriores
 
 
 def _crm_m(ctx: dict) -> dict:
     m = CRM_MODELOS.get((ctx.get("office") or {}).get("kind") or "escritorio", CRM_MODELOS["escritorio"])
     ativ = ((ctx.get("office") or {}).get("gestao_cfg") or {}).get("atividade")
     if m is CRM_MODELOS["empresa"] and ativ in ("servico", "comercio"):  # etapas do jeito do negócio (as chaves ficam)
-        alvo = {"servico": {"analise": "Serviço em execução", "protocolo": "Faturar (emitir NFS-e)"}, "comercio": {"analise": "Separação e entrega", "protocolo": "Faturar a venda"}}[ativ]
+        alvo = {"servico": {"prep_adm": "Preparando pedido (serviço em execução)", "adm_feito": "Pedido feito (faturar NFS-e)"}, "comercio": {"prep_adm": "Preparando pedido (separação e entrega)", "adm_feito": "Pedido feito (faturar a venda)"}}[ativ]
         m = {**m, "funis": {f: (n, {k: alvo.get(k, v) for k, v in et.items()}) for f, (n, et) in m["funis"].items()},
              "areas": ["Serviço avulso", "Contrato recorrente", "Projeto", "Outra"] if ativ == "servico" else ["Venda no balcão", "Venda por encomenda", "Revenda / atacado", "Outra"]}
         m.pop("etapas", None)
@@ -28023,6 +28092,9 @@ class AgendaIn(BaseModel):
     obs: Optional[str] = Field(None, max_length=1000)
     responsavel: Optional[str] = None
     avisar: bool = True  # e-mail ao cliente com data, hora e local
+    tipo: str = Field("atendimento", pattern=r"^(tarefa|audiencia|reuniao|atendimento|prazo|pericia|outro)$")  # o quê: o usuário só toca
+    tipo_outro: Optional[str] = Field(None, max_length=60)
+    pessoa_nome: Optional[str] = Field(None, max_length=120)  # atendimento de quem ainda não é cliente: só o nome
 
 
 async def _ag_avisar(ctx: dict, ag: dict, cancelado: bool = False) -> bool:
@@ -28047,8 +28119,8 @@ async def _ag_avisar(ctx: dict, ag: dict, cancelado: bool = False) -> bool:
 
 
 def _ag_out(a: dict, clis: dict, nomes: dict) -> dict:
-    return {k: a.get(k) for k in ("ag_id", "titulo", "data", "hora", "duracao_min", "client_id", "local", "obs", "status", "responsavel")} | {"avisado": bool(a.get("avisado_em")),
-        "cliente": clis.get(a.get("client_id")), "responsavel_nome": nomes.get(a.get("responsavel")), "data_br": _br(a["data"])}
+    return {k: a.get(k) for k in ("ag_id", "titulo", "data", "hora", "duracao_min", "client_id", "local", "obs", "status", "responsavel", "tipo", "tipo_outro", "pessoa_nome")} | {"avisado": bool(a.get("avisado_em")),
+        "cliente": clis.get(a.get("client_id")) or a.get("pessoa_nome"), "responsavel_nome": nomes.get(a.get("responsavel")), "data_br": _br(a["data"])}
 
 
 @api.get("/office/agenda")

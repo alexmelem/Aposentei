@@ -23,6 +23,15 @@ type Item = { slug: string; nome: string; resumo: string; at: Atalho | null; rot
 // serviços que abrem telas próprias (antes ficavam em "Ferramentas")
 const PROPRIOS: Item[] = [
   { slug: "ler-cnis-ppp", nome: "Ler CNIS e PPP", resumo: "Leitura do CNIS e do PPP com vínculos, salários e agentes nocivos.", at: null, rota: "/office-tools", tipo: "prev" },
+  { slug: "peca-administrativa-previdenciaria", nome: "Peça administrativa previdenciária", resumo: "Requerimento ou defesa no INSS montados a partir da análise do caso.", at: null, rota: "/espaco-servico/peca-administrativa-previdenciaria", tipo: "prev" },
+  { slug: "recurso-administrativo-previdenciario", nome: "Recurso administrativo", resumo: "Recurso ao CRPS a partir da análise do caso. Envie a decisão do INSS para análise.", at: null, rota: "/espaco-servico/recurso-administrativo-previdenciario", tipo: "prev" },
+  { slug: "parecer-exigencia-mob", nome: "Parecer sobre exigência e MOB", resumo: "Analisa a carta de exigência ou o MOB e indica o que responder e com quais documentos.", at: null, rota: "/espaco-servico/parecer-exigencia-mob", tipo: "prev" },
+  { slug: "peca-judicial-previdenciaria", nome: "Peça judicial previdenciária", resumo: "Petição inicial a partir da análise do caso (minuta completa exige OAB).", at: null, rota: "/espaco-servico/peca-judicial-previdenciaria", tipo: "prev" },
+  { slug: "recurso-judicial-previdenciario", nome: "Recurso judicial", resumo: "Recurso contra sentença ou decisão. Envie a decisão para análise.", at: null, rota: "/espaco-servico/recurso-judicial-previdenciario", tipo: "prev" },
+  { slug: "preparacao-pericia", nome: "Orientação para perícia", resumo: "O que levar, como se preparar e o que o perito avalia.", at: null, rota: "/espaco-servico/preparacao-pericia", tipo: "prev" },
+  { slug: "analise-documental", nome: "Análise documental", resumo: "Análise isolada de documentos: você declara o objetivo e o sistema guia a leitura.", at: null, rota: "/espaco-servico/analise-documental", tipo: "prev" },
+  { slug: "peca-administrativa-fiscal", nome: "Peça administrativa fiscal", resumo: "Impugnação ou defesa no órgão fiscal a partir da análise do caso.", at: null, rota: "/espaco-servico/peca-administrativa-fiscal", tipo: "cont" },
+  { slug: "peca-judicial-fiscal", nome: "Peça judicial fiscal", resumo: "Peça judicial em matéria fiscal (minuta completa exige OAB).", at: null, rota: "/espaco-servico/peca-judicial-fiscal", tipo: "cont" },
   { slug: "assinatura-digital", nome: "Envio para assinatura digital", resumo: "Manda contratos, procurações e declarações para assinar pelo Autentique (1 crédito por documento).", at: null, rota: "/office-assinaturas", tipo: "adm" },
   { slug: "guia-empresa", nome: "Guia de orientação da empresa", resumo: "Passo a passo de obrigações e documentos da empresa.", at: null, rota: "/office-empresa", tipo: "adm" },
   { slug: "caso-por-codigo", nome: "Abrir caso de cliente por código", resumo: "Recebe o caso que o cliente compartilhou pelo app.", at: null, rota: "/office-transferencia", tipo: "adm" },
@@ -61,7 +70,8 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
     ...GRUPOS_FINALIDADE.map((g) => ({ id: g.id as string, titulo: g.titulo, tipo: TIPO_FAMILIA[g.id] || "prev", itens: servicos.filter((x) => x.grupo === g.id && !ADM_SLUGS.has(x.slug)).map((x) => ({ slug: x.slug, nome: x.nome, resumo: x.resumoDemanda, at: null, tipo: TIPO_FAMILIA[g.id] || "prev" } as Item)) })),
     { id: "rotina-adm", titulo: "Rotina do escritório", tipo: "adm", itens: servicos.filter((x) => ADM_SLUGS.has(x.slug)).map((x) => ({ slug: x.slug, nome: x.nome, resumo: x.resumoDemanda, at: null, tipo: "adm" } as Item)) },
     ...FAMILIAS_EXTRAS.map((f) => ({ id: f.id as string, titulo: f.titulo, tipo: TIPO_FAMILIA[f.id] || "prev", itens: atalhos.filter((a) => a.familia === f.id).map((a) => ({ slug: a.slug, nome: a.nome, resumo: a.resumo, at: a, tipo: TIPO_FAMILIA[f.id] || "prev" } as Item)) })),
-    { id: "proprios-prev", titulo: "Leitura de documentos", tipo: "prev", itens: PROPRIOS.filter((x) => x.tipo === "prev" && (!t || x.nome.toLowerCase().includes(t))) },
+    { id: "proprios-prev", titulo: "Peças, recursos, pareceres e análises", tipo: "prev", itens: PROPRIOS.filter((x) => x.tipo === "prev" && (!t || x.nome.toLowerCase().includes(t))) },
+    { id: "proprios-cont", titulo: "Peças fiscais", tipo: "cont", itens: PROPRIOS.filter((x) => x.tipo === "cont" && (!t || x.nome.toLowerCase().includes(t))) },
     { id: "proprios-adm", titulo: "Documentos e rotina do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => x.tipo === "adm" && (!t || x.nome.toLowerCase().includes(t))) },
   ].filter((f) => f.itens.length);
   const abrirAtalho = (a: Atalho, id = cli) => comCaso(a.nome, (caso) => {

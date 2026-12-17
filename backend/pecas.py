@@ -26,7 +26,11 @@ TIPOS = {
 }
 SLUG_TIPO = {"recurso-negativa": "recurso_guiado", "recurso-indeferimento": "recurso", "recurso-indeferimento-trabalhador": "recurso", "peca-judicial-recurso": "peca_judicial", "acao-justica": "peca_judicial",
              "peticao-revisao": "peticao_revisao", "analise-revisao": "peticao_revisao", "revisao-beneficio": "peticao_revisao",
-             "tese-defensiva-auto": "defesa_auto", "guia-defesa-administrativa": "defesa_auto", "guia-orientacao-defesa": "defesa_auto"}
+             "tese-defensiva-auto": "defesa_auto", "guia-defesa-administrativa": "defesa_auto", "guia-orientacao-defesa": "defesa_auto",
+             # dez/2026: serviços novos (todos ligados às análises do caso; recursos pedem a decisão)
+             "peca-administrativa-previdenciaria": "recurso", "recurso-administrativo-previdenciario": "recurso", "parecer-exigencia-mob": "recurso",
+             "recurso-judicial-previdenciario": "peca_judicial", "peca-judicial-previdenciaria": "peca_judicial",
+             "peca-administrativa-fiscal": "defesa_auto", "peca-judicial-fiscal": "defesa_auto", "analise-documental": "peticao_revisao"}
 # G2: documentos obrigatórios por serviço (Tabela 1), em tipos de documento do app
 DOCS_OBRIGATORIOS = {"recurso_guiado": ["cnis", "carta_inss"], "recurso": ["cnis", "carta_inss"], "peca_judicial": ["cnis", "carta_inss"],
                      "peticao_revisao": ["cnis", "carta_inss"], "defesa_auto": []}  # auto de infração ainda não é tipo de documento do app

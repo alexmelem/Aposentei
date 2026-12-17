@@ -1,0 +1,39 @@
+{
+  "summary": "Iter361: new CRM 'trabalho' stages, Financeiro in the side menu, and a retest of the iter360 fixes. Backend: 16 of 17 pytest checks pass. All 3 profiles return the 11 new keys in order (prep_adm through recursos). The escritório labels match the spec exactly, and contábil and empresa have adapted labels (contábil: 'Pedido protocolado' and 'Julgamento administrativo (DRJ/CARF)'). The old stages are mapped when read: protocolo becomes adm_feito ('Pedido administrativo feito'), em_curso becomes prep_adm, recurso becomes recursos and acompanhamento becomes aguardando; the counts follow. PATCH to exigencia, pericia_judicial or julgamento persists. The old keys and an unknown key are refused with 422 etapa_invalida, both on PATCH and on POST. With no plan, the funil returns 402. The 1 failure: empresa offices with atividade servico or comercio lost their own stage names. Frontend: the CRM Funil shows the 11 stage chips for escritório and the adapted ones for contábil at 390px and 1920px, and moving a client through the 'Mover etapa' sheet to pericia_judicial works. One layout bug: in contábil at 390px the chip 'Preparando pedido administrativo (Receita/órgão)' is 389px wide and goes past the screen edge. Financeiro (menu-geral-Gestão) at 1920px opens /escritorio?aba=Gestão and shows fin-asaas. The 5 iter360 retests pass: #1 the compromisso is saved for client B after switching on the faixa; #2 Serviços preselects the active client and tapping a service opens /espaco-servico/analise-documental?caso=<B's case> (one partial case below); #3 'Cadastrar novo' saves pessoa_nome; #4 Fiscal nfse and integra in an office with no CRM plan show no error text and no crm-auto; #5 the Equipe and Fiscal cards show the title above the description, the hint sits above the cards, and the faixa buttons and chips are 44px tall. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/crm/funil (empresa with gestao_cfg.atividade servico or comercio)", "issue": "_crm_m (server.py:23365) still renames the old keys 'analise' and 'protocolo', which are no longer in the trabalho funnel. The business-specific names ('Serviço em execução', 'Faturar (emitir NFS-e)', 'Separação e entrega', 'Faturar a venda') are never applied. Remap them to the new keys, for example prep_adm and adm_feito, or drop the override."},
+      {"endpoint": "POST /api/office/crm/personalizar", "issue": "Stage names are cut to 40 characters (str(...)[:40]). The default contábil name 'Preparando pedido administrativo (Receita/órgão)' has 48 characters, so it gets cut if the AI keeps it."},
+      {"endpoint": "Client portal (server.py:25241)", "issue": "status uses the raw c.get('etapa') key, for example 'adm_feito' or a legacy 'protocolo', instead of the mapped label. Use _crm_etapa(c) plus the model label. This behaviour existed before this iteration."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CrmFunil stage chips (contábil, 390px)", "issue": "The chip 'Preparando pedido administrativo (Receita/órgão)' is 389px wide (x 16 to 405 on a 390px screen), so it goes past the right padding and the content shifts sideways when scrolled into view. In src/components/office/crm/estilo.ts add maxWidth:'100%' to cs.tab and flexShrink:1 to cs.tabT so the text wraps.", "testID": "crm-etapa-prep_adm", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Serviços tab + faixa client switch", "issue": "If the client is switched on the faixa while the Serviços tab is already open, step '1. Cliente' does not update: it still shows the plain list with nothing selected. It works when the client is chosen first on another tab. The CasosTrilha key (escritorio.tsx:314) does not include cliAtivo; add it to the key or sync clienteNovo with a useEffect.", "affected_testIDs": ["faixa-cli-<id>", "office-casos-trilha"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter361_crm_etapas.py", "/app/backend/tests/ui_setup_iter361_crm.py", "/app/test_reports/pytest/pytest_iter361.xml"],
+  "action_items": [
+    "MEDIUM: Fix the overflow of the CRM stage chip on mobile: cs.tab maxWidth '100%' and cs.tabT flexShrink 1 in crm/estilo.ts.",
+    "MINOR: In _crm_m (server.py:23365), remap the empresa servico/comercio overrides from 'analise'/'protocolo' to the new keys.",
+    "MINOR: Put cliAtivo in the CasosTrilha key (escritorio.tsx:314) so a faixa switch while on Serviços preselects the new client.",
+    "MINOR: Raise the 40-character limit on stage names in crm/personalizar, or shorten the contábil prep_adm name.",
+    "OPTIONAL: Show the mapped stage label in the client portal instead of the raw key."
+  ],
+  "critical_code_review_comments": [
+    "The old stages are mapped only on read (_crm_etapa). One real client still has a legacy key stored in the database. Any future query that filters on etapa directly in MongoDB would miss these clients; consider a one-time $set migration.",
+    "In 'Cadastrar novo' mode, Salvar is enabled even with an empty name ('pronto' does not check pessoa_nome in mode 'novo'), so a compromisso can be saved with no client and no name."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter361_crm_etapas.py", "/app/backend/tests/ui_setup_iter361_crm.py"],
+  "success_rate": {"backend": "94% (16/17)", "frontend": "90% (all requested flows pass; 1 mobile chip overflow, 1 partial Serviços sync case)"},
+  "seed_data_creation": "TEST_i361 owners (escritório, contábil, empresa servico, and an escritório with no CRM plan) with clients, CRM trial and legacy-stage clients, created via ui_setup_iter361_crm.py. All removed with 'clean' (checked: 0 left).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python /app/backend/tests/ui_setup_iter361_crm.py setup. It writes tokens to /tmp/iter361.json, enables the CRM through POST /office/crm/teste, and creates clients with legacy stages (protocolo, em_curso, recurso, acompanhamento) by setting the field directly in the database. On web, set localStorage inss_facil_token to JSON.stringify(token) and go to /escritorio?aba=CRM, then crm-funil-trabalho and crm-etapa-<key>. Mover sheet: crm-mover-<cid>, then crm-mover-para-<key>. The menu-geral-* entries exist only on the (tabs) routes such as '/'; inside /escritorio the side menu uses office-tab-*. Run: pytest -n 0 tests/test_iter361_crm_etapas.py. Clean with '... clean'."
+}

@@ -16,7 +16,7 @@ export function CrmAutomacoes() {
     try { await api("/office/crm/automacoes", { method: "PUT", body: JSON.stringify({ guia_das_wa: novo.guia_das_wa, guia_das_dias: novo.guia_das_dias, relatorio_wa: novo.relatorio_wa }) }); }
     catch (e) { setErr(msgErro(e)); setA(a); }
   };
-  if (!a) return err ? <Text style={cs.err}>{err}</Text> : null;
+  if (!a) return null;  // sem plano CRM ou fora da contabilidade: o envio automático não se aplica
   const Linha = ({ k, t, sub }: { k: string; t: string; sub: string }) => (
     <View style={cs.row}>
       <View style={{ flex: 1 }}><Text style={cs.t}>{t}</Text><Text style={cs.p}>{sub}</Text></View>

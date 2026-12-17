@@ -1,0 +1,47 @@
+{
+  "summary": "Iter360 – Phases 4, 5, 6 plus the quick client switch. Backend: 14/14 pytest checks pass after one fix I made. GET /office/agenda did not return tipo, tipo_outro or pessoa_nome; I added them to _ag_out in server.py. The rest works: agenda types, hours 00:00-23:30, pessoa_nome shown as cliente, 422 on a bad tipo or hora; financeiro returns {ligado:false}, FA-01 on a bad key, 403 for the advogado PUT/DELETE and for the apoio GET; the 8 new slugs appear in /espaco/servicos for escritório and contábil; analise-documental produces a saved simplified report through the job in about 10 s; peca-judicial-previdenciaria in contábil without OAB comes back simplified. Frontend at 390px and 1920px: agenda form (7 types, Outro text field, client modes, hours 00:00/23:30, saving without a description), faixa-cliente on Casos, Tempo, Média, Calendário and Serviços with the switch updating Casos and Tempo, the new Serviços families with the tap opening /espaco-servico/analise-documental?office=&caso=, Financeiro (FA-01 message shown), Equipe role cards and Adicionar usuário, and crm-auto with the DAS guide (contábil with a CRM plan). One data-integrity bug: in Calendário the 'Cliente ativo' chip shows the current client but the compromisso is saved with the old client or with none. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/agenda", "issue": "FIXED by T1: _ag_out did not return tipo, tipo_outro or pessoa_nome, so the 'Perícia · ' prefix in the AgendaEscritorio list (line 66) never showed."},
+      {"endpoint": "GET /api/catalogo?perfil=escritorio", "issue": "The shelf (_compat.prateleira) does not list any of the 8 new slugs. The frontend does not depend on it (CasosTrilha uses its own PROPRIOS list), but the public catalog and price list are out of sync."},
+      {"endpoint": "GET /api/office/crm/automacoes", "issue": "Needs a CRM plan (402 crm_plano) and kind=contabil (403 CC-01). In an escritório or empresa office, Fiscal > NFS-e or Integra shows an error text where the DAS guide should be, even though every profile now has the same Fiscal area."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AgendaEscritorio (Calendário tab)", "issue": "Stale client. f.client_id and modoCli are useState initialised from clienteAtivo at mount, and the Agenda tab renders <AgendaEscritorio> without a key. If the user switches client with the faixa while on Calendário: (a) mounted with no client, the 'Cliente ativo: B' chip appears but is not selected and the compromisso is saved with no client; (b) mounted with A, the chip shows 'Cliente ativo: B' as selected but the compromisso is saved for A. Reproduced at 1920px in a contábil office: the chip said TEST_Bruno Beta and the saved Reunião showed TEST_Ana Alfa. Fix: key={`ag-${cliAtivo}`} in escritorio.tsx:318, or a useEffect that syncs client_id and modoCli when clienteAtivo changes.", "testID": "agenda-modo-ativo", "priority": "HIGH"},
+      {"component": "CasosTrilha (Serviços tab)", "issue": "The faixa shows 'Cliente: X' but CasosTrilha never receives cliAtivo (its cli state comes only from clienteNovo), so step '1. Cliente' still asks the user to pick a client. Pass cliAtivo as the initial client, or hide the faixa on Serviços.", "testID": "faixa-cliente", "priority": "MEDIUM"},
+      {"component": "AgendaEscritorio 'Cadastrar novo' mode", "issue": "If the user types a name and taps Salvar without 'Cadastrar e escolher', the name is silently dropped: client_id is null and pessoa_nome is null because modoCli !== 'nome'. pronto does not block this.", "testID": "agenda-modo-novo", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Equipe", "issues": ["office-role-<r> cards use styles.tab (a row), so the label and description sit side by side and the description wraps in a narrow column at 390px. Use flexDirection: 'column'.", "The hint 'Escolha um perfil pronto para a pessoa:' appears after the cards; move it above them."]},
+      {"screen": "Fiscal (1920px)", "issues": ["fiscal-servico-* tiles also lay out in a row. In the selected 'Notas e guias (NFS-e, DAS)' tile the description is clipped ('Nota servi canc DAS Simp...'). Put the description under the title."]},
+      {"screen": "Faixa cliente", "issues": ["faixa-cliente-trocar and faixa-cli-* are 40px tall, below the 44px minimum touch target."]},
+      {"screen": "Financeiro", "issues": ["Title reads 'Financeiro da empresa (Asaas)' even in an advocacia office (minor wording)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter360_fases456.py", "/app/backend/tests/ui_setup_iter360.py", "/app/test_reports/pytest/pytest_iter360.xml"],
+  "action_items": [
+    "HIGH: AgendaEscritorio must follow clienteAtivo. Add key={`ag-${cliAtivo || ''}`} at escritorio.tsx:318 or sync it with a useEffect; today a compromisso can be saved for the wrong client.",
+    "Pass cliAtivo to CasosTrilha as the initial client so the faixa and the Serviços client step agree.",
+    "'Cadastrar novo' in the agenda: block Salvar until 'Cadastrar e escolher' is done, or send the typed name as pessoa_nome.",
+    "Fiscal crm-auto in escritório/empresa offices: hide the card when the office is not contábil, or allow the DAS guide for every kind, instead of showing the CC-01 or crm_plano error text.",
+    "Equipe role cards and Fiscal tiles: lay out as columns; move the 'Escolha um perfil pronto' hint above the cards.",
+    "Faixa buttons and chips: minHeight 44.",
+    "Optional: add the 8 new slugs to the /api/catalogo shelf."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx is 412 lines, but some lines are 300+ characters with long inline JSX handlers; hard to review.",
+    "AgendaEscritorio.salvar builds the default titulo from tipo_outro without trimming it (min_length is fine because pronto checks the trimmed value)."
+  ],
+  "updated_files": ["/app/backend/server.py (_ag_out now returns tipo, tipo_outro, pessoa_nome)", "/app/backend/tests/test_iter360_fases456.py", "/app/backend/tests/ui_setup_iter360.py"],
+  "success_rate": {"backend": "100% (14/14, after the _ag_out fix)", "frontend": "~85% (all requested elements are present and work; 1 HIGH stale-client bug, 1 MEDIUM faixa/Serviços mismatch)"},
+  "seed_data_creation": "TEST_i360* users, offices, clients, cases, agenda items and a TEST_i360sub subscription (CRM plan for the contábil office). All removed by fixture teardown and by 'python ui_setup_iter360.py clean'; verified 0 left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI setup: python /app/backend/tests/ui_setup_iter360.py setup (escritório and contábil owners, clients TEST_Ana Alfa and TEST_Bruno Beta, case for Bruno; tokens in /tmp/iter360.json). On web, set localStorage inss_facil_token to JSON.stringify(token) and go to /escritorio. Tabs: office-tab-Agenda/Casos/Tempo/Vínculos/Serviços/Gestão/Equipe/Fiscal. For crm-auto, insert a subscription {office_id, status:'ativa', plano:'ilim_contador_inter', ciclo_inicio: now} for the contábil office. Sheet animation: wait about 1.2 s after agenda-novo before clicking. Clean up with '... clean'. The Asaas connected path was not tested (no real key).",
+  "rca_of_issue": "Stale agenda client: React useState initialisers run only at mount. The Agenda tab renders <AgendaEscritorio clienteAtivo={cliAtivo}> with no key, so a later faixa switch changes the chip label (computed from props) but not the form state f.client_id or modoCli. Repro: Calendário > Trocar > A, go to Casos and back, Trocar > B, Marcar compromisso, the 'Cliente ativo: B' chip is selected, Salvar, and the item is listed under A."
+}

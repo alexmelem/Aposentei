@@ -31,6 +31,17 @@ for _p, _o in (("consumidor", 13), ("escritorio", 19), ("contabil", 21), ("empre
     SERVICOS.append({"perfil_catalogo": _p, "ordem": str(_o), "slug": "planejamento-empresario", "nome": "Planejamento previdenciário do empresário", "espaco_exigido": _p, "cria_espaco": "sim",
                      "status_no_espaco": "liberado", "exige_registro": "nao", "registro": "", "papel_minimo": "titular" if _p == "consumidor" else "responsavel_tecnico",
                      "acao_quando_indisponivel": "", "observacao": "dez/2026"})
+for _p, _o in (("escritorio", 30), ("contabil", 30), ("empresa", 30)):  # dez/2026: peças, recursos, pareceres e análise documental para todos
+    for _i, (_sl, _nm) in enumerate((("peca-administrativa-previdenciaria", "Peça administrativa previdenciária (requerimento ou defesa no INSS)"),
+                                     ("recurso-administrativo-previdenciario", "Recurso administrativo previdenciário (com a decisão do INSS)"),
+                                     ("parecer-exigencia-mob", "Parecer sobre exigência e MOB do INSS"),
+                                     ("peca-judicial-previdenciaria", "Peça judicial previdenciária"),
+                                     ("recurso-judicial-previdenciario", "Recurso judicial previdenciário (com a sentença ou decisão)"),
+                                     ("peca-administrativa-fiscal", "Peça administrativa fiscal (impugnação ou defesa)"),
+                                     ("peca-judicial-fiscal", "Peça judicial fiscal"),
+                                     ("analise-documental", "Análise documental com objetivo declarado"))):
+        SERVICOS.append({"perfil_catalogo": _p, "ordem": str(_o + _i), "slug": _sl, "nome": _nm, "espaco_exigido": _p, "cria_espaco": "sim", "status_no_espaco": "liberado",
+                         "exige_registro": "nao", "registro": "", "papel_minimo": "responsavel_tecnico", "acao_quando_indisponivel": "", "observacao": "dez/2026"})
 REGRAS = _MATRIZ["02_regras"]
 NAVEGACAO = _MATRIZ["03_navegacao"]
 

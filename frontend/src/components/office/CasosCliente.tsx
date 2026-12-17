@@ -16,12 +16,12 @@ const ACOES: Acao[] = [
 ];
 
 /** Aba Casos: escolhe o cliente e, dele, cada caso com as funções do advogado (relatório, pareceres, cálculo e edição manual). */
-export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar }: {
-  clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
+export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar, clienteInicial, onCliente }: {
+  clienteInicial?: string | null; onCliente?: (id: string) => void; clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
   onNovoCaso: (clientId: string, titulo: string) => void; verificar?: (caso: string) => React.ReactNode;
 }) {
   const router = useRouter();
-  const [cli, setCli] = useState<string>(clientes[0]?.client_id || "");
+  const [cli, setCli] = useState<string>(clienteInicial || clientes[0]?.client_id || "");
   const [busca, setBusca] = useState("");
   const [titulo, setTitulo] = useState("");
   const achados = clientes.filter((c) => !busca.trim() || `${c.name} ${c.cpf || ""}`.toLowerCase().includes(busca.trim().toLowerCase()));
@@ -42,7 +42,7 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
         <TextInput value={busca} onChangeText={setBusca} placeholder="Buscar cliente: nome ou CPF" placeholderTextColor={colors.muted} style={s.in} testID="casos-busca-cliente" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
           {achados.map((c) => { const on = c.client_id === cli; return (
-            <Pressable key={c.client_id} onPress={() => setCli(c.client_id)} style={[s.chip, on && s.chipOn]} testID={`casos-cli-${c.client_id}`} accessibilityRole="button" accessibilityState={{ selected: on }}>
+            <Pressable key={c.client_id} onPress={() => { setCli(c.client_id); onCliente?.(c.client_id); }} style={[s.chip, on && s.chipOn]} testID={`casos-cli-${c.client_id}`} accessibilityRole="button" accessibilityState={{ selected: on }}>
               <Text style={[s.chipT, on && s.chipTOn]} numberOfLines={1}>{c.name} · {casos.filter((x) => x.client_id === c.client_id).length}</Text>
             </Pressable>); })}
         </ScrollView>

@@ -4,7 +4,7 @@ import { BarraInferior } from "@/src/components/BarraInferior";
 const ABAS: [string, string, string][] = [["index", "Início", "home-outline"], ["meu-caso", "Meu caso", "file-document-outline"], ["documentos", "Documentos", "folder-outline"]];
 // funções gerais do aparelho: abrem a área certa do escritório (quem ainda não tem espaço vê a criação dele)
 const GERAIS: [string, string, string][] = [["Serviços|prev", "Serviços previdenciários", "account-clock-outline"], ["Serviços|cont", "Serviços contábeis", "calculator-variant-outline"], ["Serviços|adm", "Serviços administrativos", "briefcase-outline"], ["Clientes", "Clientes", "account-search-outline"], ["CRM", "CRM", "view-column-outline"],
-  ["Agenda", "Calendário", "calendar-month-outline"], ["Tempo", "Tempo de contribuição", "timer-sand"]];
+  ["Agenda", "Calendário", "calendar-month-outline"], ["Gestão", "Financeiro", "cash-multiple"], ["Tempo", "Tempo de contribuição", "timer-sand"]];
 
 /** Menu da esquerda no computador: áreas do app + funções gerais, todos os perfis. */
 export function MenuLateral({ state, navigation, prof, cliente }: { state: any; navigation: any; prof: boolean; cliente?: boolean }) {

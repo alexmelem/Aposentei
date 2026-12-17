@@ -8,7 +8,9 @@ import { FolhaModal, OpcoesPilula, PassoTitulo, etapasEstilo as es } from "@/src
 import { cs } from "./crm/estilo";
 import { CalendarioMes } from "@/src/components/ui/CalendarioMes";
 
-const HORAS = Array.from({ length: 23 }, (_, i) => `${String(7 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);  // 07:00 a 18:00
+const HORAS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);  // 24 horas, de 30 em 30 minutos
+const TIPOS_AG: [string, string, string][] = [["tarefa", "Tarefa", "checkbox-marked-outline"], ["audiencia", "Audiência", "gavel"], ["reuniao", "Reunião", "account-group-outline"], ["atendimento", "Atendimento", "account-voice"], ["prazo", "Prazo", "timer-alert-outline"], ["pericia", "Perícia", "stethoscope"], ["outro", "Outro", "dots-horizontal-circle-outline"]];
+const TIPO_NOME: Record<string, string> = Object.fromEntries(TIPOS_AG.map(([k, n]) => [k, n]));
 
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const hojeIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
@@ -16,11 +18,12 @@ const somaMes = (m: string, n: number) => { const d = new Date(Number(m.slice(0,
 const COR: Record<string, string> = { marcado: colors.brandPrimary, feito: colors.success, cancelado: colors.muted };
 
 /** Agenda do escritório: compromissos que a empresa cadastrada marca com os clientes dela (atendimento, reunião, retorno). */
-export function AgendaEscritorio({ clients }: { clients: { client_id: string; name: string }[] }) {
+export function AgendaEscritorio({ clients, clienteAtivo, onNovoCliente }: { clients: { client_id: string; name: string }[]; clienteAtivo?: string | null; onNovoCliente?: (nome: string) => Promise<string | null> }) {
   const [mes, setMes] = useState(hojeIso().slice(0, 7));
   const [d, setD] = useState<any>(null);
   const [novo, setNovo] = useState(false);
-  const [f, setF] = useState({ titulo: "", data: hojeIso(), hora: "09:00", duracao_min: 60, client_id: "", local: "", avisar: true });
+  const [f, setF] = useState({ titulo: "", data: hojeIso(), hora: "09:00", duracao_min: 60, client_id: clienteAtivo || "", local: "", avisar: true, tipo: "atendimento", tipo_outro: "", pessoa_nome: "" });
+  const [modoCli, setModoCli] = useState<"ativo" | "buscar" | "novo" | "nome">(clienteAtivo ? "ativo" : "buscar");
   const [mesCal, setMesCal] = useState(hojeIso().slice(0, 7));
   const [aviso, setAviso] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -30,13 +33,14 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
   useEffect(() => { load(); }, [load]);
   const salvar = async () => {
     setBusy("salvar"); setErr(null);
-    try { const r = await api<any>("/office/agenda", { method: "POST", body: JSON.stringify({ ...f, client_id: f.client_id || null, local: f.local || null }) }); setNovo(false);
+    try { const r = await api<any>("/office/agenda", { method: "POST", body: JSON.stringify({ ...f, titulo: f.titulo.trim() || (f.tipo === "outro" ? f.tipo_outro : TIPO_NOME[f.tipo]) || "Compromisso", client_id: modoCli === "nome" ? null : f.client_id || null, pessoa_nome: modoCli === "nome" || (modoCli === "novo" && !f.client_id) ? f.pessoa_nome.trim() || null : null, tipo_outro: f.tipo === "outro" ? f.tipo_outro.trim() || null : null, local: f.local || null }) }); setNovo(false);
       setAviso(r.avisado ? "Compromisso marcado. O cliente recebeu o aviso por e-mail." : f.client_id && f.avisar ? "Compromisso marcado. O cliente não tem e-mail cadastrado, então não foi avisado." : "Compromisso marcado."); setF({ ...f, titulo: "", local: "" }); setMes(f.data.slice(0, 7)); load(); }
     catch (e) { setErr(msgErro(e)); } finally { setBusy(null); }
   };
   const status = async (id: string, st: string) => { setBusy(id); try { await api(`/office/agenda/${id}/status`, { method: "PUT", body: JSON.stringify({ status: st }) }); load(); } catch (e) { setErr(msgErro(e)); } finally { setBusy(null); } };
   const dias: [string, any[]][] = [];
   for (const it of d?.itens || []) { const g = dias.find(([k]) => k === it.data); if (g) g[1].push(it); else dias.push([it.data, [it]]); }
+  const pronto = (f.tipo !== "outro" || f.tipo_outro.trim().length >= 2) && ((modoCli !== "nome" && modoCli !== "novo") || !!f.client_id || f.pessoa_nome.trim().length >= 2);
   const achados = q.trim() ? clients.filter((c) => c.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 5) : [];
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="agenda-escritorio">
@@ -59,7 +63,7 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
             <View key={a.ag_id} style={[cs.row, { gap: spacing.sm, padding: spacing.sm, borderRadius: 12, borderWidth: 1, borderColor: colors.border }]} testID={`agenda-${a.ag_id}`}>
               <Text style={[cs.t, { color: COR[a.status], minWidth: 52 }]}>{a.hora}</Text>
               <View style={{ flex: 1, gap: 2 }}>
-                <Text style={[cs.t, { wordBreak: "break-word" } as any, a.status === "cancelado" && { textDecorationLine: "line-through" }]}>{a.titulo}{a.avisado ? " ✉" : ""}</Text>
+                <Text style={[cs.t, { wordBreak: "break-word" } as any, a.status === "cancelado" && { textDecorationLine: "line-through" }]}>{a.tipo && a.tipo !== "outro" && a.titulo !== TIPO_NOME[a.tipo] ? `${TIPO_NOME[a.tipo]} · ` : ""}{a.titulo}{a.avisado ? " ✉" : ""}</Text>
                 <Text style={cs.p}>{[a.cliente, a.local, a.responsavel_nome].filter(Boolean).join(" · ") || "Sem cliente"}</Text>
               </View>
               {a.status === "marcado" ? (<>
@@ -77,15 +81,40 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
       {aviso ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]} testID="agenda-aviso">{aviso}</Text> : null}
       <Pressable testID="agenda-novo" onPress={() => { setErr(null); setAviso(null); setNovo(true); }} style={es.principal} accessibilityRole="button"><Text style={es.principalT}>Marcar compromisso</Text></Pressable>
       <FolhaModal visivel={novo} titulo="Novo compromisso" onFechar={() => setNovo(false)} testID="agenda-folha">
-        <PassoTitulo n={1}>O quê e com quem</PassoTitulo>
-        <TextInput testID="agenda-titulo" value={f.titulo} onChangeText={(t) => setF({ ...f, titulo: t })} placeholder="Ex.: Atendimento inicial, reunião, retorno" placeholderTextColor={colors.muted} style={cs.input} />
-        <TextInput testID="agenda-cliente-busca" value={q} onChangeText={setQ} placeholder="Cliente (digite para buscar)" placeholderTextColor={colors.muted} style={cs.input} />
-        {achados.map((c) => (
-          <Pressable key={c.client_id} testID={`agenda-cliente-${c.client_id}`} onPress={() => { setF({ ...f, client_id: c.client_id }); setQ(c.name); }} style={[cs.chip, f.client_id === c.client_id && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
-            <Text style={cs.chipT}>{c.name}</Text>
+        <PassoTitulo n={1}>O quê</PassoTitulo>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }} testID="agenda-tipos">
+          {TIPOS_AG.map(([k, n, ic]) => { const on = f.tipo === k; return (
+            <Pressable key={k} testID={`agenda-tipo-${k}`} onPress={() => setF({ ...f, tipo: k })} accessibilityRole="radio" accessibilityState={{ selected: on }} aria-checked={on}
+              style={[cs.chip, { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48 }, on && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
+              <MaterialCommunityIcons name={ic as any} size={18} color={on ? colors.onBrandPrimary : colors.brandPrimary} /><Text style={[cs.chipT, on && { color: colors.onBrandPrimary }]}>{n}</Text>
+            </Pressable>); })}
+        </View>
+        {f.tipo === "outro" ? <TextInput testID="agenda-tipo-outro" value={f.tipo_outro} onChangeText={(t) => setF({ ...f, tipo_outro: t })} maxLength={60} placeholder="Qual é o compromisso?" placeholderTextColor={colors.muted} style={cs.input} /> : null}
+        <TextInput testID="agenda-titulo" value={f.titulo} onChangeText={(t) => setF({ ...f, titulo: t })} placeholder="Descrição (opcional)" placeholderTextColor={colors.muted} style={cs.input} />
+        <PassoTitulo n={2}>Com quem</PassoTitulo>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }} testID="agenda-modo-cliente">
+          {([...(clienteAtivo ? [["ativo", `Cliente ativo: ${clients.find((c) => c.client_id === clienteAtivo)?.name || ""}`]] : []), ["buscar", "Escolher cliente"], ["novo", "Cadastrar novo"], ["nome", "Ainda não é cliente (só o nome)"]] as [string, string][]).map(([k, n]) => { const on = modoCli === k; return (
+            <Pressable key={k} testID={`agenda-modo-${k}`} onPress={() => { setModoCli(k as any); if (k === "ativo") setF({ ...f, client_id: clienteAtivo || "" }); if (k === "nome" || k === "novo") setF({ ...f, client_id: "" }); }}
+              style={[cs.chip, { minHeight: 48, justifyContent: "center" }, on && { backgroundColor: colors.brandTertiary, borderColor: colors.brandPrimary }]} accessibilityRole="radio" accessibilityState={{ selected: on }}>
+              <Text style={cs.chipT} numberOfLines={1}>{n}</Text>
+            </Pressable>); })}
+        </View>
+        {modoCli === "buscar" ? (<>
+          <TextInput testID="agenda-cliente-busca" value={q} onChangeText={setQ} placeholder="Cliente (digite para buscar)" placeholderTextColor={colors.muted} style={cs.input} />
+          {achados.map((c) => (
+            <Pressable key={c.client_id} testID={`agenda-cliente-${c.client_id}`} onPress={() => { setF({ ...f, client_id: c.client_id }); setQ(c.name); }} style={[cs.chip, f.client_id === c.client_id && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
+              <Text style={cs.chipT}>{c.name}</Text>
+            </Pressable>
+          ))}
+        </>) : null}
+        {modoCli === "nome" || modoCli === "novo" ? <TextInput testID="agenda-pessoa-nome" value={f.pessoa_nome} onChangeText={(t) => setF({ ...f, pessoa_nome: t })} maxLength={120} placeholder="Nome da pessoa" placeholderTextColor={colors.muted} style={cs.input} /> : null}
+        {modoCli === "novo" && onNovoCliente ? (
+          <Pressable testID="agenda-cadastrar" disabled={f.pessoa_nome.trim().length < 2} onPress={async () => { const id = await onNovoCliente(f.pessoa_nome.trim()); if (id) { setF({ ...f, client_id: id }); setModoCli("buscar"); setQ(f.pessoa_nome.trim()); } }}
+            style={[cs.chip, { minHeight: 48, justifyContent: "center", borderColor: colors.brandPrimary }, f.pessoa_nome.trim().length < 2 && { opacity: 0.5 }]} accessibilityRole="button">
+            <Text style={[cs.chipT, { color: colors.brandPrimary, fontWeight: "800" }]}>Cadastrar e escolher</Text>
           </Pressable>
-        ))}
-        <PassoTitulo n={2}>Quando</PassoTitulo>
+        ) : null}
+        <PassoTitulo n={3}>Quando</PassoTitulo>
         <CalendarioMes valor={f.data} mes={mesCal} onMes={setMesCal} onEscolher={(v) => setF({ ...f, data: v })} minimo={hojeIso()} />
         <Text style={cs.label}>Horário</Text>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
@@ -105,7 +134,7 @@ export function AgendaEscritorio({ clients }: { clients: { client_id: string; na
           </Pressable>
         ) : null}
         {err ? <Text style={cs.err} testID="agenda-erro">{err}</Text> : null}
-        <Pressable testID="agenda-salvar" disabled={busy === "salvar" || f.titulo.trim().length < 2} onPress={salvar} style={[es.principal, f.titulo.trim().length < 2 && { opacity: 0.5 }]} accessibilityRole="button">
+        <Pressable testID="agenda-salvar" disabled={busy === "salvar" || !pronto} onPress={salvar} style={[es.principal, !pronto && { opacity: 0.5 }]} accessibilityRole="button">
           {busy === "salvar" ? <ActivityIndicator color={colors.onBrandPrimary} /> : null}
           <Text style={es.principalT}>Salvar compromisso</Text>
         </Pressable>
