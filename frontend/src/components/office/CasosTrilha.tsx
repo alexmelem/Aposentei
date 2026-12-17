@@ -5,6 +5,7 @@ import { colors, fontSize, spacing } from "@/src/theme";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { type Atalho } from "@/src/catalogoUnificado";
 import { CatalogoServicos, perfilDoKind, type ItemServico } from "./CatalogoServicos";
+import { concluirEtapa } from "@/src/utils/guia";
 import { cs } from "./crm/estilo";
 import { api } from "@/src/utils/api";
 
@@ -15,7 +16,7 @@ export const guardarPendente = (x: any) => { pendenteServico.item = x; };
 const tirarPendente = () => { const x = pendenteServico.item; pendenteServico.item = null; return x; };
 type Item = ItemServico;
 
-export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicial, clienteNovo, clienteNovoNome, onNovoCliente, onCasoCriado, onFaltaCliente }: { onFaltaCliente?: () => void; kind: string; casos: any[]; clientes: any[]; officeId?: string | null; tipoInicial?: string; clienteNovo?: string | null; clienteNovoNome?: string; onNovoCliente: () => void; onCasoCriado?: () => void }) {
+export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicial, clienteNovo, clienteNovoNome, onNovoCliente, onCasoCriado, onFaltaCliente, onAbrirAba, apoio }: { apoio?: boolean; onAbrirAba?: (aba: string, fiscal?: string) => void; onFaltaCliente?: () => void; kind: string; casos: any[]; clientes: any[]; officeId?: string | null; tipoInicial?: string; clienteNovo?: string | null; clienteNovoNome?: string; onNovoCliente: () => void; onCasoCriado?: () => void }) {
   const router = useRouter();
   const perfil = perfilDoKind(kind);
   const casos = todos.filter((c) => !["encerrado", "arquivado"].includes(c.status));
@@ -46,11 +47,12 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
   }, id);
   const abrir = (servico: string, nome: string, id = cli) => comCaso(nome, (caso) => router.push({ pathname: "/trilha", params: { caso, perfil, servico } } as any), id);
   const executar = (sv: Item, id = cli) => {
+    concluirEtapa(2);  // guia: escolheu o serviço, a próxima é a trilha
     if (sv.rota && !sv.at) return comCaso(sv.nome, (caso) => router.push({ pathname: sv.rota, params: { office: officeId || "", caso } } as any), id);
     return sv.at ? abrirAtalho(sv.at, id) : abrir(sv.slug, sv.nome, id);
   };
   const [alerta, setAlerta] = useState(false);
-  const tocar = (sv: Item) => { if (!cli) { setPendente(sv); setAlerta(true); onFaltaCliente?.(); return; } executar(sv); };  // sem cliente: guarda o serviço e pede o cliente
+  const tocar = (sv: Item) => { if (sv.aba) { onAbrirAba?.(sv.aba, sv.fiscal); return; } if (!cli) { setPendente(sv); setAlerta(true); onFaltaCliente?.(); return; } executar(sv); };  // sem cliente: guarda o serviço e pede o cliente
   // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
   useEffect(() => { const sv = clienteNovo ? tirarPendente() : null; if (sv) executar(sv, clienteNovo!); }, [clienteNovo]);
   const escolherCli = (id: string) => { setCli(id); if (pendente) { const sv = pendente; setPendente(null); executar(sv, id); } };  // serviço já tocado: abre direto
@@ -103,7 +105,7 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
       <Text style={cs.p}>{cliente ? "Toque no serviço: abre a próxima etapa no caso do cliente (sem caso aberto, um novo é criado)." : "Toque no serviço e depois escolha o cliente."}</Text>
       {abrindo ? <Text style={cs.p}>Abrindo o caso…</Text> : null}
       {erro ? <Text style={[cs.p, { color: colors.error, fontWeight: "700" }]}>{erro}</Text> : null}
-      <CatalogoServicos kind={kind} tipoInicial={tipoInicial} onTocar={tocar} destaque={pendente?.slug} desativado={abrindo} />
+      <CatalogoServicos semIntegracoes={apoio} kind={kind} tipoInicial={tipoInicial} onTocar={tocar} destaque={pendente?.slug} desativado={abrindo} />
     </View>
   );
 }

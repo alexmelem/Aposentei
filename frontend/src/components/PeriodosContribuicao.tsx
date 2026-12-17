@@ -7,7 +7,7 @@ import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
-type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; idx_especial: Record<string, Record<string, number>> };
+type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; regra_escolhida?: string; idx_especial: Record<string, Record<string, number>> };
 type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; pericia_data?: string; pericia_hora?: string; dcb?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
@@ -65,6 +65,10 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
       const x = await api<Dados>(`${url}/incapacidade`, { method: "PUT", body: JSON.stringify(corpo) }); setD(x); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || ""));
       setPer2({ data: br(x.incapacidade?.pericia_data || ""), hora: x.incapacidade?.pericia_hora || "", dcb: br(x.incapacidade?.dcb || "") });
     } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+  };
+  const escolherRegra = async (regra: string) => {
+    setBusy(true); setErro("");
+    try { setD(await api<Dados>(`${url}/regra`, { method: "PUT", body: JSON.stringify({ regra }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const desfazer = async (hid: string) => {
     if (confH !== hid) { setConfH(hid); return; }
@@ -337,13 +341,13 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
         {comResumo ? <ResumoTempo casoId={casoId} versao={versao} onAbrirMedia={onAbrirMedia} /> : null}
         {r.ec103 ? <Text style={s.info} testID="per-ec103">ⓘ Tempo em 13/11/2019 (EC 103/2019): {r.ec103.texto} ({r.ec103.contribuicoes} contribuições)</Text> : null}
         <View style={s.regras} testID="per-regras">
-          <View style={s.rowDica}><Text style={s.lab}>Regras avaliadas</Text><Dica t="Confere tempo especial, rural, híbrida, professor e deficiência com o que foi informado. Marque o tipo de cada vínculo para a avaliação ficar completa." /></View>
-          {(r.regras || []).map((x: any, i: number) => (
-            <View key={x.regra} style={[s.regra, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}>
-              <Text style={s.regraT}>{x.cumpre ? "✓" : "○"} {x.regra}{x.regra === r.melhor ? " · melhor opção hoje" : ""}</Text>
-              <Text style={s.p}>Necessário: {x.necessario}{x.falta ? ` · Falta: ${x.falta}` : " · Requisitos atingidos"}</Text>
-            </View>
-          ))}
+          <View style={s.rowDica}><Text style={s.lab}>Escolha a regra que quer usar</Text><Dica t="Toque na regra para usá-la no caso. A de borda verde é a mais vantajosa hoje. Tempo especial, rural, híbrida, professor e deficiência são conferidos com o tipo marcado em cada vínculo." /></View>
+          {(r.regras || []).map((x: any, i: number) => { const esc = d.regra_escolhida === x.regra; return (
+            <Pressable key={x.regra} onPress={() => escolherRegra(esc ? "" : x.regra)} disabled={busy} style={[s.regra, esc && s.regraEsc, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}
+              accessibilityRole="radio" accessibilityState={{ checked: esc }} aria-checked={esc}>
+              <Text style={s.regraT}>{esc ? "◉" : "○"} {x.regra}{x.regra === r.melhor ? " · mais vantajosa" : ""}{esc ? " · escolhida" : ""}</Text>
+              <Text style={s.p}>{x.cumpre ? "✓ Requisitos atingidos" : `Falta: ${x.falta}`} · Necessário: {x.necessario}</Text>
+            </Pressable>); })}
         </View>
         <Pressable onPress={relatorio} disabled={busy} testID="per-relatorio" accessibilityRole="button" style={s.relat}>
           <Text style={s.relatT}>📄 Gerar relatório (com e sem projeção)</Text>
@@ -378,7 +382,7 @@ const s = StyleSheet.create({
   opT: { fontSize: fontSize.sm, color: colors.onSurface },
   opTOn: { fontWeight: "800", color: colors.brandPrimary },
   area: { gap: spacing.md },
-  dados: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dados: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   rowDica: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: spacing.sm },
   painel: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, overflow: "hidden" },
   painelCab: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.xs },
@@ -427,6 +431,7 @@ const s = StyleSheet.create({
   regras: { gap: spacing.sm },
   regra: { gap: 2, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   regraMelhor: { borderColor: colors.success, borderWidth: 2 },
+  regraEsc: { backgroundColor: colors.brandTertiary, borderColor: colors.brandPrimary, borderWidth: 2 },
   regraT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   relat: { minHeight: 56, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.success, paddingHorizontal: spacing.lg },
   relatT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSuccess },

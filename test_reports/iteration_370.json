@@ -1,0 +1,34 @@
+{
+  "summary": "Frontend test of the left-menu order and the guided 'Estou começando' flow, run as a TEST_ office owner (iter336 setup, cleaned afterwards). At 1280 the app home left menu is in the expected order: Início, Clientes, Serviços previdenciários, Serviços contábeis, Serviços administrativos, Tempo de contribuição, Média e rendimentos, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais. Escritório, Meu caso and Documentos are not shown. Every item opens /escritorio on the right office tab, the three Serviços items preselect the prev/cont/adm type, Conta opens /profile and Adicionais opens /adicionais. The guided flow passes end to end. Home > inicio-comecando > /comecar > comecar-guiado opens Clientes with clientes-form and 'etapa 1 de 5'. Saving a client goes straight to Serviços with office-cliente-escolhido showing that client and 'etapa 2'. Tapping a service opens /trilha and sets the stored step to 3, and going back to /escritorio shows 'etapa 3'. guia-fazer at step 3 opens that client's ficha. guia-proxima moves 3>4>5 and step 5 opens Calendário, with the buttons reading 'Abrir o Calendário' and 'Concluir o guia'. Concluir hides the banner, shows a message and sets the stored step to 0. guia-sair hides the banner and sets the stored step to 0. At 390 the banner fits (card x 16 to 374, no horizontal overflow, no overlapping controls, 44px touch targets). Regression: 'Ir ao Escritório' with a clean state shows no banner. Found 1 functional bug (wrong message after saving the client in step 1), 1 behaviour bug (an unfinished step 1 overrides the aba= deep link) and 3 minor UX or design issues.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx formCli / run()", "issue": "Guided step 1: after saving the client, office-msg shows 'Cliente adicionado.' instead of the guided text 'Cliente cadastrado. Etapa 2: escolha o serviço que ele precisa.'. RCA: run() calls after?.(r) (which sets the guided message) and then setMsg({ok:true, t: ok}), which overwrites it. Reference: /app/frontend/app/escritorio.tsx:167 and :180", "testID": "office-msg", "priority": "MEDIUM"},
+      {"component": "escritorio.tsx guide focus effect", "issue": "While the stored guide is at step 1, every focus of /escritorio forces tab=Clientes plus the new-client form and ignores the aba param. Seen: home menu 'Calendário' (/escritorio?aba=Agenda) opened Clientes with clientes-form. The same happens for any menu item until the user saves a client or leaves the guide. Reference: /app/frontend/app/escritorio.tsx:155", "testID": "menu-geral-Agenda", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "GuiaEtapas banner", "issues": ["The horizontal chip ScrollView does not scroll the current step into view. At 390 the active chip from step 3 onward is off-screen and only the ✓ chips are visible. At 1280 chip 5 is cut off ('5. Acompanhar praz'). Fix: scrollTo the active chip, or let the chips wrap.", "At 390 the banner is about 290px tall (title on 2 lines, Fazer and Próxima stacked), which pushes the client form below the fold. Consider a more compact layout on mobile (buttons side by side, shorter title)."]},
+      {"screen": "Guide state scope", "issues": ["AsyncStorage key 'guia_inicio_etapa' is not tied to a user, unlike chaveDireto(uid). A guide left unfinished by one account shows up for another account on the same device. It also keeps showing on a normal 'Ir ao Escritório' entry: verified with guia=3, where the banner appeared. Resuming may be intended, but per-user scoping is recommended. Reference: /app/frontend/src/utils/guia.ts:4", "After a reload at step 3 or 4, cliAtivo is lost, so 'Fazer esta etapa' opens the Clientes list instead of the ficha. The fallback is graceful, but the guide could store the client_id."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter336_apoio.py", "/app/backend/tests/ui_setup_iter368.py"],
+  "action_items": [
+    "Fix the guided step 1 message being overwritten: in formCli's after-callback, return a flag or set the message after run() finishes, or pass the guided text as run()'s ok message when guia===1 (escritorio.tsx:167/180).",
+    "Guide step 1 focus effect (escritorio.tsx:155): do not override an explicit aba route param. Only force Clientes plus the form on first entry from comecar-guiado, or when no aba param is present.",
+    "GuiaEtapas: scroll the active chip into view (ScrollView ref + scrollTo using onLayout x), or let the chips wrap.",
+    "Optional: scope 'guia_inicio_etapa' per user_id and persist the guided client_id, so step 3/4 'Fazer esta etapa' still opens the ficha after a reload."
+  ],
+  "critical_code_review_comments": [
+    "CasosTrilha.executar calls concluirEtapa(2) before the case is created or opened. If comCaso fails (error shown), the guide has already moved to step 3.",
+    "The office's own left menu (inside /escritorio) still shows a single 'Serviços' item, while the app home menu has three Serviços items. Consistent with earlier iterations, but the two menus differ."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend-only request)", "frontend": "~90% (all requested flows pass; 2 behaviour bugs + 3 minor UX items)"},
+  "seed_data_creation": "TEST_ owner, office and clients via ui_setup_iter336_apoio.py and ui_setup_iter368.py; extra clients TEST_i370 Guia Cliente/Dois/Mobile plus one case created through the UI. All removed with the scripts' clean modes (by office id).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth injection: localStorage 'inss_facil_token' must be stored JSON-encoded (JSON.stringify(token)), because the storage util JSON.parses it. Set it via context.add_init_script before the first navigation. Guide state is plain localStorage 'guia_inicio_etapa' ('0' to '5'). Service card testIDs follow the pattern office-servico-<slug> (for example office-servico-leitura-cnis-e-vinculos). The active office tab can be detected by background rgb(227, 238, 240) on office-tab-*.",
+  "rca_of_issue": "Message bug: run(fn, ok, after) runs after(r) and then setMsg({ok:true,t:ok}), so any setMsg inside after is replaced. Deep-link bug: useFocusEffect(lerGuia) with n===1 runs on every focus and calls setTab('Clientes') after the aba param has been applied."
+}

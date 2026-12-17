@@ -1,0 +1,42 @@
+{
+  "summary": "Iter372: The backend passed 5/5 new tests and 9/9 iter368 regression tests. The UI checks on the Início 7-day section, the rule choice in Tempo and the credit notice in AutoDocs passed at 390px. CRITICAL: the web 80% zoom at 1280px is NOT active. app.json has web.output='single', and in that mode Expo ignores app/+html.tsx. The served HTML has no zoom CSS, #root has zoom=1 and is 1280x800 at 100%. The selector 'body > div:first-child' would not match anyway, because body's first child is NOSCRIPT.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_pericia_aviso_2dias", "issue": "aviso2d_em is never cleared. If a perícia is moved to a new date after the notice was sent (agenda edit or PUT incapacidade), the client gets no new e-mail for the new date. Only server.py:29872 and 29887 reference aviso2d_em."},
+      {"endpoint": "GET /api/casos/{id}/periodos (resumo.melhor)", "issue": "'melhor' (mais vantajosa) is just the first rule with cumpre=True in list order (server.py:26533), not a comparison by value. The Tempo list has no transition rules (pontos, pedágio, idade progressiva) and no direito adquirido. Example: a man with 39y10m on 13/11/2019 only gets 'Idade urbana' marked as mais vantajosa."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "+html.tsx web 80% zoom", "issue": "Not applied in the preview or in an output:'single' build. +html.tsx is only used with output:'static'. Verified: no 'zoom' in the served HTML, getComputedStyle(#root).zoom = '1', and the <title> is the default 'Aposentei!'. The same cause means the other +html.tsx items are also not active on web: the /api/firebase.js script (Firebase Analytics), the tab/heading overflow CSS and the custom title/description.", "testID": "n/a", "priority": "HIGH"},
+      {"component": "PeriodosContribuicao per-regra-<i>", "issue": "When the best rule is also the chosen one, regraEsc overrides regraMelhor and the border turns blue (rgb 36,57,107). The green 'mais vantajosa' border is lost and only the text label remains. Reference: src/components/PeriodosContribuicao.tsx:346,433-434", "testID": "per-regra-0", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Início (390px)", "issues": ["office-semana rows cut off the client name ('TEST_...') because date, faltam and client share one numberOfLines line. Consider putting the client on its own line.", "The 'Atenção' color is colors.warning = rgb(138,90,0), a dark mustard rather than the orange that was asked for."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter372_semana_pericia_regra.py", "/app/backend/tests/ui_plant_iter372.py", "/app/test_reports/pytest/iter372_all.xml"],
+  "action_items": [
+    "HIGH: Make the desktop 80% zoom actually work. Without changing app.json, either (a) inject the CSS at runtime at module scope in app/_layout.tsx when Platform.OS==='web', or (b) create public/index.html (npx expo customize public/index.html) and put the CSS and the firebase.js script there. Use 'body' (or 'html') as the target, not 'body > div:first-child', so RN-web Modals (portaled to body, outside #root) are scaled too. Tested via injection at 1280x800: '@media (min-width:700px){ body { zoom:0.8; width:125vw; height:125vh !important } }' fills the viewport, wheel scroll and clicks work, and the modal is scaled (input 48px -> 38.4px). Zooming only #root leaves modals at 100%.",
+    "Move the other +html.tsx items (firebase.js analytics script, overflow CSS, title/description) to the same runtime or public/index.html location, since they are not served now.",
+    "Keep the green border on the best rule when it is also chosen (for example, keep borderColor success and use a different background or icon for 'escolhida').",
+    "Optional: reset aviso2d_em when the date of a perícia agenda item changes, so a moved perícia gets a new 2-day notice.",
+    "Optional: show the client name in office-semana rows at 390px without truncation."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 30k+ lines (well beyond the 700-line guideline).",
+    "_pericia_aviso_2dias is correct: it filters tipo=pericia, data=today+2, status marcado, not removed, aviso2d_em null and client_id set. It uses the client's email or a contact with '@', sets aviso2d_em even when there is no e-mail (aviso2d_enviado=false), and on send failure it does a 'continue' so it retries on the next 30-min loop. Watch out: a permanently failing address will retry forever, because there is no failure counter (unlike the DJEN aviso3d_falhas).",
+    "The e-mail template has no links and no forms. The header comes from send_email (Aposentei! logo with an absolute PUBLIC_BASE url).",
+    "PUT /periodos/regra validates max_length 160 (422), ignores extra fields such as 'to', returns 404 for a case the user does not own and 401 when unauthenticated. regra_escolhida is kept across PUT /periodos."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter372_semana_pericia_regra.py (new)", "/app/backend/tests/ui_plant_iter372.py (new)"],
+  "success_rate": {"backend": "100% (14/14 incl. iter368 regression)", "frontend": "75% (3 of 4 requested UI items pass; 80% web zoom not active)"},
+  "seed_data_creation": "TEST_ office via ui_setup_iter336_apoio.py + ui_setup_iter368.py + ui_plant_iter372.py (agenda ag_TESTi372u0/2/5 + 1 unread ctps doc). Everything cleaned by id; 0 leftovers verified. The direct _pericia_aviso_2dias test sent 2 real e-mails to delivered@resend.dev. Before the call, no real perícia agenda items were pending for today+2.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Rerun ui_setup_iter336_apoio.py setup first (tokens go stale), then ui_setup_iter368.py setup and ui_plant_iter372.py setup. Web auth: localStorage inss_facil_token = JSON-quoted token. Tempo tab: office-tab-Tempo -> aba-tempo-cli-<cli> -> aba-tempo-item-<cid>. Rule rows are per-regra-<i>, the period modal opens from per-incluir and closes with per-f-fechar. To check the zoom, read getComputedStyle(document.getElementById('root')).zoom and also check a modal (portaled outside #root). Note that body's first child is NOSCRIPT. test_iter372 imports server.py directly to call _pericia_aviso_2dias; use -n 0.",
+  "rca_of_issue": "Web zoom: Expo Router renders app/+html.tsx only for web.output 'static' or 'server'. app.json has 'single' (protected file), so the dev server and the export use the stock HTML shell and the <style> in +html.tsx never reaches the browser. Reproduce: curl the preview /escritorio and grep for 'zoom' (0 matches; title is 'Aposentei!'). Fix: add the CSS at runtime from app/_layout.tsx or in public/index.html, targeting body."
+}

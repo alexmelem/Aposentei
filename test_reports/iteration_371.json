@@ -1,0 +1,49 @@
+{
+  "summary": "Iter371: tested deleting a client's case, the new Publicações (DJEN) tab, service cards for the app's integrations (in Serviços and on the home catalog), and the two medium bugs from iter370. CRITICAL BLOCKER FOUND AND FIXED: /escritorio crashed for every user with 'Cannot access fiscalParam before initialization' (escritorio.tsx used fiscalParam in a useEffect at line 106 before useLocalSearchParams declared it at line 113). I moved the effect below the declaration. After the fix: case deletion works for the owner in the UI (two taps, then 'Caso excluído.'); apoio gets no delete button and the API returns 403 for apoio and compliance; another office gets 404. Publicações sits after Calendário for the escritorio owner, Início no longer shows DJEN, and contabil and apoio don't get the tab. The 7 contábeis and 3 administrativos integration cards open the right tab and fiscal service in both Serviços and the home catalog. Both iter370 bugs are fixed. Open issues: deleted cases still appear in /office/clients/{cid}/resumo and /office/painel-clientes; PUT /office/cases/{id}/processo returns 200 on a deleted case; the Publicações tab is not guarded on a deep link; apoio sees integration cards that open empty screens.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/clients/{cid}/resumo (ficha_resumo, server.py ~22844)", "issue": "Lists deleted cases. office_cases.find(_repo(ctx).f({'client_id': cid})) has no deleted_at:None filter. Reproduced: the deleted case_id and title came back in 'casos'."},
+      {"endpoint": "GET /api/office/painel-clientes (painel_clientes, server.py ~22784)", "issue": "Lists deleted cases under clientes[].casos (missing deleted_at filter). Used by PainelClientes.tsx and PainelPerfil.tsx, so a deleted case still shows in those panels."},
+      {"endpoint": "PUT /api/office/cases/{id}/processo (server.py 11735)", "issue": "Returns 200 {ok:true} on a deleted case because update_one has no deleted_at:None filter. Expected 404 like the other /office/cases/{id}/* routes."},
+      {"endpoint": "Other office_cases reads without a deleted_at filter (by code review)", "issue": "_pasta_cliente (22883), crm_cliente_ver (23694), relatorios_simplificados_cliente (18261), cliente_painel (19277, the client's own app), consultas_espaco (20256), _djen_vinculos (25126: a DJEN publication can still link to a deleted case), the distinct calls at 20872 and 28903, and POST /office/cases/{id}/pecas/job (18221, no _case_of before the job starts). office_client_delete (11552) also counts deleted cases in the trash 'casos' count."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx line 106 (FIXED by T1)", "issue": "TDZ ReferenceError 'Cannot access fiscalParam before initialization' crashed the whole Meu escritório screen ('Algo deu errado') for all users. The useEffect sat above the useLocalSearchParams destructuring. I moved it below line 113.", "testID": "office-tab-*", "priority": "CRITICAL"},
+      {"component": "escritorio.tsx Publicacoes tab (lines 115 and 347)", "issue": "Deep link /escritorio?aba=Publicacoes is not guarded. For a contabil office or an apoio member it still renders the intro text, the DjenCard error 'A captação ... é só do perfil advogado.' and a spinner that never stops. The abaParam effect accepts any TABS value and the render has no kind/role check.", "testID": "djen-card", "priority": "MEDIUM"},
+      {"component": "CatalogoServicos integration cards for apoio", "issue": "Apoio sees int-nfe and other fiscal cards, int-asaas and int-djen, but has no access to Fiscal, Gestão or Publicações. Tapping int-nfe or int-asaas opens an empty screen; int-djen opens the unguarded Publicações screen with the error and spinner. Filter cards by role (pass role to CatalogoServicos) or guard the tabs.", "testID": "office-servico-int-*", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Delete case -> client panels", "issue": "Deleted cases still show in PainelClientes, ResumoCliente and PainelPerfil because of the backend leaks above.", "affected_testIDs": ["painel-servicos"]}
+    ],
+    "design_issues": [
+      {"screen": "Clientes ficha after Excluir caso", "issues": ["After deleting, the client card collapses because ClientesServicos is keyed by cases.length and abrirId=fichaCli is null. The user loses context; keep the ficha open after deletion.", "There is no restore for a deleted case, although the endpoint docstring says it 'vai para a lixeira'."]},
+      {"screen": "Serviços tab (contabil office)", "issues": ["The catalog opens on Previdenciários even for a contabil office; Contábeis would be the more useful default."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter371_excluir_caso.py", "/app/backend/tests/ui_setup_iter371.py", "/app/test_reports/pytest/pytest_iter371.xml"],
+  "action_items": [
+    "Add 'deleted_at': None to every office_cases read that feeds a list or a link: ficha_resumo, painel_clientes, _pasta_cliente, crm_cliente_ver, relatorios_simplificados_cliente, cliente_painel, consultas_espaco, _djen_vinculos, the distinct calls at 20872 and 28903, and the office_client_delete count.",
+    "case_processo (PUT /office/cases/{id}/processo): call await _case_of(case_id, ctx) first, or add deleted_at:None to the filter, so it returns 404 on a deleted case.",
+    "peca_escritorio_job: call _case_of before starting the job.",
+    "escritorio.tsx: guard the Publicacoes tab. At line 347 render only when office.kind==='escritorio' and role is advogado or proprietario, and make the abaParam effect ignore tabs the user can't access.",
+    "CatalogoServicos: hide int-* cards whose target tab the role can't access (apoio: Fiscal, Gestão, Publicações).",
+    "Keep the client ficha open after 'Excluir caso'.",
+    "Keep the TDZ fix in escritorio.tsx and run lint/tsc."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx is 410 lines and very dense (many 300+ character lines). Consider splitting the tab renders into components.",
+    "Soft delete was added to office_cases, but about 10 other readers of the collection were not updated; consider a helper such as _casos_ativos(ctx, extra) to avoid repeated filters.",
+    "CatalogoServicos pushes fiscal='' in the URL for non-fiscal integrations (cosmetic)."
+  ],
+  "updated_files": ["/app/frontend/app/escritorio.tsx (moved the fiscalParam useEffect below the useLocalSearchParams declaration: TDZ crash fix)", "/app/backend/tests/test_iter371_excluir_caso.py (new)", "/app/backend/tests/ui_setup_iter371.py (new)"],
+  "success_rate": {"backend": "84% (16/19; failures: PUT processo on a deleted case, and the resumo and painel-clientes leaks)", "frontend": "~85% (requested flows pass after the TDZ fix; deep-link guard and apoio integration cards fail)"},
+  "seed_data_creation": "Used the iter336 setup (TEST_ owner, apoio and other office) plus ui_setup_iter371 (TEST_i371 client with 2 cases, TEST_ contabil owner) and a TEST_i371 compliance member. All removed by id via the clean scripts and the fixture teardown. Note: /tmp/iter336.json from an earlier run (21:05) was overwritten by setup, so that earlier TEST_i336 office may be orphaned.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Auth: localStorage inss_facil_token = JSON.stringify(token) via add_init_script; guide = localStorage guia_inicio_etapa. Run 'python ui_setup_iter336_apoio.py setup', then 'python ui_setup_iter371.py setup' (writes /tmp/iter371.json) and test_iter371_excluir_caso.py (use -n 0). To open the client ficha: click clientes-<cid>; the case cards then render with casos-excluir-<caseid>. The home catalog only shows after tapping inicio-escritorio and going back (sessaoInicio.escolheu). On mobile, office tab content testIDs are gest-fin, agenda-escritorio, djen-card and fiscal-escolha; the selected fiscal service has aria-selected=true. Clean up with ui_setup_iter371.py clean, then ui_setup_iter336_apoio.py clean.",
+  "rca_of_issue": "Crash: during the integrations change, the line useEffect(() => { if (fiscalParam) setFiscalSel(fiscalParam) }, [fiscalParam]) was placed next to the fiscalSel useState (line 106), but fiscalParam is a const declared later (line 113). The deps array is read during render, so the const was still uninitialized and the error boundary showed 'Algo deu errado' on every /escritorio load. Fix: move the effect after the declaration."
+}

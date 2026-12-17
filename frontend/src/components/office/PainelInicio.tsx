@@ -6,7 +6,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
 
 type Props = { nome?: string; escritorio?: string; clients: any[]; cases: any[]; wide: boolean; podeRelatorio: boolean; onVerClientes: () => void; onVerAgenda: () => void };
-type Pend = { ag_id: string; titulo: string; data: string; hora: string; tipo: string; cliente: string };
+type Pend = { ag_id: string; titulo: string; data: string; hora: string; tipo: string; cliente: string; faltam?: number; urgencia?: "alta" | "media" | "baixa" };
 const ICONE: Record<string, string> = { prazo: "clock-alert-outline", pericia: "stethoscope", audiencia: "gavel", reuniao: "account-group-outline", tarefa: "checkbox-marked-outline", atendimento: "account-voice", outro: "calendar-blank-outline" };
 
 const quando = (iso?: string) => {
@@ -21,7 +21,7 @@ function Secao({ t }: { t: string }) {
 
 /** Início do escritório em seções: resumo geral (com relatório do panorama), pendências de hoje e amanhã e atualizações recentes. */
 export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda }: Props) {
-  const [pend, setPend] = useState<{ hoje: Pend[]; amanha: Pend[] } | null>(null);
+  const [pend, setPend] = useState<{ hoje: Pend[]; amanha: Pend[]; semana?: Pend[] } | null>(null);
   const [erro, setErro] = useState("");
   const [gerando, setGerando] = useState(false);
   useFocusEffect(useCallback(() => { api<{ hoje: Pend[]; amanha: Pend[] }>("/office/pendencias").then(setPend).catch(() => setPend({ hoje: [], amanha: [] })); }, []));
@@ -73,6 +73,18 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
         )}
         <Pressable onPress={onVerAgenda} style={s.link} testID="office-pend-agenda" accessibilityRole="button"><Text style={s.linkT}>Abrir o calendário ›</Text></Pressable>
       </View>
+      <Secao t="Prazos dos próximos 7 dias" />
+      <View style={s.card} testID="office-semana">
+        {!pend ? <ActivityIndicator color={colors.brandPrimary} /> : (pend.semana || []).length ? (pend.semana || []).map((x) => (
+          <Pressable key={x.ag_id} onPress={onVerAgenda} style={[s.item, { borderLeftWidth: 5, borderLeftColor: x.urgencia === "alta" ? colors.error : x.urgencia === "media" ? colors.warning : colors.success }]} testID={`office-semana-${x.ag_id}`} accessibilityRole="button">
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={s.iT} numberOfLines={2}>{x.titulo}</Text>
+              <Text style={s.iS} numberOfLines={1}>{x.data.split("-").reverse().join("/")} {x.hora} · {x.faltam === 0 ? "hoje" : x.faltam === 1 ? "amanhã" : `em ${x.faltam} dias`}{x.cliente && !x.titulo.includes(x.cliente) ? ` · ${x.cliente}` : ""}</Text>
+            </View>
+            <Text style={[s.urg, { color: x.urgencia === "alta" ? colors.error : x.urgencia === "media" ? colors.warning : colors.success }]}>{x.urgencia === "alta" ? "Urgente" : x.urgencia === "media" ? "Atenção" : "No prazo"}</Text>
+          </Pressable>
+        )) : <Text style={s.iS}>Nenhum prazo, perícia ou audiência nos próximos 7 dias.</Text>}
+      </View>
       <Secao t="Resumo do escritório" />
       <View style={s.kpis}>
         {kpis.map((x) => (
@@ -121,6 +133,7 @@ const s = StyleSheet.create({
   item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   iT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   iS: { fontSize: 13, color: colors.muted, marginTop: 1 },
+  urg: { fontSize: 12, fontWeight: "800" },
   link: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   linkT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
 });

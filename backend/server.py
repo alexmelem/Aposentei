@@ -11549,7 +11549,7 @@ async def office_client_delete(client_id: str, ctx=Depends(office_ctx)):
     c = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="not_found")
-    casos = await db.office_cases.find(_repo(ctx).f({"client_id": client_id}), {"_id": 0}).to_list(500)
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": client_id}), {"_id": 0}).to_list(500)
     await db.office_clients_lixeira.insert_one({**c, "casos": casos, "deleted_at": now_utc(), "deleted_by": ctx["user_id"]})
     await db.office_cases.delete_many(_repo(ctx).f({"client_id": client_id}))
     await db.office_clients.delete_one(_repo(ctx).f({"client_id": client_id}))
@@ -11700,10 +11700,20 @@ class VersionIn(BaseModel):
 
 
 async def _case_of(case_id: str, ctx: dict) -> dict:
-    c = await db.office_cases.find_one(_repo(ctx).f({"case_id": case_id}), {"_id": 0})
+    c = await db.office_cases.find_one(_repo(ctx).f({"case_id": case_id, "deleted_at": None}), {"_id": 0})
     if not c:
         raise HTTPException(status_code=404, detail="not_found")
     return c
+
+
+@api.delete("/office/cases/{case_id}")
+async def case_excluir(case_id: str, ctx=Depends(office_ctx)):
+    """Exclui o caso do cliente (vai para a lixeira: fica guardado, some das listas). Apoio não exclui."""
+    if ctx.get("role") in ("apoio", "compliance"):
+        raise HTTPException(status_code=403, detail={"codigo": "CS-01", "texto": "Seu perfil não pode excluir casos."})
+    await _case_of(case_id, ctx)
+    await db.office_cases.update_one(_repo(ctx).f({"case_id": case_id}), {"$set": {"deleted_at": now_utc(), "deleted_by": ctx["user_id"]}})
+    return {"ok": True}
 
 
 @api.post("/office/cases")
@@ -11719,6 +11729,7 @@ async def case_create(body: CaseIn, ctx=Depends(office_ctx)):
 @api.put("/office/cases/{case_id}/processo")
 async def case_processo(case_id: str, body: CaseProcessoIn, ctx=Depends(office_ctx)):
     """Número do processo do caso: com ele as publicações do DJEN se ligam sozinhas ao cliente e ao caso."""
+    await _case_of(case_id, ctx)  # caso excluído: 404
     num = body.processo.strip()
     if num and len(re.sub(r"\D", "", num)) not in (15, 20):
         raise HTTPException(status_code=422, detail={"texto": "Número do processo inválido. Use o padrão do CNJ, com 20 dígitos (ex.: 0010423-88.2024.5.02.0001)."})
@@ -11730,7 +11741,7 @@ async def case_processo(case_id: str, body: CaseProcessoIn, ctx=Depends(office_c
 
 @api.get("/office/cases")
 async def case_list(ctx=Depends(office_ctx)):
-    rows = await db.office_cases.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
+    rows = await db.office_cases.find(_repo(ctx).f({"deleted_at": None}), {"_id": 0}).sort("created_at", DESCENDING).to_list(300)
     for r in rows:
         r["created_at"] = _aware(r["created_at"]).isoformat()
     counts = {x["_id"]: x["n"] async for x in db.artifact_versions.aggregate([{"$match": _repo(ctx).f()}, {"$group": {"_id": "$case_id", "n": {"$sum": 1}}}])}
@@ -18248,7 +18259,7 @@ async def relatorios_simplificados_caso(case_id: str, slug: Optional[str] = None
 @api.get("/office/clients/{client_id}/relatorios-simplificados")
 async def relatorios_simplificados_cliente(client_id: str, ctx=Depends(office_ctx)):
     """Ficha do cliente: relatórios simplificados de todos os casos dele, com data de cada versão."""
-    casos = await db.office_cases.find(_repo(ctx).f({"client_id": client_id}), {"_id": 0, "case_id": 1, "title": 1}).to_list(300)
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": client_id}), {"_id": 0, "case_id": 1, "title": 1}).to_list(300)
     nomes = {c["case_id"]: c.get("title") or "Caso" for c in casos}
     rows = await db.relatorios_simplificados.find({"office_id": ctx["office_id"], "case_id": {"$in": list(nomes)}}, _REL_CAMPOS).sort("created_at", DESCENDING).to_list(300)
     return [{**_iso_all(r), "caso": nomes.get(r["case_id"])} for r in rows]
@@ -19264,7 +19275,7 @@ async def cliente_painel(user=Depends(get_user)):
         off = await db.offices.find_one({"office_id": t["office_id"]}, {"_id": 0, "name": 1}) or {}
         andamento = []
         if t.get("client_id"):
-            casos = [c["case_id"] for c in await db.office_cases.find({"office_id": t["office_id"], "client_id": t["client_id"]}, {"_id": 0, "case_id": 1}).to_list(50)]
+            casos = [c["case_id"] for c in await db.office_cases.find({"office_id": t["office_id"], "client_id": t["client_id"], "deleted_at": None}, {"_id": 0, "case_id": 1}).to_list(50)]
             async for tr in db.casos_trilhas.find({"chave": f"o:{t['office_id']}", "caso_id": {"$in": casos}}, {"_id": 0, "codigo": 1, "etapa_atual": 1, "concluido": 1, "updated_at": 1}).sort("updated_at", DESCENDING).limit(20):
                 andamento.append({"servico": nomes.get(tr["codigo"], "Serviço do seu caso"), "etapa": "Concluído" if tr.get("concluido") else _ETAPA_CLIENTE.get(tr.get("etapa_atual") or "inicio"),
                                   "passo": 4 if tr.get("concluido") else _ETAPAS.index(tr.get("etapa_atual") or "inicio") + 1, "atualizado": _iso_all(tr).get("updated_at")})
@@ -21385,7 +21396,7 @@ async def espaco_funcoes(ctx=Depends(office_ctx)):
     """Profissional: por cliente ou caso, cada serviço usado com o resultado, o próximo serviço e o plano com os adicionais. Apoio vê os serviços, sem o conteúdo dos resultados."""
     kind = ctx["office"]["kind"]
     perfil = kind if kind in ("contabil", "empresa") else "escritorio"
-    casos = await db.office_cases.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None}), {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
     clientes = {c["client_id"]: c.get("name") async for c in db.office_clients.find({"office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1, "name": 1})}
     mot = {}
     for d in await db.motor_resultados.find({"office_id": ctx["office_id"]}, {"_id": 0, "dados": 0}).sort("em", DESCENDING).to_list(500):
@@ -22771,7 +22782,7 @@ async def painel_clientes(ctx=Depends(office_ctx)):
     """Painel do escritório: cada cliente com a melhor regra do planejamento, a data prevista e o que falta em cada caso."""
     apoio = ctx["role"] == "apoio"
     clientes = await db.office_clients.find(_repo(ctx).f(), {"_id": 0, "client_id": 1, "name": 1, "contact": 1}).sort("created_at", DESCENDING).to_list(300)
-    casos = await db.office_cases.find(_repo(ctx).f({"client_id": {"$ne": None}}), {"_id": 0, "case_id": 1, "title": 1, "client_id": 1}).sort("created_at", DESCENDING).to_list(150)
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": {"$ne": None}}), {"_id": 0, "case_id": 1, "title": 1, "client_id": 1}).sort("created_at", DESCENDING).to_list(150)
     ids = [c["case_id"] for c in casos]
     docs = {}
     async for d in db.office_client_docs.find(_repo(ctx).f({"deleted_at": None}), {"_id": 0, "client_id": 1, "kind": 1, "problema": 1, "doc_id": 1}):
@@ -22831,7 +22842,7 @@ async def ficha_resumo(cid: str, ctx=Depends(office_ctx)):
     kind = ctx["office"]["kind"]
     perfil = kind if kind in ("contabil", "empresa") else "escritorio"
     iso = lambda x: _aware(x).isoformat() if isinstance(x, datetime) else (x or None)
-    casos = await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(50)
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(50)
     ids = [c["case_id"] for c in casos]
     tit = {c["case_id"]: c.get("title") or "Caso" for c in casos}
     trilhas = await db.casos_trilhas.find({"chave": f"o:{ctx['office_id']}", "caso_id": {"$in": ids}}, {"_id": 0, "caso_id": 1, "codigo": 1, "etapa_atual": 1, "concluido": 1, "updated_at": 1}).sort("updated_at", DESCENDING).to_list(200) if ids else []
@@ -22870,7 +22881,7 @@ async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
         out.append({"doc_id": d["doc_id"], "kind": d["kind"], "tipo": KIND_LABEL.get(d["kind"], d["kind"].upper()), "arquivo": d.get("filename") or "", "origem": "Ficha do cliente",
                     "fiscal": d["kind"] == "fiscal", "mes": mes, "tamanho": d.get("size"), "baixavel": True,
                     "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(lido or d.get("leitura_ficha")), "ilegivel": d.get("problema") == "ilegivel"})
-    casos = {c["case_id"]: c.get("title") or "Caso" for c in await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(50)}
+    casos = {c["case_id"]: c.get("title") or "Caso" for c in await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(50)}
     if casos:
         async for d in db.documents.find({"case_id": {"$in": list(casos)}, "deleted_at": None},
                                          {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1, "analyzed_at": 1, "updated_at": 1, "analysis": 1, "case_id": 1, "problema": 1}).sort("created_at", DESCENDING).limit(200):
@@ -23681,7 +23692,7 @@ async def crm_cliente_ver(cid: str, ctx=Depends(crm_ctx)):
                async for t in db.office_crm_tarefas.find(_crm_tar_f(ctx, {"client_id": cid}), {"_id": 0}).sort("prazo", ASCENDING).limit(100)]
     # serviços do app já feitos para este cliente: casos, peças, documentos e leitura do CNIS
     servicos = []
-    casos = await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1}).to_list(50)
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1}).to_list(50)
     for k in casos:
         servicos.append({"tipo": "Caso aberto", "titulo": k.get("title") or "Caso", "em": _aware(k["created_at"]).isoformat() if k.get("created_at") else None})
     if casos:
@@ -25113,7 +25124,7 @@ async def _djen_vinculos(ctx: dict, processos: list) -> dict:
         k = re.sub(r"\D", "", c["processo"])
         if k in alvo:
             out[k] = {"client_id": c["client_id"], "cliente": nomes.get(c["client_id"], ""), "case_id": None, "caso": None}
-    async for c in db.office_cases.find(_repo(ctx).f({"processo": {"$nin": [None, ""]}}), {"_id": 0, "case_id": 1, "client_id": 1, "processo": 1, "title": 1}).sort("created_at", 1):  # mesmo número em 2 casos: fica o mais recente
+    async for c in db.office_cases.find(_repo(ctx).f({"deleted_at": None, "processo": {"$nin": [None, ""]}}), {"_id": 0, "case_id": 1, "client_id": 1, "processo": 1, "title": 1}).sort("created_at", 1):  # mesmo número em 2 casos: fica o mais recente
         k = re.sub(r"\D", "", c["processo"])
         if k in alvo:
             out[k] = {"client_id": c.get("client_id"), "cliente": nomes.get(c.get("client_id"), ""), "case_id": c["case_id"], "caso": c.get("title") or "Caso"}
@@ -27059,7 +27070,7 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     await _tempo_sync(dc, user)
     d = await _per_carregar(dc)
     hist = [{k: h.get(k) for k in ("hid", "documento", "arquivo", "quando", "texto", "pids", "desfeito")} for h in d.get("historico") or []]
-    return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "incapacidade": d.get("incapacidade") or {}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
+    return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "incapacidade": d.get("incapacidade") or {}, "regra_escolhida": d.get("regra_escolhida") or "", "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
             "resumo": _per_resumo(d), "indices": _INDICES, "historico": hist[::-1]}
 
 
@@ -27080,7 +27091,7 @@ async def _pericia_agenda(dc: dict, b, user: dict, antes: dict):
                                                        "obs": f"O benefício acaba em {'/'.join(reversed(b.dcb.split('-')))}. O pedido de prorrogação vai pelo Meu INSS nos 15 dias antes do fim."}))
     for ref, ev in itens:
         await db.office_agenda.update_one({"office_id": dc["office_id"], "ref": ref, "removido_em": None},
-                                          {"$set": {**ev, "client_id": cs_.get("client_id"), "duracao_min": 60, "responsavel": user["user_id"]},
+                                          {"$set": {**ev, "client_id": cs_.get("client_id"), "duracao_min": 60, "responsavel": user["user_id"], "aviso2d_em": None},  # data nova: novo aviso ao cliente
                                            "$setOnInsert": {"ag_id": f"ag_{uuid.uuid4().hex[:10]}", "status": "marcado", "por": user["user_id"], "criado_em": now_utc(), "local": None, "tipo_outro": None, "pessoa_nome": None}}, upsert=True)
     for ref, tem in ((f"pericia:{dc['caso_id']}", b.pericia_data), (f"prorrogacao:{dc['caso_id']}", b.dcb if not b.dcb or b.dcb >= datetime.now(TZ).date().isoformat() else "")):
         if not tem:  # data apagada: tira o lembrete (fica no histórico)
@@ -27096,7 +27107,19 @@ async def office_pendencias(ctx=Depends(office_ctx)):
     ids = list({r["client_id"] for r in rows if r.get("client_id")})
     clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find({"office_id": ctx["office_id"], "client_id": {"$in": ids}}, {"_id": 0, "client_id": 1, "name": 1})}
     it = [{"ag_id": r["ag_id"], "titulo": r["titulo"], "data": r["data"], "hora": r["hora"], "tipo": r.get("tipo") or "atendimento", "cliente": clis.get(r.get("client_id")) or r.get("pessoa_nome") or ""} for r in rows]
-    return {"hoje": [x for x in it if x["data"] == dias[0]], "amanha": [x for x in it if x["data"] == dias[1]]}
+    # próximos 7 dias: só prazos, perícias e audiências, com urgência pela distância
+    fim7 = (hoje + timedelta(days=7)).isoformat()
+    prox = await db.office_agenda.find({"office_id": ctx["office_id"], "data": {"$gte": hoje.isoformat(), "$lte": fim7}, "tipo": {"$in": ["prazo", "pericia", "audiencia"]},
+                                        "removido_em": None, "status": "marcado"}, {"_id": 0}).sort([("data", 1), ("hora", 1)]).to_list(200)
+    ids2 = list({r["client_id"] for r in prox if r.get("client_id")} - set(clis))
+    if ids2:
+        clis.update({c["client_id"]: c.get("name") async for c in db.office_clients.find({"office_id": ctx["office_id"], "client_id": {"$in": ids2}}, {"_id": 0, "client_id": 1, "name": 1})})
+    semana = []
+    for r in prox:
+        faltam = (date.fromisoformat(r["data"]) - hoje).days
+        semana.append({"ag_id": r["ag_id"], "titulo": r["titulo"], "data": r["data"], "hora": r["hora"], "tipo": r.get("tipo"), "cliente": clis.get(r.get("client_id")) or r.get("pessoa_nome") or "",
+                       "faltam": faltam, "urgencia": "alta" if faltam <= 1 else "media" if faltam <= 3 else "baixa"})
+    return {"hoje": [x for x in it if x["data"] == dias[0]], "amanha": [x for x in it if x["data"] == dias[1]], "semana": semana}
 
 
 @api.post("/office/panorama/relatorio-link")
@@ -27135,6 +27158,19 @@ async def office_panorama_pdf(ticket: str):
            "aviso": "Resumo gerencial do escritório gerado pelo Aposentei!. Não contém dados de análises individuais."}
     pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Panorama", emissao=hoje.strftime("%d/%m/%Y")))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="panorama-escritorio.pdf"'})
+
+
+class RegraEscolhaIn(BaseModel):
+    regra: str = Field("", max_length=160)
+
+
+@api.put("/casos/{caso_id}/periodos/regra")
+async def caso_periodos_regra(caso_id: str, b: RegraEscolhaIn, user=Depends(get_user)):
+    """Regra que o profissional escolheu usar no caso (o sistema continua destacando a mais vantajosa)."""
+    dc = await _caso_dono(caso_id, user)
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"regra_escolhida": b.regra, "updated_at": now_utc()},
+                                                                                    "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    return await caso_periodos(caso_id, user)
 
 
 class IncapacidadeIn(BaseModel):
@@ -29830,12 +29866,35 @@ async def _djen_aviso_3dias():
         await db.office_crm_tarefas.update_one({"tarefa_id": t["tarefa_id"]}, {"$set": {"aviso3d_em": now_utc()}})
 
 
+async def _pericia_aviso_2dias():
+    """Perícia marcada no calendário do escritório: e-mail ao cliente 2 dias antes, com o que levar (uma vez por perícia)."""
+    alvo = (datetime.now(TZ).date() + timedelta(days=2)).isoformat()
+    async for a in db.office_agenda.find({"tipo": "pericia", "data": alvo, "status": "marcado", "removido_em": None, "aviso2d_em": None, "client_id": {"$ne": None}}, {"_id": 0}).limit(300):
+        cl = await db.office_clients.find_one({"office_id": a["office_id"], "client_id": a["client_id"]}, {"_id": 0, "name": 1, "email": 1, "contact": 1}) or {}
+        mail = cl.get("email") or (cl.get("contact") if "@" in str(cl.get("contact") or "") else "")
+        if mail:
+            off = await db.offices.find_one({"office_id": a["office_id"]}, {"_id": 0, "name": 1}) or {}
+            try:
+                await send_email(to=mail, subject=f"Sua perícia é em 2 dias ({'/'.join(reversed(a['data'].split('-')))} às {a['hora']})",
+                                 html=f"<p>Olá{', ' + _esc(cl.get('name') or '') if cl.get('name') else ''}.</p><p>Sua perícia no INSS está marcada para <b>{'/'.join(reversed(a['data'].split('-')))} às {_esc(a['hora'])}</b>"
+                                      f"{(' em ' + _esc(a['local'])) if a.get('local') else ''}.</p><p><b>O que levar:</b></p><ul><li>Documento oficial com foto e CPF</li>"
+                                      "<li>Laudos, atestados e relatórios médicos (originais e cópias)</li><li>Exames recentes e receitas dos remédios</li>"
+                                      "<li>Carteira de trabalho e documentos do afastamento, se tiver</li></ul><p>Chegue com 30 minutos de antecedência. Em caso de dúvida, fale com "
+                                      f"{_esc(off.get('name') or 'seu escritório')}.</p>")
+            except Exception as e:
+                logger.warning("aviso perícia falhou %s: %s", a.get("ag_id"), e)
+                continue
+        await db.office_agenda.update_one({"ag_id": a["ag_id"]}, {"$set": {"aviso2d_em": now_utc(), "aviso2d_enviado": bool(mail)}})
+
+
 async def _crm_lembretes_loop():
     while True:
         with suppress(Exception):
             await _crm_lembretes_uma_vez()
         with suppress(Exception):
             await _djen_aviso_3dias()
+        with suppress(Exception):
+            await _pericia_aviso_2dias()
         with suppress(Exception):
             await _obrig_lembrar()
         with suppress(Exception):

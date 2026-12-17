@@ -16,14 +16,15 @@ const ACOES: Acao[] = [
 ];
 
 /** Aba Casos: escolhe o cliente e, dele, cada caso com as funções do advogado (relatório, pareceres, cálculo e edição manual). */
-export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar, clienteInicial, onCliente, fixo }: {
-  fixo?: boolean; clienteInicial?: string | null; onCliente?: (id: string) => void; clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
+export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar, clienteInicial, onCliente, fixo, onExcluir }: {
+  onExcluir?: (caso: string) => void; fixo?: boolean; clienteInicial?: string | null; onCliente?: (id: string) => void; clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
   onNovoCaso: (clientId: string, titulo: string) => void; verificar?: (caso: string) => React.ReactNode;
 }) {
   const router = useRouter();
   const [cli, setCli] = useState<string>(clienteInicial || clientes[0]?.client_id || "");
   const [busca, setBusca] = useState("");
   const [titulo, setTitulo] = useState("");
+  const [conf, setConf] = useState("");  // excluir pede confirmação
   const achados = clientes.filter((c) => !busca.trim() || `${c.name} ${c.cpf || ""}`.toLowerCase().includes(busca.trim().toLowerCase()));
   const cliente = clientes.find((c) => c.client_id === cli);
   const doCli = casos.filter((c) => c.client_id === cli);
@@ -62,6 +63,12 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
               ))}
             </View>
             {verificar ? verificar(c.case_id) : null}
+            {onExcluir ? (
+              <Pressable onPress={() => { if (conf === c.case_id) { setConf(""); onExcluir(c.case_id); } else setConf(c.case_id); }} style={s.exc} testID={`casos-excluir-${c.case_id}`} accessibilityRole="button">
+                <MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.error} />
+                <Text style={s.excT}>{conf === c.case_id ? "Toque de novo para excluir este caso" : "Excluir caso"}</Text>
+              </Pressable>
+            ) : null}
           </View>
         ))}
         {!doCli.length ? <Text style={s.p} testID="casos-sem-caso">{cliente.name} ainda não tem caso.</Text> : null}
@@ -76,6 +83,8 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
 }
 
 const s = StyleSheet.create({
+  exc: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, alignSelf: "flex-start", paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.error },
+  excT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.error },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

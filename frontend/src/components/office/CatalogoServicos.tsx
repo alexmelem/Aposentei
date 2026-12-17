@@ -11,7 +11,7 @@ const PERFIL: Record<string, PerfilAposentei> = { escritorio: "escritorio_advoga
 export const TIPOS = [{ id: "prev", titulo: "Previdenciários", icone: "account-clock-outline" }, { id: "cont", titulo: "Contábeis", icone: "calculator-variant-outline" }, { id: "adm", titulo: "Administrativos", icone: "briefcase-outline" }] as const;
 const TIPO_FAMILIA: Record<string, string> = { vinculos_e_tempo: "prev", regras_e_revisao: "prev", beneficios_e_planejamento: "prev", defesa_e_parecer: "prev", pecas_judiciais: "prev", rotina_e_escritorio: "cont", folha_e_fiscalizacao: "cont" };
 const ADM_SLUGS = new Set(["crm-clientes-e-casos", "rotina-administrativa-e-gestao", "acompanhamento-protocolos-e-retornos", "atualizacao-periodica-dados-bases"]);  // rotina do escritório
-export type ItemServico = { slug: string; nome: string; resumo: string; at: Atalho | null; rota?: string; tipo: string };
+export type ItemServico = { slug: string; nome: string; resumo: string; at: Atalho | null; rota?: string; tipo: string; aba?: string; fiscal?: string };
 // serviços que abrem telas próprias (antes ficavam em "Ferramentas")
 const PROPRIOS: ItemServico[] = [
   { slug: "ler-cnis-ppp", nome: "Ler CNIS e PPP", resumo: "Leitura do CNIS e do PPP com vínculos, salários e agentes nocivos.", at: null, rota: "/office-tools", tipo: "prev" },
@@ -26,13 +26,24 @@ const PROPRIOS: ItemServico[] = [
   { slug: "peca-judicial-fiscal", nome: "Peça judicial fiscal", resumo: "Peça judicial em matéria fiscal (minuta completa exige OAB).", at: null, rota: "/espaco-servico/peca-judicial-fiscal", tipo: "cont" },
   { slug: "assinatura-digital", nome: "Envio para assinatura digital", resumo: "Manda contratos, procurações e declarações para assinar pelo Autentique (1 crédito por documento).", at: null, rota: "/office-assinaturas", tipo: "adm" },
   { slug: "guia-empresa", nome: "Guia de orientação da empresa", resumo: "Passo a passo de obrigações e documentos da empresa.", at: null, rota: "/office-empresa", tipo: "adm" },
+  // serviços das integrações do app (abrem a tela da integração, sem precisar escolher cliente)
+  { slug: "int-nfe", nome: "Emitir NF-e e NFC-e", resumo: "Nota de produto e cupom pela integração ACBr, com preencher igual à última.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "nfe" },
+  { slug: "int-nfse", nome: "NFS-e e guias do DAS", resumo: "Nota de serviço, cancelamento, DAS do Simples e lembrete antes do vencimento.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "nfse" },
+  { slug: "int-integra", nome: "Integra Contador (Receita)", resumo: "Situação fiscal, DAS, parcelamentos, declarações e caixa postal pela integração Serpro.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "integra" },
+  { slug: "int-esocial", nome: "eSocial", resumo: "Eventos de folha, admissões, afastamentos e retornos.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "esocial" },
+  { slug: "int-fgts", nome: "FGTS Digital", resumo: "Guias do FGTS, conferência e prazos.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "fgts" },
+  { slug: "int-acbr", nome: "Consultas ACBr", resumo: "CNPJ, CEP, situação de notas na SEFAZ e certificados.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "acbr" },
+  { slug: "int-resumo-fiscal", nome: "Resumo fiscal", resumo: "Notas emitidas, impostos do mês e pendências.", at: null, tipo: "cont", aba: "Fiscal", fiscal: "resumo" },
+  { slug: "int-asaas", nome: "Financeiro (conta Asaas)", resumo: "Saldo, recebimentos, cobranças a receber e vencidas da conta Asaas do escritório.", at: null, tipo: "adm", aba: "Gestão" },
+  { slug: "int-djen", nome: "Publicações do diário (DJEN)", resumo: "Publicações no nome do escritório ou do advogado com OAB, com prazo no Calendário.", at: null, tipo: "adm", aba: "Publicacoes" },
+  { slug: "int-agenda", nome: "Calendário e prazos", resumo: "Compromissos, perícias, audiências e prazos, com aviso ao cliente.", at: null, tipo: "adm", aba: "Agenda" },
   { slug: "caso-por-codigo", nome: "Abrir caso de cliente por código", resumo: "Recebe o caso que o cliente compartilhou pelo app.", at: null, rota: "/office-transferencia", tipo: "adm" },
 ];
 export const perfilDoKind = (kind: string): PerfilAposentei => PERFIL[kind] || "escritorio_advogado";
 
 /** Catálogo de serviços igual em toda parte (aba Serviços do escritório e página inicial): Previdenciários, Contábeis e Administrativos, busca e carrossel por família. */
-export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativado, idPrefixo = "office" }: {
-  kind: string; tipoInicial?: string; onTocar: (sv: ItemServico) => void; destaque?: string; desativado?: boolean; idPrefixo?: string;
+export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativado, idPrefixo = "office", semIntegracoes }: {
+  semIntegracoes?: boolean; kind: string; tipoInicial?: string; onTocar: (sv: ItemServico) => void; destaque?: string; desativado?: boolean; idPrefixo?: string;
 }) {
   const perfil = perfilDoKind(kind);
   const [busca, setBusca] = useState("");
@@ -45,9 +56,11 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
     { id: "rotina-adm", titulo: "Rotina do escritório", tipo: "adm", itens: servicos.filter((x) => ADM_SLUGS.has(x.slug)).map((x) => ({ slug: x.slug, nome: x.nome, resumo: x.resumoDemanda, at: null, tipo: "adm" } as ItemServico)) },
     ...FAMILIAS_EXTRAS.map((f) => ({ id: f.id as string, titulo: f.titulo, tipo: TIPO_FAMILIA[f.id] || "prev", itens: atalhos.filter((a) => a.familia === f.id).map((a) => ({ slug: a.slug, nome: a.nome, resumo: a.resumo, at: a, tipo: TIPO_FAMILIA[f.id] || "prev" } as ItemServico)) })),
     { id: "proprios-prev", titulo: "Peças, recursos, pareceres e análises", tipo: "prev", itens: PROPRIOS.filter((x) => x.tipo === "prev" && (!t || x.nome.toLowerCase().includes(t))) },
-    { id: "proprios-cont", titulo: "Peças fiscais", tipo: "cont", itens: PROPRIOS.filter((x) => x.tipo === "cont" && (!t || x.nome.toLowerCase().includes(t))) },
-    { id: "proprios-adm", titulo: "Documentos e rotina do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => x.tipo === "adm" && (!t || x.nome.toLowerCase().includes(t))) },
-  ].filter((f) => f.itens.length);
+    { id: "integracoes-cont", titulo: "Integrações contábeis e fiscais", tipo: "cont", itens: PROPRIOS.filter((x) => x.aba && x.tipo === "cont" && (!t || x.nome.toLowerCase().includes(t))) },
+    { id: "integracoes-adm", titulo: "Integrações do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => x.aba && x.tipo === "adm" && (kind === "escritorio" || x.aba !== "Publicacoes") && (!t || x.nome.toLowerCase().includes(t))) },
+    { id: "proprios-cont", titulo: "Peças fiscais", tipo: "cont", itens: PROPRIOS.filter((x) => !x.aba && x.tipo === "cont" && (!t || x.nome.toLowerCase().includes(t))) },
+    { id: "proprios-adm", titulo: "Documentos e rotina do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => !x.aba && x.tipo === "adm" && (!t || x.nome.toLowerCase().includes(t))) },
+  ].filter((f) => f.itens.length && !(semIntegracoes && f.id.startsWith("integracoes")));  // apoio não usa Fiscal, Financeiro nem Publicações
   const vis = familias.filter((f) => t || f.tipo === tipo);
   const p = idPrefixo;
   return (

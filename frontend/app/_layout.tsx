@@ -190,6 +190,14 @@ export function ErrorBoundary({ retry }: { error: Error; retry: () => Promise<vo
 // Só o nome é obrigatório para usar o app; telefone e e-mail são opcionais (pedido da Apple: telefone opcional).
 const profileOk = (u: any) => !!(u?.name || "").trim();
 
+// web: tudo 20% menor em telas largas (como o zoom de 80% do navegador); o +html.tsx não vale no modo "single"
+if (Platform.OS === "web" && typeof document !== "undefined" && !document.getElementById("zoom80")) {
+  const st = document.createElement("style");
+  st.id = "zoom80";
+  st.textContent = "@media (min-width: 700px) { body { zoom: 0.8; width: 125vw; height: 125vh !important; } }";
+  document.head.appendChild(st);
+}
+
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.root}>

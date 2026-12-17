@@ -44,6 +44,7 @@ export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; o
       </Pressable>
       {aberto ? (
         <View style={{ gap: spacing.sm }}>
+          <Text style={s.p} testID="autodocs-creditos">A leitura de cada documento usa 1 crédito de leitura (o mesmo arquivo não cobra de novo). O CNIS em PDF do Meu INSS é lido pelo motor do app (sem IA); escaneado ou foto, pela IA.</Text>
           {aviso ? <Text style={s.ok} testID="autodocs-aviso">{aviso}</Text> : null}
           {erro ? <Text style={s.erro} testID="autodocs-erro">{erro}</Text> : null}
           <View style={s.slot} testID="autodocs-cnis">
@@ -64,7 +65,7 @@ export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; o
                   </View>
                   {!a.lido || !a.aplicado ? (
                     <Pressable onPress={() => ler(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-ler-${a.doc_id}`} accessibilityRole="button">
-                      {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Analisar</Text>}
+                      {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Analisar · 1 crédito</Text>}
                     </Pressable>
                   ) : null}
                 </View>

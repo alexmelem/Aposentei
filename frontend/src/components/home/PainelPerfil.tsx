@@ -89,7 +89,7 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
       <View testID="painel-servicos">
         <Text style={s.h2}>{TXT[kind].h}</Text>
         <Text style={[s.sub, { marginBottom: spacing.sm }]}>Mesma organização da aba Serviços do escritório. Toque no serviço e escolha o cliente.</Text>
-        <CatalogoServicos kind={kind} idPrefixo="painel" onTocar={(sv) => { guardarPendente(sv); router.push({ pathname: "/escritorio", params: { aba: "Serviços", tipo: sv.tipo } } as any); }} />
+        <CatalogoServicos kind={kind} idPrefixo="painel" onTocar={(sv) => { if (sv.aba) { router.push({ pathname: "/escritorio", params: { aba: sv.aba, fiscal: sv.fiscal || "" } } as any); return; } guardarPendente(sv); router.push({ pathname: "/escritorio", params: { aba: "Serviços", tipo: sv.tipo } } as any); }} />
       </View>
 
       {kind === "contabil" ? <View testID="painel-clientes">

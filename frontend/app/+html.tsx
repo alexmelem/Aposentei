@@ -25,6 +25,7 @@ export default function Root({ children }: PropsWithChildren) {
           dangerouslySetInnerHTML={{
             __html: `
               body > div:first-child { position: fixed !important; top: 0; left: 0; right: 0; bottom: 0; }
+              @media (min-width: 700px) { body > div:first-child { zoom: 0.8; right: auto !important; bottom: auto !important; width: 125vw; height: 125vh; } }
               [role="tablist"] [role="tab"] * { overflow: visible !important; }
               [role="heading"], [role="heading"] * { overflow: visible !important; }
             `,
