@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -9,6 +10,10 @@ export type AreaBarra = { id: string; rotulo: string; icone: string; testID?: st
 export function BarraInferior({ areas, ativa, aoTrocar, lateral }: { areas: AreaBarra[]; ativa?: string; aoTrocar: (id: string) => void; lateral?: boolean }) {
   const ins = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const rol = useRef<ScrollView>(null);
+  const larg0 = width < 700 ? Math.floor((width - spacing.xs * 2) / 5) : 86;
+  const idx = areas.findIndex((a) => a.id === ativa);
+  useEffect(() => { if (!lateral && areas.length > 4 && idx >= 0) rol.current?.scrollTo({ x: Math.max(0, (idx - 2) * larg0), animated: true }); }, [idx, lateral, areas.length, larg0]);  // a área ativa (ex.: passo do tour) fica à vista
   if (lateral) return (  // computador: menu da esquerda com ícone e nome, como o menu do app
     <ScrollView style={s.lado} contentContainerStyle={{ paddingVertical: spacing.lg, gap: 2 }} accessibilityRole="tablist" testID="barra-inferior">
       {areas.map((a) => {
@@ -25,7 +30,7 @@ export function BarraInferior({ areas, ativa, aoTrocar, lateral }: { areas: Area
   const larg = width < 700 ? Math.floor((width - spacing.xs * 2) / 5) : 86;  // celular: cabem 5 inteiros; o resto desliza
   return (
     <View style={[s.barra, { paddingBottom: Math.max(ins.bottom, spacing.xs) }]} accessibilityRole="tablist" testID="barra-inferior">
-      <ScrollView horizontal={areas.length > 4} scrollEnabled={areas.length > 4} showsHorizontalScrollIndicator={false} snapToInterval={areas.length > 4 ? larg : undefined} decelerationRate="fast"
+      <ScrollView ref={rol} horizontal={areas.length > 4} scrollEnabled={areas.length > 4} showsHorizontalScrollIndicator={false} snapToInterval={areas.length > 4 ? larg : undefined} decelerationRate="fast"
         contentContainerStyle={areas.length > 4 ? { paddingHorizontal: spacing.xs, flexGrow: 1, justifyContent: "center" } : { flex: 1 }} style={{ flex: 1 }}>
       {areas.map((a) => {
         const on = a.id === ativa;

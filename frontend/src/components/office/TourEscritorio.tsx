@@ -11,7 +11,7 @@ const PASSOS: Passo[] = [
   { aba: "Casos", icone: "file-upload-outline", t: "3. Siga a trilha e envie os documentos", d: "Cada caso guarda a trilha e os documentos. Toque na lâmpada para ver como emitir cada documento." },
   { aba: "Casos", icone: "file-check-outline", t: "4. Confira e gere o resultado", d: "Revise os dados lidos e gere o resultado, o relatório ou a peça (peças e pareceres exigem OAB)." },
   { aba: "Agenda", icone: "calendar-month-outline", t: "5. Acompanhe os prazos", d: "No Calendário ficam os prazos e compromissos; no CRM, o funil de atendimentos." },
-  { icone: "cart-plus", t: "6. Créditos e adicionais", d: "Quando precisar de mais usos ou de um serviço extra, toque em Adicionais no menu." },
+  { aba: "__adicionais", icone: "cart-plus", t: "6. Créditos e adicionais", d: "Quando precisar de mais usos ou de um serviço extra, toque em Adicionais no menu." },
 ];
 
 /** Tour da primeira vez no escritório: destaca cada passo do "Estou começando" abrindo a área certa. */

@@ -87,7 +87,8 @@ export default function Escritorio() {
   const [check, setCheck] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<Aba>("Carteira");
   useEffect(() => { rolagem.current?.scrollTo({ y: 0, animated: false }); }, [tab]);  // cada área abre no topo
-  const [recentes, setRecentes] = useState<string[]>([]);  // Acesso rápido: últimas 5 funções usadas
+  const [recentes, setRecentes] = useState<string[]>([]);
+  const [tourDestaque, setTourDestaque] = useState<string | null>(null);  // passo do tour fora das áreas (Adicionais)  // Acesso rápido: últimas 5 funções usadas
   useEffect(() => { AsyncStorage.getItem("acesso_rapido").then((v) => setRecentes(v ? JSON.parse(v) : [])).catch(() => {}); }, []);
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
@@ -164,7 +165,7 @@ export default function Escritorio() {
   };
   const irArea = (nome: string) => { setFichaCli(null); usar(nome); setTab(areas.find(([n]) => n === nome)![2][0]); };
   const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: lado ? "Início do app" : "App", icone: "home-outline", testID: "office-tab-app" }, { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais" },
-    ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={atual?.[0]}
+    ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={tourDestaque || atual?.[0]}
     aoTrocar={(nome) => { if (nome === "__app") router.replace("/(tabs)" as any); else if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
   // sem espaço ainda (tela de criar o escritório): o computador mantém o menu da esquerda do app
   const menuApp = <BarraInferior lateral areas={[["/(tabs)", "Início", "home-outline"], ["/(tabs)/documentos", "Documentos", "folder-outline"], ["/comecar", "Estou começando", "map-marker-path"], ["/(tabs)/profile", "Conta", "account-outline"]].map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `office-menu-app-${rotulo}` }))}
@@ -195,7 +196,7 @@ export default function Escritorio() {
             <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
           </View>
         ) : null}
-        {d && !faltaEspaco ? <TourEscritorio uid={eu?.user_id} forcar={tourParam === "1"} onAba={(a) => { setFichaCli(null); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
+        {d && !faltaEspaco ? <TourEscritorio uid={eu?.user_id} forcar={tourParam === "1"} onAba={(a) => { setFichaCli(null); setTourDestaque(a === "__adicionais" ? a : null); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
         {d && !faltaEspaco && tab === "Carteira" ? (
           <View style={styles.rapido} testID="office-acesso-rapido">
             <Text style={styles.rapidoT}>Acesso rápido</Text>

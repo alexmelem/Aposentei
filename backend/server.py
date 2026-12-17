@@ -19209,6 +19209,64 @@ async def convite_cliente_aceitar(token: str, user=Depends(get_user)):
     return {"ok": True, "escritorio": off.get("name"), "transf_id": row["transf_id"]}
 
 
+# ---------------------------------------------------------------- Cliente ligado ao escritório: documentos pedidos e andamento (sem detalhes internos)
+_KINDS_PEDIDO = ("rg", "cpf", "comprovante", "cnis", "ctps", "ppp", "laudo", "atestado", "exame", "receita", "carta_inss", "extrato_pagamento", "cadunico",
+                 "certidao_casamento", "certidao_nascimento", "certidao_obito", "ctc", "guia_inss", "decisao_junta", "autodeclaracao_rural", "outros")
+_ETAPA_CLIENTE = {"inicio": "Coleta de informações", "meio": "Em análise pelo escritório", "fim": "Em conferência final"}
+
+
+class PedidoDocsAppIn(BaseModel):
+    kinds: List[str] = Field(default_factory=list, max_length=20)
+    nota: str = Field("", max_length=300)
+
+
+@api.get("/office/clients/{client_id}/pedido-docs")
+async def pedido_docs_ver(client_id: str, ctx=Depends(office_ctx)):
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0, "transf_id": 1})
+    if cli is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    t = await db.transferencias.find_one({"transf_id": cli.get("transf_id"), "office_id": ctx["office_id"], "status": "vinculada"}, {"_id": 0}) if cli.get("transf_id") else None
+    enviados = set(await db.documents.distinct("kind", {"user_id": t["user_id"], "deleted_at": None})) if t else set()
+    return {"vinculado": bool(t), "opcoes": [{"kind": k, "label": KIND_LABEL.get(k, k)} for k in _KINDS_PEDIDO],
+            "pedidos": [{"kind": k, "label": KIND_LABEL.get(k, k), "enviado": k in enviados} for k in (t or {}).get("docs_pedidos") or []], "nota": (t or {}).get("docs_nota") or ""}
+
+
+@api.put("/office/clients/{client_id}/pedido-docs")
+async def pedido_docs_salvar(client_id: str, body: PedidoDocsAppIn, ctx=Depends(office_ctx)):
+    """O escritório marca o que o cliente deve enviar; o cliente recebe um aviso no app."""
+    _no_apoio(ctx)
+    kinds = [k for k in dict.fromkeys(body.kinds) if k in _KINDS_PEDIDO]
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0, "transf_id": 1})
+    t = await db.transferencias.find_one({"transf_id": (cli or {}).get("transf_id"), "office_id": ctx["office_id"], "status": "vinculada"}, {"_id": 0, "user_id": 1, "transf_id": 1, "docs_pedidos": 1}) if (cli or {}).get("transf_id") else None
+    if not t:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-01", "texto": "O cliente ainda não aceitou o convite para o app."})
+    await db.transferencias.update_one({"transf_id": t["transf_id"]}, {"$set": {"docs_pedidos": kinds, "docs_nota": body.nota.strip(), "docs_pedidos_em": now_utc()}})
+    if kinds and set(kinds) - set(t.get("docs_pedidos") or []):  # só avisa quando há documento novo no pedido
+        await _notify(t["user_id"], "O escritório pediu documentos", f"{ctx['office']['name']} pediu: {', '.join(KIND_LABEL.get(k, k) for k in kinds)[:300]}.", "info", url="/(tabs)", botao="Ver o que enviar")
+    return await pedido_docs_ver(client_id, ctx)
+
+
+@api.get("/app/cliente/painel")
+async def cliente_painel(user=Depends(get_user)):
+    """Acesso simples do cliente: por escritório, os documentos pedidos (enviado ou não) e a etapa de cada serviço, sem detalhes internos."""
+    rows = await db.transferencias.find({"user_id": user["user_id"], "status": "vinculada"}, {"_id": 0}).to_list(20)
+    enviados = set(await db.documents.distinct("kind", {"user_id": user["user_id"], "deleted_at": None}))
+    nomes = {x["slug"]: x["nome"] for x in _esp.SERVICOS}
+    out = []
+    for t in rows:
+        off = await db.offices.find_one({"office_id": t["office_id"]}, {"_id": 0, "name": 1}) or {}
+        andamento = []
+        if t.get("client_id"):
+            casos = [c["case_id"] for c in await db.office_cases.find({"office_id": t["office_id"], "client_id": t["client_id"]}, {"_id": 0, "case_id": 1}).to_list(50)]
+            async for tr in db.casos_trilhas.find({"chave": f"o:{t['office_id']}", "caso_id": {"$in": casos}}, {"_id": 0, "codigo": 1, "etapa_atual": 1, "concluido": 1, "updated_at": 1}).sort("updated_at", DESCENDING).limit(20):
+                andamento.append({"servico": nomes.get(tr["codigo"], "Serviço do seu caso"), "etapa": "Concluído" if tr.get("concluido") else _ETAPA_CLIENTE.get(tr.get("etapa_atual") or "inicio"),
+                                  "passo": 4 if tr.get("concluido") else _ETAPAS.index(tr.get("etapa_atual") or "inicio") + 1, "atualizado": _iso_all(tr).get("updated_at")})
+        out.append({"transf_id": t["transf_id"], "escritorio": off.get("name"), "marca": await _marca_publica(t["office_id"]), "nota": t.get("docs_nota") or "",
+                    "pedidos": [{"kind": k, "label": KIND_LABEL.get(k, k), "enviado": k in enviados} for k in t.get("docs_pedidos") or []],
+                    "andamento": andamento, "devolutivas": [_iso_all(d) for d in t.get("devolutivas") or []]})
+    return out
+
+
 def _planos_resumo(kind: str) -> list:
     """Planos à venda para o perfil (v9: só os Assinaturas), com o preço de cada ciclo."""
     return _cob.ilimitados_para(kind)

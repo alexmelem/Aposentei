@@ -1,0 +1,45 @@
+{
+  "summary": "Iter356 tested three things: the document request flow (the office marks kinds on the client sheet, then the client sees them on the home panel), the client progress view (andamento from casos_trilhas) and the mobile office tour (steps 5 and 6). Backend: 11/11 new pytest tests passed, and the 11/11 iter355 regression tests still pass. Frontend at 390px: all requested flows work. The pedido-docs card stays hidden until the client accepts the invite. Marking the chips and tapping enviar shows the message, the status list and the in-app notification. The client sees cliente-pedidos with the recado, cliente-pedido, cliente-lampada and cliente-enviar for each kind. cliente-enviar-rg opens /documents?kind=rg with RG preselected. cliente-andamento shows the 4 steps with the current one, e.g. 'Em análise pelo escritório'. Tour step 5: Calendário is fully visible and aria-selected. Step 6: Adicionais is aria-selected and visible, and tapping it opens /adicionais. Problems found: (1) on the office side, 5 long chip labels overflow the card at 390px; (2) the Clientes area shows two 'Pedir documentos ao cliente' cards, both with testID=pedido-docs (the new office/PedidoDocs and the old crm/PedidoDocs); (3) PedidoDocsIn is declared twice in server.py; (4) the PUT has no _no_apoio check. No deprecated Expo packages were found in the files reviewed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "server.py class PedidoDocsIn", "issue": "Declared twice: line ~19218 ({kinds, nota}) and line ~25166 ({kinds min 1, email, procurador}). The PUT /office/clients/{id}/pedido-docs only works because FastAPI binds the annotation at decoration time. Adding 'from __future__ import annotations' or moving code around would silently switch the PUT to the second model and break it. Rename one of them, e.g. PedidoDocsMarcarIn."},
+      {"endpoint": "PUT /api/office/clients/{cid}/pedido-docs", "issue": "There is no _no_apoio(ctx) check, but POST on the same path has one. An 'apoio' member can therefore change the request list and trigger client notifications. Confirm whether this is intended."},
+      {"endpoint": "PUT /api/office/clients/{cid}/pedido-docs", "issue": "Each save with a non-empty kinds list creates a new notification, even when the list has not changed. Repeated taps on 'Pedir ao cliente' spam the client."},
+      {"endpoint": "GET /api/office/cases", "issue": "Returns 500 (KeyError 'created_at') when an office_cases doc has no created_at. Seen with a test-seeded case. Real cases have the field, so this is low risk, but r.get() would be more robust."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "office/PedidoDocs chips", "issue": "At 390px the chips have no maxWidth or flexShrink, so long labels go past the card's right edge (card right = 361px) and get clipped: pedido-doc-cnis 380px, certidao_nascimento 453px, ctc 446px, guia_inss 384px, decisao_junta 416px. Fix: add maxWidth:'100%' to the chip and flexShrink:1 to chipT, so the text wraps.", "testID": "pedido-doc-<kind>", "priority": "MEDIUM"},
+      {"component": "ClientesServicos expanded client", "issue": "Two 'Pedir documentos ao cliente' cards appear one after the other: FichaCliente renders office/PedidoDocs (in-app chips) and ClientesServicos renders crm/PedidoDocs (link/WhatsApp/email). Both use testID='pedido-docs', so the testID is duplicated and the screen is confusing. Merge the two cards or rename one, e.g. 'Enviar link de documentos' with testID pedido-docs-link.", "testID": "pedido-docs", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "escritorio.tsx load()", "issue": "If any secondary call fails (e.g. /office/cases 500), the catch block runs setMine([]) while d is already loaded. PrimeiroAto 'Como se chama o seu escritório?' then appears above the working office content, including during the tour. Only real AS-01 or vinculo errors should reset mine.", "affected_testIDs": ["tour-escritorio"]}
+    ],
+    "design_issues": [
+      {"screen": "Ficha do cliente (office)", "issues": ["All 21 chips are shown flat. This is a long list on mobile; consider grouping them or putting the common kinds (rg, cpf, comprovante, cnis, ctps, laudo) first."]},
+      {"screen": "ClienteInicio", "issues": ["The testIDs cliente-pedidos and cliente-andamento are not unique when the client is linked to more than one office."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter356_pedido_docs_painel.py", "/app/test_reports/pytest/iter356.xml"],
+  "action_items": [
+    "Fix the pedido-doc chip overflow at 390px: chip maxWidth:'100%' plus flexShrink:1 on the text (office/PedidoDocs.tsx styles chip/chipT).",
+    "Remove the duplicate 'Pedir documentos ao cliente' card in the Clientes expanded view: ClientesServicos.tsx:127 crm/PedidoDocs next to FichaCliente's office/PedidoDocs. Merge them or rename one, and give it a distinct testID.",
+    "Rename the second PedidoDocsIn in server.py (~25166) so the two Pydantic models no longer share a name.",
+    "Decide whether 'apoio' may PUT pedido-docs and add _no_apoio if not. Optionally, skip the notification when the kinds list has not changed.",
+    "escritorio.tsx load(): do not setMine([]) when only /office/cases or /office/members fails after /offices/mine succeeded."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 29.5k lines and should be split into modules. The new pedido-docs and painel code sits next to an older pedido-docs feature with the same path and model name.",
+    "cliente_painel correctly scopes by user_id and status 'vinculada', and andamento only includes cases of that client_id. A case of another client in the same office was correctly excluded. No internal details leak: andamento only has servico, etapa, passo and atualizado.",
+    "Invalid kinds are filtered and duplicates removed, order is preserved, the nota is trimmed, and a nota over 300 characters returns 422."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter356_pedido_docs_painel.py (new)"],
+  "success_rate": {"backend": "100% (11/11 new + 11/11 iter355 regression)", "frontend": "100% of the requested flows work; 2 UI bugs (chip overflow, duplicate card)"},
+  "seed_data_creation": "Created and then removed TEST_i356 users, offices and clients (pytest fixture), plus the iter355 UI helper data (setup, then clean). For the UI test, I also seeded a TEST_i356 office_case and a casos_trilhas row, then deleted them. Nothing is left in the database.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI setup: python /app/backend/tests/ui_setup_iter355_convite.py setup, then accept the invite via POST /api/convite-cliente/{ctoken_tok}/aceitar with ctok, then run ack, and finally clean. For web login, set localStorage inss_facil_token = JSON.stringify(token). Andamento needs office_cases (with created_at, otherwise /office/cases returns 500) plus casos_trilhas {chave:'o:<oid>', caso_id, codigo, etapa_atual}; clean casos_trilhas by chave yourself, because the helper does not. Service names come from espacos.SERVICOS, e.g. diagnostico-caso shows as 'Diagnóstico do caso'."
+}
