@@ -7,7 +7,8 @@ import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
-type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; idx_especial: Record<string, Record<string, number>> };
+type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; idx_especial: Record<string, Record<string, number>> };
+type Inc = { total_permanente?: boolean; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
 const DEF: [string, string][] = [["", "Sem deficiência"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]];
@@ -34,9 +35,10 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [direto, setDireto] = useState("");
   const [confH, setConfH] = useState("");
   const [verHist, setVerHist] = useState(false);
+  const [dii, setDii] = useState("");
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
-    api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
+    api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
   }, [url]);
   const selP = useMemo(() => d?.periodos.find((p) => p.pid === sel) || null, [d, sel]);
   const salvar = useCallback(async (mud: Partial<Dados>) => {
@@ -51,10 +53,19 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     setBusy(true); setErro("");
     try { setD(await api<Dados>(`${url}/restaurar${pid ? `?pid=${encodeURIComponent(pid)}` : ""}`, { method: "POST" })); setSel(""); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
+  const salvarInc = async (mud: Partial<Inc>) => {
+    if (!d) return;
+    setBusy(true); setErro("");
+    try {
+      const atual = d.incapacidade || {};
+      const corpo = { total_permanente: !!atual.total_permanente, inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
+      const x = await api<Dados>(`${url}/incapacidade`, { method: "PUT", body: JSON.stringify(corpo) }); setD(x); setDii(br(x.incapacidade?.inicio || ""));
+    } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+  };
   const desfazer = async (hid: string) => {
     if (confH !== hid) { setConfH(hid); return; }
     setConfH(""); setBusy(true); setErro("");
-    try { setD(await api<Dados>(`${url}/historico/${hid}/desfazer`, { method: "POST" })); setSel(""); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+    try { const x = await api<Dados>(`${url}/historico/${hid}/desfazer`, { method: "POST" }); setD(x); setDii(br(x.incapacidade?.inicio || "")); setSel(""); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
 
@@ -115,7 +126,8 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
       <Cartao t="Idade" v={r.idade ? r.idade.texto : "Informe o nascimento"} falta={r.idade && !r.idade.atingido ? `Faltam ${r.idade.falta_texto || `${r.idade.necessario - r.idade.anos} anos`}` : ""} ok={!!r.idade?.atingido} nec={`Necessário: ${r.idade?.necessario || (d.sexo === "F" ? 62 : 65)} anos${r.idade?.data_atinge ? ` · atinge em ${r.idade.data_atinge}` : ""}`} id="per-c-idade" />
     </View>
   );
-  const versao = `${r.tempo?.texto}|${r.melhor}|${d.periodos.length}|${d.deficiencia_alvo}|${d.nascimento}`;
+  const inc = d.incapacidade || {};
+  const versao = `${JSON.stringify(inc)}|${r.tempo?.texto}|${r.melhor}|${d.periodos.length}|${d.deficiencia_alvo}|${d.nascimento}`;
 
   return (
     <View style={s.wrap} testID="periodos">
@@ -131,6 +143,23 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
         </View>
         <View style={s.rowDica}><Text style={s.lab}>Aposentadoria da pessoa com deficiência</Text><Dica t="Escolha o grau da aposentadoria pretendida. O grau de cada período fica no próprio vínculo (Alterar). Vínculos sem deficiência são convertidos pelos índices oficiais." /></View>
         {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
+      </View>
+      <View style={s.dados} testID="per-incapacidade">
+        <View style={s.rowDica}><Text style={s.lab}>Incapacidade (aposentadoria por invalidez)</Text><Dica t="O laudo médico anexado no autopreenchimento preenche estes dados sozinho. Confira: incapacidade total e permanente, a data de início (DII), se a causa é acidente ou doença do trabalho (100% da média), doença grave (dispensa a carência) e se precisa de ajuda permanente de outra pessoa (+25%, Lei 8.213/1991, art. 45)." /></View>
+        {inc.origem === "laudo" ? <Text style={s.p} testID="per-inc-laudo">Preenchido pela leitura do laudo médico. Confira e corrija se preciso.</Text> : null}
+        <Text style={s.p}>Incapacidade total e permanente para o trabalho?</Text>
+        {sel2(inc.total_permanente ? "s" : "n", (t) => salvarInc({ total_permanente: t === "s" }), [["n", "Não"], ["s", "Sim"]], "per-inc-total")}
+        {inc.total_permanente ? (<>
+          <TextInput style={s.in} value={dii} keyboardType="number-pad" placeholder="Início da incapacidade (DII) DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-dii"
+            onChangeText={(t) => { const m = mascara(t); setDii(m); if (m.length === 10 && iso(m) && iso(m) !== inc.inicio) salvarInc({ inicio: iso(m) }); }} />
+          <View style={s.linhaOp}>
+            {([["acidente_trabalho", "Acidente ou doença do trabalho"], ["doenca_grave", "Doença grave (sem carência)"], ["ajuda_terceiro", "Precisa de ajuda permanente (+25%)"], ["desempregado", "Estava desempregado (graça maior)"]] as [keyof Inc, string][]).map(([k, t]) => (
+              <Pressable key={k} onPress={() => salvarInc({ [k]: !inc[k] })} disabled={busy} style={[s.op, inc[k] && s.opOn]} testID={`per-inc-${k}`} accessibilityRole="checkbox" accessibilityState={{ checked: !!inc[k] }} aria-checked={!!inc[k]}>
+                <Text style={[s.opT, inc[k] && s.opTOn]}>{inc[k] ? "✓ " : ""}{t}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </>) : null}
       </View>
       {d.modo === "direto" ? (<>
         <TextInput style={s.in} keyboardType="number-pad" placeholder="Tempo total em dias" placeholderTextColor={colors.muted} value={direto} onChangeText={(t) => setDireto(t.replace(/\D/g, ""))}
@@ -275,7 +304,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           <Text style={s.relatT}>📄 Gerar relatório (com e sem projeção)</Text>
         </Pressable>
       </View>
-      <AutoDocsTempo casoId={casoId} onAplicado={(x) => { setD(x); setSel(""); }} />
+      <AutoDocsTempo casoId={casoId} onAplicado={(x) => { setD(x); setDii(br(x.incapacidade?.inicio || "")); setSel(""); }} />
       <Text style={s.aviso}>Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão.</Text>
     </View>
   );

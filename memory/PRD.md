@@ -946,3 +946,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Autopreenchimento recolhido (AutoDocsTempo): CNIS, PPP, LTCAT, DTS, DTC, CTC, CTPS, laudo, com lâmpada e vários arquivos; leitura aplica no tempo (especial divide vínculo; certidões/CTPS incluem; laudo marca deficiência).
 - Sincronização automática (_tempo_sync): CNIS e documentos lidos em qualquer lugar entram em períodos e salários, uma vez por arquivo.
 - Endpoints: GET /api/casos/{id}/tempo-docs, POST /api/casos/{id}/tempo-docs/{doc_id}/ler.
+
+## Dez/2026 – iter363-365
+- Histórico das mudanças por documento com Desfazer (POST /api/casos/{id}/periodos/historico/{hid}/desfazer; 409 TH-03 se mudança mais nova depende).
+- Média e rendimentos usa os mesmos espaços de documentos (AutoDocsTempo).
+- Página inicial usa o mesmo catálogo da aba Serviços (CatalogoServicos compartilhado).
+- Aposentadoria por incapacidade permanente: regra no Tempo (_regra_invalidez: laudo total/permanente, carência 12 antes da DII salvo acidente/doença grave, qualidade de segurado com graça 12/24/36), valor na Média (60%+2% ou 100% acidente; +25% ajuda de terceiro, art. 45), card de incapacidade (PUT /api/casos/{id}/periodos/incapacidade) e leitura do laudo preenchendo DII e marcações.

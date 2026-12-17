@@ -1,0 +1,38 @@
+{
+  "summary": "Tested the aposentadoria por invalidez (incapacidade permanente) feature on the backend and on the web at 390px. Backend: the new suite test_iter365_invalidez.py passes 11/11, and with the iter362-364 regression suites it is 42/42 when run serially. GET /periodos returns incapacidade and the invalidez rule (invalidez:true). With no incapacidade data, cumpre is false and falta includes 'laudo de incapacidade total e permanente'. A future DII returns 422 TI-01 and a DD/MM DII returns 422. Carência: 6 contributions gives falta '6 contribuição(ões)'; doenca_grave and acidente_trabalho remove that requirement. Qualidade de segurado boundaries are right: graça 12 with a 13-month gap passes and a 14-month gap fails; desempregado adds 12; more than 120 contributions gives graça 24 (25 months passes, 26 fails). Salários: M with 21 years gets 62%, F with 21 years gets 72%, acidente gets 100%, and ajuda_terceiro gives valor = base*1.25 with acrescimo_25 and valor_sem_acrescimo. A planted laudo sets incapacidade with origem 'laudo', inicio 2025-09-10 and ajuda true, writes the mensagem and a historico entry, and desfazer restores the previous incapacidade. UI: per-incapacidade card, total Sim/Não, DII mask, the 4 toggles (aria-checked) and the per-inc-laudo text all work. Changes update the invalidez rule in Regras avaliadas live: Falta laudo, Falta qualidade (27 months, graça 24), and requisitos atingidos after desempregado. A future DII shows the 'não pode ser futura' message. Média e rendimentos shows the invalidez card R$ 2.059,80 with sal-ben-25-0 'Inclui +25% por ajuda permanente: R$ 411,96 (sem o acréscimo: R$ 1.647,84)'; this checks against média 2.657,80 x 62% x 1.25. Touch targets are at least 44px. No page errors. Bug found: after Desfazer (and after an in-screen document read), the DII input keeps the old value.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/casos/{id}/periodos/historico/{hid}/desfazer (laudo with incapacidade)", "issue": "Undo restores the whole inc_antes snapshot, so manual corrections made after the laudo are lost. Reproduced: laudo applied, then manual DII 2023-09-01 + desempregado, then undo the laudo gives DII 2021-08-01 and desempregado=false."},
+      {"endpoint": "_tempo_aplicar laudo (incapacidade)", "issue": "The laudo DII is not checked for a future date (TI-01 is enforced only on PUT /periodos/incapacidade)."},
+      {"endpoint": "_regra_invalidez", "issue": "With an empty DII the rule uses today, so the UI says 'incapacidade total e permanente desde <hoje>' even when nothing was entered. The DII month itself also counts toward carência (m <= DII month)."},
+      {"endpoint": "_sal_beneficios invalidez", "issue": "The coefficient uses total contribution time and the média uses all salaries, including competências after the DII. Legally both should stop at the DII. This only matters when there are contributions after the DII."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PeriodosContribuicao DII input", "issue": "The local 'dii' state is not refreshed after desfazer (line 68: setD only) or after AutoDocsTempo onAplicado (line 307). After undoing the laudo, the backend has inicio 2021-08-01 but the input still shows 01/09/2023. A laudo read from the same screen also will not show its DII until reload. Fix: call setDii(br(x.incapacidade?.inicio || '')) in both places.", "testID": "per-inc-dii", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter365_invalidez.py", "/app/backend/tests/ui_setup_iter365.py", "/app/test_reports/pytest/pytest_iter365.xml"],
+  "action_items": [
+    "PeriodosContribuicao.tsx: refresh the DII text state after desfazer (line 68) and in AutoDocsTempo onAplicado (line 307).",
+    "Decide the undo semantics for incapacidade: either only revert the fields the laudo set, or warn that later manual edits will be lost.",
+    "Optional: reject or ignore a future DII read from a laudo; leave out 'desde <hoje>' when there is no DII; consider limiting the invalidez média and time to competências up to the DII.",
+    "Test infra: test_iter362_tempo_autodocs.py has tests that depend on order across classes and fails under the default xdist loadscope run (4 failures). It passes with -n 0. Make the fixtures independent or document the -n 0 run."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 30k lines (well over 700); the new invalidez code adds to it.",
+    "The IncapacidadeIn PUT replaces the whole incapacidade object (origem manual); the frontend sends the full body, so this is fine."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter365_invalidez.py", "/app/backend/tests/ui_setup_iter365.py"],
+  "success_rate": {"backend": "100% (42/42 serial incl. regression)", "frontend": "~93% (1 stale-input bug)"},
+  "seed_data_creation": "TEST_ clients/cases created via iter363 helpers and ui_setup_iter365.py, all cleaned by id; iter336 office setup cleaned at the end.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The value must be JSON-quoted; a raw token is ignored. Then page.goto('/periodos?caso=<id>') and '/salarios?caso=<id>' work directly. Invalidez rule: locator [data-testid^=per-regra-] filtered by text. Run the backend suites with -n 0 (the iter362 suite is order dependent). Setup: python tests/ui_setup_iter336_apoio.py setup, then python tests/ui_setup_iter365.py setup|laudo|clean.",
+  "rca_of_issue": "Stale DII: PeriodosContribuicao keeps the DII text in a separate useState (dii), which is synced only on the initial load and in salvarInc. The desfazer and onAplicado handlers call setD(x) without setDii, so the TextInput keeps showing the old value."
+}

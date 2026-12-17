@@ -26515,12 +26515,40 @@ def _per_resumo(d: dict) -> dict:
         idade = {"anos": anos, "texto": _amd(nb, hoje), "necessario": nec_i, "falta_texto": _amd(hoje, alvo_i) if alvo_i > hoje else "", "data_atinge": alvo_i.strftime("%d/%m/%Y")}
     anos_nec = _TEMPO_DEF["F" if sexo == "F" else "M"].get(alvo) or (15 if sexo == "F" else 20)
     nec_tempo = anos_nec * 365.25
-    regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo)
+    regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo) + [_regra_invalidez(d, meses, hoje)]
     return {"regras": regras, "melhor": next((r["regra"] for r in regras if r["cumpre"]), None), "tempo": {"dias": int(total), "texto": fmt(total), "dias_sem": int(total_sem), "sem_texto": fmt(total_sem), "projetado": abs(total - total_sem) >= 1,
                       "necessario": f"{anos_nec} anos" + (f" (deficiência {alvo})" if alvo else ""), "falta": fmt(max(0, nec_tempo - total)) if total < nec_tempo else ""},
             "carencia": {"meses": car, "necessario": 180, "falta": max(0, 180 - car)},
             "idade": idade and {**idade, "atingido": idade["anos"] >= idade["necessario"]},
             "ec98": None if ec98 is None else {"texto": fmt(ec98), "dias": int(ec98)}, "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})}}
+
+
+def _regra_invalidez(d: dict, meses: set, hoje) -> dict:
+    """Aposentadoria por incapacidade permanente (Lei 8.213/1991, arts. 25, 26, 42 e 15; EC 103/2019, art. 26): incapacidade total e permanente em laudo,
+    carência de 12 contribuições antes do início da incapacidade (dispensada em acidente e doença grave) e qualidade de segurado nessa data."""
+    from datetime import date as _d
+    inc = d.get("incapacidade") or {}
+    try:
+        dii = _d.fromisoformat(inc.get("inicio") or "")
+    except ValueError:
+        dii = hoje
+    antes = sorted(m for m in meses if m < (dii.year, dii.month))  # carência e qualidade contam só o que veio antes do mês da incapacidade
+    contrib = len(antes)
+    isenta = bool(inc.get("acidente_trabalho") or inc.get("acidente") or inc.get("doenca_grave"))
+    graca = 12 + (12 if contrib > 120 else 0) + (12 if inc.get("desempregado") else 0)  # art. 15, II e §§ 1º e 2º
+    sem = (dii.year * 12 + dii.month) - (antes[-1][0] * 12 + antes[-1][1]) if antes else None
+    qualidade = sem is not None and sem <= graca + 1  # prazo vai até o dia 15 do 2º mês seguinte (art. 15, § 4º)
+    falta = []
+    if not inc.get("total_permanente"):
+        falta.append("laudo de incapacidade total e permanente")
+    if not isenta and contrib < 12:
+        falta.append(f"{12 - contrib} contribuição(ões) de carência antes do início da incapacidade")
+    if not qualidade:
+        falta.append("qualidade de segurado no início da incapacidade" + (f" (ficou {sem} meses sem contribuir; período de graça de {graca})" if sem is not None else " (sem contribuições antes)"))
+    br = dii.strftime("%d/%m/%Y") if inc.get("inicio") else "a data do laudo (informe a DII)"
+    return {"regra": "Aposentadoria por incapacidade permanente (invalidez)", "cumpre": not falta, "falta": "; ".join(falta), "tempo": round(contrib / 12, 1), "invalidez": True,
+            "necessario": f"incapacidade total e permanente desde {br}; {'carência dispensada (acidente ou doença grave)' if isenta else f'12 contribuições antes ({contrib} lançadas)'}; qualidade de segurado"
+                          + (" · +25% por ajuda permanente de outra pessoa" if inc.get("ajuda_terceiro") else "")}
 
 
 def _per_regras(d: dict, tipos: dict, total: float, total_sem: float, idade: Optional[dict], sexo: str, alvo: str) -> list:
@@ -26727,9 +26755,15 @@ TEMPO_CERT_PROMPT = (
     "Liste cada período certificado como aproveitável; professor=true quando o cargo for de magistério na educação básica. Não invente datas.")
 TEMPO_LAUDO_PROMPT = (
     "Você lê um laudo médico ou avaliação biopsicossocial. Responda SOMENTE JSON: "
-    '{"deficiencia":false,"grau":"leve|moderada|grave|","inicio":"dd/mm/aaaa ou vazio","cid":"","resumo":""}. '
+    '{"deficiencia":false,"grau":"leve|moderada|grave|","inicio":"dd/mm/aaaa ou vazio","cid":"","resumo":"",'
+    '"incapacidade":{"total_permanente":false,"inicio":"dd/mm/aaaa ou vazio","acidente_trabalho":false,"doenca_grave":false,"ajuda_terceiro":false}}. '
     "deficiencia=true só quando o laudo descreve impedimento de longo prazo (físico, mental, intelectual ou sensorial) que limita o trabalho. "
-    "grau como o laudo indicar (se não indicar, estime pela limitação descrita). inicio = data de início da deficiência ou do diagnóstico. resumo: uma frase. Não invente.")
+    "grau como o laudo indicar (se não indicar, estime pela limitação descrita). inicio = data de início da deficiência ou do diagnóstico. "
+    "incapacidade.total_permanente=true só quando o laudo diz que a pessoa não pode trabalhar em nenhuma atividade e sem previsão de recuperação ou reabilitação; "
+    "incapacidade.inicio = data de início da incapacidade (DII) indicada ou a do primeiro afastamento; acidente_trabalho=true se a causa for acidente de trabalho ou doença "
+    "profissional/do trabalho; doenca_grave=true para doenças que dispensam carência (câncer, cardiopatia grave, HIV/aids, tuberculose ativa, hanseníase, alienação mental, "
+    "esclerose múltipla, Parkinson, cegueira, paralisia irreversível, nefropatia grave, hepatopatia grave, espondiloartrose anquilosante, Paget avançado, contaminação por radiação); "
+    "ajuda_terceiro=true se o laudo disser que precisa de ajuda permanente de outra pessoa para as atividades do dia a dia. resumo: uma frase. Não invente.")
 _TEMPO_DOCS = {"ppp": ("PPP", TEMPO_ESP_PROMPT), "ltcat": ("LTCAT", TEMPO_ESP_PROMPT), "dts": ("DTS", TEMPO_CERT_PROMPT), "dtc": ("DTC", TEMPO_CERT_PROMPT),
                "ctc": ("CTC", TEMPO_CERT_PROMPT), "ctps": ("CTPS", SIM_CTPS_PROMPT), "laudos": ("Laudo médico", TEMPO_LAUDO_PROMPT)}
 _TEMPO_KIND_PF = {"laudos": "laudo"}  # no consumidor o laudo fica em Documentos como "laudo"
@@ -26823,6 +26857,17 @@ def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
                 n += 1
         per = {**per, "deficiencia_alvo": per.get("deficiencia_alvo") or g}
         msgs.append(f"Laudo: deficiência {g}{' desde ' + br(ini) if ini else ''} marcada em {n} período(s); a aposentadoria da pessoa com deficiência entrou nas regras.")
+    inc = lt.get("incapacidade") if kind == "laudos" and isinstance(lt.get("incapacidade"), dict) else None
+    if inc and inc.get("total_permanente"):
+        dii = iso(inc.get("inicio"))
+        dii = dii if dii and dii <= hoje else ""  # laudo com data futura ou ilegível: fica sem DII para o profissional informar
+        novo_inc = {"total_permanente": True, "inicio": dii, "acidente_trabalho": bool(inc.get("acidente_trabalho")), "doenca_grave": bool(inc.get("doenca_grave")),
+                    "ajuda_terceiro": bool(inc.get("ajuda_terceiro")), "origem": "laudo"}
+        per = {**per, "incapacidade": {**(per.get("incapacidade") or {}), **novo_inc}}
+        msgs.append(f"Laudo: incapacidade total e permanente{' desde ' + br(dii) if dii else ''}"
+                    + ("; causa acidente ou doença do trabalho (100% da média)" if novo_inc["acidente_trabalho"] else "")
+                    + ("; doença grave (carência dispensada)" if novo_inc["doenca_grave"] else "")
+                    + ("; precisa de ajuda permanente (+25%)" if novo_inc["ajuda_terceiro"] else "") + ". A aposentadoria por invalidez foi avaliada.")
     return {**per, "periodos": ps}, msgs
 
 
@@ -26848,11 +26893,12 @@ def _tempo_hist(antes: dict, depois: dict, documento: str, arquivo: str, msgs: l
     mud = [pid for pid, p in d.items() if a.get(pid) != p]
     velhos = [p for pid, p in a.items() if d.get(pid) != p]
     alvo_mudou = (antes.get("deficiencia_alvo") or "") != (depois.get("deficiencia_alvo") or "")
-    if not mud and not velhos and not alvo_mudou:
+    inc_mudou = (antes.get("incapacidade") or {}) != (depois.get("incapacidade") or {})
+    if not mud and not velhos and not alvo_mudou and not inc_mudou:
         return depois
     h = {"hid": f"h{uuid.uuid4().hex[:8]}", "documento": documento, "arquivo": (arquivo or documento)[:120], "quando": now_utc().isoformat(),
          "texto": (" ".join(msgs) or f"Períodos incluídos pelo {documento}.")[:600], "pids": mud, "antes": velhos,
-         "alvo_antes": antes.get("deficiencia_alvo") or "" if alvo_mudou else None, "desfeito": False}
+         "alvo_antes": antes.get("deficiencia_alvo") or "" if alvo_mudou else None, "inc_antes": (antes.get("incapacidade") or {}) if inc_mudou else None, "desfeito": False}
     return {**depois, "historico": ((depois.get("historico") or []) + [h])[-100:]}
 
 
@@ -26860,7 +26906,7 @@ async def _tempo_salvar(dc: dict, per: dict, feitos: set, user: dict):
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"]},
                                        {"$set": {**{k: per.get(k) for k in ("tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "modo": per.get("modo") or "periodos",
                                                  "periodos": per.get("periodos") or [], "originais": per.get("originais") or [], "docs_aplicados": sorted(feitos),
-                                                 "historico": per.get("historico") or [], "por": user["user_id"], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+                                                 "historico": per.get("historico") or [], "incapacidade": per.get("incapacidade") or {}, "por": user["user_id"], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
 
 
 async def _tempo_sync(dc: dict, user: dict):
@@ -26969,8 +27015,28 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     await _tempo_sync(dc, user)
     d = await _per_carregar(dc)
     hist = [{k: h.get(k) for k in ("hid", "documento", "arquivo", "quando", "texto", "pids", "desfeito")} for h in d.get("historico") or []]
-    return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
+    return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "incapacidade": d.get("incapacidade") or {}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
             "resumo": _per_resumo(d), "indices": _INDICES, "historico": hist[::-1]}
+
+
+class IncapacidadeIn(BaseModel):
+    total_permanente: bool = False
+    inicio: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")  # data de início da incapacidade (DII)
+    acidente_trabalho: bool = False
+    doenca_grave: bool = False
+    ajuda_terceiro: bool = False
+    desempregado: bool = False  # amplia o período de graça em 12 meses (art. 15, § 2º)
+
+
+@api.put("/casos/{caso_id}/periodos/incapacidade")
+async def caso_periodos_incapacidade(caso_id: str, b: IncapacidadeIn, user=Depends(get_user)):
+    """Dados da incapacidade para a aposentadoria por invalidez (o laudo preenche; aqui o profissional confere e corrige)."""
+    dc = await _caso_dono(caso_id, user)
+    if b.inicio and b.inicio > datetime.now(TZ).date().isoformat():
+        raise HTTPException(status_code=422, detail={"codigo": "TI-01", "texto": "A data de início da incapacidade não pode ser futura."})
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"incapacidade": {**b.model_dump(), "origem": "manual"}, "updated_at": now_utc()},
+                                                                                    "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    return await caso_periodos(caso_id, user)
 
 
 @api.post("/casos/{caso_id}/periodos/historico/{hid}/desfazer")
@@ -26994,6 +27060,8 @@ async def caso_periodos_desfazer(caso_id: str, hid: str = FPath(..., pattern=r"^
     sets = {"periodos": ps, "historico": [{**x, "desfeito": True, "desfeito_em": now_utc().isoformat()} if x.get("hid") == hid else x for x in hs], "updated_at": now_utc()}
     if h.get("alvo_antes") is not None:
         sets["deficiencia_alvo"] = h["alvo_antes"]
+    if h.get("inc_antes") is not None:
+        sets["incapacidade"] = h["inc_antes"]
     if h.get("documento") == "CNIS":  # o Restaurar não traz de volta o que o CNIS desfeito incluiu
         sets["originais"] = [o for o in per.get("originais") or [] if o.get("pid") not in tira]
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": sets})
@@ -27377,6 +27445,18 @@ def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) 
             coef, media, fund = 1.0, m80, "100% da média dos 80% maiores (LC 142/2013, art. 8º, I)"
         elif "deficiência por idade" in n:
             coef, media, fund = min(1.0, 0.7 + 0.01 * (contrib // 12)), m80, "70% + 1% a cada 12 contribuições (LC 142/2013, art. 8º, IV)"
+        elif g.get("invalidez"):
+            inc = per.get("incapacidade") or {}
+            if inc.get("acidente_trabalho"):
+                coef, fund = 1.0, "100% da média: incapacidade por acidente de trabalho, doença profissional ou do trabalho (EC 103/2019, art. 26, § 3º, II)"
+            else:
+                lim = 15 if F else 20
+                coef, fund = min(1.0, 0.6 + 0.02 * max(0, int(anos_tc) - lim)), f"60% + 2% por ano acima de {lim} anos de contribuição (EC 103/2019, art. 26, § 2º)"
+            if inc.get("ajuda_terceiro"):
+                base_v = v(m100, coef)
+                out.append({"regra": n, "cumpre": g["cumpre"], "valor": round(base_v * 1.25, 2), "valor_sem_acrescimo": base_v, "acrescimo_25": round(base_v * 0.25, 2), "coeficiente": round(coef * 100, 1),
+                            "media": m100, "fundamento": fund + ". Mais 25% por precisar de ajuda permanente de outra pessoa, mesmo acima do teto (Lei 8.213/1991, art. 45)", "falta": g["falta"]})
+                continue
         if n.startswith("Rural"):
             out.append({"regra": n, "cumpre": g["cumpre"], "valor": round(piso, 2), "coeficiente": None, "media": None, "fundamento": "Um salário mínimo (Lei 8.213/1991, art. 39, I)", "falta": g["falta"]})
         elif coef is not None:

@@ -7,7 +7,7 @@ import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 type It = { sid: string; competencia: string; valor: number; empresa: string; vinculo: string; origem: string; documento: string; pagina: string; lote: string; ajustado: boolean; desconsiderar: boolean };
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
-type Ben = { regra: string; cumpre: boolean; valor: number | null; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean; transicao?: boolean; adquirido?: boolean };
+type Ben = { regra: string; cumpre: boolean; valor: number | null; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean; transicao?: boolean; adquirido?: boolean; acrescimo_25?: number; valor_sem_acrescimo?: number };
 type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string; duracao?: string };
 type MelhorData = { serie: { mes: string; valor: number | null; regra: string | null }[]; melhor: { mes: string; valor: number; regra: string; espera_meses: number; ganho_mensal?: number; compensa_em_meses?: number } | null; recomendacao?: string | null; hoje: number | null; primeira: { mes: string; valor: number | null } | null; nota: string } | null;
 type Dados = {
@@ -293,6 +293,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
               <Text style={s.lab}>{b.melhor ? "★ Melhor opção · " : b.cumpre ? "✓ " : "○ "}{b.regra}{b.transicao ? " · transição" : b.adquirido ? " · direito adquirido" : ""}</Text>
               <Text style={s.p}>{b.fundamento}{b.coeficiente ? ` · ${String(b.coeficiente).replace(".", ",")}% de ${brl(b.media || 0)}` : ""}</Text>
               {!b.cumpre && b.falta ? <Text style={s.p}>Ainda não cumpre: falta {b.falta}</Text> : null}
+              {b.acrescimo_25 ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]} testID={`sal-ben-25-${i}`}>Inclui +25% por ajuda permanente: {brl(b.acrescimo_25)} (sem o acréscimo: {brl(b.valor_sem_acrescimo || 0)})</Text> : null}
             </View>
             <Text style={[s.benV, b.melhor && { color: colors.success }]}>{b.valor == null ? "—" : brl(b.valor)}</Text>
           </View>
