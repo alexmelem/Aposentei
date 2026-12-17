@@ -11467,6 +11467,95 @@ async def office_client_list(ctx=Depends(office_ctx)):
     return rows
 
 
+LIXEIRA_DIAS = 30
+
+
+class OfficeClientEdit(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    contact: str = Field(default="", max_length=120)
+    situation: str = Field(default="novo", max_length=60)
+
+
+async def _lixeira_purgar(office_id: str):
+    """Depois de 30 dias na lixeira, o cliente e o que era dele são apagados de vez."""
+    lim = now_utc() - timedelta(days=LIXEIRA_DIAS)
+    async for x in db.office_clients_lixeira.find({"office_id": office_id, "deleted_at": {"$lt": lim}}, {"_id": 0, "client_id": 1, "casos": 1}):
+        ids = [c["case_id"] for c in x.get("casos") or []]
+        await db.office_client_docs.delete_many({"office_id": office_id, "client_id": x["client_id"]})
+        await db.office_client_cnis.delete_many({"office_id": office_id, "client_id": x["client_id"]})
+        if ids:
+            await db.casos_trilhas.delete_many({"chave": f"o:{office_id}", "caso_id": {"$in": ids}})
+            await db.casos_planejamento.delete_many({"chave": f"o:{office_id}", "caso_id": {"$in": ids}})
+        await db.office_clients_lixeira.delete_one({"office_id": office_id, "client_id": x["client_id"]})
+
+
+@api.get("/office/clients/lixeira")
+async def office_client_lixeira(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _lixeira_purgar(ctx["office_id"])
+    rows = await db.office_clients_lixeira.find(_repo(ctx).f(), {"_id": 0, "client_id": 1, "name": 1, "contact": 1, "deleted_at": 1, "casos": 1}).sort("deleted_at", DESCENDING).to_list(300)
+    return [{"client_id": r["client_id"], "name": r.get("name"), "contact": r.get("contact"), "casos": len(r.get("casos") or []), "apagado_em": _aware(r["deleted_at"]).isoformat(),
+             "apaga_de_vez_em": (_aware(r["deleted_at"]) + timedelta(days=LIXEIRA_DIAS)).isoformat()} for r in rows]
+
+
+@api.put("/office/clients/{client_id}")
+async def office_client_edit(client_id: str, body: OfficeClientEdit, ctx=Depends(office_ctx)):
+    r = await db.office_clients.update_one(_repo(ctx).f({"client_id": client_id}), {"$set": {"name": body.name.strip(), "contact": body.contact.strip(), "situation": body.situation.strip(),
+                                                                                         "updated_at": now_utc(), "updated_by": ctx["user_id"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.post("/office/clients/{client_id}/duplicar")
+async def office_client_dup(client_id: str, ctx=Depends(office_ctx)):
+    """Cópia do cadastro e dos documentos da ficha (os arquivos são os mesmos, sem enviar de novo). Casos não são copiados."""
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    cid = f"oc_{uuid.uuid4().hex[:12]}"
+    await db.office_clients.insert_one(_repo(ctx).doc({"client_id": cid, "name": ((c.get("name") or "") + " (cópia)")[:120], "contact": c.get("contact") or "", "situation": c.get("situation") or "novo",
+                                                       "analysis": "" if ctx["role"] == "apoio" else c.get("analysis") or "", "created_by": ctx["user_id"], "created_at": now_utc(), "copia_de": client_id}))
+    n = 0
+    async for d in db.office_client_docs.find(_repo(ctx).f({"client_id": client_id, "deleted_at": None}), {"_id": 0}):
+        d.update({"doc_id": f"fd_{uuid.uuid4().hex[:12]}", "client_id": cid, "created_by": ctx["user_id"], "created_at": now_utc(), "copia_de": d["doc_id"]})
+        await db.office_client_docs.insert_one(d)
+        n += 1
+    return {"client_id": cid, "documentos": n}
+
+
+@api.delete("/office/clients/{client_id}")
+async def office_client_delete(client_id: str, ctx=Depends(office_ctx)):
+    """Vai para a lixeira por 30 dias, com os casos do cliente; dá para restaurar. Apoio não apaga."""
+    _no_apoio(ctx)
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    casos = await db.office_cases.find(_repo(ctx).f({"client_id": client_id}), {"_id": 0}).to_list(500)
+    await db.office_clients_lixeira.insert_one({**c, "casos": casos, "deleted_at": now_utc(), "deleted_by": ctx["user_id"]})
+    await db.office_cases.delete_many(_repo(ctx).f({"client_id": client_id}))
+    await db.office_clients.delete_one(_repo(ctx).f({"client_id": client_id}))
+    await db.audit_log.insert_one({"action": "cliente_lixeira", "office_id": ctx["office_id"], "client_id": client_id, "user_id": ctx["user_id"], "at": now_utc()})
+    return {"ok": True, "casos": len(casos), "dias": LIXEIRA_DIAS}
+
+
+@api.post("/office/clients/{client_id}/restaurar")
+async def office_client_restore(client_id: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    x = await db.office_clients_lixeira.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0})
+    if not x:
+        raise HTTPException(status_code=404, detail="not_found")
+    casos = x.pop("casos", None) or []
+    for k in ("deleted_at", "deleted_by"):
+        x.pop(k, None)
+    await db.office_clients.insert_one(x)
+    if casos:
+        await db.office_cases.insert_many(casos)
+    await db.office_clients_lixeira.delete_one(_repo(ctx).f({"client_id": client_id}))
+    await db.audit_log.insert_one({"action": "cliente_restaurado", "office_id": ctx["office_id"], "client_id": client_id, "user_id": ctx["user_id"], "at": now_utc()})
+    return {"ok": True, "casos": len(casos)}
+
+
 @api.get("/office/clients/{client_id}")
 async def office_client_get(client_id: str, req: Request, ctx=Depends(office_ctx)):
     sens = ctx["role"] in SENSITIVE_ROLES
@@ -22271,6 +22360,64 @@ async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
     return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha, "pasta": await _pasta_cliente(cid, ctx, docs, cn), "cliente": cli.get("name") or ""}
 
 
+@api.get("/office/painel-clientes")
+async def painel_clientes(ctx=Depends(office_ctx)):
+    """Painel do escritório: cada cliente com a melhor regra do planejamento, a data prevista e o que falta em cada caso."""
+    apoio = ctx["role"] == "apoio"
+    clientes = await db.office_clients.find(_repo(ctx).f(), {"_id": 0, "client_id": 1, "name": 1, "contact": 1}).sort("created_at", DESCENDING).to_list(300)
+    casos = await db.office_cases.find(_repo(ctx).f({"client_id": {"$ne": None}}), {"_id": 0, "case_id": 1, "title": 1, "client_id": 1}).sort("created_at", DESCENDING).to_list(150)
+    ids = [c["case_id"] for c in casos]
+    docs = {}
+    async for d in db.office_client_docs.find(_repo(ctx).f({"deleted_at": None}), {"_id": 0, "client_id": 1, "kind": 1, "problema": 1, "doc_id": 1}):
+        docs.setdefault(d["client_id"], []).append(d)
+    trilhas = {}
+    if ids:
+        async for t in db.casos_trilhas.find({"chave": f"o:{ctx['office_id']}", "caso_id": {"$in": ids}, "concluido": {"$ne": True}}, {"_id": 0, "caso_id": 1, "codigo": 1, "etapa_atual": 1}):
+            trilhas.setdefault(t["caso_id"], []).append(t)
+    sem = asyncio.Semaphore(6)
+
+    async def plano(c):
+        async with sem:
+            try:
+                return await _plan_saida({"chave": f"o:{ctx['office_id']}", "caso_id": c["case_id"], "office_id": ctx["office_id"], "user_id": ctx["user_id"]})
+            except Exception as e:
+                logger.warning("painel_clientes plano %s: %s", c["case_id"], e)
+                return None
+    planos = await asyncio.gather(*[plano(c) for c in casos])
+    rot = {"inicio": "Início", "meio": "Meio", "fim": "Fim"}
+    por_cli = {}
+    for c, o in zip(casos, planos):
+        melhor = None
+        falta = []
+        if o and not o.get("falta"):
+            al = o.get("alvo") or {}
+            if al.get("regra"):
+                melhor = {"regra": al["regra"], "data": al.get("data"), "valor": al.get("valor"), "cenario": al.get("cenario_nome"), "escolhida": True}
+            else:
+                r0 = max((r for r in o["resultados"] if r.get("maior")), key=lambda r: r["maior"].get("valor") or 0, default=None)
+                if r0:
+                    m = r0["maior"]
+                    melhor = {"regra": m["regra"], "data": m["data"], "valor": m.get("valor"), "cenario": r0.get("nome"), "escolhida": False}
+            if not melhor:
+                falta.append("Nenhuma regra cumprida nos cenários: revise o planejamento")
+            if o.get("sem_salarios"):
+                falta.append("Lançar os salários de contribuição")
+        elif o:
+            falta.append("Informar " + ", ".join(o["falta"]) + " em Tempo de contribuição")
+        if apoio and melhor:
+            melhor = {"regra": None, "data": melhor["data"], "valor": None, "cenario": None, "escolhida": melhor["escolhida"]}
+        por_cli.setdefault(c["client_id"], []).append({"case_id": c["case_id"], "titulo": c.get("title") or "Caso", "melhor": melhor, "falta": falta,
+                                                       "servicos": [{"codigo": t["codigo"], "etapa": rot.get(t.get("etapa_atual") or "inicio", "Início")} for t in trilhas.get(c["case_id"], [])]})
+    out = []
+    for cl in clientes:
+        ck = _ficha.checklist(docs.get(cl["client_id"], []), False)
+        docs_falta = [x["nome"] for x in ck["itens"] if x["obrigatorio"] and x["status"] in ("pendente", "ilegivel")]
+        cs = por_cli.get(cl["client_id"], [])
+        out.append({"client_id": cl["client_id"], "nome": cl.get("name") or "", "contato": cl.get("contact") or "", "casos": cs, "documentos_faltando": docs_falta,
+                    "pendencias": len(docs_falta) + sum(len(x["falta"]) + len(x["servicos"]) for x in cs) + (0 if cs else 1)})
+    return {"clientes": out, "apoio": apoio}
+
+
 @api.get("/office/clients/{cid}/resumo")
 async def ficha_resumo(cid: str, ctx=Depends(office_ctx)):
     """Ficha do cliente em um lugar: casos, serviços em andamento (trilhas), quantidade de documentos e cartas/documentos enviados."""
@@ -24753,6 +24900,8 @@ async def _pedido(token: str) -> dict:
     p = await db.doc_pedidos.find_one({"token": token, "cancelado_em": None}, {"_id": 0})
     if not p or _aware(p["expira_em"]) < now_utc():
         raise HTTPException(status_code=404, detail="link_invalido_ou_expirado")
+    if p.get("client_id") and not await db.office_clients.find_one({"office_id": p["office_id"], "client_id": p["client_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="link_invalido_ou_expirado")  # cliente na lixeira
     return p
 
 
@@ -24866,6 +25015,8 @@ async def _pasta_link_valido(token: str) -> dict:
     x = await db.pasta_links.find_one({"token": token}, {"_id": 0})
     if not x or x.get("revogado_em") or _aware(x["expira_em"]) <= now_utc():
         raise HTTPException(status_code=404, detail="link_vencido")
+    if not await db.office_clients.find_one({"office_id": x["office_id"], "client_id": x["client_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="link_vencido")  # cliente na lixeira: a pasta deixa de abrir
     return x
 
 

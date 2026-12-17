@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the new office client panel (GET /api/office/painel-clientes and the PainelClientes UI in Início/Carteira) at 390px and 1920px. Also checked that the preview is up to date: it shows the new panel, the 'Avançar' button in the trilha and the 'Ficha do cliente' card. Backend: 11 of 11 pytest checks pass. A case with Tempo de contribuição filled returns the best rule ('Aposentadoria por idade', 03/2031, R$ 1.621,00, scenario 'Parar de contribuir agora', escolhida=false). A saved alvo returns escolhida=true. A case with no data returns 'Informar data de nascimento, sexo, períodos de contribuição em Tempo de contribuição'. A client with no case gets +1 pendência, and the pendências total adds up correctly. The apoio role gets regra, valor and cenario as null with the data kept. Offices are isolated from each other, and a request without login gets 401/403. Frontend: the panel renders, search works, the 3 filters work, a 'Nenhum cliente encontrado.' message shows when nothing matches, the pill/best-rule block/missing items/documents show, the desktop grid has 3 columns, and the 'Abrir caso' button works (44px). The apoio view hides the rule and value. BUG: the in-progress service shows the raw slug 'planejamento-previdenciario' in both the panel ('Concluir planejamento-previdenciario (etapa Meio)') and the Ficha do cliente card. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/painel-clientes", "issue": "servicos[] only has {codigo, etapa} with no 'nome'. Codes outside the frontend catalog (e.g. planejamento-previdenciario) show up as raw slugs. _cat_item in /office/clients/{cid}/resumo also falls back to the slug for this code."},
+      {"endpoint": "GET /api/office/painel-clientes", "issue": "'melhor' falls back to the first scenario that has a 'maior' (the order of the cenarios config), not the best rule across all scenarios."},
+      {"endpoint": "GET /api/office/painel-clientes", "issue": "Cases are capped at 150 and clients at 300. If an office has more than 150 cases, clients whose cases fall outside the cap show 'Sem caso aberto' and get a false +1 pendência."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelClientes servicos row + ResumoCliente Serviços", "issue": "Shows the raw slug 'planejamento-previdenciario' instead of 'Planejamento Previdenciário'. NOMES is built only from CATALOGO_SERVICOS_APOSENTEI; it should also merge ATALHOS from src/catalogoUnificado.ts (which has planejamento-previdenciario, BPC and similar). Reference: /app/frontend/src/components/office/PainelClientes.tsx:9, /app/frontend/src/components/office/ResumoCliente.tsx:8", "testID": "painel-caso-{case_id} / resumo-servico-planejamento-previdenciario", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Panel card tap", "issue": "Tapping a client card (painel-cliente-{id}-abrir) only switches to the Clientes tab. It does not open that client's Ficha, so the user has to find the client again.", "affected_testIDs": ["painel-cliente-{id}-abrir"]},
+      {"flow": "Panel 'Abrir caso'", "issue": "'Abrir caso' only switches to the Casos tab. The 'Cliente do caso' chip is not preselected for that client.", "affected_testIDs": ["painel-cliente-{id}-novo-caso"]},
+      {"flow": "Opening a service from Serviços", "issue": "A trilha document is only created on the first successful 'Avançar'. A case opened for a service (e.g. Restituição...) does not show 'Concluir ... (etapa Início)' in the panel until then."}
+    ],
+    "design_issues": [
+      {"screen": "Painel dos clientes", "issues": ["Pill text is 12px (pendência(s)), which is small for this senior-oriented app. Use fontSize.sm.", "At 390px the bottom tab bar cuts the 5th tab ('C...'). Probably pre-existing."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter337_painel_clientes.py", "/app/test_reports/pytest/iter337.xml"],
+  "action_items": [
+    "Show readable service names in PainelClientes and ResumoCliente: merge ATALHOS (catalogoUnificado.ts) into NOMES, or return 'nome' from the backend with a fallback to the unified catalog.",
+    "Optional: when tapping a panel client card, open that client's ficha; when tapping 'Abrir caso', preselect the client in Casos.",
+    "Optional: compute 'melhor' as the best (earliest or highest) rule across all scenarios, or rename the label to show it comes from the first scenario.",
+    "Optional: remove the 150-case cap mismatch so clients don't get a false 'Sem caso aberto'."
+  ],
+  "critical_code_review_comments": [
+    "painel_clientes runs _plan_saida for every case (max 6 in parallel). With many cases and BCB series calls, latency may grow; consider caching.",
+    "Apoio masking is correct: regra, valor and cenario are null and data is kept."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter337_painel_clientes.py"],
+  "success_rate": {"backend": "100%", "frontend": "90%"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py setup (TEST_ owner, apoio and another office) plus TEST_Painel Ana/Bruno/Carla clients and cases. Removed with 'clean'.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python /app/backend/tests/ui_setup_iter336_apoio.py setup', then 'pytest -n 0 tests/test_iter337_painel_clientes.py', then 'clean'. For web login, set localStorage inss_facil_token to JSON.stringify(token) (the value must be JSON-encoded). Login for test_owner_desat returns session_token."
+}

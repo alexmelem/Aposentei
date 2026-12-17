@@ -6,6 +6,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, getToken } from "@/src/utils/api";
 import { FuncaoCard } from "@/src/components/funcoes/FuncaoCard";
 import { FichaCliente } from "@/src/components/office/FichaCliente";
+import { AcoesCliente, LixeiraClientes } from "@/src/components/office/AcoesCliente";
 
 const ETAPAS = ["Cadastro", "Documentos", "Cálculo", "Pedido"] as const;
 const FILTROS = ["Todos", "Com serviço", "Sem caso"] as const;
@@ -21,7 +22,7 @@ function etapa(funcoes: any[]): number {
 const iniciais = (n: string) => n.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
 /** Aba Clientes (perfis profissionais): cada cliente em um cartão com contato rápido e a ficha com etapas e serviços feitos. */
-export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { clients: any[]; onCadastrar: () => void; onAbrirCaso: (c: any) => void }) {
+export function ClientesServicos({ clients, onCadastrar, onAbrirCaso, podeApagar, onMudou }: { clients: any[]; onCadastrar: () => void; onAbrirCaso: (c: any) => void; podeApagar: boolean; onMudou: (msg: string) => void }) {
   const [d, setD] = useState<any>(null);
   const [tok, setTok] = useState("");
   const [q, setQ] = useState("");
@@ -51,6 +52,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { client
         <View style={{ flex: 1 }}><Text style={s.h1}>Clientes</Text><Text style={s.p}>{clients.length} cadastrado(s)</Text></View>
         <Pressable testID="clientes-novo" onPress={onCadastrar} style={s.novo} accessibilityRole="button"><MaterialCommunityIcons name="account-plus-outline" size={20} color={colors.onBrandPrimary} /><Text style={s.novoT}>Novo</Text></Pressable>
       </View>
+      {podeApagar ? <LixeiraClientes onMudou={onMudou} /> : null}
       {clients.length ? (<>
         <View style={s.busca}>
           <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
@@ -95,6 +97,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { client
             </View>
             {on ? (
               <View style={{ gap: spacing.md }} testID={`clientes-${c.client_id}-ficha`}>
+                <AcoesCliente c={c} podeApagar={podeApagar} onMudou={onMudou} />
                 <View style={s.steps}>
                   {ETAPAS.map((e, i) => (
                     <View key={e} style={s.step}>

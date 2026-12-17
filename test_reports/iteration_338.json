@@ -1,0 +1,41 @@
+{
+  "summary": "Iter338: client CRUD (edit, duplicate with documents, delete to a 30-day lixeira, restore, purge) and the apoio role. Backend: 14 of 15 pytest checks pass. Edit returns 404 for another office's client and 422 for a name shorter than 2 characters. Duplicate names the copy '<nome> (cópia)', keeps the contact, copies only active ficha documents (2 of 2; the deleted one is skipped), and copies no cases. When apoio duplicates, the analysis is not copied. Delete moves the client and its cases to the lixeira, and they disappear from /office/clients, /office/cases, /office/painel-clientes and GET by id. apoio gets 403 on delete, lixeira and restore. The lixeira shows apaga_de_vez_em = apagado_em + 30 days. Items older than 30 days are purged, documents included. Restore brings back the client, analysis, cases and documents; a second restore returns 404, and another office gets 404. The failing check: a public pasta link (/api/pasta/p/{token}) created before the delete still lists the documents of a client in the lixeira. Frontend at 390px and 1920px: search by name and by contact works (accents ignored), Novo is visible, the Editar/Duplicar/Apagar buttons are 44px tall, edit saves and persists, duplicate shows office-msg and the copy appears, Cancelar closes the confirmation, Apagar removes the client, the lixeira lists it with the date, and Restaurar brings it back. apoio sees Editar and Duplicar but not Apagar or Lixeira. No page errors. Deprecated packages: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/pasta/p/{token} (and the doc download behind it)", "issue": "After DELETE /office/clients/{id}, active share links of that client still work (200) and list its documents. The docs stay in office_client_docs and _pasta_link_valido/_pasta_link_filtro do not check that the client still exists in office_clients. A client in the lixeira keeps exposing files publicly for up to 30 days. Ref: server.py:25012-25045. Fix: in _pasta_link_valido, return 404 if the client is not in office_clients (or revoke the links in office_client_delete and reactivate them on restore if wanted). Also check the client document-request/upload link flows (server.py ~23821, ~26987) for a trashed client."},
+      {"endpoint": "_lixeira_purgar", "issue": "Purge deletes office_client_docs records but not the stored files, case_events, documents (case docs) or pasta_links of the purged client. Files of copies share storage_path with the original, so deleting files later must count references."},
+      {"endpoint": "ui_setup_iter336_apoio.py clean", "issue": "The clean mode does not remove office_clients_lixeira or pasta_links for the TEST office. I cleaned them manually this run."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AcoesCliente edit (mobile 390px)", "issue": "After Salvar, the success message 'Cadastro atualizado.' (office-msg) renders at the top of the page, off-screen (rect top=-552). The user gets no visible feedback because the form just closes. Duplicate and delete work because the list remounts. Fix: show feedback inline in AcoesCliente, or scroll to the top or use a toast.", "testID": "office-msg", "priority": "LOW"},
+      {"component": "FichaCliente / Pasta do cliente", "issue": "After editing the name, the 'Pasta do cliente' block in the open card still shows the old name until reload (FichaCliente is not refetched).", "testID": "clientes-{id}-ficha", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Clientes", "issues": ["Duplicate, delete and restore clear the search text and collapse the open card and the lixeira panel, because ClientesServicos is keyed by clients.length and remounts. Acceptable, but the search is lost."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter338_clientes_crud.py", "/app/test_reports/pytest/pytest_iter338.xml"],
+  "action_items": [
+    "Block public pasta links (and doc downloads) for clients in the lixeira: check office_clients in _pasta_link_valido, or revoke the links on delete.",
+    "Make the edit success feedback visible on mobile (inline message in AcoesCliente or a toast).",
+    "Refresh FichaCliente/Pasta after editing the name (optional).",
+    "Extend ui_setup_iter336_apoio.py clean to delete office_clients_lixeira and pasta_links for the TEST offices."
+  ],
+  "critical_code_review_comments": [
+    "office_client_delete/restore are not atomic (insert, then delete_many, then delete_one). A failure halfway can duplicate or lose data. Low risk, but consider a transaction or ordering with idempotency.",
+    "Duplicating does not copy office_client_cnis (the CNIS reading). The copied CNIS doc keeps leitura_ficha, but the ficha timeline needs office_client_cnis, so the copy shows no timeline until it is read again. This may be intended.",
+    "Duplicating bypasses no limits today (office_client_create has no plan limit either). Fine for now."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter338_clientes_crud.py"],
+  "success_rate": {"backend": "93% (14/15)", "frontend": "100% of the requested flows work; 2 low-priority UX issues"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py setup/clean (TEST_i336 owner, apoio and another office). Test docs were inserted directly into office_client_docs for the TEST office. Everything was cleaned, including office_clients_lixeira, pasta_links and the TEST audit entries. No real data was touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python /app/backend/tests/ui_setup_iter336_apoio.py setup', then 'pytest -n 0 tests/test_iter338_clientes_crud.py', then 'clean'. Also delete office_clients_lixeira and pasta_links for the TEST office_ids. For web, set localStorage inss_facil_token = JSON.stringify(token) and open /escritorio > office-tab-Clientes.",
+  "rca_of_issue": "Pasta link leak: office_client_delete moves only office_clients and office_cases to the lixeira. office_client_docs and pasta_links stay untouched, and the public pasta endpoint filters only on office_id, client_id and deleted_at of the docs, never on the client's existence."
+}

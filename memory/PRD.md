@@ -912,3 +912,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Topo: azul-marinho #1B2A44 com filete amarelo #F2C230; em telas largas o título mostra APOSENT+EI! (amarelo).
 - Trilha: botões de etapa dizem só 'Avançar' (sem nome da etapa).
 - Apoio: consulta/cadastra clientes, vê serviços sem resultados; Ficha do cliente (GET /api/office/clients/{cid}/resumo): casos, serviços em andamento, documentos, cartas enviadas (e-mail e WhatsApp).
+- Clientes: editar, duplicar (cadastro+documentos), apagar → lixeira 30 dias com restaurar (apoio não apaga); links públicos de cliente na lixeira deixam de abrir.

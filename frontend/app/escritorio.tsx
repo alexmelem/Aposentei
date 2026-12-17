@@ -262,7 +262,8 @@ export default function Escritorio() {
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
-          {tab === "Clientes" ? <ClientesServicos key={cases.length} clients={clients} onCadastrar={() => setNovoCli(true)}
+          {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}`} clients={clients} onCadastrar={() => setNovoCli(true)}
+            podeApagar={d.role !== "apoio"} onMudou={(t) => { setMsg({ ok: !/Não foi/.test(t), t }); load(); }}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
           {tab === "Casos" ? <View style={styles.card} testID="office-cases">
             <Text style={styles.h}>Casos (acervo com versões)</Text>

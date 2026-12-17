@@ -4,8 +4,9 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { CATALOGO_SERVICOS_APOSENTEI } from "@/src/screens/AposenteiTelaServicosTrilha";
+import { ATALHOS } from "@/src/catalogoUnificado";
 
-const NOMES: Record<string, string> = Object.fromEntries(CATALOGO_SERVICOS_APOSENTEI.map((x) => [x.slug, x.nome]));
+const NOMES: Record<string, string> = Object.fromEntries([...ATALHOS, ...CATALOGO_SERVICOS_APOSENTEI].map((x) => [x.slug, x.nome]));
 const data = (s?: string | null) => (s ? new Date(s).toLocaleDateString("pt-BR") : "");
 
 /** Resumo da ficha do cliente: casos, serviços em andamento, documentos e cartas enviadas. */
@@ -66,5 +67,5 @@ const s = StyleSheet.create({
   erro: { fontSize: fontSize.sm, color: colors.error },
   linha: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, paddingVertical: spacing.xs, borderTopWidth: 1, borderTopColor: colors.border },
   pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  pillT: { fontSize: 12, fontWeight: "800" },
+  pillT: { fontSize: 14, fontWeight: "800" },
 });
