@@ -43,7 +43,7 @@ async def repasse(caminho: str, request: Request, x_relay_token: str = Header(""
 
 @app.get("/djen/saude")
 async def djen_saude():
-    return {"ok": True, "versao": 2}  # versão 2: segue o redirecionamento 308 do CNJ
+    return {"ok": True, "versao": 3}  # versão 3: segue o 308 do CNJ e pede JSON (sem User-Agent de navegador)
 
 
 @app.get("/djen/{caminho:path}")
@@ -54,7 +54,8 @@ async def djen(caminho: str, request: Request, x_relay_token: str = Header("")):
     if not caminho.startswith("api/v1/comunicacao") or ".." in caminho:
         raise HTTPException(status_code=400, detail="caminho")
     async with httpx.AsyncClient(timeout=30, follow_redirects=True, max_redirects=3) as c:  # o CNJ às vezes responde 308; segue só dentro do CNJ
-        r = await c.get(f"{CNJ}/{caminho}", params=dict(request.query_params), headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        # sem "Mozilla" no User-Agent: com ele o CNJ manda para a página do navegador PJe (HTML) em vez do JSON
+        r = await c.get(f"{CNJ}/{caminho}", params=dict(request.query_params), headers={"Accept": "application/json", "User-Agent": "AposenteiDJEN/1.0 (+https://aposenteiapp.com.br)"})
     if not str(r.url).startswith(CNJ):
         raise HTTPException(status_code=502, detail="redirecionamento_fora_do_cnj")
     return Response(content=r.content, status_code=r.status_code, media_type=r.headers.get("content-type", "application/json"))

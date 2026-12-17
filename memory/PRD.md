@@ -917,3 +917,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - DJEN: proxy DJEN_PROXY_URL opcional; repasse VPS via /em/djen (script atualizado, precisa subir na VPS); celular como reserva. Android: digital só Google Play (MODO google), serviços da equipe via Asaas (compraEquipe). PaginaCard chave grande.
 - DJEN: mensagens internas (proxy/IP/celular diário) removidas da tela; só aviso neutro para tocar em Buscar agora. Botão: servidor primeiro, celular como reserva. Prazo idempotente.
 - DJEN_RELAY_URL = endpoint completo /djen/api/v1/comunicacao (token fallback EMENSAGERIA_RELAY_TOKEN). Repasse VPS responde /djen/saude 200, mas consulta retorna 308 do CNJ: relay v2 (follow_redirects) precisa ser instalado na VPS.
+- Aviso 3 dias: _djen_aviso_3dias (e-mail + aviso no app, uma vez, campo aviso3d_em). Relay v3: UA não-navegador (CNJ redirecionava p/ HTML PJe com Mozilla).

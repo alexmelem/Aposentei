@@ -134,7 +134,10 @@ async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) 
         if r.status_code >= 500:
             continue
         if r.status_code == 200:
-            return r.json()
+            try:
+                return r.json()
+            except ValueError:  # página HTML no lugar do JSON (repasse antigo ou CNJ mandou para o navegador PJe)
+                raise PermissionError("djen_repasse: resposta sem JSON")
     raise ConnectionError("djen_indisponivel")
 async def coletar(oab: Oab, de: date, ate: date) -> tuple:
     vistos = {}

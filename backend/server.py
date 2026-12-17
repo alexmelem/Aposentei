@@ -28724,10 +28724,38 @@ async def _crm_lembretes_uma_vez():
         await db.office_crm_tarefas.update_one({"tarefa_id": t["tarefa_id"]}, {"$set": {"avisado_em": now_utc()}})
 
 
+async def _djen_aviso_3dias():
+    """Prazos vindos do diário (DJEN): e-mail e aviso no app ao advogado responsável 3 dias antes do vencimento, uma vez só."""
+    hoje = datetime.now(TZ).date()
+    ini = datetime.combine(hoje + timedelta(days=1), datetime.min.time(), tzinfo=TZ).astimezone(timezone.utc)
+    fim = datetime.combine(hoje + timedelta(days=4), datetime.min.time(), tzinfo=TZ).astimezone(timezone.utc)
+    async for t in db.office_crm_tarefas.find({"origem": "djen", "feito": False, "apagada_em": None, "aviso3d_em": None, "prazo": {"$gte": ini, "$lt": fim}}, {"_id": 0}).limit(500):
+        quando = _aware(t["prazo"]).astimezone(TZ)
+        faltam = (quando.date() - hoje).days
+        txt = f"{t['titulo']}: vence em {faltam} dia(s), {quando.strftime('%d/%m/%Y')}."
+        with suppress(Exception):
+            await _notify(t["responsavel"], "Prazo do diário chegando", txt, "info")
+        u = await db.users.find_one({"user_id": t["responsavel"]}, {"_id": 0, "email": 1, "name": 1})
+        if u and u.get("email"):
+            try:
+                await send_email(to=u["email"], subject=f"Prazo em {faltam} dia(s): {t['titulo']}",
+                                 html=f"<p>Olá{(', ' + _esc(u.get('name') or '')) if u.get('name') else ''}.</p><p>O prazo <b>{_esc(t['titulo'])}</b>"
+                                      f"{(' do processo ' + _esc(t.get('processo') or '')) if t.get('processo') else ''}, criado a partir de uma publicação do DJEN, "
+                                      f"vence em <b>{quando.strftime('%d/%m/%Y')}</b> (faltam {faltam} dia(s)).</p><p>Abra o app &gt; CRM &gt; Tarefas e prazos para conferir.</p>")
+            except Exception as e:
+                logger.warning("aviso 3 dias DJEN falhou %s: %s", t["tarefa_id"], e)
+                if int(t.get("aviso3d_falhas") or 0) < 4:
+                    await db.office_crm_tarefas.update_one({"tarefa_id": t["tarefa_id"]}, {"$inc": {"aviso3d_falhas": 1}})
+                    continue
+        await db.office_crm_tarefas.update_one({"tarefa_id": t["tarefa_id"]}, {"$set": {"aviso3d_em": now_utc()}})
+
+
 async def _crm_lembretes_loop():
     while True:
         with suppress(Exception):
             await _crm_lembretes_uma_vez()
+        with suppress(Exception):
+            await _djen_aviso_3dias()
         with suppress(Exception):
             await _obrig_lembrar()
         with suppress(Exception):
