@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { Segmentado } from "@/src/components/ui/Abas";
 import { BarraInferior } from "@/src/components/BarraInferior";
+import { TourEscritorio } from "@/src/components/office/TourEscritorio";
 import { ProcessoCaso } from "@/src/components/office/ProcessoCaso";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -92,7 +93,7 @@ export default function Escritorio() {
   const [voltarServicos, setVoltarServicos] = useState(false);  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
   const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
-  const { perfil: perfilParam, servico: servicoParam, aba: abaParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string }>();
+  const { perfil: perfilParam, servico: servicoParam, aba: abaParam, tour: tourParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string; tour?: string }>();
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (abaParam && (TABS as readonly string[]).includes(abaParam)) setTab(abaParam as Aba); }, [abaParam]);  // atalho do menu da esquerda
   const { user: eu } = useAuth() as any;
@@ -162,8 +163,8 @@ export default function Escritorio() {
     setRecentes(n); AsyncStorage.setItem("acesso_rapido", JSON.stringify(n)).catch(() => {});
   };
   const irArea = (nome: string) => { setFichaCli(null); usar(nome); setTab(areas.find(([n]) => n === nome)![2][0]); };
-  const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: "Início do app", icone: "home-outline", testID: "office-tab-app" }, ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` })),
-    { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais" }]} ativa={atual?.[0]}
+  const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: lado ? "Início do app" : "App", icone: "home-outline", testID: "office-tab-app" }, { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais" },
+    ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={atual?.[0]}
     aoTrocar={(nome) => { if (nome === "__app") router.replace("/(tabs)" as any); else if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
   // sem espaço ainda (tela de criar o escritório): o computador mantém o menu da esquerda do app
   const menuApp = <BarraInferior lateral areas={[["/(tabs)", "Início", "home-outline"], ["/(tabs)/documentos", "Documentos", "folder-outline"], ["/comecar", "Estou começando", "map-marker-path"], ["/(tabs)/profile", "Conta", "account-outline"]].map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `office-menu-app-${rotulo}` }))}
@@ -194,6 +195,7 @@ export default function Escritorio() {
             <PrimaryButton testID="office-assento-tentar" title="Tentar de novo" onPress={() => { setRk((x: number) => x + 1); load(); }} />
           </View>
         ) : null}
+        {d && !faltaEspaco ? <TourEscritorio uid={eu?.user_id} forcar={tourParam === "1"} onAba={(a) => { setFichaCli(null); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
         {d && !faltaEspaco && tab === "Carteira" ? (
           <View style={styles.rapido} testID="office-acesso-rapido">
             <Text style={styles.rapidoT}>Acesso rápido</Text>

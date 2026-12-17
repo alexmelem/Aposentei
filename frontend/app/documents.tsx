@@ -1,3 +1,4 @@
+import { DocLampada } from "@/src/components/DocLampada";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GuiaDocs } from "@/src/components/servico/GuiaUso";
 import { AiNotice } from "@/src/components/AiNotice";
@@ -169,6 +170,7 @@ export default function Documents() {
             ))}
           </View>
         ))}
+        <DocLampada kind={kind} nome={KINDS.find((k) => k.key === kind)?.label} testID={`doc-lampada-${kind}`} />
         <Text style={styles.label}>2. Envie o documento</Text>
         {busy ? (
           <View style={styles.busy} testID="doc-busy"><ActivityIndicator size="large" color={colors.brandPrimary} /><Text style={styles.busyText}>{busy}</Text></View>

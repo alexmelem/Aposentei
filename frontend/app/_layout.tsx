@@ -100,7 +100,7 @@ function Gate() {
   useEffect(() => {
     if (loading) return;
     const inAuth = segments[0] === "(auth)";
-    const isPublic = ["fontes", "convite", "teste", "gratis", "govbr", "campanha", "parceiro-convite"].includes(segments[0] as string);  // gratis: serviços sem conta reunidos
+    const isPublic = ["fontes", "convite", "teste", "gratis", "govbr", "campanha", "parceiro-convite", "convite-cliente"].includes(segments[0] as string);  // gratis: serviços sem conta reunidos
     // tela inicial e análise preliminar grátis sem cadastro; o cadastro é pedido no resultado ou ao contratar
     const visitante = !user && ((segments[0] === "(tabs)" && (!segments[1] || segments[1] === "index")) || (segments[0] === "(onboarding)" && segments[1] === "quiz") || segments[0] === "servico" || segments[0] === "perfil-inicial" || segments[0] === "previa" || segments[0] === "ilimitado");
     const inAdmin = segments[0] === "admin";
@@ -128,6 +128,7 @@ function Gate() {
     }
     else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
       if (t) { AsyncStorage.multiRemove(["convite_pendente", "convite_email"]); router.replace(`/convite/${t}` as any); }
+      else if (depois?.startsWith("/convite-cliente/")) { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }  // convite do escritório: aceita antes de escolher perfil
       else if (user.role !== "admin" && !(user as any).perfil_inicial && !staff) router.replace("/perfil-inicial" as any);  // primeiro o perfil (o destino guardado segue depois)
       else if (depois && user.role !== "admin" && profileOk(user)) { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }
       else if (depois && user.role !== "admin") router.replace("/complete-phone" as any);  // guarda o destino até completar o cadastro

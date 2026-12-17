@@ -32,7 +32,7 @@ export function BarraInferior({ areas, ativa, aoTrocar, lateral }: { areas: Area
         return (
           <Pressable key={a.id} testID={a.testID} onPress={() => aoTrocar(a.id)} style={areas.length > 4 ? [s.itemRol, { width: larg }] : s.item} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} accessibilityLabel={a.rotulo}>
             <MaterialCommunityIcons name={a.icone as any} size={26} color={on ? colors.brandPrimary : colors.muted} />
-            <Text style={[s.rotulo, on && s.on]} numberOfLines={1}>{a.rotulo}</Text>
+            <Text style={[s.rotulo, areas.length > 4 && { fontSize: 12 }, on && s.on]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{a.rotulo}</Text>
             <View style={[s.traco, !on && { backgroundColor: "transparent" }]} />
           </Pressable>
         );

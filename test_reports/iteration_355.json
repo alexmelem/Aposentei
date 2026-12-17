@@ -1,0 +1,45 @@
+{
+  "summary": "Iter355: tested the client invite (create/view/accept/scope), the office bottom bar at 390px, the first-time office tour, the client sheet invite card, the /convite-cliente/<token> page (logged out → PIN login → back → accept → cliente-inicio) and the document lamp. Backend 11/11 passed, with a real e-mail to delivered@resend.dev (202 Accepted from the e-mail provider). All 6 requested frontend flows passed. A few minor UX and integration gaps are listed below.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/clients and GET /api/office/clients/{id}", "issue": "The _CLIENT_PUBLIC projection hides transf_id and cliente_user_id, so the office cannot see in the client list or the sheet that the client accepted the invite."},
+      {"endpoint": "POST /api/office/clients/{id}/convite", "issue": "Nothing stops a new invite after the client is already linked. If another account accepts it, office_clients.transf_id is overwritten and the old transfer stays 'vinculada' (still shared, but orphaned). There is also no per-client e-mail throttle, only 50 invites per office per day."},
+      {"endpoint": "POST /api/convite-cliente/{token}/aceitar", "issue": "Nothing stops the inviting office's own owner or member from accepting their own client invite."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ConviteCliente", "issue": "On web, when navigator.share is not available, 'Compartilhar' does nothing and shows no message (the Share.share error is swallowed). Fall back to copying the link and showing 'Link copiado'.", "testID": "convite-compartilhar", "priority": "low"},
+      {"component": "convite-cliente/[token]", "issue": "After convite-entrar → PIN login, the invite page shows up twice in the stack (two convite-aceitar elements in the DOM). Back takes the user to the same page again.", "testID": "convite-aceitar", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Escritório ficha after the client accepts", "issue": "The sheet still offers 'Gerar convite' and shows no 'cliente vinculado' status.", "affected_testIDs": ["convite-cliente", "convite-gerar"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio tour", "issues": ["Step 5 selects the Calendário tab, but the scrollable bottom bar does not scroll it into view, so the highlighted area is not visible in the bar at 390px.", "Step 6 'Créditos e adicionais' does not highlight or scroll to the Adicionais button; it stays on Calendário."]},
+      {"screen": "/documents", "issues": ["When 'Outro tipo de documento' is expanded, the lamp is drawn below the whole list of types, far from the selected chip. The button label does not name the document (the name is only in accessibilityLabel)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter355_convite_cliente.py", "/app/backend/tests/ui_setup_iter355_convite.py", "/app/test_reports/pytest/pytest_iter355.xml"],
+  "action_items": [
+    "Optional: show the link status in the client sheet (expose transf_id/cliente_user_id or a 'vinculado' flag) and hide or confirm 'Gerar convite' when the client is already linked.",
+    "Optional: on accept, refuse when the user is the inviting office's owner or member. On a re-invite, do not silently orphan the previous transfer.",
+    "Optional: web fallback for 'Compartilhar' (copy the link and show a message).",
+    "Optional: when the tour changes tab, scroll the bottom bar to that tab. On step 6, highlight Adicionais.",
+    "Optional: after a login that returns to /convite-cliente, avoid the duplicate stack entry (use replace instead of push to /pin, or dismiss)."
+  ],
+  "critical_code_review_comments": [
+    "The e-mail template is OK: absolute https link to the app's own domain, client name and office name are escaped, no form or input, and the footer names Aposentei!. The route ignores to/html/subject sent in the body (verified).",
+    "The second accept returns 404 CC-01, because _convite_valido runs before the atomic update. The 409 CC-02 path only runs in a race. Both are acceptable.",
+    "In _layout.tsx, isPublic includes convite-cliente and apos_login is handled before the perfil-inicial redirect, so a new consumer reaches the accept screen correctly."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter355_convite_cliente.py (new)", "/app/backend/tests/ui_setup_iter355_convite.py (new)"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "100% of the requested flows (6/6); minor UX notes only"},
+  "seed_data_creation": "TEST_i355 users, offices, clients, invites and transfers were created and removed (backend fixture teardown and ui_setup_iter355_convite.py clean). Real accounts were not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI setup: python /app/backend/tests/ui_setup_iter355_convite.py setup | ack | clean (state in /tmp/iter355_ui.json). Web token: localStorage inss_facil_token = JSON.stringify(token). New consumer accounts get the PrivateAppAck modal ('private-ack'). Run 'ack' to skip it.",
+  "rca_of_issue": ""
+}

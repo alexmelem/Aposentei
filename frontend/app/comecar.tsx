@@ -36,6 +36,7 @@ export default function Comecar() {
             <Pressable testID={`comecar-ir-${i + 1}`} onPress={() => router.push(p.ir)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{p.acao}</Text></Pressable>
           </View>
         ))}
+        <Pressable testID="comecar-tour" onPress={() => router.push({ pathname: "/escritorio", params: { tour: "1" } } as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Ver o tour no Escritório</Text></Pressable>
         <Pressable testID="comecar-escritorio" onPress={() => router.push("/escritorio" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Ir ao Escritório</Text></Pressable>
       </ScrollView>
     </View>

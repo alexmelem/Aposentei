@@ -19127,6 +19127,88 @@ async def transferencia_devolutiva(transf_id: str, body: DevolutivaIn, ctx=Depen
     return _iso_all(d)
 
 
+# ---------------------------------------------------------------- Convite do cliente: link que cadastra e liga ao escritório, sem código
+@api.post("/office/clients/{client_id}/convite")
+async def convite_cliente_criar(client_id: str, ctx=Depends(office_ctx)):
+    """Gera o link (vale 14 dias) e, se o cadastro tiver e-mail, envia ao cliente. Ao aceitar, ele compartilha documentos e relatório do caso."""
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0, "name": 1, "contact": 1, "email": 1})
+    if not cli:
+        raise HTTPException(status_code=404, detail="not_found")
+    if await db.convites_cliente.count_documents({"office_id": ctx["office_id"], "criado_em": {"$gt": now_utc() - timedelta(hours=24)}}) >= 50:
+        raise HTTPException(status_code=429, detail={"codigo": "CC-03", "texto": "Limite de convites do dia atingido."})
+    tok = pysecrets.token_urlsafe(24)
+    await db.convites_cliente.insert_one({"token": tok, "office_id": ctx["office_id"], "client_id": client_id, "por": ctx["user_id"], "status": "aberto",
+                                          "criado_em": now_utc(), "expira_em": now_utc() + timedelta(days=14)})
+    base = PUBLIC_BASE["url"] or ""
+    link = f"{base}/convite-cliente/{tok}"
+    email = next((x.strip().lower() for x in (cli.get("email"), cli.get("contact")) if x and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", x.strip())), None)
+    enviado = None
+    if email and base:
+        off = ctx["office"]
+        logo, cor, ativa = await _marca(off)
+        marca = {"nome": off.get("name") or "", "cor": cor, "logo_url": f"{base}/api/marca/{off['office_id']}/logo.png?k={_logo_k(off['office_id'])}" if logo else None} if ativa else None
+        nome_off = html_lib.escape(off.get("name") or "Seu escritório")
+        corpo = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;font-size:15px;color:#1F1F1F'>"
+                 f"<p>Olá, {html_lib.escape(cli.get('name') or '')}.</p><p>{nome_off} convidou você para acompanhar o seu caso pelo Aposentei!. "
+                 "Ao aceitar, você envia os documentos pelo app e o escritório vê os documentos e o relatório do caso.</p>"
+                 f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#FFFFFF;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:700'>Aceitar o convite</a></p>"
+                 f"<p style='font-size:12px;color:#666'>O convite vale 14 dias. Enviado por {nome_off} pelo Aposentei!. Nunca pedimos senha por e-mail.</p></td></tr></table>")
+        if await send_email(to=email, subject=f"{off.get('name') or 'Aposentei!'} convidou você para acompanhar o seu caso", html=corpo, marca=marca):
+            enviado = email
+    return {"link": link, "enviado_para": enviado, "expira_em": (now_utc() + timedelta(days=14)).isoformat()}
+
+
+@api.get("/office/clients/{client_id}/convite")
+async def convite_cliente_estado(client_id: str, ctx=Depends(office_ctx)):
+    """Ficha: o cliente já aceitou e está ligado ao escritório?"""
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 0, "transf_id": 1})
+    if cli is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    t = await db.transferencias.find_one({"transf_id": cli.get("transf_id"), "office_id": ctx["office_id"], "status": "vinculada"}, {"_id": 0, "vinculada_em": 1}) if cli.get("transf_id") else None
+    return {"vinculado": bool(t), "desde": _iso_all(t).get("vinculada_em") if t else None}
+
+
+async def _convite_valido(token: str) -> dict:
+    c = await db.convites_cliente.find_one({"token": token}, {"_id": 0})
+    if not c or c["status"] != "aberto" or _aware(c["expira_em"]) < now_utc():
+        raise HTTPException(status_code=404, detail={"codigo": "CC-01", "texto": "Convite inválido ou vencido. Peça um novo ao escritório."})
+    return c
+
+
+@api.get("/convite-cliente/{token}")
+async def convite_cliente_ver(token: str):
+    c = await _convite_valido(token)
+    off = await db.offices.find_one({"office_id": c["office_id"]}, {"_id": 0, "name": 1}) or {}
+    cli = await db.office_clients.find_one({"office_id": c["office_id"], "client_id": c["client_id"]}, {"_id": 0, "name": 1}) or {}
+    return {"escritorio": off.get("name"), "cliente": cli.get("name"), "marca": await _marca_publica(c["office_id"]),
+            "compartilha": [TRANSF_ITENS[i] for i in ("documentos", "relatorio")]}
+
+
+@api.post("/convite-cliente/{token}/aceitar")
+async def convite_cliente_aceitar(token: str, user=Depends(get_user)):
+    """Liga a conta ao escritório: compartilha documentos e relatório (consentimento registrado) e vira acesso simples de cliente."""
+    c = await _convite_valido(token)
+    if any(m["office_id"] == c["office_id"] for m, _ in await _vinculos_ativos(user["user_id"])):
+        raise HTTPException(status_code=403, detail={"codigo": "CC-04", "texto": "Este convite é para o cliente. Quem é da equipe do escritório não pode aceitá-lo."})
+    r = await db.convites_cliente.update_one({"token": token, "status": "aberto"}, {"$set": {"status": "aceito", "aceito_por": user["user_id"], "aceito_em": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail={"codigo": "CC-02", "texto": "Este convite já foi usado."})
+    t, itens = now_utc(), ["documentos", "relatorio"]
+    row = {"transf_id": f"tr_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"], "codigo_hash": None, "itens": itens, "status": "vinculada",
+           "consentimento": {"em": t, "itens": itens, "texto": "Aceitei o convite do escritório e compartilho meus documentos e o relatório do caso."},
+           "criado_em": t, "expira_em": t + timedelta(days=3650), "office_id": c["office_id"], "vinculada_por": c["por"], "vinculada_em": t,
+           "client_id": c["client_id"], "via": "convite", "devolutivas": []}
+    antigo = await db.office_clients.find_one({"office_id": c["office_id"], "client_id": c["client_id"]}, {"_id": 0, "transf_id": 1})
+    if (antigo or {}).get("transf_id"):  # novo aceite substitui o vínculo anterior deste cliente
+        await db.transferencias.update_one({"transf_id": antigo["transf_id"], "status": "vinculada"}, {"$set": {"status": "revogada", "revogada_em": t, "motivo": "substituida_por_convite"}})
+    await db.transferencias.insert_one(dict(row))
+    await db.office_clients.update_one({"office_id": c["office_id"], "client_id": c["client_id"]}, {"$set": {"transf_id": row["transf_id"], "cliente_user_id": user["user_id"]}})
+    if not user.get("perfil_inicial") or user.get("perfil_inicial") in ("consumidor", "anterior"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": "cliente", "perfil_inicial_em": t}})
+    off = await db.offices.find_one({"office_id": c["office_id"]}, {"_id": 0, "name": 1}) or {}
+    return {"ok": True, "escritorio": off.get("name"), "transf_id": row["transf_id"]}
+
+
 def _planos_resumo(kind: str) -> list:
     """Planos à venda para o perfil (v9: só os Assinaturas), com o preço de cada ciclo."""
     return _cob.ilimitados_para(kind)
