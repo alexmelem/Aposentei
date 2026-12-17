@@ -1,0 +1,41 @@
+{
+  "summary": "Iter350: checked that every profile can use every service, with simplified reports only for legal acts. BACKEND 13/15 tests pass. In contabil and empresa without OAB, peca-judicial-recurso and acao-justica come back with pode=true, simplificado=true and the simplified-report text, both in GET /api/espaco/servicos and in /pagina trava. Escritorio and contabil with an active declared OAB do not get simplificado. All 39 non-consumer services appear in all 3 profiles. Real job in contabil without OAB: estado=pronto, simplificado=true, aviso and texto present (~10s, real AI), no peca_id and no document in db.pecas. FAILED (2): in escritorio and empresa, 'integra-contador' and 'consulta-receita' still come back with pode=false (TR-FN, _FUNCAO_TRAVA). This goes against the request that blocks apply only to the opinion or the legal document. The main agent's audit missed them. FRONTEND (390px): the espaco-servico-simplificado warning shows. After generating, the espaco-peca-simplificado card shows the aviso and the text. For the UI run, the questionario POST was forced to fail and the job POST was routed to a TEST_ job already marked pronto, to respect the 1-generation limit; the job GET was real. A real peça generation in escritorio was NOT run. Its trava (not simplificado) was confirmed through the API and the code (the simplificado check comes before _peca_gerar).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/espaco/servicos (escritorio, empresa)", "issue": "integra-contador and consulta-receita come back with pode=false, codigo TR-FN and texto 'Fica no espaço da contabilidade'. Source: _FUNCAO_TRAVA (server.py:11329). The user asked that no profile be blocked except for parecer/peça. Decide whether to remove the block or document why it stays (technical: e-CAC power of attorney).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/cases/{id}/pecas/job (simplificado)", "issue": "The simplified report is saved only in peca_jobs and does not show in the case list. Reloading the page loses the report, even though the credit was used."},
+      {"endpoint": "POST /api/office/cases/{id}/pecas/questionario", "issue": "For a profile without OAB, the questionnaire still calls the AI and offers thesis/argument choices (a legal act) before the simplified report. That costs one extra AI call and contradicts the 'no thesis' promise."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/espaco-servico/peca-judicial-recurso (contabil without OAB)", "issues": [
+        "The 'Antes de gerar' box still talks about the document/peça, 'valor da causa e estratégia processual', and the button says 'gerar documento'. It should say 'relatório simplificado'.",
+        "After the simplified report, 'Montar minuta' stays visible and the guide 'Como usar a petição' (Revise o texto com o advogado...) still shows. This is inconsistent with the simplified mode.",
+        "The 'Montar minuta' path opens the thesis questionnaire. For simplificado it should go straight to 'Antes de gerar'."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter350_simplificado.py", "/app/backend/tests/ui_setup_iter350_simplificado.py", "/app/test_reports/pytest/pytest_iter350.xml"],
+  "action_items": [
+    "Remove or justify the pode=false of integra-contador/consulta-receita in escritorio and empresa (_FUNCAO_TRAVA, server.py:11329). If they become usable, return pode=true with an explanatory text.",
+    "Save the simplified report (e.g. in db.relatorios_simplificados or in the case) and list it in PecaGuiada, so it is not lost on reload.",
+    "In simplified mode, skip the questionnaire (no AI call, no thesis choices) and adapt the 'Antes de gerar' text, the button and the usage guide."
+  ],
+  "critical_code_review_comments": [
+    "server.py has more than 20k lines: split it into modules.",
+    "_peca_unica runs before the simplificado check. Today it does not block, because the simplified path inserts nothing into pecas, but if an earlier real peça exists in the case (after an OAB is declared and later expires), the simplified report gets 409 peca_ja_gerada."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter350_simplificado.py", "/app/backend/tests/ui_setup_iter350_simplificado.py"],
+  "success_rate": {"backend": "87% (13/15)", "frontend": "100% (warning + card)"},
+  "seed_data_creation": "TEST_i350 users/offices/cases/consumos/peca_jobs created and removed by id (fixture + ui_setup clean). 0 records left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest -n 0 tests/test_iter350_simplificado.py (1 real AI call in test_job_contabil_simplificado). UI: python tests/ui_setup_iter350_simplificado.py setup -> token in /tmp/iter350.json (localStorage inss_facil_token=JSON.stringify(token)), /espaco-servico/peca-judicial-recurso, peca-caso-{case_id}, espaco-peca-relato, espaco-peca-montar, (questionario) espaco-peca-quest-sem, espaco-peca-gerar-ok, espaco-peca-simplificado. Then '... clean'.",
+  "rca_of_issue": "The main agent's audit covered only _esp.servico_permitido. The space functions added in espaco_servicos through _FUNCAO_TRAVA set pode=false outside that function, so they escaped the 0-blocked count."
+}

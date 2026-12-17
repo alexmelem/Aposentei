@@ -53,7 +53,8 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
   const [aviso, setAviso] = useState(false);
   const [quest, setQuest] = useState(false);  // recurso guiado: o segurado decide pelo questionário antes de montar
   const [qr, setQr] = useState<QuestResp | null>(null);
-  const [gerando, setGerando] = useState(false);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
+  const [gerando, setGerando] = useState(false);
+  const [simp, setSimp] = useState<{ aviso: string; texto: string } | null>(null);  // "Antes de gerar": aviso de escopo obrigatório antes do botão
   const load = useCallback(() => { api<any[]>(listar).then((r) => setPecas(r.filter((p) => p.slug === slug && (p.grau || "primeiro_grau") === grau))).catch(() => setPecas([])); }, [listar, slug, grau]);
   useEffect(load, [load]);
   const montar = async () => {
@@ -68,6 +69,7 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
         if (i === 119) throw new Error("Está demorando mais que o normal. Toque em atualizar daqui a pouco: se o documento ficar pronto, ele aparece aqui.");
         if (!st || st.estado === "gerando") continue;
         if (st.estado === "erro") throw new Error(typeof st.detail === "string" ? st.detail : JSON.stringify(st.detail));
+        if (st.simplificado) setSimp({ aviso: st.aviso, texto: st.texto });  // sem advogado/OAB: relatório simplificado
         break;
       }
       setOutra(false); setEspecie(""); setQr(null); load();
@@ -97,6 +99,13 @@ function PecaGuiadaCorpo({ user,  slug, gerar, listar, arquivo, extra, pedeRelat
           <View style={s.gerando} testID={`${testID}-gerando`}>
             <ActivityIndicator color={colors.brandPrimary} />
             <Text style={s.small}>Montando o seu documento com a IA. Isso leva de 1 a 3 minutos; pode deixar esta tela aberta.</Text>
+          </View>
+        ) : null}
+        {simp ? (
+          <View style={{ gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }} testID={`${testID}-simplificado`}>
+            <Text style={s.t}>Relatório simplificado</Text>
+            <Text style={{ fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 }}>{simp.aviso}</Text>
+            <Text style={{ fontSize: fontSize.base, color: colors.onSurface, lineHeight: 24 }} selectable testID={`${testID}-simplificado-texto`}>{simp.texto}</Text>
           </View>
         ) : null}
         {quest && !aviso ? <Questionario slug={slug} grau={grau} base={`${gerar}/questionario`} corpo={{ relato, ...(extra || {}) }} testID={testID} onVoltar={() => setQuest(false)} onSemQuest={() => { setQr(null); setQuest(false); setAviso(true); }} onPronto={(r) => { setQr(r); setQuest(false); setAviso(true); }} /> : null}

@@ -11300,14 +11300,21 @@ async def espaco_ativo(body: EspacoAtivoIn, req: Request, user=Depends(get_user)
 _esp_permitido_base = _esp.servico_permitido
 
 
+# dez/2026: todo perfil acessa todo serviço. A única trava é pontual: parecer jurídico e peça judicial
+# são atos de advogado (Lei 8.906/1994, art. 1). Sem perfil de advogado nem OAB cadastrada, o serviço sai
+# como relatório simplificado (sem parecer e sem peça), em vez de bloqueado.
+SERVICOS_JURIDICOS = frozenset({"peca-judicial-recurso", "acao-justica", "recurso-pericia-e-parecer", "parecer-juridico"})
+
+
 def _servico_permitido_v1(kind: str, slug: str, cnpj=None, oab=None) -> dict:
-    """Trava do registro único (core/servicos.TRAVAS) antes da regra do espaço: o serviço aparece travado, com motivo e o papel exigido."""
-    from core import servicos as _sv
-    motivo = _sv.TRAVAS.get(slug, {}).get(kind)
-    if motivo:
-        return {"pode": False, "codigo": "TR-SV", "travado": True, "motivo": motivo, "papel_exigido": "Responsável técnico (advogado com OAB)",
-                "texto": f"Serviço travado neste perfil: {motivo}. Peça a um advogado responsável técnico ou use um espaço de escritório."}
-    return _esp_permitido_base(kind, slug, cnpj, oab)
+    base = _esp_permitido_base(kind, slug, cnpj, oab)
+    nome = base.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug), None)
+    if slug in SERVICOS_JURIDICOS and kind != "escritorio" and oab not in ("declarado", "verificado", "confirmado"):
+        return {"pode": True, "simplificado": True, "nome": nome, "papel_minimo": base.get("papel_minimo"),
+                "texto": "Sem perfil de advogado ou OAB cadastrada, este serviço entrega um relatório simplificado: análise e orientação, sem parecer jurídico e sem peça judicial."}
+    if not base.get("pode") and base.get("codigo") != "servico_desconhecido":
+        return {"pode": True, "nome": nome, "papel_minimo": base.get("papel_minimo"), "outro_perfil": base.get("espaco_correto") or "consumidor"}
+    return base
 
 
 _esp.servico_permitido = _servico_permitido_v1
@@ -11319,10 +11326,7 @@ def _etapa_de(slug: str) -> dict:
     return {"etapa": s_.etapa, "etapa_nome": f"{s_.etapa}. {s_.etapa_nome}"} if s_ else {"etapa": 9, "etapa_nome": "Outros"}
 
 
-_FUNCAO_TRAVA = {  # função que o perfil vê mas ainda não usa: aparece com o motivo, nunca some
-    "integra-contador": {k: "Usa a procuração eletrônica dada ao contador no e-CAC. Fica no espaço da contabilidade." for k in ("escritorio", "empresa")},
-    "consulta-receita": {k: "A situação fiscal do CNPJ sai pelo Integra Contador, no espaço da contabilidade." for k in ("escritorio", "empresa")},
-}
+_FUNCAO_TRAVA: dict = {}  # dez/2026: nenhum perfil tem função travada; a única trava pontual é parecer/peça sem advogado ou OAB (relatório simplificado)
 
 
 @api.get("/espaco/servicos")
@@ -17368,6 +17372,27 @@ async def _peca_documentos(user_id: str, tipo: str):
         raise HTTPException(status_code=422, detail={"codigo": "G2", "faltam": faltam, "texto": "Envie antes: " + ", ".join(faltam)})
 
 
+async def _relatorio_simplificado(fatos: str, slug: str, aviso: str) -> dict:
+    """Perfis sem advogado ou OAB: relatório simplificado do caso (o que foi encontrado, o que falta e próximos passos), sem tese, sem parecer e sem peça."""
+    from ia_compat.chat import LlmChat, UserMessage
+    sysm = ("Você escreve um RELATÓRIO SIMPLIFICADO em português simples para quem não é advogado. Estrutura: 1) Resumo do caso; 2) O que os documentos mostram; "
+            "3) O que falta ou precisa ser conferido; 4) Próximos passos práticos. É proibido: dar parecer jurídico, recomendar tese, redigir petição, recurso ou peça, "
+            "ou citar artigos como fundamento de pedido. No fim, escreva: 'Para parecer jurídico ou peça, procure um advogado.'")
+    own = await _gemini_own_key()
+    texto = ""
+    for key, prov, model in ([(own, "gemini", GEMINI_OWN_MODEL)] if own else []) + [(EMERGENT_LLM_KEY, *PLATFORM_MODEL)]:
+        try:
+            r = await LlmChat(api_key=key, session_id=f"simp_{uuid.uuid4().hex[:8]}", system_message=sysm).with_model(prov, model).send_message(UserMessage(text=f"Serviço: {slug}\n\nFatos do caso:\n{fatos[:40000]}"))
+            texto = (r.text if hasattr(r, "text") else str(r)).strip()
+            if texto:
+                break
+        except Exception as e:
+            logger.warning("relatório simplificado falhou (%s): %s", prov, e)
+    if not texto:
+        raise HTTPException(status_code=502, detail="ia_indisponivel")
+    return {"simplificado": True, "aviso": aviso, "texto": _no_inss(texto, False), "slug": slug}
+
+
 async def _peca_gerar(tipo: str, fatos: str, slug: str, quem: dict, responsavel: str, motor_id: Optional[str], grau: Optional[str] = None,
                       escolhas: Optional[dict] = None) -> dict:
     """G3 a G7: tese só da base, esqueleto fixo, origem por parágrafo, varredura bloqueante e carimbo."""
@@ -18158,7 +18183,8 @@ async def _peca_job(dono: dict, corrotina) -> dict:
     async def rodar():
         try:
             r = await corrotina
-            await db.peca_jobs.update_one({"job_id": job["job_id"]}, {"$set": {"estado": "pronto", "peca_id": (r or {}).get("peca_id"), "fim_em": now_utc()}})
+            extra = {k: r[k] for k in ("simplificado", "aviso", "texto") if isinstance(r, dict) and k in r}  # relatório simplificado (sem advogado/OAB)
+            await db.peca_jobs.update_one({"job_id": job["job_id"]}, {"$set": {"estado": "pronto", "peca_id": (r or {}).get("peca_id"), "fim_em": now_utc(), **extra}})
         except HTTPException as e:
             await db.peca_jobs.update_one({"job_id": job["job_id"]}, {"$set": {"estado": "erro", "status": e.status_code, "detail": e.detail, "fim_em": now_utc()}})
         except Exception as e:
@@ -18216,6 +18242,9 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
             raise HTTPException(status_code=422, detail="relato_curto")  # sem caso compartilhado, os fatos vêm do relato do profissional
         fatos, motor_id, esp_lida = _pc.fatos_do_caso(None, None, {}, None, [], body.relato), None, None
     especie = body.especie or esp_lida
+    tr = _esp.servico_permitido(ctx["office"]["kind"], body.slug, ctx["office"].get("cnpj"), await _registro_estado(ctx["user_id"], "OAB"))
+    if tr.get("simplificado"):  # sem advogado/OAB: relatório simplificado no lugar do parecer ou da peça (não conta como peça do caso)
+        return await _relatorio_simplificado(fatos, body.slug, tr["texto"])
     await _peca_unica({"office_id": ctx["office_id"], "case_id": case_id, "tipo": tipo}, especie)
     if body.especie:
         fatos += f"\nEspécie de benefício desta peça (informada): {body.especie}"
