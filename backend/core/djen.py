@@ -19,7 +19,7 @@ def _repasse() -> tuple[str, str]:
     if not dj.startswith(("http://", "https://")):
         dj = ""  # valor que não é endereço de site é ignorado
     if dj.startswith("https://"):
-        return dj, os.environ.get("DJEN_RELAY_TOKEN") or ""
+        return dj, os.environ.get("DJEN_RELAY_TOKEN") or os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""  # mesmo token do repasse
     if proxy():
         return CNJ, ""  # proxy no Brasil configurado: chama o CNJ direto por ele
     em = (os.environ.get("EMENSAGERIA_RELAY_URL") or "").strip().rstrip("/")
@@ -44,7 +44,8 @@ def proxy() -> str | None:
 
 
 def base() -> str:
-    return _repasse()[0] + "/api/v1/comunicacao"
+    b = _repasse()[0]
+    return b if b.endswith("/api/v1/comunicacao") else b + "/api/v1/comunicacao"  # aceita o endpoint completo ou só a raiz
 
 
 def _cab() -> dict:
