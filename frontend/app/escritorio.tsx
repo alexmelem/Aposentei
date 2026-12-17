@@ -32,6 +32,7 @@ import { CasosTrilha } from "@/src/components/office/CasosTrilha";
 import { compraNoApp } from "@/src/utils/compras";
 import { CrmEscritorio, CrmInicio } from "@/src/components/office/crm/CrmEscritorio";
 import { DjenCard } from "@/src/components/office/DjenCard";
+import { DjenResumo } from "@/src/components/office/DjenResumo";
 import { DjenCalendario } from "@/src/components/office/DjenCalendario";
 import { SuporteIA } from "@/src/components/SuporteIA";
 import { FiscalResumo } from "@/src/components/office/FiscalResumo";
@@ -71,6 +72,7 @@ export default function Escritorio() {
   const [cli, setCli] = useState({ name: "", contact: "" });
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [fichaCli, setFichaCli] = useState<string | null>(null);
+  const djenY = useRef(0);
   const rolagem = useRef<{ scrollTo: (o: { y: number; animated: boolean }) => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [cur, setCur] = useState<string | null>(null);
@@ -243,6 +245,7 @@ export default function Escritorio() {
             </View>
           ) : null}
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
+          {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <DjenResumo onVer={() => rolagem.current?.scrollTo({ y: Math.max(djenY.current - spacing.md, 0), animated: true })} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <AgendaEscritorio clients={clients} /> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
@@ -264,7 +267,7 @@ export default function Escritorio() {
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
-          {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}
+          {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <><View onLayout={(e) => { djenY.current = e.nativeEvent.layout.y; }}><DjenCard /></View><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}-${fichaCli || ""}`} abrirId={fichaCli} clients={clients} onCadastrar={() => setNovoCli(true)}
             podeApagar={d.role !== "apoio"} onMudou={(t) => { setMsg({ ok: !/Não foi/.test(t), t }); load(); }}

@@ -9,6 +9,8 @@ import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { cs } from "./crm/estilo";
 import { FontesTema } from "@/src/components/OfficialNotice";
 import { buscarDjenAgora, ligarDjenDiario, ultimaBuscaDjen } from "@/src/utils/djenTarefa";
+import { salvarPrazoNoCalendario } from "@/src/utils/agenda";
+import { avisarDjenMudou } from "./DjenResumo";
 
 const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
 const isoDe = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -62,11 +64,13 @@ export function DjenCard() {
         onPress={() => run("col", async () => {
           try {  // primeiro pelo servidor; se ele não conseguir, o próprio celular consulta e o servidor guarda sem repetir
             const r = await api<any>("/office/djen/coletar", { method: "POST" });
+            avisarDjenMudou();
             return `Busca concluída: ${r.novas} publicação(ões) nova(s).`;
           } catch (e) {
             if (Platform.OS === "web") throw new Error("Não foi possível buscar agora. Tente de novo em alguns minutos.");
             const { lidas, novas } = await buscarDjenAgora().catch(() => { throw e; });
             setDiario((x) => (x ? { ...x, ult: new Date().toISOString().slice(0, 10) } : x));
+            avisarDjenMudou();
             return `${lidas} publicação(ões) encontrada(s) nos últimos 3 dias; ${novas} nova(s).`;
           }
         })} /> : null}
@@ -74,11 +78,21 @@ export function DjenCard() {
       {msg ? <Text testID="djen-msg" style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700", textAlign: "center" }]}>{msg.t}</Text> : null}
       {pubs.map((p) => (
         <View key={p.id} style={[cs.card, { gap: spacing.xs }]} testID={`djen-pub-${p.id}`}>
+          {p.nova_hoje ? <Text style={[cs.label, { color: colors.success, fontWeight: "800" }]} testID={`djen-pub-${p.id}-nova`}>Nova hoje</Text> : null}
           <Text style={cs.nome}>{p.tipo || "Comunicação"} · {p.tribunal} · {br(p.disponibilizacao)}</Text>
           <Text style={cs.p}>Processo {p.processo}{p.orgao ? ` · ${p.orgao}` : ""}</Text>
           <Text style={cs.p} numberOfLines={4}>{p.texto}</Text>
           {p.certidao ? <Pressable onPress={() => Linking.openURL(p.certidao)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="link"><Text style={[cs.p, { color: colors.brandPrimary, fontWeight: "700" }]}>Ver certidão oficial</Text></Pressable> : null}
-          {p.prazo_criado ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]}>Prazo já criado nas tarefas.</Text> : (<>
+          {p.prazo_criado ? (<>
+            <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]}>Prazo já criado nas tarefas{p.prazo_vence ? `: vence em ${br(p.prazo_vence)}` : ""}.</Text>
+            {Platform.OS !== "web" && p.prazo_vence ? <BotaoAcao testID={`djen-agenda-${p.id}`} icon="calendar-plus" title="Adicionar ao calendário do celular" loading={busy === `ag-${p.id}`}
+              onPress={() => run(`ag-${p.id}`, async () => {
+                const r = await salvarPrazoNoCalendario({ titulo: `Prazo — processo ${p.processo || p.id}`, vence: p.prazo_vence, notas: `${p.tipo || "Comunicação"} · ${p.tribunal}${p.orgao ? ` · ${p.orgao}` : ""}\nPublicação do DJEN de ${br(p.disponibilizacao)}.` });
+                if (r === "salvo") return "Prazo salvo no calendário do celular, com lembretes 3 dias e 1 dia antes.";
+                if (r === "bloqueado") throw new Error("Libere o calendário nas configurações do celular para salvar o prazo.");
+                return "Tudo bem, o prazo continua nas tarefas do app.";
+              })} /> : null}
+          </>) : (<>
             <Text style={cs.label}>Confira e confirme o vencimento (sugestão: 15 dias úteis)</Text>
             <TextInput testID={`djen-venc-${p.id}`} value={venc[p.id] ?? br(p.prazo_sugerido)} onChangeText={(v) => setVenc({ ...venc, [p.id]: v })} placeholder="dd/mm/aaaa" placeholderTextColor={colors.muted} style={cs.input} />
             <BotaoAcao testID={`djen-prazo-${p.id}`} icon="calendar-check-outline" title="Criar prazo nas tarefas" disabled={!isoDe(venc[p.id] ?? br(p.prazo_sugerido))} loading={busy === p.id}

@@ -18,7 +18,9 @@
         "UIBackgroundModes": [
           "processing",
           "fetch"
-        ]
+        ],
+        "NSCalendarsUsageDescription": "Salve os prazos do diário no seu calendário",
+        "NSCalendarsFullAccessUsageDescription": "Salve os prazos do diário no seu calendário"
       },
       "usesAppleSignIn": true,
       "buildNumber": "10"
@@ -31,7 +33,9 @@
       "package": "com.aposentei",
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
       ],
       "blockedPermissions": [
         "android.permission.FOREGROUND_SERVICE",
@@ -114,7 +118,14 @@
           "color": "#1F5FD6"
         }
       ],
-      "expo-background-task"
+      "expo-background-task",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Salve os prazos do diário no seu calendário",
+          "remindersPermission": "Lembre você dos prazos do diário"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

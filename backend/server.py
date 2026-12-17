@@ -24566,7 +24566,9 @@ async def djen_estado(ctx=Depends(office_ctx)):
     oabs = await db.djen_oabs.find({"office_id": ctx["office_id"], "ativa": True}, {"_id": 0, "office_id": 0}).to_list(100)
     plano = await _plano_codigo(ctx)
     ult = await db.djen_coletas.find_one({"office_id": ctx["office_id"]}, {"_id": 0}, sort=[("em", -1)]) or {}
-    return {"oabs": oabs, "limite": _djen.P.oabs_do_plano(plano), "ativas": len(oabs), "plano": plano, "oab_extra": float(_djen.P.OAB_EXTRA),
+    ini_hoje = datetime.combine(datetime.now(TZ).date(), datetime.min.time(), tzinfo=TZ).astimezone(timezone.utc)
+    novas_hoje = await db.djen_publicacoes.count_documents({"office_id": ctx["office_id"], "em": {"$gte": ini_hoje}})
+    return {"novas_hoje": novas_hoje, "oabs": oabs, "limite": _djen.P.oabs_do_plano(plano), "ativas": len(oabs), "plano": plano, "oab_extra": float(_djen.P.OAB_EXTRA),
             "ultima_coleta": _aware(ult["em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M") if ult.get("em") else "", "ultima_falha": ult.get("falha") or "",
             "aviso": "Este painel não substitui a consulta oficial ao DJEN."}
 
@@ -24704,7 +24706,15 @@ async def djen_pubs(dias: int = 15, ctx=Depends(office_ctx)):
     de = ate - timedelta(days=min(max(dias, 1), 90))
     itens = await db.djen_publicacoes.find({"office_id": ctx["office_id"], "disponibilizacao": {"$gte": de.isoformat(), "$lte": ate.isoformat()}},
                                            {"_id": 0, "office_id": 0}).sort("disponibilizacao", -1).to_list(300)
+    vence = {}
+    async for t in db.office_crm_tarefas.find({**_repo(ctx).f(), "origem": "djen", "apagada_em": None, "publicacao_id": {"$in": [i["id"] for i in itens if i.get("prazo_criado")]}},
+                                             {"_id": 0, "publicacao_id": 1, "prazo": 1}):
+        vence[t["publicacao_id"]] = _aware(t["prazo"]).astimezone(TZ).date().isoformat()
+    ini_hoje = datetime.combine(datetime.now(TZ).date(), datetime.min.time(), tzinfo=TZ)
     for i in itens:
+        i["prazo_vence"] = vence.get(i["id"])  # data do prazo criado (para levar ao calendário do celular)
+        i["nova_hoje"] = bool(i.get("em") and _aware(i["em"]) >= ini_hoje)
+        i.pop("em", None)
         i["certidao"] = _djen.certidao_url(i.get("hash") or "")
         i["prazo_sugerido"] = _djen.prazo_sugerido(_djen.Publicacao(**{k: (date.fromisoformat(i[k]) if k == "disponibilizacao" else i.get(k, "")) for k in _djen.Publicacao.__dataclass_fields__})).isoformat()
     return {"publicacoes": itens, "de": de.isoformat(), "ate": ate.isoformat()}

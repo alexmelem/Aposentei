@@ -1,0 +1,39 @@
+{
+  "summary": "Iter344: tested the DJEN daily summary (novas_hoje) and the DJEN fields prazo_vence/nova_hoje, plus the djen-resumo strip and the 'Nova hoje' / 'Prazo já criado... vence em' UI at 390 and 1920. Backend: 8/8 new pytest pass, and the iter341 + iter343 DJEN regression passes. novas_hoje matches the count of publications with em >= start of today in America/Sao_Paulo; a publication exactly at the boundary counts, one from 1 minute before does not. nova_hoje is true/false the same way. The em field is no longer returned. prazo_vence is null before a deadline exists, equals the task date after POST /office/djen/prazo, and goes back to null if the task is soft-deleted. Contabil and empresa get 403. UI: the owner sees '1 publicação(ões) nova(s) no diário hoje' on a blue strip (rgb(36,57,107), white text). Tapping it scrolls djen-card to y=83 under the header at both widths. The seeded publication shows the 'Nova hoje' badge. Creating a deadline for 30/12/2026 shows 'Prazo já criado nas tarefas: vence em 30/12/2026.', and this persists after reload. djen-agenda-{id} is not shown on web. Zero state shows 'Nenhuma publicação nova no diário hoje' on a white strip. The strip does not show for contabil, empresa, apoio, or a lawyer with no monitored OAB. The invited advogado sees it. No deprecated Expo packages: expo-calendar ~58.0.8, legacy import. The native calendar save could not be tested on web.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "tests/test_iter286_precos_djen_portal_suporte.py", "issue": "Stale old suite: its fixtures fail with 401 invalid_token, and it still expects pre-change pricing service lists. Not related to this feature. Needs a fixture refresh or retirement."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "DjenResumo refresh", "issue": "DjenResumo fetches /office/djen only on focus or mount. After 'Buscar publicações agora' (DjenCard) brings in new publications, the strip count stays stale until the user changes tab or screen. Reference: src/components/office/DjenResumo.tsx:11", "affected_testIDs": ["djen-resumo", "djen-resumo-texto"]}
+    ],
+    "design_issues": [
+      {"screen": "escritorio Início", "issues": ["Copy: 'N publicação(ões) nova(s)' could be pluralised properly (1 publicação nova / N publicações novas).", "At 390 the strip is 112px tall because the title and subtitle wrap. This is acceptable."]}
+    ],
+    "react_native_issues": [
+      {"component": "agenda.ts allDay event (Android)", "issue": "createEventAsync uses allDay:true with startDate at 09:00 local and endDate +1h. Android CalendarContract expects all-day events to start at UTC midnight and end at the next UTC midnight. Otherwise the event can show on the wrong day or as a 1-hour event. Recommend that on Android you use start=Date.UTC(a,m-1,d) and end=start+24h, with timeZone 'UTC'. Not testable on web. Reference: src/utils/agenda.ts:38-43"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter344_djen_resumo_agenda.py", "/app/test_reports/pytest/pytest_iter344.xml"],
+  "action_items": [
+    "agenda.ts: for Android all-day events, use UTC-midnight start/end (or allDay:false with 09:00-10:00) so the deadline lands on the right day. Verify on a device build.",
+    "agenda.ts/DjenCard: when the user taps 'Agora não' (negado), the red error 'O prazo não foi salvo no calendário.' appears. Consider a neutral message or no message.",
+    "Optional: refresh DjenResumo after coletar/sincronizar in DjenCard (shared state or callback).",
+    "Optional: refresh or retire the stale test_iter286 suite."
+  ],
+  "critical_code_review_comments": [
+    "server.py djen_estado/djen_pubs: the start-of-day calculation in TZ is correct and aware comparisons are fine. _id and office_id are excluded and em is popped.",
+    "djen_pubs: prazo_vence only maps tasks with apagada_em None. A deleted task leaves prazo_criado=true with the text 'Prazo já criado nas tarefas.' and no date, but the deadline no longer exists (behaviour from before this iteration).",
+    "server.py is about 29k lines, far above the 700-line guideline (existing tech debt)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter344_djen_resumo_agenda.py"],
+  "success_rate": {"backend": "100% (8/8 new + iter341/343 DJEN regression)", "frontend": "100% of requested web checks"},
+  "seed_data_creation": "Used ui_setup_iter341_djen.py, ui_seed_iter343_pub.py and ui_setup_iter336_apoio.py, plus 3 TEST_i344 publications from the pytest fixture. All of it was cleaned by id or office: setup clean scripts, seed clean, and the djen_oabs of the 336 TEST office.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The new pytest file needs /tmp/iter341.json (ui_setup_iter341_djen.py setup) and adds OAB 123456/SP itself. The iter336 setup json has no tokens: mint a JWT with JWT_SECRET as the setup scripts do. The native calendar button (djen-agenda-{id}) can only be checked on a device or Expo Go."
+}
