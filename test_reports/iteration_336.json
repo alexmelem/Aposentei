@@ -1,0 +1,49 @@
+{
+  "summary": "Tested the 'apoio' role on Clientes and Serviços, the new GET /office/clients/{cid}/resumo (Ficha do cliente) and the WhatsApp letter audit, on backend and frontend at 390px and 1920px. Backend: 11 of 14 pytest checks pass. Working: an apoio user can load espaco/funcoes (200, resultados empty, owner still sees resultados), the ficha returns cnis=null for apoio, apoio can create clients (403 when analysis is sent) and create cases, the resumo structure is correct, a client from another office returns 404, a request without login returns 401/403, and the document count goes up. BUG: POST /casos/{id}/planejamento/carta-enviar with WhatsApp still writes NO audit_log entry. The audit insert was put in /salarios/carta-enviar instead, and labeled tipo='planejamento', so the resumo shows salary letters as 'Carta do planejamento'. Frontend: as apoio, the Clientes tab loads without the error message, Novo creates a client, Serviços lets you pick the new client and opens the trilha, and both step buttons read 'Avançar' (trilha-btn-continuar-meio, trilha-btn-ir-fim) and advance (POST /avancar 200). The resumo-cliente-{cid} card shows the 4 numbers, Serviços with the etapa pill, and Cartas. Issue: service names show raw slugs (e.g. 'leitura-cnis-e-vinculos').",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{caso_id}/planejamento/carta-enviar (server.py ~27071-27088)", "issue": "The WhatsApp branch returns before any db.audit_log.insert_one, so WhatsApp planning letters never appear in resumo.cartas. Reproduced: after a 200 wa.me response, audit_log has no carta_enviada/whatsapp entry and resumo.cartas == [].", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/casos/{caso_id}/salarios/carta-enviar (server.py ~26867)", "issue": "The WhatsApp audit that was meant for planejamento was added here with tipo='planejamento', so salary letters show in Ficha do cliente as 'Carta do planejamento'. The email audit here (~26879) has no tipo or destino, so the resumo shows title 'Carta' and no recipient."},
+      {"endpoint": "POST /api/casos/{caso_id}/planejamento/carta-enviar", "issue": "Once WhatsApp is logged here, the daily limit of 20 emails (count_documents) must exclude canal='whatsapp', as salarios already does. Otherwise WhatsApp sends will use up the email limit."},
+      {"endpoint": "GET /api/office/clients/{cid}/resumo", "issue": "servicos[].nome comes from _cob.CATALOGO, but trilha codes (leitura-cnis-e-vinculos, recurso-pericia-e-parecer, isencao-ir-e-restituicao-doenca-grave, ...) exist only in the frontend catalog (AposenteiTelaServicosTrilha.tsx). So nome is always the raw slug."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ResumoCliente service list", "issue": "Service title shows the raw slug 'leitura-cnis-e-vinculos' instead of 'Leitura de CNIS e Grade de Vínculos'.", "testID": "resumo-servico-{codigo}", "priority": "MEDIUM"},
+      {"component": "ResumoCliente cartas", "issue": "A salary letter sent by WhatsApp is listed as 'Carta do planejamento' (backend mislabel).", "testID": "resumo-carta-0", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Planning letter by WhatsApp -> Ficha do cliente", "issue": "Not listed, because the backend does not log it.", "affected_testIDs": ["resumo-cliente-{cid}", "resumo-Cartas enviadas"]},
+      {"flow": "Client row and case block vs Ficha do cliente", "issue": "On the same expanded client, the row chip says 'Cadastro · 0 serviço(s)' and the case says 'Nenhum serviço feito neste caso ainda.' (both from espaco/funcoes, which only counts results), while the Ficha card below says '1 Em andamento', with the service at Meio (from casos_trilhas). This is contradictory.", "affected_testIDs": ["clientes-{cid}", "clientes-caso-{case_id}", "resumo-cliente-{cid}"]},
+      {"flow": "/escritorio as apoio", "issue": "GET /api/office/billing returns 403 for apoio on every load and logs a console error. Skip the call for apoio, or handle it silently.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "Ficha do cliente (1920px)", "issues": ["The 4 number cards stay in a 2x2 grid about 1710px wide. A single row of 4 would read better on desktop."]},
+      {"screen": "Clientes > FuncaoCard as apoio", "issues": ["The button 'Abrir o resultado' and the text 'Resultado pronto' are shown to apoio, who cannot see results. The button only opens the service page."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter336_apoio_ficha_resumo.py", "/app/backend/tests/ui_setup_iter336_apoio.py", "/app/test_reports/pytest/pytest_iter336.xml"],
+  "action_items": [
+    "HIGH: in caso_planejamento_carta (server.py ~27080), add before the WhatsApp return: await db.audit_log.insert_one({action:'carta_enviada', user_id, caso_id, tipo:'planejamento', canal:'whatsapp', destino:num, at:now_utc()}). Also add canal:{'$ne':'whatsapp'} to the email-limit count there.",
+    "In caso_salarios_carta_enviar (~26867), change tipo to 'salarios'. Add tipo:'salarios' and destino:em to the email audit (~26879). Map 'salarios' to a title (e.g. 'Carta da aposentadoria') in ficha_resumo.",
+    "Resumo servicos[].nome: resolve trilha codes to their names. Either look them up in the frontend catalog inside ResumoCliente, or have the backend keep a name map or store the nome in casos_trilhas on /avancar.",
+    "Make the client row chip and case block count trilhas (casos_trilhas), or label them 'resultados', so they don't contradict the Ficha numbers.",
+    "Don't call /office/billing when the role is apoio (it returns 403 and logs a console error).",
+    "Minor: testIDs 'resumo-Em andamento' and 'resumo-Cartas enviadas' contain spaces. Use stable slugs (resumo-casos, resumo-andamento, resumo-documentos, resumo-cartas)."
+  ],
+  "critical_code_review_comments": [
+    "In ficha_resumo, the audit_log query is filtered only by caso_id (no office_id or user filter). case_ids are unique, so this is acceptable, but an office_id filter is safer.",
+    "The resumo reads trilhas with the key chave=f'o:{office_id}', which matches _caso_dono. That is correct."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter336_apoio_ficha_resumo.py", "/app/backend/tests/ui_setup_iter336_apoio.py", "/app/memory/test_credentials.md (apoio setup note)"],
+  "success_rate": {"backend": "79% (11/14)", "frontend": "90% (all requested flows work; slug name display and inconsistent counts)"},
+  "seed_data_creation": "TEST_i336 owner, apoio and outro users and offices were created via JWT and an invite. All were removed with 'ui_setup_iter336_apoio.py clean'.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python /app/backend/tests/ui_setup_iter336_apoio.py setup', then 'pytest -n 0 tests/test_iter336_apoio_ficha_resumo.py', then 'clean'. test_08, test_10 and test_13 must pass after the fix. For UI as apoio, put the token from /tmp/iter336.json into localStorage inss_facil_token. The trilha 'Avançar' button for leitura-cnis-e-vinculos needs Sexo, Nascimento, Deficiência and CNIS filled.",
+  "rca_of_issue": "The WhatsApp audit_log insert was placed in the wrong endpoint (salarios/carta-enviar, which also has the WhatsApp branch at about the same line structure) instead of planejamento/carta-enviar."
+}

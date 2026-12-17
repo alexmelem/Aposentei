@@ -20887,8 +20887,7 @@ async def _sug_combo(uid: str, x: dict) -> dict:
 
 @api.get("/espaco/funcoes")
 async def espaco_funcoes(ctx=Depends(office_ctx)):
-    """Profissional: por cliente ou caso, cada serviço usado com o resultado, o próximo serviço e o plano com os adicionais."""
-    _no_apoio(ctx)
+    """Profissional: por cliente ou caso, cada serviço usado com o resultado, o próximo serviço e o plano com os adicionais. Apoio vê os serviços, sem o conteúdo dos resultados."""
     kind = ctx["office"]["kind"]
     perfil = kind if kind in ("contabil", "empresa") else "escritorio"
     casos = await db.office_cases.find(_repo(ctx).f(), {"_id": 0}).sort("created_at", DESCENDING).to_list(200)
@@ -20909,7 +20908,8 @@ async def espaco_funcoes(ctx=Depends(office_ctx)):
             ue = _usar_em(perfil, sl, usados)
             prox = ({"passo": 4, "total": 4, "texto": f"Resultado pronto. Próximo serviço do caso: {ue[0].get('nome') or ue[0].get('slug')}.", "acao": "servico", "slug": ue[0].get("slug"), "botao": "Continuar o caso"} if ue
                     else {"passo": 4, "total": 4, "texto": "Resultado pronto: envie ao cliente ou baixe o documento.", "acao": "abrir", "botao": "Abrir o resultado"})
-            fs.append({"slug": sl, "nome": _cat_item(perfil, sl).get("nome") or sl, "status_rotulo": "Resultado pronto", "resultados": res, "proximo": prox, "usar_em": ue})
+            fs.append({"slug": sl, "nome": _cat_item(perfil, sl).get("nome") or sl, "status_rotulo": "Serviço feito" if ctx["role"] == "apoio" else "Resultado pronto", "resultados": [] if ctx["role"] == "apoio" else res,
+                       "proximo": {"texto": "Serviço feito. O resultado fica com o responsável técnico do escritório."} if ctx["role"] == "apoio" else prox, "usar_em": [] if ctx["role"] == "apoio" else ue})
         return fs, _sugestoes(perfil, usados)
     out = []
     for c in casos:
@@ -22266,7 +22266,44 @@ async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
     linha = _ficha.analisar(_ficha.aplicar_ajustes(cn["leitura"], cn.get("ajustes")), datetime.now(TZ).date(), cn.get("regularizados")) if cn.get("leitura") and tem_cnis else None
     if linha:
         linha["lido_em"] = _aware(cn["lido_em"]).isoformat()
+    if ctx["role"] == "apoio":
+        linha = None  # apoio vê a lista de documentos, não a análise do CNIS
     return {"checklist": _ficha.checklist(docs, bool(linha and linha["vinculos"])), "cnis": linha, "pasta": await _pasta_cliente(cid, ctx, docs, cn), "cliente": cli.get("name") or ""}
+
+
+@api.get("/office/clients/{cid}/resumo")
+async def ficha_resumo(cid: str, ctx=Depends(office_ctx)):
+    """Ficha do cliente em um lugar: casos, serviços em andamento (trilhas), quantidade de documentos e cartas/documentos enviados."""
+    cli = await _cliente_do_escritorio(cid, ctx)
+    kind = ctx["office"]["kind"]
+    perfil = kind if kind in ("contabil", "empresa") else "escritorio"
+    iso = lambda x: _aware(x).isoformat() if isinstance(x, datetime) else (x or None)
+    casos = await db.office_cases.find(_repo(ctx).f({"client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(50)
+    ids = [c["case_id"] for c in casos]
+    tit = {c["case_id"]: c.get("title") or "Caso" for c in casos}
+    trilhas = await db.casos_trilhas.find({"chave": f"o:{ctx['office_id']}", "caso_id": {"$in": ids}}, {"_id": 0, "caso_id": 1, "codigo": 1, "etapa_atual": 1, "concluido": 1, "updated_at": 1}).sort("updated_at", DESCENDING).to_list(200) if ids else []
+    rot = {"inicio": "Início", "meio": "Meio", "fim": "Fim"}
+    servicos = [{"caso_id": t["caso_id"], "caso": tit.get(t["caso_id"]), "codigo": t["codigo"], "nome": _cat_item(perfil, t["codigo"]).get("nome") or _cat_item("consumidor", t["codigo"]).get("nome") or t["codigo"],
+                 "etapa": rot.get(t.get("etapa_atual") or "inicio", "Início"), "concluido": bool(t.get("concluido")), "atualizado_em": iso(t.get("updated_at"))} for t in trilhas]
+    cartas = []
+    if ids:
+        refs = {}
+        async for d in db.motor_resultados.find({"office_id": ctx["office_id"], "case_id": {"$in": ids}}, {"_id": 0, "rid": 1, "slug": 1, "case_id": 1}):
+            refs[d["rid"]] = (d.get("slug"), d.get("case_id"))
+        async for d in db.pecas.find({"office_id": ctx["office_id"], "case_id": {"$in": ids}}, {"_id": 0, "peca_id": 1, "slug": 1, "titulo": 1, "case_id": 1}):
+            refs[d["peca_id"]] = (d.get("titulo") or d.get("slug"), d.get("case_id"))
+        if refs:
+            async for e in db.entregas_links.find({"filtro.office_id": ctx["office_id"], "ref": {"$in": list(refs)}}, {"_id": 0, "ref": 1, "email": 1, "em": 1, "aberturas": 1}).sort("em", DESCENDING).limit(100):
+                nm, cs = refs[e["ref"]]
+                cartas.append({"titulo": _cat_item(perfil, nm or "").get("nome") or nm or "Documento", "caso": tit.get(cs), "canal": "E-mail", "destino": e.get("email"), "enviado_em": iso(e.get("em")), "aberto": bool(e.get("aberturas"))})
+        async for a in db.audit_log.find({"action": "carta_enviada", "caso_id": {"$in": ids}}, {"_id": 0, "caso_id": 1, "tipo": 1, "canal": 1, "destino": 1, "at": 1}).sort("at", DESCENDING).limit(100):
+            cartas.append({"titulo": {"planejamento": "Carta do planejamento", "salarios": "Carta dos salários de contribuição"}.get(a.get("tipo"), "Carta"), "caso": tit.get(a["caso_id"]), "canal": "WhatsApp" if a.get("canal") == "whatsapp" else "E-mail",
+                           "destino": a.get("destino"), "enviado_em": iso(a.get("at")), "aberto": None})
+    cartas.sort(key=lambda x: x["enviado_em"] or "", reverse=True)
+    ndocs = await db.office_client_docs.count_documents(_repo(ctx).f({"client_id": cid, "deleted_at": None})) + (await db.documents.count_documents({"case_id": {"$in": ids}, "deleted_at": None}) if ids else 0)
+    return {"cliente": cli.get("name") or "", "casos": [{"case_id": c["case_id"], "titulo": tit[c["case_id"]], "criado_em": iso(c.get("created_at")),
+                                                          "em_andamento": sum(1 for x in servicos if x["caso_id"] == c["case_id"] and not x["concluido"])} for c in casos],
+            "servicos": servicos, "documentos": ndocs, "cartas": cartas}
 
 
 async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
@@ -26828,9 +26865,10 @@ async def caso_salarios_carta_enviar(caso_id: str, b: CartaEnviarIn, req: Reques
         if len(num) < 10:
             raise HTTPException(status_code=422, detail={"codigo": "CT-01", "texto": "Informe o WhatsApp com DDD."})
         num = num if num.startswith("55") and len(num) >= 12 else "55" + num
+        await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "salarios", "canal": "whatsapp", "destino": num, "at": now_utc()})
         return {"ok": True, "canal": "whatsapp", "url": f"https://wa.me/{num}?text={quote(msg)}"}
     em = b.destino.strip().lower()
-    if await db.audit_log.count_documents({"action": "carta_enviada", "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
+    if await db.audit_log.count_documents({"action": "carta_enviada", "canal": {"$ne": "whatsapp"}, "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
         raise HTTPException(status_code=429, detail={"codigo": "CT-04", "texto": "Limite de 20 cartas por e-mail por dia. Use o WhatsApp ou tente amanhã."})
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
         raise HTTPException(status_code=422, detail={"codigo": "CT-02", "texto": "Informe um e-mail válido."})
@@ -26840,7 +26878,7 @@ async def caso_salarios_carta_enviar(caso_id: str, b: CartaEnviarIn, req: Reques
                                 f"<p style='color:#666;font-size:12px'>O link vale 7 dias.</p>", force=True)
     if not rid:
         raise HTTPException(status_code=502, detail={"codigo": "CT-03", "texto": "Não foi possível enviar o e-mail agora. Tente de novo ou use o WhatsApp."})
-    await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "canal": "email", "at": now_utc()})
+    await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "salarios", "canal": "email", "destino": em, "at": now_utc()})
     return {"ok": True, "canal": "email", "email_id": rid}
 
 
@@ -27047,11 +27085,12 @@ async def caso_planejamento_carta(caso_id: str, b: CartaEnviarIn, req: Request, 
         if len(num) < 10:
             raise HTTPException(status_code=422, detail={"codigo": "CT-01", "texto": "Informe o WhatsApp com DDD."})
         num = num if num.startswith("55") and len(num) >= 12 else "55" + num
+        await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "planejamento", "canal": "whatsapp", "destino": num, "at": now_utc()})
         return {"ok": True, "canal": "whatsapp", "url": f"https://wa.me/{num}?text={quote(msg)}"}
     em = b.destino.strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
         raise HTTPException(status_code=422, detail={"codigo": "CT-02", "texto": "Informe um e-mail válido."})
-    if await db.audit_log.count_documents({"action": "carta_enviada", "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
+    if await db.audit_log.count_documents({"action": "carta_enviada", "canal": {"$ne": "whatsapp"}, "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
         raise HTTPException(status_code=429, detail={"codigo": "CT-04", "texto": "Limite de 20 cartas por e-mail por dia. Use o WhatsApp ou tente amanhã."})
     rid = await send_email(to=em, subject="Seu planejamento previdenciário: cenários e melhor data",
                            html=f"<p>Olá!</p><p>Preparamos o seu planejamento previdenciário.</p><p><b>{_esc(resumo)}</b></p>"
@@ -27059,7 +27098,7 @@ async def caso_planejamento_carta(caso_id: str, b: CartaEnviarIn, req: Request, 
                                 f"<p style='color:#666;font-size:12px'>O link vale 7 dias. Estimativa de apoio; o valor definitivo é calculado pelo INSS.</p>", force=True)
     if not rid:
         raise HTTPException(status_code=502, detail={"codigo": "CT-03", "texto": "Não foi possível enviar o e-mail agora. Tente de novo ou use o WhatsApp."})
-    await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "planejamento", "at": now_utc()})
+    await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "planejamento", "canal": "email", "destino": em, "at": now_utc()})
     return {"ok": True, "canal": "email"}
 
 

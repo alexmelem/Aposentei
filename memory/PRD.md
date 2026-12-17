@@ -911,3 +911,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Serviços do espaço começam pelo cliente (CasosTrilha): 1) consultar ou cadastrar cliente, 2) escolher serviço (famílias), 3) trilha no caso aberto do cliente ou caso novo criado automaticamente. Trilha termina com "Sequência do pedido" em cartões (Tempo, Salários, Painel); Planejamento e BPC ficam só no catálogo de serviços.
 - Topo: azul-marinho #1B2A44 com filete amarelo #F2C230; em telas largas o título mostra APOSENT+EI! (amarelo).
 - Trilha: botões de etapa dizem só 'Avançar' (sem nome da etapa).
+- Apoio: consulta/cadastra clientes, vê serviços sem resultados; Ficha do cliente (GET /api/office/clients/{cid}/resumo): casos, serviços em andamento, documentos, cartas enviadas (e-mail e WhatsApp).

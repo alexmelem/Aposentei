@@ -78,7 +78,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { client
                   <Text style={s.t} numberOfLines={2}>{c.name}</Text>
                   <Text style={s.p} numberOfLines={1}>{c.contact || "sem contato"}</Text>
                   <View style={[s.pill, { backgroundColor: et ? colors.brandTertiary : colors.surfaceTertiary }]}>
-                    <Text style={[s.pillT, { color: et ? colors.onBrandTertiary : colors.muted }]}>{cs.length ? `${ETAPAS[et]} · ${fs.length} serviço(s)` : "Sem caso aberto"}</Text>
+                    <Text style={[s.pillT, { color: et ? colors.onBrandTertiary : colors.muted }]}>{cs.length ? `${ETAPAS[et]} · ${fs.length} resultado(s) pronto(s)` : "Sem caso aberto"}</Text>
                   </View>
                 </View>
               </Pressable>
@@ -112,7 +112,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso }: { client
                 {cs.length ? cs.map((x) => (
                   <View key={x.case_id} style={{ gap: spacing.sm }} testID={`clientes-caso-${x.case_id}`}>
                     <View style={s.casoRow}><MaterialCommunityIcons name="folder-outline" size={18} color={colors.brandPrimary} /><Text style={s.caso}>{x.titulo}</Text></View>
-                    {x.funcoes?.length ? x.funcoes.map((f: any) => <FuncaoCard key={f.slug} f={f} pro tok={tok} />) : <Text style={s.p}>Nenhum serviço feito neste caso ainda.</Text>}
+                    {x.funcoes?.length ? x.funcoes.map((f: any) => <FuncaoCard key={f.slug} f={f} pro tok={tok} />) : <Text style={s.p}>Nenhum resultado pronto neste caso ainda. Os serviços em andamento aparecem na ficha abaixo.</Text>}
                   </View>
                 )) : (
                   <View style={{ gap: spacing.sm }}>

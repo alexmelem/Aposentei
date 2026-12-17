@@ -5,6 +5,7 @@ import { api } from "@/src/utils/api";
 import { FichaDocumentos } from "@/src/components/office/FichaDocumentos";
 import { LinhaTempoCnis } from "@/src/components/office/LinhaTempoCnis";
 import { PastaCliente } from "@/src/components/office/PastaCliente";
+import { ResumoCliente } from "@/src/components/office/ResumoCliente";
 
 /** Ficha do cliente: checklist de documentos e linha do tempo do CNIS (com remunerações de cada vínculo). */
 export function FichaCliente({ cid }: { cid: string }) {
@@ -16,6 +17,7 @@ export function FichaCliente({ cid }: { cid: string }) {
   const temCnis = d.checklist.itens.some((x: any) => x.kind === "cnis" && x.arquivos.length);
   return (
     <View style={{ gap: spacing.md }}>
+      <ResumoCliente cid={cid} />
       <LinhaTempoCnis cid={cid} cnis={d.cnis} temCnis={temCnis} onAtualizar={setD} />
       <PastaCliente cid={cid} docs={d.pasta || []} cliente={d.cliente} />
       <FichaDocumentos cid={cid} checklist={d.checklist} onMudou={load} />
