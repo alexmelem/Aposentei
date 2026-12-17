@@ -17,7 +17,7 @@ async function paginado(params: Record<string, string>): Promise<PublicacaoDJEN[
     const q = new URLSearchParams({ ...params, pagina: String(pagina), itensPorPagina: String(POR_PAGINA) });
     const r = await fetch(`${BASE}?${q.toString()}`, { headers: { Accept: "application/json" } });
     if (r.status === 429) { await dormir(2000); pagina--; continue; }
-    if (!r.ok) throw new Error(r.status === 403 ? "O DJEN recusou a consulta desta rede. Tente pelo celular com internet no Brasil." : `O DJEN não respondeu agora (código ${r.status}).`);
+    if (!r.ok) throw new Error("Não foi possível buscar agora. Tente de novo em alguns minutos.");
     const j = await r.json();
     const itens: PublicacaoDJEN[] = j.items || [];
     out.push(...itens);

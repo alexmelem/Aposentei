@@ -16,12 +16,31 @@ CNJ = "https://comunicaapi.pje.jus.br"
 def _repasse() -> tuple[str, str]:
     """Repasse com IP no Brasil: DJEN_RELAY_URL próprio ou, se não houver, o mesmo repasse do eSocial (rota /djen na VPS)."""
     dj = (os.environ.get("DJEN_RELAY_URL") or "").strip().rstrip("/")
+    if not dj.startswith(("http://", "https://")):
+        dj = ""  # valor que não é endereço de site é ignorado
     if dj.startswith("https://"):
         return dj, os.environ.get("DJEN_RELAY_TOKEN") or ""
+    if proxy():
+        return CNJ, ""  # proxy no Brasil configurado: chama o CNJ direto por ele
     em = (os.environ.get("EMENSAGERIA_RELAY_URL") or "").strip().rstrip("/")
+    if not em.startswith(("http://", "https://")):
+        em = ""
     if em.startswith("https://"):
-        return (em[:-3] if em.endswith("/em") else em) + "/djen", os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""
+        return (em if em.endswith("/em") else em + "/em") + "/djen", os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""  # /em/djen: usa a mesma linha do nginx
     return (os.environ.get("DJEN_HOST") or CNJ).rstrip("/"), ""
+
+
+def proxy() -> str | None:
+    """Proxy de saída com IP no Brasil (ex.: http://usuario:senha@ip:porta): DJEN_PROXY_URL ou, se não houver, o da eMensageria."""
+    from urllib.parse import urlparse
+    for k in ("DJEN_PROXY_URL", "EMENSAGERIA_PROXY_URL"):
+        p = (os.environ.get(k) or "").strip()
+        try:
+            if p.startswith(("http://", "https://", "socks5://")) and urlparse(p).port is not None:
+                return p
+        except ValueError:
+            pass
+    return None
 
 
 def base() -> str:
@@ -107,6 +126,8 @@ async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) 
             r = await cli.get(base(), params=params, headers=_cab(), timeout=30)
         except httpx.HTTPError:
             continue
+        if r.status_code in (301, 302, 401, 404) and _repasse()[0] != CNJ:
+            raise PermissionError("djen_repasse: o repasse no Brasil ainda não tem a rota do DJEN")
         if r.status_code == 403:
             raise PermissionError("djen_geo_bloqueado: execute de IP brasileiro")
         if r.status_code >= 500:
@@ -117,7 +138,7 @@ async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) 
 async def coletar(oab: Oab, de: date, ate: date) -> tuple:
     vistos = {}
     metricas = {"requisicoes": 0, "paginas_vazias": 0, "particionado": 0}
-    async with httpx.AsyncClient() as cli:
+    async with httpx.AsyncClient(proxy=proxy()) as cli:
         for sufixo in oab.variantes():
             dia = de
             while dia <= ate:

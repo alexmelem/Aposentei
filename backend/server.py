@@ -24630,11 +24630,12 @@ async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
     async for o in db.djen_oabs.find({"office_id": office_id, "ativa": True}, {"_id": 0}):
         try:
             pubs, m = await _djen.coletar(_djen.Oab(o["numero"], o["uf"]), de, ate)
-        except PermissionError:
-            falha = "O DJEN só responde a servidores no Brasil. A coleta automática fica ativa quando o servidor do app estiver no Brasil."
+        except PermissionError as e:
+            logger.warning("DJEN coleta bloqueada (%s): %s", office_id, e)  # detalhe técnico só no registro interno
+            falha = "Não conseguimos buscar as publicações automaticamente. Toque em “Buscar publicações agora”."
             break
         except ConnectionError:
-            falha = "O DJEN não respondeu agora. Tentamos de novo na próxima coleta."
+            falha = "Não conseguimos buscar as publicações automaticamente. Toque em “Buscar publicações agora”."
             continue
         met["requisicoes"] += m["requisicoes"]
         for p in pubs:
@@ -24760,8 +24761,11 @@ async def djen_prazo_feito(tid: str, b: DjenFeitoIn, ctx=Depends(office_ctx)):
 async def djen_prazo(b: DjenPrazoIn, ctx=Depends(office_ctx)):
     _so_advogado(ctx)
     _no_apoio(ctx)
-    pub = await db.djen_publicacoes.find_one({"office_id": ctx["office_id"], "id": b.publicacao_id}, {"_id": 0})
+    pub = await db.djen_publicacoes.find_one_and_update({"office_id": ctx["office_id"], "id": b.publicacao_id, "prazo_criado": {"$ne": True}}, {"$set": {"prazo_criado": True}}, projection={"_id": 0})
     if not pub:
+        ja = await db.office_crm_tarefas.find_one({**_repo(ctx).f(), "origem": "djen", "publicacao_id": b.publicacao_id, "apagada_em": None}, {"_id": 0, "tarefa_id": 1})
+        if ja or await db.djen_publicacoes.count_documents({"office_id": ctx["office_id"], "id": b.publicacao_id}):
+            return {"ok": True, "tarefa_id": (ja or {}).get("tarefa_id"), "ja_existia": True}  # dois toques ou dois advogados: um prazo só
         raise HTTPException(status_code=404, detail="not_found")
     tid = f"tf_{uuid.uuid4().hex[:12]}"
     await db.office_crm_tarefas.insert_one(_repo(ctx).doc({"tarefa_id": tid, "titulo": f"Prazo DJEN — {pub.get('processo') or pub['id']}"[:150], "categoria": "prazo",

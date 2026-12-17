@@ -41,7 +41,7 @@ export function DjenCard() {
         <Text style={[cs.nome, { flex: 1 }]}>Publicações do DJEN</Text>
       </View>
       <Text style={cs.p}>Monitoramos as intimações e citações das OABs do escritório. Seu plano inclui {d.limite} OAB(s); {d.ativas} em uso. {d.aviso}</Text>
-      {d.ultima_falha ? <Text style={[cs.p, { color: colors.error }]} testID="djen-falha">{d.ultima_falha}</Text> : null}
+      {d.ultima_falha && !msg ? <Text style={[cs.p, { color: colors.error }]} testID="djen-falha">{d.ultima_falha}</Text> : null}
       {d.oabs.map((o: any) => (
         <View key={`${o.numero}${o.uf}`} style={[cs.row, { justifyContent: "space-between" }]}>
           <Text style={cs.p}>OAB {o.numero}/{o.uf}{o.apelido ? ` · ${o.apelido}` : ""}</Text>
@@ -54,23 +54,23 @@ export function DjenCard() {
           <TextInput testID="djen-oab-numero" value={oab.numero} onChangeText={(v) => setOab({ ...oab, numero: v })} placeholder="Número da OAB" keyboardType="number-pad" placeholderTextColor={colors.muted} style={[cs.input, { flex: 2, minWidth: 0 }]} />
           <TextInput testID="djen-oab-uf" value={oab.uf} onChangeText={(v) => setOab({ ...oab, uf: v.toUpperCase().slice(0, 2) })} placeholder="UF" autoCapitalize="characters" placeholderTextColor={colors.muted} style={[cs.input, { flex: 1, minWidth: 0 }]} />
         </View>
-        <TextInput testID="djen-oab-nome" value={oab.apelido} onChangeText={(v) => setOab({ ...oab, apelido: v })} placeholder="Nome do advogado como sai no diário (opcional)" placeholderTextColor={colors.muted} style={cs.input} />
+        <TextInput testID="djen-oab-nome" value={oab.apelido} onChangeText={(v) => setOab({ ...oab, apelido: v })} placeholder="Nome no diário (opcional)" placeholderTextColor={colors.muted} style={cs.input} />
         <BotaoAcao testID="djen-oab-salvar" icon="plus-circle-outline" title="Monitorar esta OAB" disabled={oab.numero.length < 3 || oab.uf.length !== 2} loading={busy === "add"}
           onPress={() => run("add", async () => { await api("/office/djen/oabs", { method: "POST", body: JSON.stringify(oab) }); setOab({ numero: "", uf: "", apelido: "" }); return "OAB incluída no monitoramento."; })} />
       </>) : null}
       {d.ativas ? <BotaoAcao testID="djen-coletar" icon="refresh" title="Buscar publicações agora" loading={busy === "col"}
         onPress={() => run("col", async () => {
-          // consulta feita deste aparelho (no Brasil): OAB + UF e nome, todos os tribunais, últimos 7 dias; o servidor guarda sem repetir
-          const { lidas, novas } = await buscarDjenAgora();
-          setDiario((x) => (x ? { ...x, ult: new Date().toISOString().slice(0, 10) } : x));
-          return `${lidas} publicação(ões) encontrada(s) nos últimos 3 dias; ${novas} nova(s).`;
+          try {  // primeiro pelo servidor; se ele não conseguir, o próprio celular consulta e o servidor guarda sem repetir
+            const r = await api<any>("/office/djen/coletar", { method: "POST" });
+            return `Busca concluída: ${r.novas} publicação(ões) nova(s).`;
+          } catch (e) {
+            if (Platform.OS === "web") throw new Error("Não foi possível buscar agora. Tente de novo em alguns minutos.");
+            const { lidas, novas } = await buscarDjenAgora().catch(() => { throw e; });
+            setDiario((x) => (x ? { ...x, ult: new Date().toISOString().slice(0, 10) } : x));
+            return `${lidas} publicação(ões) encontrada(s) nos últimos 3 dias; ${novas} nova(s).`;
+          }
         })} /> : null}
-      {d.ativas && diario ? <Text testID="djen-diario" style={[cs.label, { textAlign: "center" }]}>
-        {diario.st === "ligado" ? "Busca diária ligada neste celular: roda sozinha 1 vez por dia, mesmo com o app fechado (o sistema escolhe o horário)."
-          : Platform.OS === "web" ? "No navegador a busca só roda quando você toca no botão. No app instalado no celular ela roda sozinha todo dia."
-          : "O celular bloqueou tarefas em segundo plano para o app. Libere em Ajustes do celular para a busca rodar sozinha."}
-        {diario.ult ? ` Última busca: ${br(diario.ult)}.` : ""}
-      </Text> : null}
+      {d.ativas && (diario?.ult || d.ultima_coleta) ? <Text testID="djen-diario" style={[cs.label, { textAlign: "center" }]}>Última busca: {d.ultima_coleta || br(diario!.ult!)}.</Text> : null}
       {msg ? <Text testID="djen-msg" style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700", textAlign: "center" }]}>{msg.t}</Text> : null}
       {pubs.map((p) => (
         <View key={p.id} style={[cs.card, { gap: spacing.xs }]} testID={`djen-pub-${p.id}`}>

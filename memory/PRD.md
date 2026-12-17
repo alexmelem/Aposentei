@@ -914,3 +914,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Apoio: consulta/cadastra clientes, vê serviços sem resultados; Ficha do cliente (GET /api/office/clients/{cid}/resumo): casos, serviços em andamento, documentos, cartas enviadas (e-mail e WhatsApp).
 - Clientes: editar, duplicar (cadastro+documentos), apagar → lixeira 30 dias com restaurar (apoio não apaga); links públicos de cliente na lixeira deixam de abrir.
 - Microfone: texto sem 'médico'. DJEN só para advogado/proprietário de escritório (_so_advogado em todas /office/djen*). Coleta real bloqueada: DJEN só responde a IP brasileiro. Ajustes de toque ≥44px e textos cortados.
+- DJEN: proxy DJEN_PROXY_URL opcional; repasse VPS via /em/djen (script atualizado, precisa subir na VPS); celular como reserva. Android: digital só Google Play (MODO google), serviços da equipe via Asaas (compraEquipe). PaginaCard chave grande.
+- DJEN: mensagens internas (proxy/IP/celular diário) removidas da tela; só aviso neutro para tocar em Buscar agora. Botão: servidor primeiro, celular como reserva. Prazo idempotente.

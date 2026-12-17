@@ -12,7 +12,7 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
-import { compraNoApp } from "@/src/utils/compras";
+import { compraEquipe } from "@/src/utils/compras";
 import { uploadForm } from "@/src/utils/upload";
 import { streamSSE } from "@/src/utils/stream";
 import { PreviewNotice } from "@/src/components/PreviewNotice";
@@ -250,7 +250,7 @@ export default function Cnis({ embedded = false }: { embedded?: boolean }) {
                 </View>
               ) : null}
               {sup.authorization ? <Text style={styles.fine2} testID="cnis-auth-done">Autorização assinada em {new Date(sup.authorization.at).toLocaleString("pt-BR")}.</Text> : null}
-              {compraNoApp() && sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title={`Abrir pagamento (R$ ${cnisPrice})`} variant="secondary" onPress={() => abrirPagamento(sup.invoice_url)} /> : null}
+              {compraEquipe() && sup.status === "aguardando_pagamento" && sup.invoice_url ? <PrimaryButton testID="cnis-support-pay" title={`Abrir pagamento (R$ ${cnisPrice})`} variant="secondary" onPress={() => abrirPagamento(sup.invoice_url)} /> : null}
             </>
           ) : (
             <>

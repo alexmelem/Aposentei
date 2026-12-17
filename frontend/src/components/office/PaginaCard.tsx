@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
@@ -42,10 +42,11 @@ export function PaginaCard({ officeId, owner }: { officeId: string; owner: boole
       {campo("whatsapp", "WhatsApp com DDD (opcional)", { keyboardType: "phone-pad", placeholder: "ex.: 11 98765-4321" })}
       {campo("email", "E-mail de contato (opcional)", { keyboardType: "email-address", autoCapitalize: "none" })}
       {owner ? (
-        <View style={[s.row, { minHeight: 48, alignItems: "center", gap: spacing.md, alignSelf: "flex-start" }]} testID="pagina-publicada-linha">
-          <Text style={[s.small, { flexShrink: 1 }]}>{f.publicada ? "Página no ar" : "Página fora do ar"}</Text>
-          <Switch style={{ transform: [{ scale: 1.25 }], marginRight: spacing.sm }} testID="pagina-publicada" value={!!f.publicada} onValueChange={(v) => salvar(v)} disabled={busy} trackColor={{ true: colors.brandPrimary }} />
-        </View>
+        <Pressable testID="pagina-publicada" onPress={() => salvar(!f.publicada)} disabled={busy} accessibilityRole="switch" accessibilityState={{ checked: !!f.publicada, disabled: busy }}
+          accessibilityLabel={f.publicada ? "Página no ar" : "Página fora do ar"} aria-checked={!!f.publicada} style={[s.chave, f.publicada && s.chaveOn]}>
+          <View style={[s.trilho, f.publicada && s.trilhoOn]}><View style={[s.bola, f.publicada && s.bolaOn]} /></View>
+          <Text style={[s.chaveT, f.publicada && { color: colors.success }]}>{f.publicada ? "Página no ar" : "Página fora do ar"}</Text>
+        </Pressable>
       ) : <Text style={s.small}>Só o dono do escritório altera a página.</Text>}
       {owner ? <Pressable testID="pagina-salvar" onPress={() => salvar(!!f.publicada)} style={s.btn} disabled={busy} accessibilityRole="button">
         {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Salvar</Text>}
@@ -73,4 +74,11 @@ const s = StyleSheet.create({
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
   btnO: { flex: 1, minHeight: 48, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnOT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary },
+  chave: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 56, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, alignSelf: "flex-start", minWidth: 260 },
+  chaveOn: { borderColor: colors.success },
+  trilho: { width: 56, height: 32, borderRadius: 16, backgroundColor: colors.muted, padding: 3, justifyContent: "center" },
+  trilhoOn: { backgroundColor: colors.success },
+  bola: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.surface },
+  bolaOn: { alignSelf: "flex-end" },
+  chaveT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
 });

@@ -9,7 +9,7 @@ import { ListenButton } from "@/src/components/ListenButton";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { useConfig } from "@/src/utils/config";
-import { compraNoApp } from "@/src/utils/compras";
+import { compraEquipe } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
 
 type Sup = { status: string; invoice_url?: string; value: number } | null;
@@ -66,12 +66,12 @@ export default function Guia() {
               <View style={styles.card} testID="guia-status">
                 <Text style={styles.h}>Seu pedido</Text>
                 <Text style={styles.t}>{STATUS[sup.status] || sup.status}</Text>
-                {compraNoApp() && sup.status === "aguardando_pagamento" && sup.invoice_url ? (
+                {compraEquipe() && sup.status === "aguardando_pagamento" && sup.invoice_url ? (
                   <PrimaryButton testID="guia-pay" title={`Abrir pagamento (R$ ${price})`} onPress={() => abrirPagamento(sup.invoice_url!)} />
                 ) : null}
                 {sup.status === "guia_anexada" ? <PrimaryButton testID="guia-open-docs" title="Ver a guia em Meus documentos" onPress={() => router.push("/documents")} /> : null}
               </View>
-            ) : !compraNoApp() ? null : (
+            ) : !compraEquipe() ? null : (
               <View style={styles.card}>
                 {!hasCpf ? (
                   <>

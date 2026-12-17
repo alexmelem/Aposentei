@@ -9,7 +9,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { planName, useConfig } from "@/src/utils/config";
-import { compraNoApp } from "@/src/utils/compras";
+import { compraEquipe } from "@/src/utils/compras";
 import { SemCompraIos } from "@/src/components/SemCompraIos";
 import { abrirPagamento } from "@/src/utils/pagamento";
 
@@ -194,5 +194,5 @@ const styles = StyleSheet.create({
 
 /** iPhone: sem compra no app (diretriz 3.1.1 da Apple). */
 export default function Billing() {
-  return compraNoApp() ? <BillingTela /> : <SemCompraIos rota="billing" titulo="Pagamentos" />;
+  return compraEquipe() ? <BillingTela /> : <SemCompraIos rota="billing" titulo="Pagamentos" />;
 }

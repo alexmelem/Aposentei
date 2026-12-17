@@ -1,0 +1,42 @@
+{
+  "summary": "Iter343: tested DJEN collection, one-tap DJEN deadline, the new Página key and web (external mode) purchase screens. Backend: 8/8 new pytest + 52/52 iter341 DJEN permission regression pass. POST /office/djen/coletar returns 424 DJEN-02 with the clear repasse/celular message. Deadline creation with a seeded TEST_ publication works (CRM task origem=djen, prazo_criado=true, shows in /office/djen/prazos). UI 390/1920: placeholder 'Nome no diário (opcional)' fits with no clipping (206px text in 290px at 390). The 'Criar prazo nas tarefas' button (56px) creates the task and the card changes to 'Prazo já criado nas tarefas.'. The pagina-publicada key is 56px tall, its track is visible in both states (grey off, green on), and the text switches between 'Página fora do ar' and 'Página no ar'. 1 tap = 1 POST and the state toggles, at both 390 and 1920. On web, /planos, /billing, /servico/<slug> and /ilimitado open normally with Asaas: no SemCompraIos, and the credit packs show. MAIN FAILURE: the 'Buscar publicações agora' button in the UI does NOT give the clear message. It shows the generic 'O servidor demorou para responder. Tente de novo em um minuto.', because on web the button calls the CNJ directly from the browser (403 geo-block with no CORS header -> TypeError 'Failed to fetch' -> msgErro maps it to the timeout message). The frontend never calls /office/djen/coletar. No deprecated Expo packages detected (expo-background-task is used, not expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/djen/prazo", "issue": "Not idempotent: ignores prazo_criado. Two calls for the same publication created 2 more CRM tasks (3 tasks for 1 publication in the test). A double tap, two lawyers or two devices will create duplicate deadlines. Suggestion: if pub.prazo_criado, return 409 or the existing tarefa_id, using an atomic update_one({prazo_criado: false}) before the insert."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DjenCard 'Buscar publicações agora'", "issue": "On web it shows the generic, misleading error 'O servidor demorou para responder. Tente de novo em um minuto.' instead of the clear message that the repasse in Brazil needs updating and that the phone runs the daily search. RCA: buscarDjenAgora() -> consultarDjenBrasil() runs fetch('https://comunicaapi.pje.jus.br/...') in the browser. CNJ answers 403 (geo) with no Access-Control-Allow-Origin -> CORS TypeError 'Failed to fetch' -> src/utils/erro.ts:10 maps that to the timeout text. Reference: src/utils/djenTarefa.ts:15-27, src/utils/djen.ts:18-20, DjenCard.tsx:61-67", "testID": "djen-coletar / djen-msg", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Buscar agora -> backend", "issue": "The frontend never calls POST /office/djen/coletar (the server route that returns the DJEN-02 message). The clear message only appears in djen-falha (ultima_falha) if some earlier server-side collection failed, and in this test that only happened because the pytest ran coletar.", "affected_testIDs": ["djen-coletar", "djen-msg", "djen-falha"]}
+    ],
+    "design_issues": [
+      {"screen": "Conta > Página do escritório", "issues": ["accessibilityLabel is always 'Página no ar' even when the page is off, so a screen reader announces the wrong state. Use the current text as the label.", "aria-checked is not rendered on web (accessibilityState.checked is ignored by RN-web), so add aria-checked={!!f.publicada}", "The key width changes between states (255px -> 216px), which causes a small layout shift. Consider minWidth."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter343_djen_prazo_pagina.py", "/app/backend/tests/ui_seed_iter343_pub.py", "/app/test_reports/pytest/pytest_iter343.xml"],
+  "action_items": [
+    "HIGH: DjenCard 'Buscar publicações agora' on web (and as a fallback on native when the direct fetch fails): call POST /office/djen/coletar, or catch TypeError/403 in consultarDjenBrasil, and show the backend DJEN-02 text ('O repasse no Brasil precisa ser atualizado... o celular do advogado faz a busca uma vez por dia'). Today the user sees 'O servidor demorou para responder'.",
+    "MEDIUM: make POST /office/djen/prazo idempotent (check/flip prazo_criado atomically before inserting the task; return 409 or the existing tarefa_id).",
+    "LOW: PaginaCard key: accessibilityLabel should follow the state, add aria-checked for web, use a fixed minWidth.",
+    "LOW (Android, code review): /billing, /debit, /referral, /guia and the cnis/ppp payment buttons use compraEquipe(), so they stay on Asaas on Android. /billing lists every db.billings payment without filtering by kind. If a digital item (subscription/IA credits) ever generates an Asaas invoice there, Android would show 'Pagar' outside Google Play. Filter by kind on Android."
+  ],
+  "critical_code_review_comments": [
+    "compras.ts: Android -> 'google'. compraNoApp() is false (digital via Play) and compraEquipe() is true (team services via Asaas). compraApple() is true on Android, so ilimitado.tsx shows AssinarLoja. The split looks coherent. The web stays 'externo' (confirmed in the UI).",
+    "SemCompraIos: Android shows 'Assinar pelo Google Play' -> /assinar-loja (the route exists). OK.",
+    "servico/[slug].tsx:165 shows 'Assinar para usar' on Android (-> /ilimitado -> AssinarLoja). The Asaas payment blocks are gated by compraNoApp(). OK.",
+    "core/djen.py _repasse(): when DJEN_RELAY_URL is http:// (not https) it is ignored silently and falls through to proxy/eMensageria, which can confuse whoever configures it. Consider logging this.",
+    "server.py is 29k lines (way over 700). DJEN routes should be split into their own module."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter343_djen_prazo_pagina.py (new)", "/app/backend/tests/ui_seed_iter343_pub.py (new)"],
+  "success_rate": {"backend": "100% (60/60: 8 new + 52 regression); 1 minor idempotency issue found manually", "frontend": "~83% (5/6 checks: placeholder OK, Criar prazo OK, Página key OK at 390/1920, web purchase screens OK; Buscar agora message FAILED)"},
+  "seed_data_creation": "ui_setup_iter341_djen.py setup (TEST_ users/offices) + TEST_ publications in db.djen_publicacoes (TEST_i343ui01 and a pytest one). All removed by id: ui_seed_iter343_pub.py clean + ui_setup_iter341_djen.py clean. 0 leftover tasks/publications verified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The DJEN owner comes from ui_setup_iter341_djen.py setup (/tmp/iter341.json). The plan allows 1 OAB, so the name input only shows when 0 OABs are active. Seed a publication with tests/ui_seed_iter343_pub.py seed|clean (needs /tmp/iter341.json). Conta tab: office-ajustes button. The browser call to CNJ always fails from the container (403 geo + no CORS).",
+  "rca_of_issue": "Buscar agora: DjenCard.run('col') -> buscarDjenAgora() -> consultarDjenBrasil() -> fetch to comunicaapi.pje.jus.br from the browser. Non-Brazil IP -> 403 with no CORS header -> the browser throws TypeError('Failed to fetch') -> msgErro() (src/utils/erro.ts:10) returns 'O servidor demorou para responder...'. Mitigation: on Platform.OS==='web' use the server route /office/djen/coletar (returns 424 DJEN-02 with the clear text), and/or catch the fetch failure and fall back to the server route."
+}

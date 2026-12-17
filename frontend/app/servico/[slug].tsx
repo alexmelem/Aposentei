@@ -31,7 +31,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuth } from "@/src/utils/auth";
-import { compraNoApp } from "@/src/utils/compras";
+import { compraNoApp, compraApple } from "@/src/utils/compras";
 import { abrirPagamento } from "@/src/utils/pagamento";
 import { Balao } from "@/src/components/servico/Balao";
 import { ArquivoEnviado } from "@/src/components/servico/ArquivoEnviado";
@@ -162,7 +162,7 @@ export default function Servico() {
               : pg.oferta ? <View testID="servico-oferta"><Text style={[s.small, { textDecorationLine: "line-through" }]}>{brl(preco)}</Text><Text style={s.preco}>{brl(pg.oferta.preco_oferta_centavos)}</Text><Text style={[s.small, { color: colors.success, fontWeight: "700" }]}>Oferta especial: {pg.oferta.pct}% de desconto</Text></View>
               : <Text style={s.preco} testID="servico-preco">{!preco ? "Gratuito" : assin ? `${brl(preco)}${per === "anual" ? " por ano" : " por mês"}` : cred ? "Na assinatura · 1 crédito de IA" : "Na assinatura · sem crédito"}</Text>}
             {!pg.liberado && assin && per === "anual" && preco ? <Text style={s.small} testID="servico-parcelas">Total anual {brl(preco)}, em {Math.floor(preco / 12) * 12 === preco ? `12x de ${brl(preco / 12)}` : `11x de ${brl(Math.floor(preco / 12))} e 1x de ${brl(preco - Math.floor(preco / 12) * 11)}`}</Text> : null}
-            {compraNoApp() && !pg.liberado && !assin && preco && !pg.ilimitado_plano ? (
+            {(compraNoApp() || compraApple()) && !pg.liberado && !assin && preco && !pg.ilimitado_plano ? (
               <Pressable testID="servico-assinar" onPress={() => router.push("/ilimitado" as any)} style={s.btnIlim} accessibilityRole="button">
                 <Text style={s.btnIlimT}>Assinar para usar{desde ? ` (a partir de ${desde})` : ""}</Text>
               </Pressable>) : null}

@@ -3,6 +3,7 @@ Só leva o pedido a app.emensageria.com.br; não guarda nem registra token ou co
 Rodar:  EMENSAGERIA_RELAY_TOKEN="senha-longa" venv/bin/uvicorn emensageria_relay:app --host 127.0.0.1 --port 8090
 No nginx:  location /em/ { proxy_pass http://127.0.0.1:8090; proxy_set_header Host $host; client_max_body_size 10m; }
            location /djen/ { proxy_pass http://127.0.0.1:8090; proxy_set_header Host $host; }
+DJEN também responde em /em/djen/... (funciona só com a linha /em/ do nginx; basta trocar este arquivo e reiniciar).
 """
 import hmac
 import os
@@ -23,6 +24,10 @@ async def saude():
 
 @app.api_route("/em/{caminho:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 async def repasse(caminho: str, request: Request, x_relay_token: str = Header("")):
+    if caminho == "djen/saude":
+        return {"ok": True, "djen": True}
+    if caminho.startswith("djen/"):
+        return await djen(caminho[5:], request, x_relay_token)  # DJEN pelo mesmo caminho /em/ do nginx
     if not TOKEN or not hmac.compare_digest(x_relay_token, TOKEN):
         raise HTTPException(status_code=401, detail="token")
     if ".." in caminho or caminho.startswith("/"):
