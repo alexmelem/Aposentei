@@ -5,7 +5,6 @@ import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindo
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Redirect, useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { QuizPerfil } from "@/src/components/home/QuizPerfil";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
 import { Vantagens } from "@/src/components/home/Vantagens";
 import { Logo } from "@/src/components/Logo";
@@ -72,7 +71,6 @@ export default function Home() {
           <Text style={styles.trocarT}>Perfil: {PERFIL_NOME[String(prof || pv || "escritorio")]}</Text>
           <Text style={styles.trocarL}>Trocar perfil</Text>
         </Pressable>
-        <QuizPerfil perfil={String(prof || pv || "escritorio")} testID="home-quiz" />
         <Vantagens perfil={String(prof || pv || "escritorio")} />
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>

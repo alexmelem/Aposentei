@@ -1,0 +1,49 @@
+{
+  "summary": "Retested the 4 iter357 fixes and the new requests on 390px and 1920px with TEST_ escritorio, contabil and empresa accounts. All 9 requested items work. (a) An escritorio, contabil or empresa account without a space opens /escritorio and the space is created automatically with the user's name. There is 1 POST /offices, the 'Como se chama' form never shows (checked every 200ms), the header is right ('Minha contabilidade', 'Minha empresa' or 'Meu escritório'), users.perfil is set, and reloading does not create a duplicate. (b) Fiscal > Integra Contador now shows ic-card with ic-servicos-lista (117 services) for all 3 kinds, with no 403. (c) The pending-service + new-client flow saves the client and opens /trilha for the new client. (d) Sidebar labels wrap to 2 lines with no ellipsis. (e) The 21 service cards are 260px wide and none has clipped text at either width. (f) Administrativos > 'Rotina do escritório' has 4 items, including crm-clientes-e-casos and rotina-administrativa-e-gestao. (g) office-creditos is 44px tall; 'App' uses the 'apps' icon and Início uses 'home'. (h) All 8 fiscal-servico-* buttons have a description and only the chosen service is shown. (i) nfeg-igual is hidden with no previous note and fills nature, buyer, items and payment when tapped (total R$ 10,00 plus a message). New issues: nfe_ultima leaks between accounts and spaces; new cases get a generic title; the IC list is a very long wall of text with truncated catalog names; POST /offices has no duplicate guard; IntegraContadorCard still returns null on error; old regression tests are out of date.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/offices", "issue": "No idempotency or duplicate guard: a 2nd POST from the same owner with the same kind creates a 2nd space (1 -> 2, reproduced in test_offices_duplicate_guard). Auto-creation now calls this endpoint by itself from load(); two concurrent load() calls (useFocusEffect plus eu/cur dependency changes) could create duplicate spaces. Only 1 POST was seen in testing."},
+      {"endpoint": "data/integra_catalogo_serpro.json (GET /api/office/integra-contador servicos)", "issue": "Many service names are raw SERPRO texts cut mid-word, e.g. 'EVENTOSATUALIZACAO: ... Pessoa Física, tudo de aco', '... tudo de a', 'DEFIS: ... transmitida à base da RFB, para um cont', '... RFB em u'. They also use technical prefixes (CAIXAPOSTAL:, REGIMEAPURACAO:, PARCSN-ESP:, PERTSN:) that lay users will not understand."},
+      {"endpoint": "tests/test_iter277_integra_contador.py, tests/test_iter289_integra_acbr_pacote.py", "issue": "Out-of-date regression tests: 9 fail. Two are expected after this change: they assert 19 services (now 117) and a 403 for non-contabil (now 200). The others fail on the missing server._ic_faturar, the fiscal pacote 402 checks and KeyError 'notas'. Update or remove them."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "NfeGuiada 'Preencher igual à última nota'", "issue": "PRIVACY: the AsyncStorage key 'nfe_ultima' is global to the device. It is not scoped by user or office and is not cleared at logout. Reproduced: with nfe_ultima saved, the empresa account saw nfeg-igual, and tapping it filled another account's buyer (name and CPF 52998224725) and its client id (cid). Reference: frontend/src/components/office/NfeGuiada.tsx:35,72", "testID": "nfeg-igual", "priority": "HIGH"},
+      {"component": "CasosTrilha pending service + new client", "issue": "The case is created with the title 'Leitura de CNIS e Grade de Vínculos — cliente' instead of the new client's name. executar() runs in the useEffect on clienteNovo before load() refreshes the clientes prop, so clientes.find(...) misses the new client. Reference: CasosTrilha.tsx:45,78 and escritorio.tsx:157", "testID": "office-cliente-novo", "priority": "MEDIUM"},
+      {"component": "IntegraContadorCard", "issue": "It still returns null when the GET fails (d === false), so any 4xx/5xx leaves a blank area. Show msgErro instead. Reference: IntegraContadorCard.tsx:24", "testID": "ic-card", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Fiscal > Integra Contador", "issues": ["ic-servicos-lista is 1343px tall at 1920px and several screens tall at 390px: it is a wall of text with every service joined by ' · '. Collapse each group (an accordion or 'ver mais') and use plain-language names.", "Technical SERPRO codes and truncated names appear (see backend minor)."]},
+      {"screen": "Fiscal (390px)", "issues": ["The 8 service buttons with descriptions take about 750px, so the chosen service content (e.g. nfe-guiada, ic-card) renders below the fold with no auto-scroll or visual cue. Scroll to the content after selection, or collapse the chooser."]},
+      {"screen": "Menu lateral app (1920px, contabil account)", "issues": ["'Escritório' (menu-espaco) and 'Serviços administrativos' use the same briefcase icon. For contabil and empresa accounts the item still says 'Escritório' instead of 'Minha contabilidade' or 'Minha empresa'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter358_ic_todos_perfis.py", "/app/backend/tests/ui_setup_iter358_autoespaco.py", "/app/test_reports/pytest/iter358.xml"],
+  "action_items": [
+    "HIGH: scope nfe_ultima by user and office (e.g. key nfe_ultima:<user_id>:<office_id>, or save the last note on the backend per office) and clear it at logout. Never reuse a cid from another office.",
+    "In CasosTrilha, when opening the pending service for clienteNovo, take the client name from the POST /office/clients response (pass it with cliNovo) or wait for the clients reload, so the case title has the client's name.",
+    "Make POST /offices idempotent for auto-creation: if the user already owns a space of that kind, return it. Or add a single-flight guard in escritorio.tsx load().",
+    "Integra Contador list: collapsible groups and clean plain-language names in data/integra_catalogo_serpro.json (remove raw codes and fix truncated names).",
+    "IntegraContadorCard: show an error message instead of returning null.",
+    "Fiscal at 390px: scroll to the selected service content or collapse the chooser.",
+    "Update the out-of-date tests test_iter277_integra_contador.py and test_iter289_integra_acbr_pacote.py.",
+    "Optional: give menu-espaco a different icon from 'Serviços administrativos' and label it by kind."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx load(): auto-creation swallows errors (.catch(() => {})). If POST /offices fails, the user sees the creation form or a blank screen with no message.",
+    "CasosTrilha keeps the module-level pendenteServico across remounts and office switches. A pending service picked in one space can open later in another space after 'Cadastrar novo cliente'.",
+    "escritorio.tsx line ~294: for an escritorio office the Gestão tab still renders FiscalResumo, NfeGuiada and AcbrConsole, which duplicates the Fiscal area.",
+    "NfeGuiada igual(): restored items are not merged with VAZIO, so items saved without ncm/cfop come back with an empty CFOP instead of the default 5102."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter358_ic_todos_perfis.py (new)", "/app/backend/tests/ui_setup_iter358_autoespaco.py (new)"],
+  "success_rate": {"backend": "86% (6/7 new tests; the failure is the missing duplicate guard on POST /offices)", "frontend": "100% of the 9 requested items pass; 2 new bugs found (nfe_ultima privacy leak, generic case title)"},
+  "seed_data_creation": "Temporary TEST_i357 users (3, with office and client) and TEST_i358 users (3, without office), plus 1 temporary subscription (ilim_escritorio) to show office-creditos. Everything was removed at the end: offices, members, clients, cases, subscriptions, integra_contador and users. 0 TEST_i357/TEST_i358 records left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python /app/backend/tests/ui_setup_iter357_servicos.py setup (3 kinds with office and client, /tmp/iter357.json) and python /app/backend/tests/ui_setup_iter358_autoespaco.py setup (3 kinds without office, /tmp/iter358.json). On web: localStorage inss_facil_token = JSON.stringify(token). Clean with '... clean' on both; the iter357 clean does not delete integra_contador or casos_trilhas, so delete those by office_id. office-creditos only appears when subscriptions has ilimitado:true and plano ilim_escritorio. To test nfeg-igual, set localStorage nfe_ultima to JSON and open Fiscal > fiscal-servico-nfe.",
+  "rca_of_issue": "nfe_ultima leak: NfeGuiada writes and reads a fixed AsyncStorage key with no user or office namespace, and logout only removes the token. Generic case title: run() calls after(r) -> setCliNovo before await load(), so CasosTrilha remounts with stale clientes, and its useEffect([clienteNovo]) calls casoDoCliente right away; the name lookup fails and falls back to 'cliente'."
+}

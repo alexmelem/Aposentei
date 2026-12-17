@@ -11101,6 +11101,9 @@ async def _read_log(ctx: dict, req: Request, resource: str, resource_id: str):
 @api.post("/offices")
 async def office_create(body: OfficeIn, user=Depends(get_user)):
     """Cadastro de escritório (ou contábil/empresa); quem cria vira proprietário."""
+    rec = await db.offices.find_one({"owner_user_id": user["user_id"], "kind": body.kind, "created_at": {"$gt": now_utc() - timedelta(seconds=60)}}, {"_id": 0, "office_id": 1})
+    if rec:  # pedido repetido (dois carregamentos juntos): devolve o espaço recém-criado
+        return {"office_id": rec["office_id"]}
     oid = f"of_{uuid.uuid4().hex[:12]}"
     await db.offices.insert_one({"office_id": oid, "name": body.name.strip(), "kind": body.kind, "owner_user_id": user["user_id"], "active": True, "created_at": now_utc()})
     await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
@@ -13376,8 +13379,7 @@ async def _ic_estado(ctx: dict) -> dict:
 
 def _ic_contabil(ctx: dict):
     _no_apoio(ctx)
-    if ctx["office"]["kind"] != "contabil":
-        raise HTTPException(status_code=403, detail={"codigo": "IC-01", "texto": "O Integra Contador é do espaço da contabilidade."})
+    # dez/2026: todos os perfis têm acesso aos serviços (o Integra Contador exige procuração e certificado, não o tipo de espaço)
 
 
 @api.get("/office/integra-contador")

@@ -1,0 +1,38 @@
+{
+  "summary": "Frontend-only test of Phase 1 (one office for every profile, Serviços carousel split Prev/Cont/Adm, sidebar submenu, tour only with ?tour=1, Adicionais highlighted, no quiz, single-service Fiscal). Tested at 390px and 1920px with 3 TEST_ professionals (escritorio, contabil, empresa). Almost everything passes. Found 1 functional bug: Integra Contador shows a blank screen in Fiscal for escritorio and empresa. Found 1 flow gap: the pending service is lost when the user takes the 'Cadastrar novo cliente' path. Text is cut off in the desktop sidebar and in the service card summaries.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Fiscal > Integra Contador", "issue": "In escritorio and empresa offices, tapping fiscal-servico-integra marks it selected but shows nothing (blank). GET /api/office/integra-contador returns 403 IC-01 'O Integra Contador é do espaço da contabilidade.' and IntegraContadorCard returns null when d===false. It works only for contabil.", "testID": "fiscal-servico-integra", "priority": "MEDIUM"},
+      {"component": "Desktop sidebar (MenuLateral / BarraInferior lateral, width 220)", "issue": "At 1920px, labels are cut off with an ellipsis: 'Serviços previde…', 'Serviços admini…', 'Tempo de contri…' (menu-geral-Serviços-prev, menu-geral-Serviços-adm, menu-geral-Tempo). The office sidebar also cuts office-tab-Tempo ('Tempo de contribuição'). Cause: s.lado width 220 + rotuloLado numberOfLines={1}. Reference: /app/frontend/src/components/BarraInferior.tsx:58,24", "testID": "menu-geral-Serviços-prev", "priority": "MEDIUM"},
+      {"component": "Service cards (CasosTrilha)", "issue": "Summaries are cut off (numberOfLines={3}, fixed width 240). At 390px, 5 Contábeis cards are cut: emissao-fiscal-e-guias, emissao-consulta-comprovantes-guias, conferencia-lancamentos-movimentacoes, crm-clientes-e-casos, rotina-administrativa-e-gestao. At 1920px, 2 Prev cards (restituicao-contribuicao-acima-do-teto, isencao-ir-e-restituicao-doenca-grave) plus the same 5 Cont cards are cut. Service names are NOT cut. Reference: /app/frontend/src/components/office/CasosTrilha.tsx:127-129", "testID": "office-servico-*", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Pending service + new client", "issue": "With a service pending (office-servico-pendente visible), tapping office-cliente-novo and saving the client returns to Serviços, but the pending service is lost: the screen does not open the service and the new client is not selected. Cause: CasosTrilha unmounts when the tab switches to Clientes, so the pendente state is lost. The pending message itself says 'Escolha ou cadastre o cliente acima…'. Fix: keep the pending service in escritorio.tsx (or AsyncStorage) and, after office-client-add, pick the new client_id and run the service.", "affected_testIDs": ["office-servico-pendente", "office-cliente-novo", "office-client-add"]}
+    ],
+    "design_issues": [
+      {"screen": "Escritório bar/menu", "issues": ["'App' / 'Início do app' and 'Início' use the same home-outline icon side by side, which is confusing.", "CreditosPill minHeight is 40 (below the 44pt touch target). Reference: CreditosPill.tsx:26"]},
+      {"screen": "Serviços > Contábeis", "issues": ["The family title 'Emissão Fiscal, Consultas e Administrativos' and the items 'CRM de clientes e casos' and 'Rotina administrativa e gestão' sit under Contábeis, but they read as Administrativos. The Administrativos tab only has the 3 own items (proprios-adm). Review TIPO_FAMILIA.", "At 1920px, the 240px cards leave a lot of empty horizontal space (minor)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter357_servicos.py"],
+  "action_items": [
+    "Fiscal: hide fiscal-servico-integra for non-contabil offices, or show a message when IntegraContadorCard gets IC-01 (do not return null).",
+    "Widen the desktop sidebar (s.lado ~260-280) or allow 2 lines in rotuloLado so 'Serviços previdenciários/administrativos' and 'Tempo de contribuição' are not cut off.",
+    "Service cards: remove or raise numberOfLines on the summary (or make the card taller) so no text is cut off at 390 and 1920.",
+    "Keep the pending service through the 'Cadastrar novo cliente' path: after saving, select the new client and open the service.",
+    "Optional: review the Contábeis vs Administrativos grouping (CRM / rotina administrativa); CreditosPill minHeight 44; use a different icon for 'App' vs 'Início'."
+  ],
+  "critical_code_review_comments": [
+    "CasosTrilha.tsx:29 casos filter + casoDoCliente reuse the most recent open case. Fine, but every service opened for the same client goes into the same case (expected per the spec).",
+    "escritorio.tsx:98 the abaParam effect only runs when abaParam changes; tipo changes work through key=`ct-${tipoParam}` remount (verified OK)."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter357_servicos.py (new helper: setup | clean)"],
+  "success_rate": {"backend": "N/A", "frontend": "90%"},
+  "seed_data_creation": "Created 3 TEST_i357 users, offices and clients (plus cases created by service taps and 1 extra client). All removed with `ui_setup_iter357_servicos.py clean` plus casos_trilhas by chave. Verified 0 left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python /app/backend/tests/ui_setup_iter357_servicos.py setup to create escritorio, contabil and empresa TEST_ users with an office and 1 client each (tokens in /tmp/iter357.json). On the web, set localStorage inss_facil_token = JSON.stringify(token). Run '... clean' afterwards and delete casos_trilhas {chave:'o:<oid>'}. Verified passing: tour hidden without ?tour=1 and shown with it; identical 14-item bar for all 3 kinds ('Tempo' on mobile, Adicionais last and highlighted rgb(36,57,107)); Prev/Cont/Adm chips; 6 prev / 2 cont / 1 adm carousels; ler-cnis-ppp in prev opens /office-tools?office&caso; assinatura-digital in adm opens /office-assinaturas; pending flow with an existing client opens /espaco-servico/diagnostico-caso; direct tap opens /trilha; menu-geral-Serviços-{prev,cont,adm} open /escritorio?aba=Serviços&tipo=X with the right chip selected; Fiscal shows one service at a time and toggles off; no home-quiz, office-quiz, office-tools-links or office-protocols; office-creditos not shown without a plan (OK).",
+  "rca_of_issue": "Integra blank: backend _ic_contabil(ctx) rejects non-contabil offices with 403 IC-01, and IntegraContadorCard.tsx:18,24 catches it and sets d=false, which renders null. The Fiscal chooser (escritorio.tsx:62) lists 'integra' for every kind."
+}

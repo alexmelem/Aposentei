@@ -14,6 +14,7 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
   const [conf, setConf] = useState<Record<string, boolean>>({});
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [verLista, setVerLista] = useState(false);
   const aplicar = (x: any) => { setD(x); setCnpj(x.cnpj_autor || ""); setConf(Object.fromEntries(x.requisitos.filter((r: any) => !r.automatico).map((r: any) => [r.id, r.ok]))); };
   useEffect(() => { api<any>("/office/integra-contador").then(aplicar).catch(() => setD(false)); }, []);
   const salvar = async () => {
@@ -21,13 +22,25 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
     try { aplicar(await api<any>("/office/integra-contador", { method: "PUT", body: JSON.stringify({ cnpj_autor: cnpj, confirmacoes: conf }) })); setMsg("Salvo."); }
     catch (e: any) { setMsg(msgErro(e, "Não foi possível salvar agora.")); } finally { setBusy(false); }
   };
-  if (d === false) return null;
+  if (d === false) return <Text style={s.small} testID="ic-erro">Não foi possível abrir o Integra Contador agora. Tente de novo em instantes.</Text>;
   if (!d) return <ActivityIndicator color={colors.brandPrimary} />;
   return (
     <View style={s.card} testID="ic-card">
       <Text style={s.h}>Integra Contador (Serpro)</Text>
       <Text style={[s.small, { color: d.ativo ? colors.success : colors.warning, fontWeight: "700" }]} testID="ic-status">{d.ativo ? (d.pronto ? "Ativo" : "Ativo, faltam requisitos") : "Preparado, ainda não ativo"}</Text>
       <Text style={s.small}>{d.aviso}</Text>
+      <View style={s.consumo} testID="ic-servicos-lista">
+        <Pressable testID="ic-servicos-ver" onPress={() => setVerLista(!verLista)} accessibilityRole="button" accessibilityState={{ expanded: verLista }} style={{ minHeight: 44, justifyContent: "center" }}>
+          <Text style={[s.b, { color: colors.brandPrimary }]}>{verLista ? "Ocultar" : "Ver"} o que dá para fazer aqui ({d.servicos.length} serviços)</Text>
+        </Pressable>
+        {verLista && Object.entries(d.servicos.reduce((g: Record<string, any[]>, x: any) => { (g[x.grupo] = g[x.grupo] || []).push(x); return g; }, {})).map(([grupo, xs]: any) => (
+          <View key={grupo} style={{ gap: 2 }}>
+            <Text style={[s.b, { fontSize: 14 }]}>{grupo}</Text>
+            {xs.map((x: any) => <Text key={x.id} style={s.small}>• {String(x.nome).replace(/^[A-Z]+:\s*/, "")} ({x.tipo.toLowerCase()})</Text>)}
+          </View>
+        ))}
+        <Text style={s.small}>Para usar: cliente com procuração ativa no e-CAC, certificado do escritório e requisitos abaixo.</Text>
+      </View>
       {d.requisitos.map((r: any) => (
         <View key={r.id} style={s.req} testID={`ic-req-${r.id}`}>
           <View style={{ flex: 1, gap: 2 }}>

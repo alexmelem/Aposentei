@@ -1,3 +1,5 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useAuth } from "@/src/utils/auth";
 import { useEffect, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -30,6 +32,11 @@ export function NfeGuiada() {
   const [conf, setConf] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const { user } = useAuth() as any;
+  const chaveUlt = `nfe_ultima:${user?.user_id || ""}:${cnpj}`;  // por usuário e emitente: nunca mistura contas
+  const [ultima, setUltima] = useState<any>(null);  // serviço recorrente: "Preencher igual" à última nota emitida
+  useEffect(() => { AsyncStorage.getItem(chaveUlt).then((v) => setUltima(v ? JSON.parse(v) : null)).catch(() => {}); }, [chaveUlt]);
+  const igual = () => { if (!ultima) return; setModelo(ultima.modelo); setNat(ultima.nat); setDest(ultima.dest || {}); setItens(ultima.itens?.length ? ultima.itens : [{ ...VAZIO }]); setPag(ultima.pag); setCid(ultima.cid || null); setMsg({ ok: true, t: "Preenchido igual à última nota. Confira valores e datas antes de emitir." }); };
   useEffect(() => {
     api<any>("/office/nfse/estado").then((x) => { setEmits(x.emitentes || []); if (x.emitentes?.[0]) setCnpj(x.emitentes[0].cnpj); }).catch(() => {});
     api<any>("/office/clients").then((r) => setClientes((r.clients || r.clientes || r || []).slice?.(0, 200) || [])).catch(() => {});
@@ -65,6 +72,7 @@ export function NfeGuiada() {
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>("/office/acbr/nfe-guiada", { method: "POST", body: JSON.stringify({ modelo, cnpj, client_id: cid, form: form(), confirmar: true }) });
+      const u = { modelo, nat, dest, itens, pag, cid }; setUltima(u); AsyncStorage.setItem(chaveUlt, JSON.stringify(u)).catch(() => {});
       setConf(null); setMsg({ ok: true, t: `Nota enviada à SEFAZ (situação: ${r.resposta?.status || "processando"}). ${cid ? "Quando autorizada, o PDF e o XML vão para a pasta do cliente." : ""}` });
     } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(false); }
   };
@@ -92,6 +100,8 @@ export function NfeGuiada() {
       {emits.length > 1 ? <View style={[cs.row, { flexWrap: "wrap", gap: spacing.xs }]}>{emits.map((m) => (
         <Pressable key={m.cnpj} testID={`nfeg-emit-${m.cnpj}`} disabled={!!conf} onPress={() => setCnpj(m.cnpj)} style={chip(cnpj === m.cnpj)}><Text style={[cs.chipT, cnpj === m.cnpj && cs.chipTOn]}>{m.nome || m.cnpj}</Text></Pressable>))}</View> : null}
       {!emits.length ? <Text style={cs.p}>Sugestão: cadastre a empresa emitente (com endereço e inscrição estadual) em Notas fiscais para começar.</Text> : null}
+      {!conf && ultima ? <Pressable testID="nfeg-igual" onPress={igual} style={[cs.row, { minHeight: 48, gap: 6, borderWidth: 1.5, borderColor: colors.brandPrimary, borderRadius: 10, paddingHorizontal: spacing.md, alignSelf: "flex-start" }]} accessibilityRole="button">
+        <MaterialCommunityIcons name="content-copy" size={20} color={colors.brandPrimary} /><Text style={[cs.label, { color: colors.brandPrimary }]}>Preencher igual à última nota</Text></Pressable> : null}
       {!conf ? (<>
         <Text style={cs.label}>Cliente da nota (o PDF e o XML vão para a pasta dele)</Text>
         <View style={[cs.row, { flexWrap: "wrap", gap: spacing.xs }]}>

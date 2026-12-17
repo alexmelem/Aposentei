@@ -2,7 +2,7 @@
 // Colors match /app/design_guidelines.json exactly.
 
 import { useMemo } from "react";
-import { Appearance, StyleSheet, useColorScheme } from "react-native";
+import { Appearance, Platform, StyleSheet, useColorScheme } from "react-native";
 
 export type ColorScheme = "light" | "dark";
 
@@ -75,7 +75,8 @@ export const themes: { light: ThemeColors; dark?: ThemeColors } = { light };
 
 export const spacing = { xs: 8, sm: 12, md: 16, lg: 24, xl: 32, xxl: 48, xxxl: 64 };
 export const radius = { sm: 8, md: 14, lg: 18, pill: 999 }; // cantos das telas de referência
-export const fontSize = { sm: 16, base: 18, lg: 22, xl: 28, xxl: 34 };
+// dez/2026: fonte um pouco menor (web mais compacta; celular levemente menor)
+export const fontSize = Platform.OS === "web" ? { sm: 14, base: 16, lg: 19, xl: 24, xxl: 30 } : { sm: 15, base: 17, lg: 21, xl: 26, xxl: 32 };
 
 export function setColorScheme(scheme: ColorScheme | null) {
   Appearance.setColorScheme?.(scheme ?? "unspecified");
