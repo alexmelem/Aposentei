@@ -17,7 +17,14 @@ def _idade(nasc: date, hoje: date) -> int:
     return hoje.year - nasc.year - ((hoje.month, hoje.day) < (nasc.month, nasc.day))
 
 
-def avaliar(d: dict, fam: dict, hoje: date) -> dict:
+# documento → tipo guardado (consumidor e pasta do cliente do escritório) e tipos que contam como enviado
+DOCS = {"rg_cpf": ("Documento com foto e CPF de todos da casa", {"rg_cpf", "rg", "cnh", "cpf"}), "residencia": ("Comprovante de residência", {"residencia", "comprovante"}),
+        "cadunico": ("Folha resumo do CadÚnico atualizada (CRAS)", {"cadunico"}), "renda": ("Comprovantes de renda de quem mora junto (ou declaração de que não tem renda)", {"renda"}),
+        "laudos": ("Laudos médicos com CID, exames, receitas e relatórios de terapias", {"laudos", "laudo", "exame", "atestado"}),
+        "receitas": ("Receitas, notas fiscais e negativa do SUS para os gastos com saúde", {"receitas"})}
+
+
+def avaliar(d: dict, fam: dict, hoje: date, enviados: set | None = None) -> dict:
     """d: dados do caso (nascimento, condicao, deficiencia, cadunico, gastos, moradia). fam: resultado de _bpc_calc (renda do grupo)."""
     sm, lim = fam["salario_minimo"], fam["limit"]
     req = []
@@ -77,12 +84,9 @@ def avaliar(d: dict, fam: dict, hoje: date) -> dict:
                 "texto": (f"{len(gastos)} gasto(s) informados, {_r(dedut)} por mês com saúde fora do SUS. Guarde receitas, notas e a negativa do SUS (ou da farmácia popular)."
                           if gastos else "Informe remédios, fraldas, alimentação especial, terapias, consultas e transporte para tratamento, com valor por mês."),
                 "fundamento": "Lei 8.742/1993, art. 20-B, II e § 2º"})
-    docs = ["Documento com foto e CPF de todos da casa", "Comprovante de residência", "Folha resumo do CadÚnico atualizada (CRAS)",
-            "Comprovantes de renda de quem mora junto (ou declaração de que não tem renda)"]
-    if (d.get("condicao") or "idoso") != "idoso":
-        docs += ["Laudos médicos com CID, data de início e limitações", "Exames, receitas e relatórios de terapias", "Declaração da escola ou do trabalho (se houver)"]
-    if gastos:
-        docs += ["Receitas e notas fiscais dos gastos com saúde", "Negativa do SUS ou da farmácia popular para os itens comprados"]
+    ks = ["rg_cpf", "residencia", "cadunico", "renda"] + (["laudos"] if (d.get("condicao") or "idoso") != "idoso" else []) + (["receitas"] if gastos else [])
+    env = enviados or set()
+    docs = [{"kind": k, "titulo": DOCS[k][0], "enviado": bool(env & DOCS[k][1])} for k in ks]
     ok_all = all(r["status"] == "ok" for r in req)
     alerta = any(r["status"] == "falta" for r in req)
     return {"requisitos": req, "idade": idade, "renda": {"por_pessoa": pc, "por_pessoa_com_gastos": pc_aj, "gastos_dedutiveis": dedut, "limite_quarto": lim,
@@ -138,7 +142,7 @@ def pdf(nome: str, emissao: str, av: dict, fam: dict, aviso: str, logo_png: byte
     tf = Table(fr, colWidths=[W * x for x in (0.3, 0.22, 0.15, 0.33)])
     tf.setStyle(st)
     el += [tf, Paragraph("Relatório social", h), Paragraph(_e(av["relatorio_social"]), b), Paragraph("Documentos para o pedido", h)]
-    el += [Paragraph("• " + _e(x), b) for x in av["documentos"]]
+    el += [Paragraph(("<b>Enviado:</b> " if x["enviado"] else "<b>Falta:</b> ") + _e(x["titulo"]), b) for x in av["documentos"]]
     el += [Spacer(1, 5 * mm), Paragraph(_e(aviso), p)]
     doc.build(el)
     return buf.getvalue()

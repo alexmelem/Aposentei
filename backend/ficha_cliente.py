@@ -12,6 +12,9 @@ CHECKLIST = [
     ("laudos", "Laudos médicos e exames", False, "folder-heart-outline"),
     ("procuracao_ecac", "Procuração eletrônica (e-CAC)", False, "shield-key-outline"),
     ("fiscal", "Notas fiscais e recibos (PDF e XML)", False, "receipt"),
+    ("cadunico", "Folha resumo do CadÚnico (BPC)", False, "account-group-outline"),
+    ("renda", "Comprovantes de renda da família (BPC)", False, "cash-multiple"),
+    ("receitas", "Receitas e notas de gastos com saúde (BPC)", False, "pill"),
 ]
 KINDS = {k for k, *_ in CHECKLIST}
 

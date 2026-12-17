@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -7,10 +7,12 @@ import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 import { brl } from "@/src/components/SalariosContribuicao";
 
 type Cen = { id: string; nome: string; categoria: string; salario: number };
-type Regra = { regra: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null };
+type Regra = { regra: string; ordem: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null };
 type Res = { id: string; nome: string; categoria_texto: string; mensal: number; base: number; regras: Regra[]; primeira: Regra | null; maior: Regra | null };
-type Plano = { cenarios_cfg: Cen[]; categorias: { id: string; nome: string }[]; resultados: Res[]; falta: string[]; avisos: string[]; piso: number; teto: number;
+type Alvo = { cenario: string; cenario_nome: string; regra: string; data: string; valor: number | null; email: string; avisado_em: string | null };
+type Plano = { alvo: Alvo | null; cenarios_cfg: Cen[]; categorias: { id: string; nome: string }[]; resultados: Res[]; falta: string[]; avisos: string[]; piso: number; teto: number;
   media_hoje?: number; tempo_hoje?: string; sem_salarios?: boolean; media_corrigida?: boolean };
+const envioMsgVisivel = (m: string) => /WhatsApp aberto|E-mail enviado/.test(m);
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return "Não foi possível calcular agora."; } };
 // "1.250,90" e "1250,90" (vírgula decimal); sem vírgula, "1300.50" (ponto com 1 ou 2 casas) é decimal
 const num = (t: string) => Number(!t.includes(",") && /\.\d{1,2}$/.test(t) ? t.replace(/\.(?=\d{3}(\D|$))/g, "") : t.replace(/\./g, "").replace(",", ".")) || 0;
@@ -30,6 +32,29 @@ export function PlanejamentoPrevidenciario({ casoId }: { casoId: string }) {
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState("");
   const [aberto, setAberto] = useState<string>("");
+  const [emailAlvo, setEmailAlvo] = useState("");
+  const [envio, setEnvio] = useState<{ canal: "whatsapp" | "email"; destino: string } | null>(null);
+  const [msg, setMsg] = useState("");
+  const marcarAlvo = async (cenario: string, regra: string) => {
+    setBusy(true); setMsg("");
+    try {
+      const x = await api<Plano>(`${url}/alvo`, { method: "PUT", body: JSON.stringify({ cenario, regra, email: emailAlvo }) });
+      aplicar(x);
+      setMsg(x.alvo?.avisado_em ? "Regra marcada. Falta pouco: o aviso já foi enviado." : "Regra marcada: avisaremos 3 meses antes, no app e por e-mail.");
+    }
+    catch (e) { setMsg(erroTxt(e)); } finally { setBusy(false); }
+  };
+  const tirarAlvo = async () => { setBusy(true); try { aplicar(await api<Plano>(`${url}/alvo`, { method: "DELETE" })); } catch (e) { setMsg(erroTxt(e)); } finally { setBusy(false); } };
+  const enviar = async () => {
+    if (!envio) return;
+    setBusy(true); setMsg("");
+    const w = Platform.OS === "web" && envio.canal === "whatsapp" ? (globalThis as any).open("", "_blank") : null;
+    try {
+      const x = await api<{ url?: string }>(`${url}/carta-enviar`, { method: "POST", body: JSON.stringify(envio) });
+      if (x.url) { if (w) w.location.href = x.url; else await Linking.openURL(x.url); setMsg("WhatsApp aberto com o resumo e o link do relatório (vale 7 dias)."); }
+      else setMsg("E-mail enviado com o resumo e o link do relatório (vale 7 dias).");
+    } catch (e) { w?.close(); setMsg(erroTxt(e)); } finally { setBusy(false); }
+  };
   const aplicar = (x: Plano) => { setD(x); setCens(x.cenarios_cfg); };
   const carregar = useCallback(() => { api<Plano>(url).then(aplicar).catch((e) => setErro(erroTxt(e))); }, [url]);
   useEffect(carregar, [carregar]);
@@ -107,18 +132,62 @@ export function PlanejamentoPrevidenciario({ casoId }: { casoId: string }) {
               <Text style={s.lab}>{r.nome}{melhor?.id === r.id ? " · maior valor" : ""}</Text>
               <Text style={s.p}>{r.categoria_texto}{r.mensal ? ` · paga ${brl(r.mensal)} por mês` : ""}</Text>
               <Text style={s.item}>1ª aposentadoria: {r.primeira ? `${r.primeira.data} · ${r.primeira.regra} · ${r.primeira.valor ? brl(r.primeira.valor) : "—"}` : "nenhuma regra cumprida neste cenário"}</Text>
-              {r.maior ? <Text style={s.item}>Maior valor: {brl(r.maior.valor || 0)} em {r.maior.data} ({r.maior.regra}){r.maior.custo_ate ? ` · contribui ${brl(r.maior.custo_ate)} até lá` : ""}</Text> : null}
+              {r.maior ? <Text style={s.item}>Maior valor: {brl(r.maior.valor || 0)} {r.maior.data === "já cumpre" ? "(já cumpre)" : `em ${r.maior.data}`} ({r.maior.regra}){r.maior.custo_ate ? ` · contribui ${brl(r.maior.custo_ate)} até lá` : ""}</Text> : null}
               <Pressable onPress={() => setAberto(aberto === r.id ? "" : r.id)} style={s.lnk} testID={`plan-res-${i + 1}-detalhe`} accessibilityRole="button">
                 <Text style={s.lnkT}>{aberto === r.id ? "Ocultar regras" : `Ver as ${r.regras.length} regras`}</Text>
               </Pressable>
-              {aberto === r.id ? r.regras.map((g) => (
-                <Text key={g.regra} style={s.p}>• {g.regra}: {g.data}{g.idade ? ` (idade ${g.idade})` : ""} · {g.valor ? brl(g.valor) : "—"}{g.custo_ate ? ` · contribui ${brl(g.custo_ate)}` : ""}</Text>
-              )) : null}
+              {aberto === r.id ? r.regras.map((g, k) => {
+                const marcada = d.alvo?.cenario === r.id && d.alvo?.regra === g.regra;
+                return (
+                  <View key={g.regra} style={s.linhaRegra}>
+                    <Text style={[s.p, { flex: 1 }]}>• {g.regra}: {g.data}{g.idade ? ` (idade ${g.idade})` : ""} · {g.valor ? brl(g.valor) : "—"}{g.custo_ate ? ` · contribui ${brl(g.custo_ate)}` : ""}</Text>
+                    {g.data !== "já cumpre" ? (
+                      <Pressable onPress={() => (marcada ? tirarAlvo() : marcarAlvo(r.id, g.regra))} disabled={busy} style={[s.chip, marcada && s.chipOn]} testID={`plan-res-${i + 1}-alvo-${k + 1}`} accessibilityRole="button">
+                        <Text style={[s.chipT, marcada && s.chipTOn]}>{marcada ? "✓ Escolhida" : "Escolher e avisar"}</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              }) : null}
             </View>
           ))}
           <Pressable onPress={async () => setErro(await abrirRelatorio(`${url}/relatorio-link`))} style={s.bt} testID="plan-pdf" accessibilityRole="button">
             <Text style={s.btT}>Relatório em PDF para o cliente</Text>
           </Pressable>
+          <View style={s.cen} testID="plan-alerta">
+            <Text style={s.lab}>Aviso da aposentadoria</Text>
+            {d.alvo ? (
+              <Text style={s.item} testID="plan-alvo">Regra escolhida: {d.alvo.regra} em {d.alvo.data} ({d.alvo.cenario_nome}). {d.alvo.avisado_em ? "Aviso já enviado." : `Aviso 3 meses antes, no app${d.alvo.email ? ` e para ${d.alvo.email}` : " (sem e-mail do cliente)"}.`}</Text>
+            ) : <Text style={s.p}>Abra as regras de um cenário e toque em “Escolher e avisar”: 3 meses antes de cumprir, o aviso chega no app e por e-mail ao cliente.</Text>}
+            <View style={s.linha}>
+              <TextInput value={emailAlvo} onChangeText={setEmailAlvo} placeholder="E-mail do cliente (opcional)" placeholderTextColor={colors.muted}
+                autoCapitalize="none" keyboardType="email-address" style={[s.in, { flex: 1, minWidth: 0 }]} testID="plan-alvo-email" />
+              {d.alvo ? (
+                <Pressable onPress={() => marcarAlvo(d.alvo!.cenario, d.alvo!.regra)} disabled={busy || !emailAlvo.trim()} style={[s.bt2, !emailAlvo.trim() && { opacity: 0.5 }]} testID="plan-alvo-email-salvar" accessibilityRole="button">
+                  <Text style={s.bt2T}>Salvar e-mail</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {msg && !envioMsgVisivel(msg) ? <Text style={s.item} testID="plan-msg">{msg}</Text> : null}
+          </View>
+          <View style={s.cen} testID="plan-carta">
+            <Text style={s.lab}>Enviar ao cliente: resumo dos cenários e melhor data</Text>
+            <View style={s.linha}>
+              {(["whatsapp", "email"] as const).map((c) => (
+                <Pressable key={c} onPress={() => setEnvio({ canal: c, destino: envio?.canal === c ? envio.destino : "" })} style={[s.chip, envio?.canal === c && s.chipOn]} testID={`plan-enviar-${c}`} accessibilityRole="button">
+                  <Text style={[s.chipT, envio?.canal === c && s.chipTOn]}>{c === "whatsapp" ? "Pelo WhatsApp" : "Por e-mail"}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {envio ? (
+              <View style={s.linha}>
+                <TextInput value={envio.destino} onChangeText={(t) => setEnvio({ ...envio, destino: t })} autoCapitalize="none" keyboardType={envio.canal === "email" ? "email-address" : "phone-pad"}
+                  placeholder={envio.canal === "email" ? "E-mail do cliente" : "WhatsApp com DDD"} placeholderTextColor={colors.muted} style={[s.in, { flex: 1, minWidth: 0 }]} testID="plan-enviar-destino" />
+                <Pressable onPress={enviar} disabled={busy} style={s.bt} testID="plan-enviar-ok" accessibilityRole="button"><Text style={s.btT}>{busy ? "…" : "Enviar"}</Text></Pressable>
+              </View>
+            ) : null}
+          </View>
+          {envioMsgVisivel(msg) ? <Text style={s.item} testID="plan-enviar-msg">{msg}</Text> : null}
         </View>
       ) : null}
       {d.avisos.map((a) => <Text key={a} style={s.p}>{a}</Text>)}
@@ -143,6 +212,7 @@ const s = StyleSheet.create({
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
   chipTOn: { color: colors.onBrandPrimary },
   linha: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
+  linhaRegra: { flexDirection: "row", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" },
   res: { gap: 4, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border },
   resOn: { borderColor: colors.brandPrimary, borderWidth: 2 },
   bt: { minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.brandPrimary, paddingHorizontal: spacing.md },

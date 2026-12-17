@@ -4,6 +4,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 import { brl } from "@/src/components/SalariosContribuicao";
+import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
 
 type Membro = { name: string; relation: string; civil: string; income: number; min_benefit: boolean };
 type Gasto = { categoria: string; descricao: string; valor: number; sus: boolean };
@@ -11,7 +12,7 @@ type Dados = { nascimento: string; condicao: "idoso" | "deficiencia"; deficienci
   cadunico: { inscrito: boolean; atualizado_em: string }; gastos: Gasto[]; moradia: { tipo: string; comodos: number; sem_saneamento: boolean; risco: boolean; obs: string } };
 type Req = { id: string; titulo: string; status: "ok" | "atencao" | "falta" | "informar"; texto: string; fundamento: string };
 type Resp = { dados: Partial<Dados>; familia_in: { own_income?: number; own_civil?: string; members?: Membro[] }; familia: any;
-  avaliacao: { requisitos: Req[]; situacao: string; documentos: string[]; relatorio_social: string; renda: any };
+  avaliacao: { requisitos: Req[]; situacao: string; documentos: { kind: string; titulo: string; enviado: boolean }[]; relatorio_social: string; renda: any };
   categorias_gasto: { id: string; nome: string }[]; relations: { key: string; label: string }[]; civil: { key: string; label: string }[]; aviso: string };
 const VAZIO: Dados = { nascimento: "", condicao: "idoso", deficiencia: { longo_prazo: false, laudos: false, descricao: "", cid: "" }, cadunico: { inscrito: false, atualizado_em: "" },
   gastos: [], moradia: { tipo: "", comodos: 0, sem_saneamento: false, risco: false, obs: "" } };
@@ -159,8 +160,16 @@ export function BpcCaso({ casoId }: { casoId: string }) {
       <View style={s.card} testID="bpc-relatorio">
         <Text style={s.h2}>Relatório social</Text>
         <Text style={s.item}>{av.relatorio_social}</Text>
-        <Text style={s.h2}>Documentos para o pedido</Text>
-        {av.documentos.map((x) => <Text key={x} style={s.p}>• {x}</Text>)}
+        <Text style={s.h2}>Documentos para o pedido · {av.documentos.filter((x) => x.enviado).length} de {av.documentos.length} enviados</Text>
+        {av.documentos.map((x) => (
+          <View key={x.kind} style={{ gap: spacing.xs }} testID={`bpc-doc-${x.kind}`}>
+            <View style={s.chk}>
+              <Text style={[s.lab, { color: x.enviado ? colors.success : colors.warning, width: 24 }]}>{x.enviado ? "✓" : "○"}</Text>
+              <Text style={[s.item, { flex: 1 }]}>{x.titulo}{x.enviado ? "" : " · falta enviar"}</Text>
+            </View>
+            {!x.enviado ? <EnviarDoc kind={x.kind} caso={casoId} onSent={carregar} testID={`bpc-anexar-${x.kind}`} /> : null}
+          </View>
+        ))}
         <Pressable onPress={async () => setErro(await abrirRelatorio(`${url}/relatorio-link`))} style={s.bt} testID="bpc-pdf" accessibilityRole="button"><Text style={s.btT}>Relatório em PDF</Text></Pressable>
       </View>
       <Text style={s.p}>{r.aviso}</Text>

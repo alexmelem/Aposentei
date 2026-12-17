@@ -1,0 +1,44 @@
+{
+  "summary": "Iter333 tested the backend and the 390px UI for BPC com Documentos, Alerta de Planejamento and Carta do Planejamento, using TEST_ accounts from setup_iter331.py (cleaned up afterwards). Backend: 19/19 pytest pass. BPC document lists are correct: idoso sem gastos = rg_cpf, residencia, cadunico, renda; deficiência adds laudos; gastos adds receitas. Uploading to /casos/{caso}/documentos flips enviado=true for both the consumer (cadunico, laudos, receitas, rg->rg_cpf) and the escritório (cadunico, renda, receitas). The escritório also gets CD-03 for an invalid kind. The BPC PDF returns 200 and pypdf finds 'Enviado:' and 'Falta:'. Alvo: PL-03 and CT-02 are returned. A far rule ('Regra dos pontos' 04/2030) sends no notice. A near rule ('Aposentadoria por idade' 02/2027, man born 1962-02-17) sends exactly one 'Aposentadoria se aproximando' notification right away, sets avisado_em and email_enviado=True, and later GETs do not repeat it. DELETE clears the alvo. Carta: WhatsApp returns a wa.me/55... URL with 'Melhor cenário' and an absolute /api/planejamento/pdf/<t> link (PDF 200). CT-01, CT-02, PL-02 (case with no data) and 401 (no auth or bad ticket) all work. Real e-mail to TEST_carta@exemplo.com returns {ok:true}, and extra to/html/subject fields are ignored. UI at 390px: the bpc-doc-<kind> rows, the 'X de Y enviados' counter and the bpc-anexar-<kind>-pdf/-camera/-foto buttons (44px tall) work. Attaching a PDF through the web file chooser turned residência into ✓ and the counter went from 4 to 5 of 6. Planejamento: 'Ver as 3 regras' works. 'já cumpre' rules have no button. plan-res-1-alvo-2 changes from 'Escolher e avisar' to '✓ Escolhida', and plan-alvo shows the chosen rule with 'Aviso já enviado.'. plan-enviar-whatsapp opened a popup at api.whatsapp.com/send?phone=5511988887777; plan-enviar-email gave a CT-02 message for an invalid address, then 'E-mail enviado…'. No horizontal overflow. Remaining problems are minor (see action_items).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/casos/{caso}/planejamento/alvo", "issue": "Re-marking the same alvo (or switching away and back) resets avisado_em=None, so the notification and e-mail go out again. Two identical PUTs produced 2 notifications. The 'only once' rule holds per marking, not per rule or case."},
+      {"endpoint": "PUT /api/casos/{caso}/planejamento/alvo", "issue": "The API accepts a rule whose data is 'já cumpre'. The notice fires right away with the text '... deve ser cumprida em já cumpre'. The UI hides the button for these rules, but the API should reject them or word the text differently."},
+      {"endpoint": "_plan_email_cliente (server.py:27072)", "issue": "For escritório cases it reads office_clients.email, but OfficeClientIn only has 'contact' (e.g. joao@exemplo.com). The client's e-mail is therefore empty unless typed, and the alvo shows '(sem e-mail do cliente)'. Fall back to 'contact' when it looks like an e-mail."},
+      {"endpoint": "POST /api/casos/{caso}/planejamento/carta-enviar (email)", "issue": "Any recipient is accepted (by design). The resumo includes the user-editable scenario name (escaped, max 80 chars), so arbitrary text can reach any address up to 20 times a day per user. Consider limiting recipients to the client's registered e-mail, or adding a short per-recipient cooldown."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PlanejamentoPrevidenciario marcarAlvo", "issue": "plan-msg always says 'Regra marcada: avisaremos 3 meses antes…' even when the notice was already sent, which contradicts plan-alvo ('Aviso já enviado.'). plan-msg also renders below plan-carta, far from the button the user tapped.", "testID": "plan-msg", "priority": "LOW"},
+      {"component": "PlanejamentoPrevidenciario plan-alvo-email", "issue": "The e-mail field sits below the rule buttons, but it is only read when 'Escolher e avisar' is tapped. Typing the e-mail after choosing does nothing (nothing is saved). Move the field above the rules or add a save action. The placeholder is also cut off at 390px ('…(opc').", "testID": "plan-alvo-email", "priority": "LOW"},
+      {"component": "PlanejamentoPrevidenciario res card", "issue": "'Maior valor: R$ 1.621,00 em já cumpre (…)' reads awkwardly. Use 'já cumpre hoje' wording.", "testID": "plan-res-1", "priority": "LOW"},
+      {"component": "BpcCaso EnviarDoc", "issue": "After attaching a comprovante de residência, a toast 'Não foi possível ler: <arquivo>' appears because the automatic vision analysis failed on the dummy test PDF. This is noisy for BPC docs that do not need reading.", "testID": "bpc-anexar-residencia-pdf", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter333_bpc_docs_plan_alerta_carta.py", "/app/test_reports/pytest/pytest_iter333.xml", "/app/test_reports/scripts_iter333/edge_alvo.py", "/app/test_reports/scripts_iter333/explore.py"],
+  "action_items": [
+    "LOW-MED: in PUT /planejamento/alvo, keep avisado_em when the same cenario+regra is marked again (avoid duplicate notice and e-mail).",
+    "LOW: reject 'já cumpre' rules in PUT /alvo (PL-03), or word the notice text for them.",
+    "LOW: _plan_email_cliente for escritório should fall back to office_clients.contact when it is an e-mail.",
+    "LOW: plan-msg after marking should match the state ('Aviso enviado agora' when avisado_em is set) and show near the alerta block. Place plan-alvo-email before the rule buttons, or save it separately. Shorten its placeholder.",
+    "LOW: skip the 'Não foi possível ler' toast for non-reading BPC kinds (residencia, renda, receitas, cadunico).",
+    "OPTIONAL: limit carta e-mail recipients (client's registered e-mail) or add a per-recipient cooldown."
+  ],
+  "critical_code_review_comments": [
+    "The fixes from the last round are confirmed: CT-02 before the rate limit, notice marked only after _notify succeeds, alert e-mail with force=True, PUT /alvo filtered to this case.",
+    "_plan_alertas_uma_vez compares alvo.cumpre_em (ISO date string) with 'YYYY-MM-31' as strings. This works for ISO dates.",
+    "server.py is 28.9k lines and should be split into modules (planejamento/BPC routes could live with planejamento.py and bpc_caso.py)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter333_bpc_docs_plan_alerta_carta.py (new)", "/app/test_reports/scripts_iter333/*.py (new)"],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "100% of requested flows (minor UX notes)"},
+  "seed_data_creation": "TEST_ users/offices via setup_iter331.py; consumer meu-caso periods/BPC/planejamento, uploaded TEST_ docs, notifications and audit_log carta_enviada. All removed (clean script + manual delete of the consumer's casos_bpc/casos_planejamento and audit_log by user_id). Demo and real accounts untouched. Stored objects in object storage cannot be removed.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python3 /app/test_reports/scripts_iter331/setup_iter331.py setup|clean (/tmp/ui_iter327.json). The clean step does NOT remove the consumer's casos_bpc/casos_planejamento (chave u:<uid>, caso meu-caso); delete those by chave. Near-alert fixture: man born 1962-02-17 with period 1990-01-01..2026-11-30, cenário 'parar': 'Aposentadoria por idade' 02/2027 (near), 'Regra dos pontos' 04/2030 (far). For web uploads use page.expect_file_chooser on bpc-anexar-<kind>-pdf. The WhatsApp popup is caught with context.expect_page.",
+  "rca_of_issue": ""
+}

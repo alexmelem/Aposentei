@@ -1,0 +1,41 @@
+{
+  "summary": "Frontend-only test of the new home/Escritório tab/swipeable office bar/client-first Serviços/Trilha 'Sequência do pedido' changes. I tested at 390px and 1920px using TEST_ accounts (esc, cont, emp, apoio, cons) from setup_iter331. Working: advogado, contador and empresa all land on /(tabs) with 'Painel do escritório/da contabilidade/da empresa', and the Escritório tab (bottom bar on mobile, side rail on desktop) opens /escritorio. The consumer has no Escritório tab. /perfil-inicial leads to the home. The office bottom bar scrolls sideways (11 items of 86x60, overflow-x auto). Every tab except Equipe opens its area, and App goes back to home. Apoio gets no Financeiro or Fiscal tab. In Serviços, searching by name, contact or a term with no match works. Services are aria-disabled until a client is picked, and choose/Trocar works. A service on a client with an open case reuses that case (0 POST) and opens /trilha?caso&perfil&servico. Planejamento on a client with no case creates one (1 POST) and opens /planejamento?caso=. BPC on the same client then reuses that case (/bpc, 0 POST). The Trilha has the 'Sequência do pedido' title and 3 cards (icon, numbered title, subtitle, chevron) that open /periodos, /salarios and /painel-caso with the case. There are no Planejamento/BPC buttons near them, and both sit under 'Benefícios, BPC e Planejamento' in the catalogue (consumer and office). The ScreenHeader is rgb(27,42,68) with a yellow 3px underline, and at 1920 it reads APOSENT + EI! with EI! in rgb(242,194,48). No app console errors, only occasional 429 and expected 403s for apoio. Bugs found: the Equipe tab is blank; the Trilha header title is duplicated at >=768px and its EI! is not yellow at 390px; apoio's Clientes tab shows an error; 'Cadastrar novo cliente' does not open the form.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Escritório > Equipe tab", "issue": "AREAS maps the 'Equipe' area to tab 'Equipe', but escritorio.tsx never renders anything for tab === 'Equipe'. The screen is empty except for the space selector (all kinds: escritorio, contabil, empresa, and apoio). Team members/invite live in 'Conta' (office-team). Reference: /app/frontend/app/escritorio.tsx:55-59 (AREAS), with no render block between lines 186-307", "testID": "office-tab-Equipe", "priority": "HIGH"},
+      {"component": "Trilha ScreenHeader title", "issue": "AposenteiTelaServicosTrilha passes title='APOSENTEI! · Serviços', and ScreenHeader adds APOSENT+EI! at >=768px. At 1920 the header reads 'APOSENTEI! · APOSENTEI! · Serviços'. At 390px 'APOSENTEI!' is plain white text, so the EI! is not yellow. A second brand bar (MarcaAposenteiCompacta 'APOSENTEI!') sits right below, so the branding repeats 2-3 times. Reference: /app/frontend/src/screens/AposenteiTelaServicosTrilha.tsx:4195", "testID": "aposentei-tela-servicos-trilha", "priority": "MEDIUM"},
+      {"component": "Escritório > Clientes (apoio role)", "issue": "For apoio, ClientesServicos calls GET /api/espaco/funcoes, which returns 403 (_no_apoio). The tab then shows only 'Não foi possível carregar os clientes. Tente de novo.', with no client list and no 'Novo' button. Serviços > 'Cadastrar novo cliente' sends apoio to this dead-end tab. Reference: /app/frontend/src/components/office/ClientesServicos.tsx:32-36", "testID": "office-tab-Clientes", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Serviços > Cadastrar novo cliente", "issue": "onNovoCliente only calls setTab('Clientes') and never setNovoCli(true), so the form (clientes-form) is not opened; PainelInicio's version does open it. After the user registers the client, nothing brings them back to Serviços with that client selected, which breaks the 'start with the client' sequence. Reference: /app/frontend/app/escritorio.tsx:229", "affected_testIDs": ["office-cliente-novo", "clientes-form"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio at 1920px", "issues": ["The bottom bar items are left-aligned (the last item ends at x=954 of 1920), leaving half the bar empty. Center them, or use flex on wide screens."]},
+      {"screen": "Home for consumer (390px)", "issues": ["On load the screen auto-scrolls to y≈1475, into the service form for 'Restituição Acima do Teto'. The brand bar, shortcuts and 'Serviços por área' catalogue start out of view."]},
+      {"screen": "Home for professional profiles", "issues": ["The top is not navy: it uses a light background with the 'Aposentei!' logo whose 'ei!' is blue, which is inconsistent with the requested navy top with yellow EI!."]},
+      {"screen": "/escritorio", "issues": ["header-back goes to /(tabs)/profile (Conta), while 'App' goes to home. Back would be more natural going to /(tabs) (home)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter331/setup_iter331.py", "/tmp/i335_cli.py (extra TEST_ client for new-case flow)"],
+  "action_items": [
+    "Render content for the 'Equipe' tab in escritorio.tsx (e.g. move or duplicate the office-team member list and invite card there and keep billing etc. in Conta), or remove Equipe from AREAS.",
+    "In AposenteiTelaServicosTrilha.tsx:4195, change the title to 'Serviços' (ScreenHeader already adds APOSENT+EI! at >=768). Make sure EI! is yellow on mobile too, and consider dropping the duplicate MarcaAposenteiCompacta brand bar.",
+    "Serviços > 'Cadastrar novo cliente': open the form directly (setTab('Clientes'); setNovoCli(true)). Ideally, return to Serviços with the new client pre-selected after the save.",
+    "Apoio role: give Clientes a fallback (render the list from the clients prop when /espaco/funcoes is 403) so apoio can still look up or register clients, or hide/redirect office-cliente-novo for apoio.",
+    "Optional: center the office bottom bar items on wide screens; do not auto-scroll the consumer home on first load."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx: the TABS/AREAS include 'Equipe', but there is no render branch for it (dead tab).",
+    "CasosTrilha casoDoCliente: POST /office/cases does not send the X-Office-Id header and relies on the session's active space, while escritorio.tsx sends oh(cur). This worked in the test, but it could create the case in the wrong space if the session's space differs from cur.",
+    "AposenteiTelaServicosTrilha.tsx has 5052 lines, far beyond the 700-line guideline, and should be split."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "~85% (6 requested features verified; 1 high bug (Equipe blank), 3 medium)"},
+  "seed_data_creation": "Ran setup_iter331.py setup and then clean (all our TEST_ users and offices removed, verified). I added 1 TEST_ client (oc_cc69ab92a7cb) with an auto-created case (cs_8bcb5b4f9e67) in the esc office; both were removed by clean (verified 0 left). There are 5 TEST_UI users from another run (created 02:52, e.g. user_TEST_i327esc759db7) that are not mine; I left them untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python3 /app/test_reports/scripts_iter331/setup_iter331.py setup|clean (/tmp/ui_iter327.json, keys cons/esc/cont/emp/apoio). Inject the token via localStorage.inss_facil_token=JSON.stringify(token). The office bottom bar testIDs are office-tab-app/Carteira/Clientes/Serviços/CRM/Casos/Tempo/Vínculos/Gestão|Fiscal/Equipe/Conta, and the bar scrolls horizontally on 390. To test new-case creation, add a client without a case (see /tmp/i335_cli.py).",
+  "rca_of_issue": "Equipe blank: the AREAS refactor added an 'Equipe' area, but the members UI is still gated by tab === 'Conta' (escritorio.tsx:187). Duplicated header: ScreenHeader started prefixing APOSENT+EI! at >=768, but the Trilha screen still hardcodes 'APOSENTEI! · ' in its title."
+}

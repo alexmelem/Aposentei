@@ -29,7 +29,7 @@ export function EnviarDoc({ kind, onSent, testID, caso }: { kind: string; onSent
       const d: any = await up.json();
       if (caso) {  // o servidor já guardou e leu (CNIS); outros tipos seguem para a leitura em segundo plano só no consumidor
         onSent(d);
-        if (caso === "meu-caso" && kind !== "cnis") lerEmFundo(d.doc_id, file.name).catch(() => undefined);
+        if (caso === "meu-caso" && !["cnis", "cadunico", "renda", "receitas", "residencia", "rg_cpf"].includes(kind)) lerEmFundo(d.doc_id, file.name).catch(() => undefined);
         if (kind === "cnis" && !d.lido) setErr("Recebemos o CNIS, mas não conseguimos ler os vínculos. Envie o PDF baixado do Meu INSS (com remunerações).");
         return;
       }

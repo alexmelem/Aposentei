@@ -26942,9 +26942,10 @@ async def _plan_saida(dc: dict) -> dict:
     hoje = datetime.now(TZ).date()
     c = (hoje.year, hoje.month)
     piso, teto = _sal.sm(c) or 0, _sal.teto(c) or 0
-    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1}) or {}
+    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1, "alvo": 1}) or {}
     cens = salvo.get("cenarios") or _plan.padrao(piso, teto)
-    base = {"cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto,
+    al = salvo.get("alvo")
+    base = {"alvo": {k: al.get(k) for k in ("cenario", "cenario_nome", "regra", "data", "valor", "email", "avisado_em")} if al else None, "cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto,
             "avisos": ["Estimativa de apoio com as regras de hoje (EC 103/2019). O teto, o salário mínimo e a tábua do IBGE ficam os de hoje; o valor definitivo é calculado pelo INSS.",
                        "No plano simplificado, MEI e baixa renda, as contribuições contam só para a aposentadoria por idade (para as regras por tempo, é preciso complementar até 20%).",
                        "A média futura soma os salários já lançados (corrigidos) com a nova base de contribuição de cada cenário."]}
@@ -27020,6 +27021,130 @@ async def caso_planejamento_pdf(ticket: str):
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="planejamento-previdenciario.pdf"'})
 
 
+def _plan_resumo_txt(o: dict) -> str:
+    """Resumo curto dos cenários para a mensagem ao cliente."""
+    res = [r for r in o.get("resultados") or [] if r.get("maior")]
+    if not res:
+        return "Ainda não há regra cumprida nos cenários simulados."
+    m = max(res, key=lambda r: r["maior"]["valor"] or 0)
+    return (f"Melhor cenário: {m['nome']} — {m['maior']['regra']} em {m['maior']['data']}, cerca de R$ {m['maior']['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            + f". {len(o['resultados'])} cenário(s) comparados.")
+
+
+@api.post("/casos/{caso_id}/planejamento/carta-enviar")
+async def caso_planejamento_carta(caso_id: str, b: CartaEnviarIn, req: Request, user=Depends(get_user)):
+    """Envia ao cliente o resumo dos cenários e a melhor data: e-mail de verdade ou link do WhatsApp com a mensagem pronta. O PDF vale 7 dias."""
+    dc = await _caso_dono(caso_id, user)
+    o = await _plan_saida(dc)
+    if o["falta"]:
+        raise HTTPException(status_code=422, detail={"codigo": "PL-02", "texto": "Informe " + ", ".join(o["falta"]) + " em Tempo de contribuição antes de enviar."})
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": dc.get("user_id"), "aud": "plan_pdf", "exp": datetime.now(timezone.utc) + timedelta(days=7)}, JWT_SECRET, algorithm="HS256")
+    link = f"{_public_base(req)}/api/planejamento/pdf/{t}"
+    resumo = _plan_resumo_txt(o)
+    msg = f"Olá! Segue o seu planejamento previdenciário. {resumo} Relatório completo: {link} (o link vale 7 dias)."
+    if b.canal == "whatsapp":
+        num = re.sub(r"\D", "", b.destino)
+        if len(num) < 10:
+            raise HTTPException(status_code=422, detail={"codigo": "CT-01", "texto": "Informe o WhatsApp com DDD."})
+        num = num if num.startswith("55") and len(num) >= 12 else "55" + num
+        return {"ok": True, "canal": "whatsapp", "url": f"https://wa.me/{num}?text={quote(msg)}"}
+    em = b.destino.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
+        raise HTTPException(status_code=422, detail={"codigo": "CT-02", "texto": "Informe um e-mail válido."})
+    if await db.audit_log.count_documents({"action": "carta_enviada", "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
+        raise HTTPException(status_code=429, detail={"codigo": "CT-04", "texto": "Limite de 20 cartas por e-mail por dia. Use o WhatsApp ou tente amanhã."})
+    rid = await send_email(to=em, subject="Seu planejamento previdenciário: cenários e melhor data",
+                           html=f"<p>Olá!</p><p>Preparamos o seu planejamento previdenciário.</p><p><b>{_esc(resumo)}</b></p>"
+                                f"<p><a href='{link}' style='background:#3A4350;color:#fff;padding:10px 16px;border-radius:6px;text-decoration:none'>Abrir o relatório</a></p>"
+                                f"<p style='color:#666;font-size:12px'>O link vale 7 dias. Estimativa de apoio; o valor definitivo é calculado pelo INSS.</p>", force=True)
+    if not rid:
+        raise HTTPException(status_code=502, detail={"codigo": "CT-03", "texto": "Não foi possível enviar o e-mail agora. Tente de novo ou use o WhatsApp."})
+    await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "planejamento", "at": now_utc()})
+    return {"ok": True, "canal": "email"}
+
+
+class PlanAlvoIn(BaseModel):
+    cenario: str = Field(min_length=1, max_length=20)
+    regra: str = Field(min_length=1, max_length=120)
+    email: str = Field(default="", max_length=120)
+
+
+async def _plan_email_cliente(dc: dict) -> str:
+    if dc.get("office_id"):
+        c_ = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (c_ or {}).get("client_id")}, {"_id": 0, "email": 1, "contact": 1}) if c_ else None
+        for v in ((cl or {}).get("email"), (cl or {}).get("contact")):  # o cadastro do cliente guarda o e-mail em "contact"
+            v = (v or "").strip().lower()
+            if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", v):
+                return v
+        return ""
+    u_ = await db.users.find_one({"user_id": dc.get("user_id")}, {"_id": 0, "email": 1})
+    return ((u_ or {}).get("email") or "").strip().lower()
+
+
+@api.put("/casos/{caso_id}/planejamento/alvo")
+async def caso_planejamento_alvo(caso_id: str, b: PlanAlvoIn, user=Depends(get_user)):
+    """Marca a regra escolhida: 3 meses antes de cumprir, aviso no app (a quem marcou) e e-mail ao cliente."""
+    dc = await _caso_dono(caso_id, user)
+    o = await _plan_saida(dc)
+    cen = next((r for r in o["resultados"] if r["id"] == b.cenario), None)
+    rg = next((g for g in (cen or {}).get("regras") or [] if g["regra"] == b.regra), None)
+    if not rg or rg["data"] == "já cumpre":
+        raise HTTPException(status_code=422, detail={"codigo": "PL-03", "texto": "Escolha uma regra futura de um cenário calculado (as já cumpridas não precisam de aviso)."})
+    em = (b.email.strip().lower() or await _plan_email_cliente(dc))
+    if em and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
+        raise HTTPException(status_code=422, detail={"codigo": "CT-02", "texto": "Informe um e-mail válido."})
+    ant = ((await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "alvo": 1})) or {}).get("alvo") or {}
+    mesmo = ant.get("cenario") == cen["id"] and ant.get("regra") == rg["regra"] and ant.get("cumpre_em") == rg["ordem"]
+    alvo = {"cenario": cen["id"], "cenario_nome": cen["nome"], "regra": rg["regra"], "cumpre_em": rg["ordem"], "data": rg["data"], "valor": rg["valor"],
+            "email": em, "avisar": user["user_id"], "avisado_em": ant.get("avisado_em") if mesmo else None, "marcado_em": now_utc()}  # remarcar a mesma regra não repete o aviso
+    await db.casos_planejamento.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"alvo": alvo}, "$setOnInsert": {"cenarios": o["cenarios_cfg"], "created_at": now_utc()}}, upsert=True)
+    with suppress(Exception):
+        await _plan_alertas_uma_vez({"chave": dc["chave"], "caso_id": caso_id})  # só este caso; os demais ficam com o laço
+    return await caso_planejamento(caso_id, user)
+
+
+@api.delete("/casos/{caso_id}/planejamento/alvo")
+async def caso_planejamento_alvo_del(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    await db.casos_planejamento.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$unset": {"alvo": ""}})
+    return await caso_planejamento(caso_id, user)
+
+
+async def _plan_alertas_uma_vez(filtro: Optional[dict] = None):
+    """Regra escolhida a 3 meses (ou menos) de ser cumprida: avisa no app e por e-mail, uma vez (marca só depois que o aviso no app saiu)."""
+    from datetime import date as _d
+    hoje = datetime.now(TZ).date()
+    m = hoje.month + 3
+    limite = _d(hoje.year + (m - 1) // 12, (m - 1) % 12 + 1, 1).isoformat()[:7] + "-31"
+    async for p in db.casos_planejamento.find({**(filtro or {}), "alvo.avisado_em": None, "alvo.cumpre_em": {"$lte": limite}}, {"_id": 0}).limit(300):
+        a = p["alvo"]
+        txt = f"Faltam poucos meses: {a['regra']} deve ser cumprida em {a['data']} (cenário {a['cenario_nome']}). Confira os documentos e o melhor momento do pedido."
+        try:
+            await _notify(a["avisar"], "Aposentadoria se aproximando", txt, "info", f"/planejamento?caso={p['caso_id']}", "Ver planejamento")
+        except Exception:
+            continue  # tenta de novo na próxima volta
+        em_ok = None
+        if a.get("email"):
+            with suppress(Exception):  # cliente pediu o aviso: sai mesmo com marketing desligado
+                em_ok = await send_email(to=a["email"], subject="Sua aposentadoria está chegando", force=True,
+                                         html=f"<p>Olá!</p><p>{_esc(txt)}</p><p style='color:#666;font-size:12px'>Estimativa de apoio; o valor definitivo é calculado pelo INSS.</p>")
+        await db.casos_planejamento.update_one({"chave": p["chave"], "caso_id": p["caso_id"], "alvo.avisado_em": None},
+                                               {"$set": {"alvo.avisado_em": now_utc(), "alvo.email_enviado": bool(em_ok)}})
+
+
+async def _plan_alertas_loop():
+    while True:
+        with suppress(Exception):
+            await _plan_alertas_uma_vez()
+        await asyncio.sleep(6 * 3600)
+
+
+@app.on_event("startup")
+async def _plan_alertas_startup():
+    app.state.plan_alerta_task = asyncio.create_task(_plan_alertas_loop())
+
+
 class BpcDefIn(BaseModel):
     longo_prazo: bool = False
     laudos: bool = False
@@ -27067,8 +27192,13 @@ async def _bpcc_saida(dc: dict) -> dict:
         fam_in = ((await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "bpc_family": 1})) or {}).get("bpc_family") or {}
     fam = await _bpc_calc(fam_in)
     hoje = datetime.now(TZ).date()
+    if dc.get("office_id"):  # documentos já guardados: pasta do cliente (escritório) ou Meus documentos (consumidor)
+        c_ = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        env = await db.office_client_docs.distinct("kind", {"office_id": dc["office_id"], "client_id": (c_ or {}).get("client_id"), "deleted_at": None}) if c_ else []
+    else:
+        env = await db.documents.distinct("kind", {"user_id": dc.get("user_id"), "deleted_at": None})
     return {"dados": d, "familia_in": {k: fam_in.get(k) for k in ("own_income", "own_civil", "members")}, "familia": fam,
-            "avaliacao": _bpcc.avaliar(d, fam, hoje), "categorias_gasto": [{"id": k, "nome": v} for k, v in _bpcc.CAT_GASTO.items()],
+            "avaliacao": _bpcc.avaliar(d, fam, hoje, set(env)), "categorias_gasto": [{"id": k, "nome": v} for k, v in _bpcc.CAT_GASTO.items()],
             "relations": [{"key": k, "label": v[0]} for k, v in BPC_RELATIONS.items()], "civil": [{"key": k, "label": v} for k, v in BPC_CIVIL.items()],
             "aviso": "Análise de apoio pelas condições informadas (Lei 8.742/1993 e Decreto 6.214/2007). A concessão depende do INSS, da avaliação social e, na deficiência, da perícia médica."}
 

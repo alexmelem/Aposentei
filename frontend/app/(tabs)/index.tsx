@@ -68,8 +68,9 @@ export default function Home() {
   useFocusEffect(useCallback(() => { if (!user) AsyncStorage.getItem("perfil_visitante").then(setPv); }, [user]));
 
   if (!user && pv === null) return <Redirect href={"/perfil-inicial" as any} />;
-  if (Platform.OS === "web" && ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial)) return <Redirect href={"/escritorio" as any} />;  // profissional abre no espaço dele
-  const prof = ["contabil", "empresa"].includes((user as any)?.perfil_inicial) ? ((user as any).perfil_inicial as "contabil" | "empresa") : null;
+  // todos os perfis começam na página inicial; o espaço profissional fica na aba "Escritório"
+  const pi = (user as any)?.perfil_inicial;
+  const prof = ["contabil", "empresa"].includes(pi) ? (pi as "contabil" | "empresa") : ["escritorio", "membro"].includes(pi) ? "escritorio" : null;
   // consumidor com conta: o Início é a tela de Serviços e Trilha do próprio atendimento (visitante segue com a vitrine e o cadastro)
   if (user && !prof) return <AposenteiTelaServicosTrilha casoId="meu-caso" perfilInicial="consumidor" jaPossuiContaCadastrada />;
   const nextTodo = check?.items.find((i) => !i.done);
@@ -94,7 +95,7 @@ export default function Home() {
         </View>
 
         <View style={styles.headBlock}>
-          <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">{prof === "contabil" ? "Painel da contabilidade" : prof === "empresa" ? "Painel da empresa" : "O que você quer resolver hoje?"}</Text>
+          <Text style={[styles.h1, wide && { fontSize: 44, lineHeight: 52 }]} testID="home-question">{prof === "contabil" ? "Painel da contabilidade" : prof === "empresa" ? "Painel da empresa" : prof === "escritorio" ? "Painel do escritório" : "O que você quer resolver hoje?"}</Text>
           <Text style={styles.lead}>{user?.name ? `Olá, ${user.name.split(" ")[0]}. ` : ""}{prof ? "Suas ferramentas estão logo abaixo." : "Escolha por onde começar."}</Text>
           {user && !prof ? <PrazoRecurso testID="home-prazo" /> : null}
           {user && !prof ? <ConsultasLista modo="consumidor" limite={3} titulo="Em andamento" verTodas={() => router.push("/consultas" as any)} testID="home-consultas" /> : null}

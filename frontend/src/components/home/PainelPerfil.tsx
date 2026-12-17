@@ -6,8 +6,9 @@ import { ListRow } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
-type Kind = "contabil" | "empresa";
+type Kind = "contabil" | "empresa" | "escritorio";
 const TXT = {
+  escritorio: { h: "Ferramentas do escritório", sem: "Crie o espaço do escritório para cadastrar clientes e usar os serviços." },
   contabil: { h: "Ferramentas contábeis", sem: "Crie o espaço da sua contabilidade para usar as ferramentas e cadastrar clientes." },
   empresa: { h: "Serviços para a sua empresa", sem: "Crie o espaço da empresa para contratar os serviços com o CNPJ." },
 };
@@ -53,7 +54,7 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
   );
   if (st.trocar) return (
     <Pressable testID="painel-trocar-espaco" onPress={() => trocar(st.trocar.office_id)} style={s.cta} accessibilityRole="button">
-      <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>Trocar para {st.trocar.name}</Text><Text style={s.sub}>O espaço aberto agora é de outro tipo. Troque para ver suas ferramentas {kind === "contabil" ? "contábeis" : "da empresa"}.</Text></View>
+      <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>Trocar para {st.trocar.name}</Text><Text style={s.sub}>O espaço aberto agora é de outro tipo. Troque para ver suas ferramentas {kind === "contabil" ? "contábeis" : kind === "escritorio" ? "do escritório" : "da empresa"}.</Text></View>
       <MaterialCommunityIcons name="swap-horizontal" size={28} color={colors.brandPrimary} />
     </Pressable>
   );
@@ -67,7 +68,7 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
   if (st.site) return (
     <View style={s.cta} testID="painel-so-site">
       <MaterialCommunityIcons name="monitor" size={28} color={colors.brandPrimary} />
-      <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>{st.nome}</Text><Text style={s.sub}>As ferramentas {kind === "contabil" ? "contábeis" : "da empresa"} abrem no site do Aposentei!, pelo navegador do computador ou do celular, com a mesma conta.</Text></View>
+      <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>{st.nome}</Text><Text style={s.sub}>As ferramentas {kind === "contabil" ? "contábeis" : kind === "escritorio" ? "do escritório" : "da empresa"} abrem no site do Aposentei!, pelo navegador do computador ou do celular, com a mesma conta.</Text></View>
     </View>
   );
   const abrir = (x: any) => router.push(x.pode ? ({ pathname: "/espaco-servico/[slug]", params: { slug: x.slug } } as any) : "/escritorio");

@@ -3030,11 +3030,11 @@ function CartaoTrilha({
             ]}
             accessibilityRole="button"
             testID="trilha-btn-continuar-meio"
-                  accessibilityLabel="Continuar para o Meio"
+                  accessibilityLabel="Avançar"
             accessibilityState={{ disabled: salvando || temCamposPendentes }}
           >
             <Text style={styles.btnPrimarioTxt}>
-              {salvando ? "Salvando..." : "Continuar para o Meio"}
+              {salvando ? "Salvando..." : "Avançar"}
             </Text>
           </Pressable>
         </View>
@@ -3218,7 +3218,7 @@ function CartaoTrilha({
 
           {temCamposPendentes && (
             <Text style={styles.avisoCampoApoio}>
-              Preencha os campos iniciais antes de avançar para a conferência
+              Preencha os campos iniciais antes de avançar
               final.
             </Text>
           )}
@@ -3232,11 +3232,11 @@ function CartaoTrilha({
             ]}
             accessibilityRole="button"
             testID="trilha-btn-ir-fim"
-                  accessibilityLabel="Ir para a conferência final"
+                  accessibilityLabel="Avançar"
             accessibilityState={{ disabled: salvando || temCamposPendentes }}
           >
             <Text style={styles.btnPrimarioTxt}>
-              {salvando ? "Salvando..." : "Ir para a conferência final"}
+              {salvando ? "Salvando..." : "Avançar"}
             </Text>
           </Pressable>
         </View>
@@ -4072,9 +4072,12 @@ export function AposenteiTelaServicosTrilha({
 
   // ao mudar de etapa no celular, volta ao topo da trilha para o indicador de etapas ficar à vista
   const etapaAnteriorRef = useRef(etapaAtiva);
+  const montadoEmRef = useRef(0);
+  useEffect(() => { montadoEmRef.current = Date.now(); }, []);
   useEffect(() => {
     if (etapaAnteriorRef.current === etapaAtiva) return;
     etapaAnteriorRef.current = etapaAtiva;
+    if (Date.now() - montadoEmRef.current < 2500) return;  // etapa restaurada ao abrir: não rola a tela (o catálogo fica visível)
     if (isLayoutWeb) trilhaAoTopo();
     if (!isLayoutWeb) {
       requestAnimationFrame(() =>
@@ -4192,7 +4195,7 @@ export function AposenteiTelaServicosTrilha({
   return (
     <View style={styles.root} testID="aposentei-tela-servicos-trilha">
       <ScreenHeader
-        title="APOSENTEI! · Serviços"
+        title="Serviços"
         noBack={!router.canGoBack()}
         acao={{
           texto: "Escritório",
@@ -4208,14 +4211,9 @@ export function AposenteiTelaServicosTrilha({
           { paddingBottom: insets.bottom + spacing.xl },
         ]}
       >
-        <MarcaAposenteiCompacta
-          rotulo={jaPossuiContaCadastrada ? "Minha conta" : "Entrar no sistema"}
-          onIrSistema={() =>
-            router.push(
-              (jaPossuiContaCadastrada ? "/(tabs)/profile" : "/(auth)/pin") as Href
-            )
-          }
-        />
+        {!jaPossuiContaCadastrada ? (
+          <MarcaAposenteiCompacta rotulo="Entrar no sistema" onIrSistema={() => router.push("/(auth)/pin" as Href)} />
+        ) : null}
 
         <CartaoProgresso
           caminho={servicoAtual.caminho}
@@ -4298,46 +4296,25 @@ export function AposenteiTelaServicosTrilha({
                 💡 {fonteIndices} Você pode corrigir os valores; o que digitar não é trocado.
               </Text>
             ) : null}
-            <Pressable
-              testID="trilha-abrir-periodos"
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/periodos", params: { caso: casoId } } as never)}
-              style={styles.btnPeriodos}
-            >
-              <Text style={styles.btnPeriodosTxt}>Tempo de contribuição: vínculos e períodos →</Text>
-            </Pressable>
-            <Pressable
-              testID="trilha-abrir-salarios"
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/salarios", params: { caso: casoId } } as never)}
-              style={styles.btnPeriodos}
-            >
-              <Text style={styles.btnPeriodosTxt}>Salários de contribuição: mês a mês e em lote →</Text>
-            </Pressable>
-            <Pressable
-              testID="trilha-abrir-painel"
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/painel-caso", params: { caso: casoId } } as never)}
-              style={styles.btnPeriodos}
-            >
-              <Text style={styles.btnPeriodosTxt}>Painel do caso: resumo e pedido guiado no Meu INSS →</Text>
-            </Pressable>
-            <Pressable
-              testID="trilha-abrir-planejamento"
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/planejamento", params: { caso: casoId } } as never)}
-              style={styles.btnPeriodos}
-            >
-              <Text style={styles.btnPeriodosTxt}>Planejamento previdenciário: quando vai se aposentar →</Text>
-            </Pressable>
-            <Pressable
-              testID="trilha-abrir-bpc"
-              accessibilityRole="button"
-              onPress={() => router.push({ pathname: "/bpc", params: { caso: casoId } } as never)}
-              style={styles.btnPeriodos}
-            >
-              <Text style={styles.btnPeriodosTxt}>BPC/LOAS: condições sociais da família →</Text>
-            </Pressable>
+            <Text style={styles.seqTitulo}>Sequência do pedido</Text>
+            {([
+              ["periodos", "/periodos", "Tempo de contribuição", "Vínculos e períodos", "clock-time-four-outline", colors.brandPrimary],
+              ["salarios", "/salarios", "Salários de contribuição", "Mês a mês e em lote", "cash-multiple", colors.success],
+              ["painel", "/painel-caso", "Painel do caso", "Resumo e pedido guiado no Meu INSS", "clipboard-check-outline", colors.warning],
+            ] as const).map(([id, rota, t, sub, ic, cor], k) => (
+              <Pressable key={id} testID={`trilha-abrir-${id}`} accessibilityRole="button" accessibilityLabel={t}
+                onPress={() => router.push({ pathname: rota, params: { caso: casoId } } as never)}
+                style={({ pressed }) => [styles.seqCard, pressed && { opacity: 0.85 }]}>
+                <View style={[styles.seqIc, { backgroundColor: colors.surfaceSecondary }]}>
+                  <MaterialCommunityIcons name={ic} size={28} color={cor} />
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.seqT}>{k + 1}. {t}</Text>
+                  <Text style={styles.seqSub}>{sub}</Text>
+                </View>
+                <MaterialCommunityIcons name="chevron-right" size={28} color={cor} />
+              </Pressable>
+            ))}
             {casoId !== "meu-caso" ? (
               <IntegraNaTrilha casoId={casoId} codigo={resolverCodigoBackendServico(servicoAtual)} />
             ) : null}
@@ -4904,6 +4881,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   btnPeriodosTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  seqTitulo: { fontSize: fontSize.base, fontWeight: "700", color: colors.muted, marginTop: spacing.md },
+  seqCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 84, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border,
+    backgroundColor: colors.surface, shadowColor: "#000", shadowOpacity: 0.06, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  seqIc: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center" },
+  seqT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  seqSub: { fontSize: fontSize.base, color: colors.muted },
   etapaVoltar: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   etapaVoltarTxt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
 

@@ -1,0 +1,31 @@
+{
+  "summary": "Frontend-only retest of iteration 334, at 390px and 1920px with TEST_ accounts (esc, cont, emp, apoio, cons) from setup_iter331. All 8 requested items PASS. (1) The office-tab-Equipe tab shows office-team for escritorio, contabil and empresa, and for apoio. The tab is aria-selected. Owners get the invite field and apoio does not. (2) Trilha header: at 390 it reads 'Serviços'. At 1920 it reads 'APOSENT'+'EI!' (EI! in rgb(242,194,48)) + ' · Serviços', with no repeat in the header. This holds for the logged-in consumer home and for the office /trilha. Logged-in users get no 'Entrar no sistema' brand bar. (3) Serviços > office-cliente-novo switches to the Clientes tab (aria-selected) with clientes-form open and office-client-name focused. Cancelar closes the form and stays on Clientes. Saving shows 'Cliente adicionado.', returns to Serviços, and a search finds the new client. Checked for escritorio at 390 and empresa at 1920. (4) Picking the new client (no case) plus a service sends 1 POST /api/office/cases with X-Office-Id equal to the active office. The case was saved in that office (confirmed by API GET) and the app opened /trilha?caso&perfil&servico. (5) Consumer home after 7s: scrollTop 0 and 'Serviços por área' at y≈360, so it is visible. (6) header-back on /escritorio goes to / at both widths. (7) At 1920 the 11 bottom-bar items are centred (487px gap on each side). (8) No app console errors at 390 or 1920. The only errors were an occasional 429 and the expected 403s for apoio. Still open, by design: apoio's Clientes tab still shows 'Não foi possível carregar os clientes' (403 on /espaco/funcoes).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Escritório > Clientes (apoio role)", "issue": "Still present, by design: GET /api/espaco/funcoes returns 403 for apoio, and the tab shows 'Não foi possível carregar os clientes. Tente de novo.' Reference: /app/frontend/src/components/office/ClientesServicos.tsx:32-36", "testID": "office-tab-Clientes", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Trilha (1920px)", "issues": ["The header reads 'APOSENTEI! · Serviços'. The CartaoProgresso breadcrumb right below it reads 'APOSENTEI! › Serviços › <serviço>', so brand + Serviços appears twice in a row. Consider dropping 'APOSENTEI!' from `caminho`, or hiding the first two crumbs when the header already shows them. Reference: AposenteiTelaServicosTrilha.tsx:528-1026 (caminho arrays)"]},
+      {"screen": "Visitor", "issues": ["Visitors never reach AposenteiTelaServicosTrilha. / shows the vitrine and /trilha redirects to /pin. Both call sites pass jaPossuiContaCadastrada, so the MarcaAposenteiCompacta 'Entrar no sistema' branch (AposenteiTelaServicosTrilha.tsx:4214-4216) is unreachable code. This is not a user-visible bug."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter335/t1_equipe.py", "/app/test_reports/scripts_iter335/t2_novo_cliente.py", "/app/test_reports/scripts_iter335/t3_trilha.py", "/app/test_reports/scripts_iter335/check_caso.py"],
+  "action_items": [
+    "Optional: remove the duplicated 'APOSENTEI! › Serviços' breadcrumb prefix in the trilha's CartaoProgresso, since the header already shows it.",
+    "Pending, by design: decide how apoio should see Clientes (403 on /espaco/funcoes)."
+  ],
+  "critical_code_review_comments": [
+    "The auto-scroll guard on the consumer home is time-based: it skips the etapa-change scroll for 2500ms after mount (AposenteiTelaServicosTrilha.tsx:4076-4079). If restoring the saved trilha takes longer than 2.5s (slow network or 429 retry), the home will auto-scroll again. A flag set when restoration finishes (e.g. restauradoRef) would be more robust. I could not reproduce it with a fresh consumer.",
+    "BarraInferior with 4 items or fewer renders a vertical ScrollView with contentContainerStyle {flex:1}, which would stack the items vertically. Today the only call site always passes more than 4 items, so this is latent only."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100% (8/8 requested items)"},
+  "seed_data_creation": "TEST_ accounts via setup_iter331 setup, plus 2 TEST_Novo Cli clients and cases created in the UI inside the TEST_ offices. All removed with setup_iter331 clean (verified 0 left). Five other TEST_i327/i331 users and 3 TEST_UI offices created at 02:52 by another run were left untouched. The demo account was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use exec(open('/app/test_reports/scripts_iter335/tN.py').read(), g); await g['run'](page) inside browser_automation. Tokens are in /tmp/ui_iter327.json after setup_iter331.py setup.",
+  "rca_of_issue": ""
+}

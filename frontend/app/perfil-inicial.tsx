@@ -39,7 +39,7 @@ export default function PerfilInicial() {
       if (refresh) await refresh();
       const depois = k === "consumidor" ? await AsyncStorage.getItem("apos_login") : null;  // consumidor volta ao serviço que pediu o cadastro
       if (depois) await AsyncStorage.removeItem("apos_login");
-      router.replace((depois || (k === "consumidor" ? "/(tabs)" : { pathname: "/escritorio", params: { perfil: k } })) as any);
+      router.replace((depois || "/(tabs)") as any);  // todos os perfis começam na página inicial
     } catch { setErr("Não foi possível salvar agora. Tente de novo."); } finally { setBusy(null); }
   };
   // perfil escolhido antes do login vale para a conta nova, sem perguntar de novo
