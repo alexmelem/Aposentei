@@ -24,8 +24,8 @@ TAXAS = {"marca_propria": ("Marca própria", ADICIONAL_MES), "ia": ("Adicional d
          "assento": ("Usuário extra", 49.90),
          "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", ADICIONAL_MES)}
 TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", ADICIONAL_MES)
-FOLHA_KINDS = ("contabil", "empresa")
-PECA_KINDS = ("escritorio",)  # adicional de peça judicial: só na assinatura jurídico (advogado e escritório)
+FOLHA_KINDS = ("escritorio", "contabil", "empresa")  # dez/2026: o mesmo escritório para todos os perfis
+PECA_KINDS = ("escritorio", "contabil", "empresa")  # dez/2026: à venda para todos; a minuta completa exige OAB (sem OAB vira relatório simplificado)  # adicional de peça judicial: só na assinatura jurídico (advogado e escritório)
 TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só na assinatura do contador e da empresa
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 9.98  # v4: preço de 1 crédito nos pacotes adicionais (5 por R$ 49,90)

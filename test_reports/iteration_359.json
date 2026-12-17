@@ -1,0 +1,38 @@
+{
+  "summary": "Tested Phase 2 (Casos por cliente), Phase 3 (Tempo de contribuição: exact age, indicated rule, pending items, RMI prompt and preview, collapsed tips, CNIS below the rules), the 'Média e rendimentos' menu and the Adicionais. Backend: 9/9 pytest passed. Frontend at 390x844, owner and apoio roles: every requested flow works. Found 2 minor bugs (negative day count in the exact-age difference at month ends; RMI preview shows an em dash when no rule is met) and 1 minor UX issue. No deprecated Expo packages found (expo-av, expo-barcode-scanner and expo-background-fetch are not in package.json).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{caso}/periodos (server.py _per_resumo._amd, ~L26436)", "issue": "Negative days when the start day is greater than the number of days in the month before the end date. Replicated: _amd(1965-01-31, 2026-03-01) = (61,1,-2); _amd(2026-12-31, 2031-03-01) = (4,2,-2); _amd(2026-01-30, 2026-03-01) = (0,1,-1). This affects idade.texto (birth on the 29th-31st, today early March) and falta_texto (today on the 29th-31st, target date early in the month after a short month). Fix: when d_ < 0, clamp, or count the days from the same day of the previous month (min(de.day, last day))."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ResumoTempo tempo-rmi", "issue": "With salaries entered but no rule met (melhor=null), 'Prévia da RMI' shows an em dash. /painel already returns primeira={mes:'01/2031', valor:1860, regra:'Aposentadoria por idade'}. Show p.primeira.valor and its date (\"from mm/aaaa\") as a fallback. Reference: /app/frontend/src/components/office/ResumoTempo.tsx:25", "testID": "tempo-rmi", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Tempo", "issues": ["The 'Caso aberto.' message from the Casos tab stays at the top after casos-tempo switches to the Tempo tab. Clear msg when the tab changes."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter359_casos_tempo_adicionais.py", "/app/test_reports/pytest/pytest_iter359.xml"],
+  "action_items": [
+    "Fix _amd in _per_resumo so it never returns negative days at month ends (server.py ~L26436).",
+    "ResumoTempo: when melhor is null but salarios.competencias > 0, show the primeira.valor projection (with month and rule) instead of an em dash.",
+    "Clear the office msg banner on tab change (escritorio.tsx), so 'Caso aberto.' does not leak into the Tempo tab."
+  ],
+  "critical_code_review_comments": [
+    "Verified: FOLHA_KINDS and PECA_KINDS in cobranca.py include escritorio/contabil/empresa. The folha_so_contador_empresa and peca_so_juridico checks in office_billing_order are now dead code; you can remove them.",
+    "Not tested: the 'Contratar' button for marca_propria and assento without any plan (POST billing/orders with no sub.plano). The test avoided it to not create a real charge. Check that montar_itens with plano_precos=None returns a sensible price or error.",
+    "CasosCliente and AbaTempoVinculos duplicate the chip and card styles. Consider a shared Chip component.",
+    "Dica has no testID when the caller does not pass one (PeriodosContribuicao calls it without a testID). Pass testIDs for automation."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter359_casos_tempo_adicionais.py"],
+  "success_rate": {"backend": "100% (9/9)", "frontend": "~95% (all requested flows work; RMI preview fallback missing)"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py setup (owner, apoio, outro), plus TEST_i359 contabil/empresa owners in the pytest fixture. All cleaned up (iter336 clean + fixture teardown); verified 0 TEST_i336/TEST_i359 users and offices left.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python /app/backend/tests/ui_setup_iter336_apoio.py setup (tokens in /tmp/iter336.json). On web: localStorage inss_facil_token = JSON.stringify(token). The pytest file reads /tmp/iter336.json. Casos tab: office-tab-Casos, then casos-cli-<client_id>, then casos-<acao>-<case_id>. Tempo: aba-tempo, tempo-resumo, per-c-idade. CnisAnexo testID is cnis-periodos. Dica buttons have the text 'Orientação' or 'Ocultar orientação'. /adicionais: do not click adicional-*-comprar (could create a real order). Clean up with '... clean'.",
+  "rca_of_issue": "_amd borrows days from the month before 'ate' (ant.day) but adds them only once. When de.day > ant.day + ate.day, d_ stays negative."
+}

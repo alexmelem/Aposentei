@@ -1,3 +1,4 @@
+import { Dica } from "@/src/components/ui/Dica";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -99,7 +100,6 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
 
   return (
     <View style={s.wrap} testID="periodos">
-      <CnisAnexo casoId={casoId} alvo="periodos" onAplicado={(x) => { setD(x); setSel(""); }} />
       <Text style={s.h}>Como deseja informar o tempo de contribuição?</Text>
       {sel2(d.modo, (m) => salvar({ modo: m as Dados["modo"] }), [["periodos", "Informar os períodos trabalhados em cada empresa"], ["direto", "Informar diretamente o tempo de contribuição"]], "per-modo")}
       {d.modo === "direto" ? (
@@ -166,13 +166,13 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
             </View>
             {form.modo !== "ajustar" ? sel2(form.tipo, (t) => setForm({ ...form, tipo: t }), OP_TIPOS, "per-f-tipo") : null}
             {form.modo !== "ajustar" && form.tipo === "especial" ? graus(form.grau, (g) => setForm({ ...form, grau: g }), "per-f-grau") : null}
-            {form.modo !== "ajustar" ? <Text style={s.dica}>💡 Especial: escolha pelo tempo exigido da atividade (15, 20 ou 25 anos); o índice oficial entra sozinho. Professor e Rural contam para as regras próprias.</Text> : null}
+            {form.modo !== "ajustar" ? <Dica t="Especial: escolha pelo tempo exigido da atividade (15, 20 ou 25 anos); o índice oficial entra sozinho. Professor e Rural contam para as regras próprias." /> : null}
             {form.modo !== "ajustar" ? <Text style={s.lab}>Tem deficiência neste período?</Text> : null}
             {form.modo !== "ajustar" ? sel2(form.temDef ? "s" : "n", (t) => setForm({ ...form, temDef: t === "s", defIni: form.defIni || form.inicio }), [["n", "Não"], ["s", "Sim"]], "per-f-temdef") : null}
             {form.modo !== "ajustar" && form.temDef ? (<>
               <TextInput style={s.in} value={form.defIni} onChangeText={(t) => setForm({ ...form, defIni: mascara(t) })} placeholder="Desde quando? DD/MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" testID="per-f-defini" />
               {defs(form.def, (t) => setForm({ ...form, def: t || "leve" }), "per-f-def", true)}
-              <Text style={s.dica}>💡 Antes dessa data o tempo usa o índice oficial de período sem deficiência; a partir dela, o índice do grau informado (LC 142/2013, art. 70-E).</Text>
+              <Dica t="Antes dessa data o tempo usa o índice oficial de período sem deficiência; a partir dela, o índice do grau informado (LC 142/2013, art. 70-E)." />
             </>) : null}
           </>)}
           <View style={{ flexDirection: "row", gap: spacing.sm }}>
@@ -188,9 +188,9 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
           onBlur={() => { const v = iso(nasc); if (v !== d.nascimento) salvar({ nascimento: v }); }} />
         {sel2(d.sexo, (x) => salvar({ sexo: x }), [["F", "Mulher"], ["M", "Homem"]], "per-sexo")}
       </View>
-      <Text style={s.dica}>💡 “Desconsiderar vínculo” tira o período do tempo e dos salários (ex.: tempo levado a outro regime por certidão). Os salários mês a mês ficam em “Salários de contribuição”.</Text>
+      <Dica t="“Desconsiderar vínculo” tira o período do tempo e dos salários (ex.: tempo levado a outro regime por certidão). Os salários mês a mês ficam em “Salários de contribuição”." />
       <Text style={s.lab}>Aposentadoria da pessoa com deficiência pretendida</Text>
-      <Text style={s.dica}>💡 Escolha o grau da aposentadoria. Os vínculos sem deficiência (e o tempo antes da deficiência) são convertidos pelos índices oficiais.</Text>
+      <Dica t="Escolha o grau da aposentadoria. Os vínculos sem deficiência (e o tempo antes da deficiência) são convertidos pelos índices oficiais." />
       {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
       <Pressable onPress={relatorio} disabled={busy} testID="per-relatorio" accessibilityRole="button" style={s.relat}>
         <Text style={s.relatT}>📄 Gerar relatório (com e sem projeção)</Text>
@@ -199,11 +199,11 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
       <View style={[s.cards, !largo && s.cardsCol]}>
         <Cartao t={r.tempo.projetado ? "Tempo de contribuição (com projeção)" : "Tempo de contribuição"} v={r.tempo.texto} extra={r.tempo.projetado ? `Sem projeção: ${r.tempo.sem_texto}` : ""} falta={r.tempo.falta ? `Faltam ${r.tempo.falta}` : ""} ok={!r.tempo.falta} nec={`Necessário: ${r.tempo.necessario}`} id="per-c-tempo" />
         <Cartao t="Carência" v={`${r.carencia.meses} contribuições`} falta={r.carencia.falta ? `Faltam ${r.carencia.falta} contribuições` : ""} ok={!r.carencia.falta} nec="Necessário: 180 contribuições" id="per-c-carencia" />
-        <Cartao t="Idade" v={r.idade ? r.idade.texto : "Informe o nascimento"} falta={r.idade && !r.idade.atingido ? `Faltam ${r.idade.necessario - r.idade.anos} anos` : ""} ok={!!r.idade?.atingido} nec={`Necessário: ${r.idade?.necessario || (d.sexo === "F" ? 62 : 65)} anos`} id="per-c-idade" />
+        <Cartao t="Idade" v={r.idade ? r.idade.texto : "Informe o nascimento"} falta={r.idade && !r.idade.atingido ? `Faltam ${r.idade.falta_texto || `${r.idade.necessario - r.idade.anos} anos`}` : ""} ok={!!r.idade?.atingido} nec={`Necessário: ${r.idade?.necessario || (d.sexo === "F" ? 62 : 65)} anos${r.idade?.data_atinge ? ` · atinge em ${r.idade.data_atinge}` : ""}`} id="per-c-idade" />
       </View>
       <View style={s.regras} testID="per-regras">
         <Text style={s.h}>Regras avaliadas</Text>
-        <Text style={s.dica}>💡 Confere tempo especial, rural, híbrida, professor e deficiência com o que foi informado. Marque o tipo de cada vínculo para a avaliação ficar completa.</Text>
+        <Dica t="Confere tempo especial, rural, híbrida, professor e deficiência com o que foi informado. Marque o tipo de cada vínculo para a avaliação ficar completa." />
         {(r.regras || []).map((x: any, i: number) => (
           <View key={x.regra} style={[s.regra, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}>
             <Text style={s.regraT}>{x.cumpre ? "✓" : "○"} {x.regra}{x.regra === r.melhor ? " · melhor opção hoje" : ""}</Text>
@@ -211,6 +211,8 @@ export function PeriodosContribuicao({ casoId }: { casoId: string }) {
           </View>
         ))}
       </View>
+      <Text style={s.h}>Importar dos documentos (autopreenchimento)</Text>
+      <CnisAnexo casoId={casoId} alvo="periodos" onAplicado={(x) => { setD(x); setSel(""); }} />
       <Text style={s.aviso}>Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão.</Text>
     </View>
   );

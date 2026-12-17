@@ -5,6 +5,7 @@ import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { UsoIaCard } from "@/src/components/office/UsoIaCard";
+import { AdicionaisLista } from "@/src/components/office/AdicionaisLista";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { compraNoApp } from "@/src/utils/compras";
 
@@ -22,10 +23,11 @@ export default function Adicionais() {
         <Text style={s.h2}>Créditos</Text>
         <UsoIaCard />
         {temPlano ? null : <Text style={s.d}>Os pacotes de créditos aparecem aqui quando o escritório tem um plano ativo.{pode ? " Escolha um plano abaixo para começar." : ""}</Text>}
-        <Text style={s.h2}>Serviços adicionais e plano</Text>
+        <Text style={s.h2}>Serviços adicionais (compra separada)</Text>
         {pode ? (
           <>
-            <Item testID="adicionais-planos" icone="cart-plus" t="Planos e serviços adicionais" d="Folha de pagamento, marca própria, mais usuários e outros adicionais." onPress={() => router.push("/planos" as any)} />
+            <AdicionaisLista />
+            <Item testID="adicionais-planos" icone="cart-plus" t="Planos" d="Básico, Intermediário e Pró: compare e troque de plano." onPress={() => router.push("/planos" as any)} />
             <Item testID="adicionais-funcoes" icone="view-grid-plus-outline" t="Minhas funções" d="Veja o que já está contratado e o que pode adicionar." onPress={() => router.push("/minhas-funcoes" as any)} />
           </>
         ) : <Text style={s.lead} testID="adicionais-fora">A contratação de serviços adicionais é feita pelo site do Aposentei!.</Text>}

@@ -1,0 +1,94 @@
+import { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useRouter } from "expo-router";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { ProcessoCaso } from "@/src/components/office/ProcessoCaso";
+
+type Acao = { id: string; t: string; icone: string };
+const ACOES: Acao[] = [
+  { id: "tempo", t: "Cálculo: tempo de contribuição", icone: "timer-sand" },
+  { id: "media", t: "Média e rendimentos (RMI)", icone: "cash-multiple" },
+  { id: "manual", t: "Editar dados (preenchimento manual)", icone: "pencil-outline" },
+  { id: "relatorio", t: "Emitir relatório", icone: "file-chart-outline" },
+  { id: "pareceres", t: "Pareceres e peças", icone: "gavel" },
+  { id: "painel", t: "Painel do caso", icone: "view-dashboard-outline" },
+];
+
+/** Aba Casos: escolhe o cliente e, dele, cada caso com as funções do advogado (relatório, pareceres, cálculo e edição manual). */
+export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar }: {
+  clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
+  onNovoCaso: (clientId: string, titulo: string) => void; verificar?: (caso: string) => React.ReactNode;
+}) {
+  const router = useRouter();
+  const [cli, setCli] = useState<string>(clientes[0]?.client_id || "");
+  const [busca, setBusca] = useState("");
+  const [titulo, setTitulo] = useState("");
+  const achados = clientes.filter((c) => !busca.trim() || `${c.name} ${c.cpf || ""}`.toLowerCase().includes(busca.trim().toLowerCase()));
+  const cliente = clientes.find((c) => c.client_id === cli);
+  const doCli = casos.filter((c) => c.client_id === cli);
+  const agir = (a: string, caso: string) => {
+    if (a === "tempo") return onTempo(caso);
+    if (a === "media") return onMedia(caso);
+    if (a === "manual") return router.push({ pathname: "/trilha", params: { caso } } as any);
+    if (a === "relatorio") return router.push({ pathname: "/painel-caso", params: { caso } } as any);
+    if (a === "pareceres") return router.push({ pathname: "/espaco-servico/[slug]", params: { slug: "peca-judicial-recurso", caso } } as any);
+    return router.push({ pathname: "/painel-caso", params: { caso } } as any);
+  };
+  return (
+    <View style={{ gap: spacing.md }} testID="casos-cliente">
+      <View style={s.card}>
+        <Text style={s.h}>Casos por cliente</Text>
+        <TextInput value={busca} onChangeText={setBusca} placeholder="Buscar cliente: nome ou CPF" placeholderTextColor={colors.muted} style={s.in} testID="casos-busca-cliente" />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
+          {achados.map((c) => { const on = c.client_id === cli; return (
+            <Pressable key={c.client_id} onPress={() => setCli(c.client_id)} style={[s.chip, on && s.chipOn]} testID={`casos-cli-${c.client_id}`} accessibilityRole="button" accessibilityState={{ selected: on }}>
+              <Text style={[s.chipT, on && s.chipTOn]} numberOfLines={1}>{c.name} · {casos.filter((x) => x.client_id === c.client_id).length}</Text>
+            </Pressable>); })}
+        </ScrollView>
+        {!clientes.length ? <Text style={s.p}>Cadastre um cliente em Clientes para abrir o primeiro caso.</Text> : null}
+      </View>
+      {cliente ? (<>
+        {doCli.map((c) => (
+          <View key={c.case_id} style={s.card} testID={`casos-caso-${c.case_id}`}>
+            <View style={s.row}><MaterialCommunityIcons name="folder-account-outline" size={24} color={colors.brandPrimary} /><Text style={[s.h, { flex: 1 }]} numberOfLines={2}>{c.title}</Text></View>
+            <ProcessoCaso caseId={c.case_id} processo={c.processo} headers={headers} />
+            <View style={s.acoes}>
+              {ACOES.map((a) => (
+                <Pressable key={a.id} onPress={() => agir(a.id, c.case_id)} style={s.acao} testID={`casos-${a.id}-${c.case_id}`} accessibilityRole="button">
+                  <MaterialCommunityIcons name={a.icone as any} size={22} color={colors.brandPrimary} />
+                  <Text style={s.acaoT}>{a.t}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {verificar ? verificar(c.case_id) : null}
+          </View>
+        ))}
+        {!doCli.length ? <Text style={s.p} testID="casos-sem-caso">{cliente.name} ainda não tem caso.</Text> : null}
+        <View style={s.card}>
+          <Text style={s.lab}>Novo caso para {cliente.name}</Text>
+          <TextInput value={titulo} onChangeText={setTitulo} placeholder="Título do caso (ex.: Aposentadoria por idade)" placeholderTextColor={colors.muted} style={s.in} testID="casos-novo-titulo" />
+          <Pressable onPress={() => { onNovoCaso(cli, titulo.trim() || `Atendimento de ${cliente.name}`); setTitulo(""); }} style={s.bt} testID="casos-novo" accessibilityRole="button"><Text style={s.btT}>Abrir caso</Text></Pressable>
+        </View>
+      </>) : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  lab: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
+  p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
+  in: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.md, color: colors.onSurface, backgroundColor: colors.surface, fontSize: fontSize.base },
+  chip: { minHeight: 44, maxWidth: 280, justifyContent: "center", paddingHorizontal: spacing.md, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.muted },
+  chipTOn: { color: colors.onBrandPrimary },
+  acoes: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  acao: { flexDirection: "row", alignItems: "center", gap: 6, flexGrow: 1, flexBasis: 220, minHeight: 52, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: colors.surfaceSecondary },
+  acaoT: { flex: 1, fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+  bt: { minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.brandPrimary },
+  btT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary },
+});

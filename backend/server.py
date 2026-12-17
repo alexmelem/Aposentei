@@ -19380,6 +19380,30 @@ async def office_billing(ctx=Depends(office_ctx)):
                          "peca": _cob.TAXAS["peca"][1] if ctx["office"]["kind"] in _cob.PECA_KINDS else None}}
 
 
+_ADIC_DESC = {
+    "ia": ("Conversar com a IA para usar os serviços (150 conversas por mês).", None),
+    "folha": ("Folha de pagamento: cadastro, cálculo, documentos e envio ao cliente.", None),
+    "peca": ("Minutas de peças judiciais e recursos nos casos.", "Exige OAB cadastrada; sem OAB o serviço entrega relatório simplificado."),
+    "marca_propria": ("Sua marca (logo e cor) nos PDFs, e-mails e páginas enviados aos clientes.", None),
+    "assento": ("Mais um usuário na equipe do escritório.", None),
+}
+
+
+@api.get("/office/adicionais")
+async def office_adicionais(ctx=Depends(office_ctx)):
+    """Adicionais à venda isoladamente, com preço, situação e a observação de pertinência."""
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    ativa = bool(sub.get("ilimitado") and sub.get("status") == "ativa")
+    oab = await _registro_estado(ctx["user_id"], "OAB")
+    inclusos = set(_cob.INCLUI_PRO) if str(sub.get("plano") or "").endswith("_pro") else set()
+    out = []
+    for k, (desc, obs) in _ADIC_DESC.items():
+        on = bool(sub.get(k)) if isinstance(sub.get(k), bool) else bool((sub.get(k) or {}).get("ativa"))
+        out.append({"chave": k, "nome": _cob.TAXAS[k][0].split(":")[0], "descricao": desc, "preco": _cob.TAXAS[k][1], "ativo": on or k in inclusos, "incluso": k in inclusos,
+                    "obs": obs if (k != "peca" or oab not in ("declarado", "verificado", "confirmado")) else None, "precisa_assinatura": k in ("folha", "peca", "ia") and not ativa})
+    return {"assinatura_ativa": ativa, "itens": out}
+
+
 @api.post("/office/billing/orders")
 async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     """Pedido de plano, taxas e pacote. Os créditos só entram com o pagamento confirmado."""
@@ -26407,7 +26431,19 @@ def _per_resumo(d: dict) -> dict:
         nb = None
     if nb:
         anos = hoje.year - nb.year - ((hoje.month, hoje.day) < (nb.month, nb.day))
-        idade = {"anos": anos, "texto": f"{anos} anos", "necessario": 62 if d.get("sexo") == "F" else 65}
+        nec_i = 62 if d.get("sexo") == "F" else 65
+
+        def _amd(de, ate):  # diferença exata em anos, meses e dias (calendário civil)
+            from dateutil.relativedelta import relativedelta
+            rd = relativedelta(ate, de)
+            a_, m_, d_ = rd.years, rd.months, rd.days
+            pl = lambda q, u1, un: f"{q} {u1 if q == 1 else un}"
+            return f"{pl(a_, 'ano', 'anos')}, {pl(m_, 'mês', 'meses')} e {pl(d_, 'dia', 'dias')}"
+        try:
+            alvo_i = nb.replace(year=nb.year + nec_i)
+        except ValueError:  # nascido em 29/02
+            alvo_i = nb.replace(year=nb.year + nec_i, day=28)
+        idade = {"anos": anos, "texto": _amd(nb, hoje), "necessario": nec_i, "falta_texto": _amd(hoje, alvo_i) if alvo_i > hoje else "", "data_atinge": alvo_i.strftime("%d/%m/%Y")}
     anos_nec = _TEMPO_DEF["F" if sexo == "F" else "M"].get(alvo) or (15 if sexo == "F" else 20)
     nec_tempo = anos_nec * 365.25
     regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo)
