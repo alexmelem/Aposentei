@@ -26,7 +26,7 @@ def _repasse() -> tuple[str, str]:
     if not em.startswith(("http://", "https://")):
         em = ""
     if em.startswith("https://"):
-        return (em if em.endswith("/em") else em + "/em") + "/djen", os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""  # /em/djen: usa a mesma linha do nginx
+        return (em[:-3] if em.endswith("/em") else em) + "/djen", os.environ.get("EMENSAGERIA_RELAY_TOKEN") or ""  # nginx encaminha /djen/ ao repasse
     return (os.environ.get("DJEN_HOST") or CNJ).rstrip("/"), ""
 
 
@@ -126,7 +126,7 @@ async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) 
             r = await cli.get(base(), params=params, headers=_cab(), timeout=30)
         except httpx.HTTPError:
             continue
-        if r.status_code in (301, 302, 401, 404) and _repasse()[0] != CNJ:
+        if r.status_code in (301, 302, 307, 308, 401, 404) and _repasse()[0] != CNJ:
             raise PermissionError("djen_repasse: o repasse no Brasil ainda não tem a rota do DJEN")
         if r.status_code == 403:
             raise PermissionError("djen_geo_bloqueado: execute de IP brasileiro")
