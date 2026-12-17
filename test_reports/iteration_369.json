@@ -1,0 +1,32 @@
+{
+  "summary": "Retest of the iter368 bugs plus the menu change (one 'Início' item only). Menu: office-tab-app is gone at 1280 (left menu) and at 390 (bottom bar). The order is Início, Clientes, Serviços, Tempo de contribuição/Tempo, Média e rendimentos/Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais. The header back arrow goes to the app home ('/'). Retests that PASS: #1 tour steps 3 and 4 open Clientes with the client list showing; #2 at 390 on Serviços with no client, tapping a service card scrolls up and office-falta-cliente is in view (y=148); #3 with no CRM there is no 'Funil do CRM' text, and with the CRM trial active the header appears once inside crm-inicio; #4 office-acesso-rapido is gone, a pendência whose title already has the client name has no subtitle, and other rows still show the client. Backend: 14/15 pass. Past DCB creates no prorrogação. A perícia or prorrogação removed in the calendar is not recreated when other fields are saved. Changing pericia_data recreates it, or updates the same event when it is still active. One edge bug remains (below). NEW bug found and FIXED by me: on mobile the Hoje list overlapped the Amanhã list when Hoje had 2 or more items.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/casos/{id}/periodos/incapacidade (_pericia_agenda, server.py ~27077-27087)", "issue": "Stale prorrogação reminder. If a reminder was created with a future DCB and the DCB is then changed to a past date, the old active reminder stays in the calendar. It keeps the old date and text ('O benefício acaba em <old DCB>'). The past-DCB check only skips the upsert, and removal only happens when dcb is empty. Repro: test_iter369_pericia_retest.py::TestDcbPassada::test_dcb_futura_depois_passada."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelInicio pendências (mobile)", "issue": "FIXED: the Hoje list had flex:1 (flex-basis 0 plus RN-web minHeight 0) inside a column parent, so its height collapsed. With 2 or more items it overflowed and overlapped 'Amanhã · 0 / Nada marcado.' The style is now [{gap, minWidth:260}, wide && {flex:1}]. Verified at 390 (stacked, no overlap) and at 1280 (side-by-side).", "testID": "office-pend-hoje", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter369_pericia_retest.py", "/app/backend/tests/test_iter368_inicio_pericia.py", "/app/test_reports/scripts_iter368/ui_plant_iter369.py", "/app/test_reports/pytest/pytest_iter369.xml"],
+  "action_items": [
+    "LOW: _pericia_agenda: when b.dcb is set but already past and differs from antes.dcb, set removido_em on the active prorrogacao:{caso_id} event instead of leaving the old reminder."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx line 56: the comment still says '\"App\" volta à página inicial', but that item was removed. Update the comment.",
+    "escritorio.tsx TABS still lists the internal names; the dead 'Casos' tab was handled by redirecting abaParam=Casos to Clientes."
+  ],
+  "updated_files": ["/app/frontend/src/components/office/PainelInicio.tsx"],
+  "success_rate": {"backend": "93% (14/15; 1 edge bug)", "frontend": "100% of requested retests (1 new layout bug found and fixed)"},
+  "seed_data_creation": "Ran ui_setup_iter336_apoio.py and ui_setup_iter368.py setup, planted 1 agenda event (ag_TESTi369r) and turned on the CRM trial for the TEST_ office. Everything was cleaned with the clean scripts.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "The /tmp/iter336.json tokens go stale between runs (401 invalid_token), so rerun ui_setup_iter336_apoio.py setup first. The CRM trial is POST /api/office/crm/teste as owner (one use per office). The DOM shows the 'Painel do funil' head (cs.head, bg #1E2F55) rendered fine; one desktop screenshot showed a blank band there, probably a timing artifact.",
+  "rca_of_issue": "Pendência overlap: in RN-web, View has minHeight:0 by default and flex:1 means flex-basis 0%. In a column container this collapses the child's height, so its content overflows into the next sibling."
+}

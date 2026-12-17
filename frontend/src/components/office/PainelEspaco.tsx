@@ -18,13 +18,11 @@ export function PainelEspaco() {
   const [seats, setSeats] = useState<any>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [sub, setSub] = useState<any>(null);
-  const [teste, setTeste] = useState<any>(null);
   const load = useCallback(() => {
     // os usuários conectados são lidos depois das outras chamadas, que registram quem está usando agora
     Promise.allSettled([api<any>("/office/prazos-autos").then(setP).catch(() => setP({ prazos: [] })), api<any>("/office/processos").then(setProc).catch(() => setProc(null))])
       .then(() => api<any>("/office/seats").then(setSeats).catch(() => setSeats(null)));
     api<any>("/office/billing").then((b) => setSub(b.assinatura || null)).catch(() => setSub(null));
-    api<any>("/espaco/teste-gratis").then(setTeste).catch(() => setTeste(null));
   }, []);
   useFocusEffect(load);
 
@@ -45,12 +43,6 @@ export function PainelEspaco() {
         </View>
       ) : null}
       <UsoIaCard />
-      {teste?.disponivel && !sub?.ilimitado ? (
-        <Pressable testID="painel-teste-gratis" onPress={() => router.push(`/espaco-servico/${teste.slug}` as any)} style={[s.card, { borderColor: colors.brandPrimary }]} accessibilityRole="button">
-          <Text style={s.h}>Seu teste grátis</Text>
-          <Text style={s.small}>Use {teste.nome} uma vez sem custo para conhecer o Aposentei!.</Text>
-        </Pressable>
-      ) : null}
       {p.prazos.length ? (
         <View style={s.card} testID="painel-prazos">
           <Text style={s.h}>Prazos de defesa dos autos</Text>

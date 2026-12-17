@@ -55,9 +55,9 @@ const s = StyleSheet.create({
   on: { color: colors.brandPrimary, fontWeight: "800" },
   destaqueLado: { backgroundColor: colors.brandPrimary, marginTop: spacing.sm },
   destaqueRol: { backgroundColor: colors.brandPrimary, borderRadius: 12 },
-  lado: { width: 220, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderRightColor: colors.border },
-  itemLado: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48, paddingHorizontal: spacing.md, marginHorizontal: spacing.xs, borderRadius: 24 },
+  lado: { width: 210, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderRightColor: colors.border },
+  itemLado: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: spacing.md, marginHorizontal: spacing.xs, borderRadius: 24 },
   itemLadoOn: { backgroundColor: colors.brandTertiary },
-  rotuloLado: { flex: 1, fontSize: 15, fontWeight: "600", color: colors.muted },
+  rotuloLado: { flex: 1, fontSize: 14, fontWeight: "600", color: colors.muted },
   traco: { width: 40, height: 3, borderRadius: 2, backgroundColor: colors.brandPrimary, marginTop: 2 },
 });

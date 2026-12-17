@@ -15,7 +15,7 @@ export const guardarPendente = (x: any) => { pendenteServico.item = x; };
 const tirarPendente = () => { const x = pendenteServico.item; pendenteServico.item = null; return x; };
 type Item = ItemServico;
 
-export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicial, clienteNovo, clienteNovoNome, onNovoCliente, onCasoCriado }: { kind: string; casos: any[]; clientes: any[]; officeId?: string | null; tipoInicial?: string; clienteNovo?: string | null; clienteNovoNome?: string; onNovoCliente: () => void; onCasoCriado?: () => void }) {
+export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicial, clienteNovo, clienteNovoNome, onNovoCliente, onCasoCriado, onFaltaCliente }: { onFaltaCliente?: () => void; kind: string; casos: any[]; clientes: any[]; officeId?: string | null; tipoInicial?: string; clienteNovo?: string | null; clienteNovoNome?: string; onNovoCliente: () => void; onCasoCriado?: () => void }) {
   const router = useRouter();
   const perfil = perfilDoKind(kind);
   const casos = todos.filter((c) => !["encerrado", "arquivado"].includes(c.status));
@@ -49,13 +49,16 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
     if (sv.rota && !sv.at) return comCaso(sv.nome, (caso) => router.push({ pathname: sv.rota, params: { office: officeId || "", caso } } as any), id);
     return sv.at ? abrirAtalho(sv.at, id) : abrir(sv.slug, sv.nome, id);
   };
-  const tocar = (sv: Item) => { if (!cli) { setPendente(sv); return; } executar(sv); };  // sem cliente: guarda o serviço e pede o cliente
+  const [alerta, setAlerta] = useState(false);
+  const tocar = (sv: Item) => { if (!cli) { setPendente(sv); setAlerta(true); onFaltaCliente?.(); return; } executar(sv); };  // sem cliente: guarda o serviço e pede o cliente
   // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
   useEffect(() => { const sv = clienteNovo ? tirarPendente() : null; if (sv) executar(sv, clienteNovo!); }, [clienteNovo]);
   const escolherCli = (id: string) => { setCli(id); if (pendente) { const sv = pendente; setPendente(null); executar(sv, id); } };  // serviço já tocado: abre direto
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="office-casos-trilha">
+      <View style={[{ gap: spacing.sm, borderRadius: 10 }, alerta && !cli && { borderWidth: 2, borderColor: colors.error, padding: spacing.sm, backgroundColor: colors.warningContainer }]} testID="office-passo-cliente">
       <Text style={cs.nome}>1. Cliente</Text>
+      {alerta && !cli ? <Text style={{ color: colors.error, fontWeight: "800" }} testID="office-falta-cliente" accessibilityRole="alert">⚠ Falta escolher o cliente aqui. Toque num cliente da lista ou cadastre um novo para abrir o serviço.</Text> : null}
       {cliente ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, borderRadius: 10, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }} testID="office-cliente-escolhido">
           <MaterialCommunityIcons name="account-check-outline" size={26} color={colors.brandPrimary} />
@@ -86,10 +89,11 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
           )}
         </View>
       )}
+      </View>
       {pendente && !cli ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm }}>
           <Text style={[cs.p, { flex: 1, minWidth: 200, color: colors.brandPrimary, fontWeight: "800" }]} testID="office-servico-pendente">Escolha ou cadastre o cliente acima para abrir “{pendente.nome}”.</Text>
-          <Pressable onPress={() => setPendente(null)} testID="office-servico-pendente-cancelar" accessibilityRole="button" accessibilityLabel="Cancelar serviço escolhido"
+          <Pressable onPress={() => { setPendente(null); setAlerta(false); }} testID="office-servico-pendente-cancelar" accessibilityRole="button" accessibilityLabel="Cancelar serviço escolhido"
             style={{ minHeight: 44, paddingHorizontal: spacing.md, justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: colors.border }}>
             <Text style={{ color: colors.onSurface, fontWeight: "800" }}>Cancelar</Text>
           </Pressable>

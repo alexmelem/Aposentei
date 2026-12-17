@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
@@ -23,6 +23,7 @@ function Numero({ titulo, valor, sub, testID }: { titulo: string; valor: string;
 export function CrmPainel({ wide }: { wide: boolean }) {
   const [meses, setMeses] = useState("6");
   const [d, setD] = useState<any>(null);
+  const [onde, setOnde] = useState(false);  // recolhido: abre só ao tocar
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => { setD(null); api<any>(`/office/crm/painel?meses=${meses}`).then(setD).catch((e) => setErr(msgErro(e))); }, [meses]);
   useEffect(() => { load(); }, [load]);
@@ -60,8 +61,11 @@ export function CrmPainel({ wide }: { wide: boolean }) {
         ))}
       </View>
       <View style={cs.card}>
-        <Text style={cs.label}>Onde estão agora</Text>
-        {d.etapas.map((e: any) => (
+        <Pressable onPress={() => setOnde(!onde)} testID="crm-onde-abrir" accessibilityRole="button" accessibilityState={{ expanded: onde }} style={{ flexDirection: "row", alignItems: "center", minHeight: 44 }}>
+          <Text style={[cs.label, { flex: 1 }]}>Onde estão agora</Text>
+          <Text style={{ color: colors.brandPrimary, fontWeight: "800" }}>{onde ? "Ocultar ▲" : "Ver ▼"}</Text>
+        </Pressable>
+        {onde && d.etapas.map((e: any) => (
           <View key={e.key} style={cs.row}>
             <Text style={[cs.p, { flex: 1 }]} numberOfLines={1}>{e.funil} · {e.label}</Text>
             <Text style={cs.b}>{e.count}</Text>

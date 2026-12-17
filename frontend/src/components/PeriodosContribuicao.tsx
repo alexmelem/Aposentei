@@ -8,7 +8,7 @@ import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
 type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; idx_especial: Record<string, Record<string, number>> };
-type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
+type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; pericia_data?: string; pericia_hora?: string; dcb?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
 const DEF: [string, string][] = [["", "Sem deficiência"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]];
@@ -37,9 +37,11 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [verHist, setVerHist] = useState(false);
   const [dii, setDii] = useState("");
   const [dac, setDac] = useState("");
+  const [per2, setPer2] = useState({ data: "", hora: "", dcb: "" });  // perícia e fim do auxílio-doença (vão para o calendário)
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
-    api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || "")); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
+    api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || ""));
+      setPer2({ data: br(x.incapacidade?.pericia_data || ""), hora: x.incapacidade?.pericia_hora || "", dcb: br(x.incapacidade?.dcb || "") }); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
   }, [url]);
   const selP = useMemo(() => d?.periodos.find((p) => p.pid === sel) || null, [d, sel]);
   const salvar = useCallback(async (mud: Partial<Dados>) => {
@@ -59,8 +61,9 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     setBusy(true); setErro("");
     try {
       const atual = d.incapacidade || {};
-      const corpo = { total_permanente: !!atual.total_permanente, temporaria: !!atual.temporaria, sequela: !!atual.sequela, acidente_data: atual.acidente_data || "", categoria: atual.categoria || "", inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
+      const corpo = { total_permanente: !!atual.total_permanente, temporaria: !!atual.temporaria, sequela: !!atual.sequela, acidente_data: atual.acidente_data || "", categoria: atual.categoria || "", pericia_data: atual.pericia_data || "", pericia_hora: atual.pericia_hora || "", dcb: atual.dcb || "", inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
       const x = await api<Dados>(`${url}/incapacidade`, { method: "PUT", body: JSON.stringify(corpo) }); setD(x); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || ""));
+      setPer2({ data: br(x.incapacidade?.pericia_data || ""), hora: x.incapacidade?.pericia_hora || "", dcb: br(x.incapacidade?.dcb || "") });
     } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const desfazer = async (hid: string) => {
@@ -167,6 +170,18 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
               {sel2(inc[k] ? "s" : "n", (t) => salvarInc({ [k]: t === "s" }), [["n", "Não"], ["s", "Sim"]], `per-inc-${k}`)}
             </View>
           ))}
+          <View style={s.rowDica}><Text style={s.p}>Perícia do INSS marcada (vai para o calendário)</Text><Dica t="No escritório, a perícia vira compromisso no Calendário e aparece nas pendências do Início no dia e na véspera." /></View>
+          <View style={{ flexDirection: "row", gap: spacing.sm }}>
+            <TextInput style={[s.in, { flex: 2, minWidth: 0 }]} value={per2.data} keyboardType="number-pad" placeholder="Data DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-pericia-data"
+              onChangeText={(t) => { const m = mascara(t); setPer2({ ...per2, data: m }); if ((m.length === 10 && iso(m)) || !m) salvarInc({ pericia_data: m ? iso(m) : "" }); }} />
+            <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} value={per2.hora} keyboardType="number-pad" placeholder="Hora 08:00" placeholderTextColor={colors.muted} testID="per-inc-pericia-hora"
+              onChangeText={(t) => { const d0 = t.replace(/\D/g, "").slice(0, 4); const m = d0.length > 2 ? `${d0.slice(0, 2)}:${d0.slice(2)}` : d0; setPer2({ ...per2, hora: m }); if (m.length === 5) salvarInc({ pericia_hora: m }); }} />
+          </View>
+          {inc.temporaria ? (<>
+            <View style={s.rowDica}><Text style={s.p}>Fim do auxílio-doença (DCB)</Text><Dica t="O pedido de prorrogação é feito pelo Meu INSS nos 15 dias antes do fim do benefício. O lembrete entra sozinho no Calendário." /></View>
+            <TextInput style={s.in} value={per2.dcb} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-dcb"
+              onChangeText={(t) => { const m = mascara(t); setPer2({ ...per2, dcb: m }); if ((m.length === 10 && iso(m)) || !m) salvarInc({ dcb: m ? iso(m) : "" }); }} />
+          </>) : null}
         </>) : null}
       </View>
       <View style={s.dados} testID="per-aux-acidente">

@@ -16,8 +16,8 @@ const ACOES: Acao[] = [
 ];
 
 /** Aba Casos: escolhe o cliente e, dele, cada caso com as funções do advogado (relatório, pareceres, cálculo e edição manual). */
-export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar, clienteInicial, onCliente }: {
-  clienteInicial?: string | null; onCliente?: (id: string) => void; clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
+export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNovoCaso, verificar, clienteInicial, onCliente, fixo }: {
+  fixo?: boolean; clienteInicial?: string | null; onCliente?: (id: string) => void; clientes: any[]; casos: any[]; headers: any; onTempo: (caso: string) => void; onMedia: (caso: string) => void;
   onNovoCaso: (clientId: string, titulo: string) => void; verificar?: (caso: string) => React.ReactNode;
 }) {
   const router = useRouter();
@@ -37,7 +37,7 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
   };
   return (
     <View style={{ gap: spacing.md }} testID="casos-cliente">
-      <View style={s.card}>
+      {fixo ? <Text style={s.h} testID="casos-titulo-cliente">Casos de {cliente?.name || "cliente"}</Text> : <View style={s.card}>
         <Text style={s.h}>Casos por cliente</Text>
         <TextInput value={busca} onChangeText={setBusca} placeholder="Buscar cliente: nome ou CPF" placeholderTextColor={colors.muted} style={s.in} testID="casos-busca-cliente" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
@@ -47,7 +47,7 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
             </Pressable>); })}
         </ScrollView>
         {!clientes.length ? <Text style={s.p}>Cadastre um cliente em Clientes para abrir o primeiro caso.</Text> : null}
-      </View>
+      </View>}
       {cliente ? (<>
         {doCli.map((c) => (
           <View key={c.case_id} style={s.card} testID={`casos-caso-${c.case_id}`}>

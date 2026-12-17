@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
 import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
 import { GestaoCard } from "@/src/components/office/GestaoCard";
@@ -51,20 +50,21 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "CRM", "Agenda", "Gestão", "Fiscal", "Clientes", "Casos", "Serviços", "Tempo", "Vínculos", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Agenda", "Gestão", "Fiscal", "Clientes", "Serviços", "Tempo", "Vínculos", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
-// Menu rápido inferior (desliza para os lados): todas as áreas do perfil; "App" volta à página inicial.
+// Menu rápido inferior (desliza para os lados): todas as áreas do perfil; a seta do cabeçalho volta à página inicial do app.
 // dez/2026: o mesmo escritório para todos os perfis (advocacia, contabilidade e empresa)
-const AREAS_TODOS: [string, string, Aba[]][] = [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]], ["Casos", "briefcase-outline", ["Casos"]],
-  ["CRM", "view-column-outline", ["CRM"]], ["Calendário", "calendar-month-outline", ["Agenda"]], ["Tempo de contribuição", "calculator-variant-outline", ["Tempo"]], ["Média e rendimentos", "cash-multiple", ["Vínculos"]],
-  ["Fiscal", "file-document-outline", ["Fiscal"]], ["Financeiro", "cash-multiple", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]];
+// ordem pedida: Início, Clientes (com os casos de cada um), Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta (+ Adicionais no fim)
+const AREAS_TODOS: [string, string, Aba[]][] = [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]],
+  ["Tempo de contribuição", "calculator-variant-outline", ["Tempo"]], ["Média e rendimentos", "cash-multiple", ["Vínculos"]], ["Fiscal", "file-document-outline", ["Fiscal"]],
+  ["Calendário", "calendar-month-outline", ["Agenda"]], ["CRM", "view-column-outline", ["CRM"]], ["Financeiro", "finance", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]];
 const AREAS: Record<string, [string, string, Aba[]][]> = { escritorio: AREAS_TODOS, contabil: AREAS_TODOS, empresa: AREAS_TODOS };
 const FISCAL_SERVICOS: [string, string, string, string][] = [["resumo", "Resumo fiscal", "chart-box-outline", "Notas emitidas, impostos do mês e pendências"], ["nfe", "Emitir NF-e", "file-document-edit-outline", "Nota de produto e cupom (NFC-e), com preencher igual à última"],
   ["nfse", "Notas e guias (NFS-e, DAS)", "receipt-text-outline", "Nota de serviço, cancelamento, DAS do Simples e guias"], ["esocial", "eSocial", "account-hard-hat-outline", "Eventos de folha, admissões, afastamentos e retornos"],
   ["fgts", "FGTS Digital", "bank-outline", "Guias do FGTS, conferência e prazos"], ["integra", "Integra Contador", "cloud-sync-outline", "Situação fiscal, DAS, parcelamentos, declarações e caixa postal da Receita"],
   ["acbr", "Consultas ACBr", "magnify", "CNPJ, CEP, situação de notas na SEFAZ e certificados"], ["fontes", "Fontes oficiais", "book-open-outline", "Leis, instruções e manuais usados nos cálculos"]];
-const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", Casos: "Casos", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Financeiro" };
+const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Financeiro" };
 // perfis prontos: o que cada pessoa adicionada pode fazer
 const ROLE_DESC: Record<string, string> = { advogado: "Casos, serviços, peças e pareceres (com OAB)", apoio: "Cadastra clientes, documentos e prazos; não apaga nem vê análises", compliance: "Consulta, auditoria e relatórios, sem editar", contabil: "Fiscal, folha, notas e financeiro" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
@@ -80,36 +80,35 @@ export default function Escritorio() {
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [fichaCli, setFichaCli] = useState<string | null>(null);
   const djenY = useRef(0);
+  const trilhaY = useRef(0);  // Serviços: rola até o passo do cliente quando ele falta
   const rolagem = useRef<{ scrollTo: (o: { y: number; animated: boolean }) => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [cur, setCur] = useState<string | null>(null);
   const [lastCode, setLastCode] = useState<string | null>(null);
   const [cases, setCases] = useState<any[]>([]);
   const [caseTitle, setCaseTitle] = useState("");
-  const [caseCli, setCaseCli] = useState<string | null>(null);
   const [check, setCheck] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<Aba>("Carteira");
   useEffect(() => { rolagem.current?.scrollTo({ y: 0, animated: false }); }, [tab]);  // cada área abre no topo
-  const [recentes, setRecentes] = useState<string[]>([]);
   const [casoAba, setCasoAba] = useState<string | null>(null);
   const [cliAtivo, setCliAtivo] = useState<string | null>(null);  // troca rápida: cliente em foco nas telas do escritório
   const [trocarCli, setTrocarCli] = useState(false);
+  // cliente escolhido em qualquer tela: Tempo e Média abrem o caso dele
+  const casoSel = (casoAba && (!cliAtivo || cases.find((x) => x.case_id === casoAba)?.client_id === cliAtivo) ? casoAba : null) || cases.find((x) => x.client_id === cliAtivo && !["encerrado", "arquivado"].includes(x.status))?.case_id || casoAba;
   const novoClienteRapido = async (nome: string) => {  // calendário: cadastra só com o nome
     try { const r = await api<any>("/office/clients", { method: "POST", body: JSON.stringify({ name: nome, contact: "" }), ...oh(cur) }); load(); return r.client_id as string; }
     catch { setMsg({ ok: false, t: "Não foi possível cadastrar agora." }); return null; }
   };  // caso aberto a partir de Casos
   const [fiscalSel, setFiscalSel] = useState<string | null>(null);  // Fiscal: um serviço por vez
   const [tourDestaque, setTourDestaque] = useState<string | null>(null);  // passo do tour fora das áreas (Adicionais)  // Acesso rápido: últimas 5 funções usadas
-  useEffect(() => { AsyncStorage.getItem("acesso_rapido").then((v) => setRecentes(v ? JSON.parse(v) : [])).catch(() => {}); }, []);
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);
   const [cliNovo, setCliNovo] = useState<string | null>(null);
   const [cliNovoNome, setCliNovoNome] = useState("");  // cliente recém-cadastrado pelo passo 1 de Serviços  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
-  const [q, setQ] = useState("");
   const [outro, setOutro] = useState(false);
   const { perfil: perfilParam, servico: servicoParam, aba: abaParam, tour: tourParam, tipo: tipoParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string; tour?: string; tipo?: string }>();
   // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { if (abaParam && (TABS as readonly string[]).includes(abaParam)) setTab(abaParam as Aba); }, [abaParam]);  // atalho do menu da esquerda
+  useEffect(() => { if (abaParam === "Casos") setTab("Clientes"); else if (abaParam && (TABS as readonly string[]).includes(abaParam)) setTab(abaParam as Aba); }, [abaParam]);  // Casos agora fica dentro de Clientes  // atalho do menu da esquerda
   const { user: eu } = useAuth() as any;
   const perfilIni = perfilParam || (["escritorio", "contabil", "empresa"].includes(eu?.perfil_inicial) ? eu.perfil_inicial : undefined);  // não pergunta de novo o que já foi escolhido
   const [encerrado, setEncerrado] = useState(false);
@@ -119,7 +118,6 @@ export default function Escritorio() {
   const seqRef = useRef(0);
   const { width } = useWindowDimensions();
   const wide = width >= 900;
-  const match = (t?: string) => !q.trim() || String(t || "").toLowerCase().includes(q.trim().toLowerCase());
   const oh = (id: string | null) => (id ? { headers: { "X-Office-Id": id } } : {});
 
   const [assento, setAssento] = useState<string | null>(null);
@@ -177,16 +175,11 @@ export default function Escritorio() {
   const subRotulo = (t: string) => (t === atual?.[0] ? "Cadastro" : SUB_LABEL[t]);  // a subseção nunca repete o nome da área
   // computador: o menu rápido vira o menu da esquerda; celular: barra inferior que desliza
   const lado = width >= 1024;
-  const usar = (nome: string) => {  // guarda a função usada para o Acesso rápido
-    if (nome === "Início") return;
-    const n = [nome, ...recentes.filter((x) => x !== nome)].slice(0, 5);
-    setRecentes(n); AsyncStorage.setItem("acesso_rapido", JSON.stringify(n)).catch(() => {});
-  };
-  const irArea = (nome: string) => { setFichaCli(null); usar(nome); setTab(areas.find(([n]) => n === nome)![2][0]); };
-  const barra = <BarraInferior lateral={lado} areas={[{ id: "__app", rotulo: lado ? "Início do app" : "App", icone: "apps", testID: "office-tab-app" },
-    ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: !lado && nome === "Tempo de contribuição" ? "Tempo" : !lado && nome === "Média e rendimentos" ? "Média" : nome, icone, testID: `office-tab-${ts[0]}` })),
+
+  const irArea = (nome: string) => { setFichaCli(null); setTab(areas.find(([n]) => n === nome)![2][0]); };
+  const barra = <BarraInferior lateral={lado} areas={[...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: !lado && nome === "Tempo de contribuição" ? "Tempo" : !lado && nome === "Média e rendimentos" ? "Média" : nome, icone, testID: `office-tab-${ts[0]}` })),
     { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais", destaque: true }]} ativa={tourDestaque || atual?.[0]}
-    aoTrocar={(nome) => { if (nome === "__app") router.replace("/(tabs)" as any); else if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
+    aoTrocar={(nome) => { if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
   // sem espaço ainda (tela de criar o escritório): o computador mantém o menu da esquerda do app
   const menuApp = <BarraInferior lateral areas={[["/(tabs)", "Início", "home-outline"], ["/(tabs)/documentos", "Documentos", "folder-outline"], ["/comecar", "Estou começando", "map-marker-path"], ["/(tabs)/profile", "Conta", "account-outline"]].map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `office-menu-app-${rotulo}` }))}
     aoTrocar={(id) => router.push(id as any)} />;
@@ -197,20 +190,16 @@ export default function Escritorio() {
       <ScreenHeader title={(d?.office?.kind || perfilParam || eu?.perfil_inicial) === "contabil" ? "Minha contabilidade" : (d?.office?.kind || perfilParam || eu?.perfil_inicial) === "empresa" ? "Minha empresa" : "Meu escritório"} onBack={() => router.replace("/(tabs)" as any)}
         acao={tab === "Conta" ? { texto: "Trocar perfil", icone: "account-switch-outline", testID: "office-trocar-perfil", onPress: () => router.push("/perfil-inicial" as any) }
           : { texto: "Ajustes", icone: "account-cog-outline", testID: "office-ajustes", onPress: () => setTab("Conta") }} />
-      {d && !faltaEspaco && (subs || tab === "Casos") ? (
+      {d && !faltaEspaco && subs ? (
         <View style={styles.bar}>
           <View style={[styles.barIn, wide && { flexDirection: "row", alignItems: "center" }]}>
             {subs ? <View style={wide ? { flexShrink: 0, minWidth: 130 * subs.length } : undefined}><Segmentado testID="office-subabas" abas={subs.map((t) => ({ valor: t, titulo: subRotulo(t), testID: `office-sub-${t}` }))} valor={tab} onEscolher={setTab} /></View> : null}
-            {tab === "Casos" ? <View style={[styles.search, wide && { flex: 1, minWidth: 280, maxWidth: 520 }]}>
-              <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
-              <TextInput testID="office-search" value={q} onChangeText={setQ} placeholder="Buscar caso" placeholderTextColor={colors.muted} style={styles.searchIn} />
-            </View> : null}
           </View>
         </View>
       ) : null}
       <ScrollView ref={rolagem as any} contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {d && !faltaEspaco ? <CreditosPill /> : null}
-        {d && !faltaEspaco && clients.length && ["Casos", "Tempo", "Vínculos", "Agenda", "Serviços"].includes(tab) ? (
+        {d && !faltaEspaco && clients.length && ["Tempo", "Vínculos", "Agenda", "Serviços"].includes(tab) ? (
           <View style={styles.faixaCli} testID="faixa-cliente">
             <MaterialCommunityIcons name="account-circle-outline" size={20} color={colors.brandPrimary} />
             <Text style={[styles.small, { flex: 1, color: colors.onSurface, fontWeight: "700" }]} numberOfLines={1}>Cliente: {clients.find((c) => c.client_id === cliAtivo)?.name || "nenhum escolhido"}</Text>
@@ -234,19 +223,6 @@ export default function Escritorio() {
           </View>
         ) : null}
         {d && !faltaEspaco && tourParam === "1" ? <TourEscritorio uid={eu?.user_id} forcar onAba={(a) => { setFichaCli(null); setTourDestaque(a === "__adicionais" ? a : null); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
-        {d && !faltaEspaco && tab === "Carteira" ? (
-          <View style={styles.rapido} testID="office-acesso-rapido">
-            <Text style={styles.rapidoT}>Acesso rápido</Text>
-            {recentes.filter((n) => areas.some(([a]) => a === n)).length ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm }}>
-                {recentes.filter((n) => areas.some(([a]) => a === n)).map((n) => { const a = areas.find(([x]) => x === n)!; return (
-                  <Pressable key={n} testID={`office-rapido-${n}`} onPress={() => irArea(n)} style={styles.rapidoChip} accessibilityRole="button">
-                    <MaterialCommunityIcons name={a[1] as any} size={20} color={colors.brandPrimary} /><Text style={styles.rapidoChipT}>{n}</Text>
-                  </Pressable>); })}
-              </ScrollView>
-            ) : <Text style={styles.small}>As últimas 5 funções que você usar aparecem aqui.</Text>}
-          </View>
-        ) : null}
         {mine && mine.length && !outro && !faltaEspaco ? (
           <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
@@ -309,18 +285,15 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${casoAba || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} casoInicial={casoAba} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }}
-            onAbrirCasos={() => setTab("Casos")} /> : null}
-          {tab === "Serviços" && cur ? <CasosTrilha key={`ct-${tipoParam || ""}-${cliNovo || ""}-${cliAtivo || ""}`} tipoInicial={tipoParam} clienteNovo={cliNovo || cliAtivo} clienteNovoNome={cliNovo ? cliNovoNome : clients.find((c) => c.client_id === cliAtivo)?.name} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /> : null}
+          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} casoInicial={casoSel} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }}
+            onAbrirCasos={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} /> : null}
+          {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha onFaltaCliente={() => rolagem.current?.scrollTo({ y: Math.max(trilhaY.current - spacing.md, 0), animated: true })} key={`ct-${tipoParam || ""}-${cliNovo || ""}-${cliAtivo || ""}`} tipoInicial={tipoParam} clienteNovo={cliNovo || cliAtivo} clienteNovoNome={cliNovo ? cliNovoNome : clients.find((c) => c.client_id === cliAtivo)?.name} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
           {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <DjenResumo onVer={() => rolagem.current?.scrollTo({ y: Math.max(djenY.current - spacing.md, 0), animated: true })} /> : null}
-          {tab === "Carteira" && d.role !== "apoio" ? <AgendaEscritorio clients={clients} /> : null}
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{(d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <DjenCalendario /> : null}</> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
-          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
-            onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
-            onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} onNovoCasoCliente={(c) => { setCaseCli(c.client_id); setCaseTitle(`Atendimento de ${c.nome}`); setTab("Casos"); }}
-            onNovoCaso={() => { setCaseCli(null); setCaseTitle(""); setTab("Casos"); }} onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerCasos={() => setTab("Casos")} /> : null}
+          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
+            onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
             <FinanceiroAsaas owner={owner} />
             {d.office?.kind === "escritorio" ? <><FiscalResumo /><NfeGuiada /><AcbrConsole /><FontesTema tema="fiscal" testID="fin-fontes" /></> : null}
@@ -352,20 +325,21 @@ export default function Escritorio() {
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
-          {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <><View onLayout={(e) => { djenY.current = e.nativeEvent.layout.y; }}><DjenCard /></View><DjenCalendario /></> : null}
+          {tab === "Carteira" && (d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <><Secao t="Publicações do diário (DJEN)" /><View onLayout={(e) => { djenY.current = e.nativeEvent.layout.y; }}><DjenCard /></View><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}-${fichaCli || ""}`} abrirId={fichaCli} clients={clients} onCadastrar={() => setNovoCli(true)}
+            onSelecionar={(id) => { if (id) { setCliAtivo(id); setCasoAba(null); } }}
+            casosDoCliente={(id) => <CasosCliente key={`cc-${id}`} fixo clienteInicial={id} clientes={clients} casos={cases} headers={oh(cur)}
+              onTempo={(c) => { setMsg(null); setCasoAba(c); setTab("Tempo"); }} onMedia={(c) => { setMsg(null); setCasoAba(c); setTab("Vínculos"); }}
+              onNovoCaso={(clientId, titulo) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: titulo, client_id: clientId }), ...oh(cur) }), "Caso aberto.")}
+              verificar={d.role === "apoio" ? (cid) => (
+                <PrimaryButton testID={`office-verify-${cid}`} title={check[cid] === undefined ? "Verificar integridade (equipe)" : check[cid] ? "Íntegro ✓" : "Adulterado ✗"} variant={check[cid] === false ? "danger" : "outline"}
+                  onPress={() => api<any>(`/office/cases/${cid}/verify`, oh(cur)).then((x) => setCheck((k) => ({ ...k, [cid]: x.ok }))).catch(() => setMsg({ ok: false, t: "Não foi possível verificar agora." }))} />
+              ) : undefined} />}
             podeApagar={d.role !== "apoio"} onMudou={(t) => { setMsg({ ok: !/Não foi/.test(t), t }); load(); }}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
-          {tab === "Casos" ? <CasosCliente key={`cc-${cliAtivo || ""}`} clienteInicial={cliAtivo} onCliente={setCliAtivo} clientes={clients} casos={cases.filter((c) => match(c.title))} headers={oh(cur)}
-            onTempo={(c) => { setMsg(null); setCasoAba(c); setTab("Tempo"); }} onMedia={(c) => { setMsg(null); setCasoAba(c); setTab("Vínculos"); }}
-            onNovoCaso={(clientId, titulo) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: titulo, client_id: clientId }), ...oh(cur) }), "Caso aberto.")}
-            verificar={d.role === "apoio" ? (cid) => (  // controle de integridade: interno, só para a equipe de apoio
-              <PrimaryButton testID={`office-verify-${cid}`} title={check[cid] === undefined ? "Verificar integridade (equipe)" : check[cid] ? "Íntegro ✓" : "Adulterado ✗"} variant={check[cid] === false ? "danger" : "outline"}
-                onPress={() => api<any>(`/office/cases/${cid}/verify`, oh(cur)).then((x) => setCheck((k) => ({ ...k, [cid]: x.ok }))).catch(() => setMsg({ ok: false, t: "Não foi possível verificar agora." }))} />
-            ) : undefined} /> : null}
         </>) : null}
-        {!encerrado && !faltaEspaco && tab === "Carteira" ? <PainelEspaco key={rk} /> : null}
+        {!encerrado && !faltaEspaco && tab === "Carteira" ? <><Secao t="Plano e uso" /><PainelEspaco key={rk} /></> : null}
       </ScrollView>
       </View>
       {d && !faltaEspaco && !lado ? barra : null}
@@ -373,7 +347,12 @@ export default function Escritorio() {
   );
 }
 
+function Secao({ t }: { t: string }) {  // título de seção do Início: o usuário sabe em que parte está
+  return <Text style={styles.secao} accessibilityRole="header">{t}</Text>;
+}
+
 const styles = StyleSheet.create({
+  secao: { marginTop: spacing.sm, paddingBottom: 4, borderBottomWidth: 2, borderBottomColor: colors.brandPrimary, fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase", letterSpacing: 0.5 },
   faixaCli: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   faixaBtn: { minHeight: 44, paddingHorizontal: spacing.sm, justifyContent: "center" },
   faixaBtnT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },

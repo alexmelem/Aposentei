@@ -77,6 +77,7 @@ export function CrmInicio({ wide }: { wide: boolean }) {
   if (!estado?.ativo || !estado?.pode) return null;
   return (
     <View style={{ gap: spacing.md }} testID="crm-inicio">
+      <Text style={{ marginTop: spacing.sm, paddingBottom: 4, borderBottomWidth: 2, borderBottomColor: colors.brandPrimary, fontSize: 14, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase", letterSpacing: 0.5 }} accessibilityRole="header">Funil do CRM</Text>
       <View style={cs.head}><Text style={cs.headT}>Painel do funil</Text><Text style={cs.headS}>Entradas, contratações e valores por mês</Text></View>
       <CrmPainel wide={wide} />
       {estado.tipo === "contabil" ? <>

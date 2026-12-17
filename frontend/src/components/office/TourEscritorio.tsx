@@ -8,8 +8,8 @@ type Passo = { aba?: string; t: string; d: string; icone: string };
 const PASSOS: Passo[] = [
   { aba: "Clientes", icone: "account-plus-outline", t: "1. Cadastre o cliente", d: "Aqui em Clientes você cadastra a pessoa ou empresa atendida e pode convidá-la para o app." },
   { aba: "Serviços", icone: "toolbox-outline", t: "2. Escolha o serviço", d: "Em Serviços, escolha o cliente e depois o serviço. Os do seu perfil aparecem primeiro." },
-  { aba: "Casos", icone: "file-upload-outline", t: "3. Siga a trilha e envie os documentos", d: "Cada caso guarda a trilha e os documentos. Toque na lâmpada para ver como emitir cada documento." },
-  { aba: "Casos", icone: "file-check-outline", t: "4. Confira e gere o resultado", d: "Revise os dados lidos e gere o resultado, o relatório ou a peça (peças e pareceres exigem OAB)." },
+  { aba: "Clientes", icone: "file-upload-outline", t: "3. Siga a trilha e envie os documentos", d: "Em Clientes, abra o cliente: cada caso dele guarda a trilha e os documentos. Toque na lâmpada para ver como emitir cada documento." },
+  { aba: "Clientes", icone: "file-check-outline", t: "4. Confira e gere o resultado", d: "Revise os dados lidos e gere o resultado, o relatório ou a peça (peças e pareceres exigem OAB)." },
   { aba: "Agenda", icone: "calendar-month-outline", t: "5. Acompanhe os prazos", d: "No Calendário ficam os prazos e compromissos; no CRM, o funil de atendimentos." },
   { aba: "__adicionais", icone: "cart-plus", t: "6. Créditos e adicionais", d: "Quando precisar de mais usos ou de um serviço extra, toque em Adicionais no menu." },
 ];

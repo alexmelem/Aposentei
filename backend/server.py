@@ -27063,12 +27063,89 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
             "resumo": _per_resumo(d), "indices": _INDICES, "historico": hist[::-1]}
 
 
+async def _pericia_agenda(dc: dict, b, user: dict, antes: dict):
+    """Perícia do INSS e pedido de prorrogação do auxílio-doença (nos 15 dias antes do fim do benefício) entram sozinhos no calendário do escritório."""
+    cs_ = await db.office_cases.find_one({"case_id": dc["caso_id"], "office_id": dc["office_id"]}, {"_id": 0, "client_id": 1, "title": 1}) or {}
+    cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": cs_.get("client_id")}, {"_id": 0, "name": 1}) if cs_.get("client_id") else None
+    nome = (cl or {}).get("name") or cs_.get("title") or "cliente"
+    itens = []
+    mudou_p = (b.pericia_data, b.pericia_hora) != (antes.get("pericia_data") or "", antes.get("pericia_hora") or "")
+    mudou_d = b.dcb != (antes.get("dcb") or "")  # só mexe no calendário quando a data muda: o que o usuário apagou lá não volta
+    if b.pericia_data and mudou_p:
+        itens.append((f"pericia:{dc['caso_id']}", {"titulo": f"Perícia do INSS · {nome}"[:120], "data": b.pericia_data, "hora": b.pericia_hora or "08:00", "tipo": "pericia",
+                                                   "obs": "Levar documento com foto, laudos, exames e receitas. Criado pelo Tempo de contribuição."}))
+    if b.dcb and mudou_d and b.dcb >= datetime.now(TZ).date().isoformat():  # benefício já encerrado: sem lembrete de prorrogação
+        dp = (date.fromisoformat(b.dcb) - timedelta(days=15)).isoformat()
+        itens.append((f"prorrogacao:{dc['caso_id']}", {"titulo": f"Pedir prorrogação do auxílio-doença · {nome}"[:120], "data": max(dp, datetime.now(TZ).date().isoformat()), "hora": "09:00", "tipo": "prazo",
+                                                       "obs": f"O benefício acaba em {'/'.join(reversed(b.dcb.split('-')))}. O pedido de prorrogação vai pelo Meu INSS nos 15 dias antes do fim."}))
+    for ref, ev in itens:
+        await db.office_agenda.update_one({"office_id": dc["office_id"], "ref": ref, "removido_em": None},
+                                          {"$set": {**ev, "client_id": cs_.get("client_id"), "duracao_min": 60, "responsavel": user["user_id"]},
+                                           "$setOnInsert": {"ag_id": f"ag_{uuid.uuid4().hex[:10]}", "status": "marcado", "por": user["user_id"], "criado_em": now_utc(), "local": None, "tipo_outro": None, "pessoa_nome": None}}, upsert=True)
+    for ref, tem in ((f"pericia:{dc['caso_id']}", b.pericia_data), (f"prorrogacao:{dc['caso_id']}", b.dcb if not b.dcb or b.dcb >= datetime.now(TZ).date().isoformat() else "")):
+        if not tem:  # data apagada: tira o lembrete (fica no histórico)
+            await db.office_agenda.update_many({"office_id": dc["office_id"], "ref": ref, "removido_em": None}, {"$set": {"removido_em": now_utc()}})
+
+
+@api.get("/office/pendencias")
+async def office_pendencias(ctx=Depends(office_ctx)):
+    """Início do escritório: prazos e compromissos de hoje e de amanhã."""
+    hoje = datetime.now(TZ).date()
+    dias = [hoje.isoformat(), (hoje + timedelta(days=1)).isoformat()]
+    rows = await db.office_agenda.find({"office_id": ctx["office_id"], "data": {"$in": dias}, "removido_em": None, "status": "marcado"}, {"_id": 0}).sort([("data", 1), ("hora", 1)]).to_list(200)
+    ids = list({r["client_id"] for r in rows if r.get("client_id")})
+    clis = {c["client_id"]: c.get("name") async for c in db.office_clients.find({"office_id": ctx["office_id"], "client_id": {"$in": ids}}, {"_id": 0, "client_id": 1, "name": 1})}
+    it = [{"ag_id": r["ag_id"], "titulo": r["titulo"], "data": r["data"], "hora": r["hora"], "tipo": r.get("tipo") or "atendimento", "cliente": clis.get(r.get("client_id")) or r.get("pessoa_nome") or ""} for r in rows]
+    return {"hoje": [x for x in it if x["data"] == dias[0]], "amanha": [x for x in it if x["data"] == dias[1]]}
+
+
+@api.post("/office/panorama/relatorio-link")
+async def office_panorama_link(ctx=Depends(office_ctx)):
+    if ctx.get("role") == "apoio":
+        raise HTTPException(status_code=403, detail={"codigo": "PN-01", "texto": "O relatório geral é da gestão do escritório."})
+    t = jwt.encode({"o": ctx["office_id"], "aud": "panorama_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/office-panorama/pdf/{t}"}
+
+
+@api.get("/office-panorama/pdf/{ticket}")
+async def office_panorama_pdf(ticket: str):
+    """Relatório do panorama geral do escritório (resumo): clientes, casos, análises, agenda e prazos da semana."""
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="panorama_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "PN-02", "texto": "Link vencido. Gere o relatório de novo."})
+    oid = t["o"]
+    off = await db.offices.find_one({"office_id": oid}, {"_id": 0, "name": 1}) or {}
+    hoje = datetime.now(TZ).date()
+    sem = (hoje + timedelta(days=7)).isoformat()
+    n_cli = await db.office_clients.count_documents({"office_id": oid, "deleted_at": None})
+    casos = await db.office_cases.find({"office_id": oid, "deleted_at": None}, {"_id": 0, "status": 1, "versions": 1, "created_at": 1}).to_list(5000)
+    abertos = [c for c in casos if c.get("status") not in ("encerrado", "arquivado")]
+    mes = hoje.strftime("%Y-%m")
+    novos = [c for c in casos if str(c.get("created_at") or "")[:7] == mes]
+    ag = await db.office_agenda.find({"office_id": oid, "removido_em": None, "status": "marcado", "data": {"$gte": hoje.isoformat(), "$lte": sem}}, {"_id": 0, "tipo": 1, "titulo": 1, "data": 1, "hora": 1}).sort([("data", 1), ("hora", 1)]).to_list(300)
+    prazos = [a for a in ag if a.get("tipo") in ("prazo", "pericia", "audiencia")]
+    br = lambda x: "/".join(reversed(x.split("-")))
+    rel = {"titulo": "Panorama geral do escritório", "subtitulo": off.get("name") or "",
+           "resumo": [{"rotulo": "Clientes", "valor": str(n_cli)}, {"rotulo": "Casos em andamento", "valor": str(len(abertos)), "nota": f"{len(casos)} no total"},
+                      {"rotulo": "Casos novos no mês", "valor": str(len(novos))}, {"rotulo": "Análises feitas", "valor": str(sum(int(c.get("versions") or 0) for c in casos))},
+                      {"rotulo": "Compromissos nos próximos 7 dias", "valor": str(len(ag))}, {"rotulo": "Prazos, perícias e audiências (7 dias)", "valor": str(len(prazos))}],
+           "achados": [{"nivel": "alerta", "texto": f"{br(a['data'])} {a['hora']} · {a['titulo']}"} for a in prazos[:15]] or [{"nivel": "ok", "texto": "Nenhum prazo, perícia ou audiência nos próximos 7 dias."}],
+           "blocos": [{"titulo": "Agenda da semana", "itens": [{"rotulo": f"{br(a['data'])} {a['hora']}", "valor": a["titulo"]} for a in ag[:30]] or [{"rotulo": "Agenda", "valor": "Sem compromissos marcados."}]}],
+           "aviso": "Resumo gerencial do escritório gerado pelo Aposentei!. Não contém dados de análises individuais."}
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Panorama", emissao=hoje.strftime("%d/%m/%Y")))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="panorama-escritorio.pdf"'})
+
+
 class IncapacidadeIn(BaseModel):
     total_permanente: bool = False
     temporaria: bool = False  # auxílio por incapacidade temporária
     sequela: bool = False  # auxílio-acidente: sequela consolidada que reduz a capacidade
     acidente_data: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
     categoria: str = Field("", pattern=r"^$|^(empregado|domestico|avulso|especial|individual|facultativo)$")
+    pericia_data: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")  # perícia do INSS: vira compromisso no calendário
+    pericia_hora: str = Field("", pattern=r"^$|^([01]\d|2[0-3]):[0-5]\d$")
+    dcb: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")  # fim do auxílio-doença: lembrete do pedido de prorrogação
     inicio: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")  # data de início da incapacidade (DII)
     acidente_trabalho: bool = False
     doenca_grave: bool = False
@@ -27080,7 +27157,7 @@ class IncapacidadeIn(BaseModel):
 async def caso_periodos_incapacidade(caso_id: str, b: IncapacidadeIn, user=Depends(get_user)):
     """Dados da incapacidade para a aposentadoria por invalidez (o laudo preenche; aqui o profissional confere e corrige)."""
     dc = await _caso_dono(caso_id, user)
-    for x in (b.inicio, b.acidente_data):
+    for x in (b.inicio, b.acidente_data, b.pericia_data, b.dcb):
         if x:
             try:
                 date.fromisoformat(x)
@@ -27090,6 +27167,9 @@ async def caso_periodos_incapacidade(caso_id: str, b: IncapacidadeIn, user=Depen
         raise HTTPException(status_code=422, detail={"codigo": "TI-02", "texto": "A data do acidente não pode ser futura."})
     if b.inicio and b.inicio > datetime.now(TZ).date().isoformat():
         raise HTTPException(status_code=422, detail={"codigo": "TI-01", "texto": "A data de início da incapacidade não pode ser futura."})
+    if dc.get("office_id"):
+        antes = (await _per_carregar(dc)).get("incapacidade") or {}
+        await _pericia_agenda(dc, b, user, antes)
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"incapacidade": {**b.model_dump(), "origem": "manual"}, "updated_at": now_utc()},
                                                                                     "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
     return await caso_periodos(caso_id, user)
@@ -27298,10 +27378,11 @@ async def caso_invalidez_pdf(ticket: str):
     per = await _per_carregar(dc)
     inc = per.get("incapacidade") or {}
     rs = _per_resumo(per)
-    regs = {("aux" if x.get("auxilio") else "inv"): x for x in rs["regras"] if x.get("auxilio") or x.get("invalidez")}
+    regs = {("aux" if x.get("auxilio") else "acid" if x.get("aux_acidente") else "inv"): x for x in rs["regras"] if x.get("auxilio") or x.get("invalidez") or x.get("aux_acidente")}
     sal = await _sal_saida(dc)
     bi = next((x for x in sal["beneficios"]["itens"] if "incapacidade permanente" in x["regra"]), None)
     aux = next((x for x in sal["beneficios"].get("outros") or [] if "temporária" in x.get("beneficio", "")), None)
+    acid = next((x for x in sal["beneficios"].get("outros") or [] if x.get("beneficio") == "Auxílio-acidente"), None)
     brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if v or v == 0 else "—"
     dii = "/".join(reversed(inc["inicio"].split("-"))) if inc.get("inicio") else "não informada"
     resumo = [{"rotulo": "Início da incapacidade (DII)", "valor": dii},
@@ -27318,7 +27399,10 @@ async def caso_invalidez_pdf(ticket: str):
            "achados": [{"nivel": "ok" if ok else "alerta", "texto": f"{t_}: {'atingido' if ok else 'pendente'}."} for t_, ok in req]
                       + [{"nivel": "ok" if regs["aux"]["cumpre"] else "alerta", "texto": f"Auxílio por incapacidade temporária: {'requisitos atingidos' if regs['aux']['cumpre'] else 'falta ' + regs['aux']['falta']}."}],
            "blocos": [{"titulo": "Como o valor foi calculado", "itens": [{"rotulo": "Fundamento", "valor": bi["fundamento"]}] if bi else [{"rotulo": "Valor", "valor": "Lance os salários em Média e rendimentos para estimar o valor."}]}]
-                     + ([{"titulo": "Auxílio por incapacidade temporária", "itens": [{"rotulo": "Valor estimado", "valor": brl(aux.get("valor"))}, {"rotulo": "Fundamento", "valor": aux.get("fundamento") or ""}]}] if aux else []),
+                     + ([{"titulo": "Auxílio por incapacidade temporária", "itens": [{"rotulo": "Valor estimado", "valor": brl(aux.get("valor"))}, {"rotulo": "Fundamento", "valor": aux.get("fundamento") or ""}]}] if aux else [])
+                     + ([{"titulo": "Auxílio-acidente", "itens": [{"rotulo": "Situação", "valor": "Requisitos atingidos" if regs["acid"]["cumpre"] else "Falta " + regs["acid"]["falta"]},
+                                                                 {"rotulo": "Valor estimado", "valor": brl(acid.get("valor"))},
+                                                                 {"rotulo": "Como foi calculado", "valor": "50% da média dos salários" + (f" até a data do acidente ({'/'.join(reversed(acid['ate_acidente'].split('-')))})" if acid.get("ate_acidente") else "") + "; pago junto com o salário, até a aposentadoria (Lei 8.213/1991, art. 86)."}]}] if acid and inc.get("sequela") else []),
            "base_legal": ["Lei 8.213/1991, arts. 15, 25, 26, 42, 44, 45, 59 a 63", "EC 103/2019, art. 26, §§ 2º e 3º", "Decreto 3.048/1999, art. 45 e Anexo I"],
            "aviso": "Estimativa de apoio com base nos documentos e dados informados. A concessão depende da perícia médica do INSS; não é o cálculo oficial."}
     nome, cpf = "", ""
@@ -27514,9 +27598,10 @@ async def _sal_carregar(dc: dict) -> dict:
     return {**f, "itens": [], "originais": [], "regra": "ec103"}  # o CNIS só entra depois que o usuário confere a prévia (importar-cnis)
 
 
-def _sal_ate_dii(per: dict, itens: list, pers: list, regra: str) -> Optional[dict]:
-    """Invalidez e auxílio-doença: tempo e salários só até o início da incapacidade (DII) — o que veio depois não entra no cálculo."""
-    dii = (per.get("incapacidade") or {}).get("inicio") or ""
+def _sal_ate_dii(per: dict, itens: list, pers: list, regra: str, campo: str = "inicio") -> Optional[dict]:
+    """Invalidez e auxílio-doença (DII) e auxílio-acidente (data do acidente): tempo e salários só até essa data — o que veio depois não entra no cálculo."""
+    inc = per.get("incapacidade") or {}
+    dii = inc.get(campo) or (inc.get("inicio") if campo == "acidente_data" else "") or ""
     if not dii:
         return None
     dd = date.fromisoformat(dii)
@@ -27540,7 +27625,7 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     if dib:
         corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
     res_ = _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)
-    per = {**per, "_dii": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103")}
+    per = {**per, "_dii": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103"), "_acid": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103", "acidente_data")}
     return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, res_, corr, dib, hoje),
             "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento") or "", "uniao_anos": d.get("uniao_anos"), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
             "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
@@ -27719,7 +27804,9 @@ def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, te
         {"beneficio": "Auxílio por incapacidade temporária (auxílio-doença)", "valor": lim(aux), "cumpre": qualidade and contrib >= 12,
          "fundamento": f"91% da média (art. 61), limitado à média dos últimos 12 salários ({_mot._brl(lim12)}) (art. 29, § 10)",
          "requisitos": f"Carência de 12 contribuições ({contrib} lançadas; acidente e doenças graves dispensam); {q_txt}; incapacidade comprovada em perícia."},
-        {"beneficio": "Auxílio-acidente", "valor": round(m100 * 0.5, 2), "cumpre": qualidade,
+        {"beneficio": "Auxílio-acidente", "valor": round(((per.get("_acid") or {}).get("media_100") or m100) * 0.5, 2),
+         "cumpre": next((r["cumpre"] for r in _per_resumo({**per, "_dii": None, "_acid": None})["regras"] if r.get("aux_acidente")), qualidade),
+         "ate_acidente": (per.get("_acid") or {}).get("data") or "",
          "fundamento": "50% da média, sem carência; pode ser menor que o salário mínimo e é pago junto com o salário (art. 86)",
          "requisitos": f"Sequela de acidente que reduz a capacidade para o trabalho; para empregado, doméstico, avulso e segurado especial; {q_txt}."},
         {"beneficio": f"Pensão por morte ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})", "valor": lim(inval * cota), "cumpre": qualidade,

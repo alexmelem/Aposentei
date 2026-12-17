@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { PedidoDocs } from "./crm/PedidoDocs";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -22,7 +22,7 @@ function etapa(funcoes: any[]): number {
 const iniciais = (n: string) => n.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
 /** Aba Clientes (perfis profissionais): cada cliente em um cartão com contato rápido e a ficha com etapas e serviços feitos. */
-export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, podeApagar, onMudou }: { abrirId?: string | null; clients: any[]; onCadastrar: () => void; onAbrirCaso: (c: any) => void; podeApagar: boolean; onMudou: (msg: string) => void }) {
+export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, podeApagar, onMudou, onSelecionar, casosDoCliente }: { abrirId?: string | null; clients: any[]; onCadastrar: () => void; onAbrirCaso: (c: any) => void; podeApagar: boolean; onMudou: (msg: string) => void; onSelecionar?: (id: string | null) => void; casosDoCliente?: (id: string) => ReactNode }) {
   const [d, setD] = useState<any>(null);
   const [tok, setTok] = useState("");
   const [q, setQ] = useState("");
@@ -52,7 +52,6 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
         <View style={{ flex: 1 }}><Text style={s.h1}>Clientes</Text><Text style={s.p}>{clients.length} cadastrado(s)</Text></View>
         <Pressable testID="clientes-novo" onPress={onCadastrar} style={s.novo} accessibilityRole="button"><MaterialCommunityIcons name="account-plus-outline" size={20} color={colors.onBrandPrimary} /><Text style={s.novoT}>Novo</Text></Pressable>
       </View>
-      {podeApagar ? <LixeiraClientes onMudou={onMudou} /> : null}
       {clients.length ? (<>
         <View style={s.busca}>
           <MaterialCommunityIcons name="magnify" size={22} color={colors.muted} />
@@ -74,7 +73,7 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
         return (
           <View key={c.client_id} style={[s.cli, on && { borderColor: colors.brandPrimary }]} testID={`clientes-${c.client_id}`}>
             <View style={s.row}>
-              <Pressable testID={`clientes-${c.client_id}-abrir`} onPress={() => setAberto(on ? null : c.client_id)} style={s.rowMain} accessibilityRole="button" accessibilityState={{ expanded: on }}>
+              <Pressable testID={`clientes-${c.client_id}-abrir`} onPress={() => { setAberto(on ? null : c.client_id); onSelecionar?.(on ? null : c.client_id); }} style={s.rowMain} accessibilityRole="button" accessibilityState={{ expanded: on }}>
                 <View style={s.av}><Text style={s.avT}>{iniciais(c.name)}</Text></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={s.t} numberOfLines={2}>{c.name}</Text>
@@ -98,6 +97,7 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
             {on ? (
               <View style={{ gap: spacing.md }} testID={`clientes-${c.client_id}-ficha`}>
                 <AcoesCliente c={c} podeApagar={podeApagar} onMudou={onMudou} />
+                {casosDoCliente ? casosDoCliente(c.client_id) : null}
                 <View style={s.steps}>
                   {ETAPAS.map((e, i) => (
                     <View key={e} style={s.step}>
@@ -137,6 +137,7 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
           <Text style={[s.p, { textAlign: "center" }]}>Cadastre o primeiro cliente. Cada serviço feito para ele fica guardado aqui, com os resultados para abrir, baixar ou enviar.</Text>
           <Pressable testID="clientes-vazio-cadastrar" onPress={onCadastrar} style={s.cta} accessibilityRole="button"><Text style={s.novoT}>Cadastrar cliente</Text></Pressable>
         </View>)) : null}
+      {podeApagar ? <View style={{ marginTop: spacing.lg }} testID="clientes-lixeira-fim"><LixeiraClientes onMudou={onMudou} /></View> : null}
     </View>
   );
 }

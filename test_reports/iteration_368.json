@@ -1,0 +1,48 @@
+{
+  "summary": "Iter368 (Início em seções/pendências, PDF panorama, perícia+prorrogação no calendário, auxílio-acidente até a data do acidente, Casos dentro de Clientes, nova ordem do menu, aviso de cliente faltando). Backend: 9/9 new tests + 33 regression (iter366/367) = 42/42 PASS. Frontend (1280 desktop + 390 mobile): menu order correct and no office-tab-Casos; Início has the 5 section headers, office-pendencias, office-panorama-relatorio (owner only, hidden for apoio), no Ações rápidas/painel de clientes/teste grátis; CRM 'Onde estão agora' collapsed and toggles (crm-onde-abrir); Clientes: lixeira after the list, ficha shows 'Casos de <nome>' with case actions; selected client carries over to Tempo, Média and Serviços; perícia/hora/DCB fields save and show in Início pendências (hoje: prorrogação, amanhã: perícia) and in Calendário. Serviços without client shows office-falta-cliente inside the red office-passo-cliente block and Cancelar clears it, BUT on mobile the warning is rendered off-screen (above viewport) with no auto-scroll. Bug found: the onboarding tour (/escritorio?tour=1) steps 3 and 4 still use aba 'Casos', so they show a blank page.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/casos/{id}/periodos/incapacidade (_pericia_agenda)", "issue": "If the DCB is already in the past, it still creates 'Pedir prorrogação' dated today, for a benefit that has already ended. A perícia date in the past also creates or updates a 'marcado' event. Neither is validated or warned about."},
+      {"endpoint": "PUT /api/casos/{id}/periodos/incapacidade (_pericia_agenda)", "issue": "The upsert filter is {ref, removido_em:None}. If the user removes the perícia event in the Calendário and later saves any other incapacidade field, the event is re-created, because pericia_data is still stored."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "TourEscritorio steps 3 & 4", "issue": "PASSOS[2] and PASSOS[3] have aba:'Casos'. escritorio.tsx onAba runs setTab('Casos') (still in TABS), but no tab === 'Casos' content and no menu area exists, so the screen is blank under the tour card and no menu item is active. Verified at /escritorio?tour=1 step 3/6 and 4/6. Fix: use aba 'Clientes' (and remove 'Casos' from TABS/SUB_LABEL). Reference: src/components/office/TourEscritorio.tsx:11-12", "testID": "tour-escritorio", "priority": "HIGH"},
+      {"component": "CasosTrilha office-falta-cliente (mobile)", "issue": "On a 390px screen, tapping a service card (e.g. office-servico-leitura-cnis-e-vinculos) without a client shows the red warning ABOVE the viewport (rect top=-330). Nothing scrolls to it, so the user sees no feedback, which defeats requirement 8 ('avisar onde falta preencher'). Scroll the parent ScrollView to office-passo-cliente, or show an inline or toast warning next to the tapped service. Reference: src/components/office/CasosTrilha.tsx:53,59-61", "testID": "office-falta-cliente", "priority": "HIGH"},
+      {"component": "Início 'Funil do CRM' section", "issue": "The Secao header 'Funil do CRM' is always rendered for non-apoio users, but CrmInicio returns null when the CRM is not active. Offices without the CRM therefore see an empty section title. Reference: app/escritorio.tsx:347 + crm/CrmEscritorio.tsx CrmInicio", "testID": "crm-inicio", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Início (office)", "issues": [
+        "The 'Acesso rápido · últimas funções usadas' card is still at the top of Início, with chips that repeat menu items (Tempo de contribuição, Clientes). The user asked for 'sem ações rápidas repetidas'; confirm whether this card should stay.",
+        "Pendência rows repeat the client name: the title already ends with '· <nome>' (set by the backend) and the subtitle shows the cliente again."
+      ]},
+      {"screen": "Calendário (mobile 390)", "issues": ["Each agenda card's text column is very narrow (it wraps word by word, e.g. 'Prazo · Pedir / prorrogação / do auxílio- / doença'). The two action icons and the time column take most of the width."]},
+      {"screen": "Tempo incapacidade card", "issues": ["per-inc-pericia-hora is saved only at 5 characters, so clearing the hour never saves ''. Each successful salvarInc also resets per2 (data, hora, dcb) from the server, which can overwrite a field the user is still typing in another input."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter368_inicio_pericia.py", "/app/backend/tests/ui_setup_iter368.py", "/app/test_reports/pytest/iter368.xml", "/app/test_reports/scripts_iter368/"],
+  "action_items": [
+    "HIGH: TourEscritorio.tsx PASSOS steps 3 and 4: change aba 'Casos' to 'Clientes' (or open the client ficha). Remove the dead 'Casos' entry from TABS/SUB_LABEL in escritorio.tsx.",
+    "HIGH: CasosTrilha: when tocar() is called with no client, scroll to office-passo-cliente (ScrollView ref + measure/scrollTo, or scrollIntoView on web) so the red warning is visible on mobile.",
+    "MEDIUM: render the 'Funil do CRM' Secao only when CrmInicio has content (move the header inside CrmInicio, or check estado.ativo && pode).",
+    "LOW: decide whether the 'Acesso rápido · últimas funções usadas' card belongs on Início ('sem ações rápidas repetidas').",
+    "LOW: drop the duplicated client name from pendência rows (title or subtitle). Widen the agenda card text column on mobile.",
+    "LOW: _pericia_agenda: skip or flag the prorrogação reminder when the DCB is already past. Consider not re-creating a perícia event the user removed manually."
+  ],
+  "critical_code_review_comments": [
+    "server.py office_pendencias / office_panorama_pdf / _pericia_agenda: correct office scoping and _id exclusion. The panorama ticket is a 5-min JWT with its own audience; apoio gets 403 PN-01; an invalid ticket returns 401.",
+    "_sal_outros aux-acidente: valor = 50% of media_100 of salaries before the acidente month (falls back to the DII). cumpre comes from the Tempo regra aux_acidente. Verified 1000.00 for 12x2000 before 01/2024 versus 6000 afterwards.",
+    "PainelInicio: if /office/pendencias fails, the error is swallowed and the card shows 'Nada marcado', which hides failures from the user.",
+    "server.py is very large (>27k lines); the new code adds to it. Split it into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter368_inicio_pericia.py (new)", "/app/backend/tests/ui_setup_iter368.py (new)"],
+  "success_rate": {"backend": "100% (42/42)", "frontend": "~85% (requested flows work; tour steps 3-4 blank; mobile no-client warning off-screen; empty Funil header)"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py setup plus ui_setup_iter368.py setup (TEST_i368 Ana/Bruno clients and a case). Activated the CRM trial on the TEST_ office only. Both clean scripts were run; pytest teardown removed the TEST_i363 i368 cases, clients and agenda rows by id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Auth on web: localStorage.setItem('inss_facil_token', JSON.stringify(token)), not the raw string. Office tab testIDs use internal names: office-tab-Carteira (Início), Clientes, Serviços, Tempo, Vínculos (Média), Fiscal, Agenda, CRM, Gestão, Equipe, Conta, adicionais. sel2 options: `${id}-${k}` (e.g. per-inc-tipo-temp). Service cards: office-servico-<slug>. crm-onde-abrir appears only when the CRM is active (POST /api/office/crm/teste as owner). The PDF renderer uppercases block titles ('AUXÍLIO-ACIDENTE')."
+}
