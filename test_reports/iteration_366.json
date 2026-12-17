@@ -1,0 +1,39 @@
+{
+  "summary": "Tested the incapacidade update (auxílio-doença next to invalidez, invalidez calculated up to the DII, separate 25% card, invalidez PDF report, laudo marked temporária, RGPS rules in the report text). Backend: the new suite test_iter366_invalidez_dii.py passes 14/14. Regressions iter362 to iter365 pass 42/42 with -n 0. resumo.regras has the auxílio rule (auxilio:true) right before the invalidez rule. Both temporaria and total_permanente satisfy it, and it uses the same DII, carência and qualidade de segurado logic, with doenca_grave removing the carência requirement. PUT /periodos/incapacidade accepts temporaria. Test with 1000 before the DII and 7000 after it: the invalidez média is 1000 with the DII and higher without it. The coefficient is 60% (20 years up to the DII) with it and 70% (25 years) without it. The fundamento says 'Tempo (20 anos) e salários (240) contados só até a DII (15/01/2020)'. Periods after the DII are ignored. Without a DII the fundamento says 'Informe a DII'. The relatorio-link returns /api/invalidez/pdf/<ticket>. The PDF comes back as 200 application/pdf starting with %PDF, also for a case with no salaries and no incapacidade. Invalid and expired tickets return 401 TP-04; another office gets 404 and no auth gets 401/403. A laudo with temporaria sets temporaria and the message says 'temporária'. _regras_caso_txt includes both incapacidade rules and the estimated values (direct function call, no AI). Frontend at 390px: per-inc-tipo-n, -temp and -perm work. The DII field and the 3 separate Sim/Não questions (per-inc-q-*) appear only when there is an incapacidade. The DII input masks and saves (it is still there after reload). per-adicional25 appears only for Total e permanente, and per-inc-ajuda_terceiro is no longer inside per-incapacidade. per-inv-relatorio (324x44) opens a new tab and the PDF request returns 200 application/pdf. Choosing 'Não' hides the DII and the 25% card. Problems found: (1) resumo.melhor / 'melhor opção hoje' marks the auxílio-doença as the best option even when the incapacidade is total e permanente and the invalidez also cumpre; (2) the auxílio-doença value in salarios beneficios.outros (also in the PDF) is not calculated up to the DII.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/periodos (resumo.melhor)", "issue": "The auxílio rule is placed before the invalidez rule, and melhor = first rule that cumpre. So when total_permanente is set and both cumpre, melhor = 'Auxílio por incapacidade temporária (auxílio-doença)', and the UI labels it 'melhor opção hoje' instead of the invalidez. A temporary benefit should probably never be 'melhor'; or the invalidez should come first when total_permanente. Reproduced on a case with a 2000-2021 vínculo and DII 01/08/2021."},
+      {"endpoint": "GET /api/casos/{id}/salarios (beneficios.outros auxílio-doença) + GET /api/invalidez/pdf/{t}", "issue": "The auxílio-doença value in _sal_outros uses all salaries and the last 12 salaries up to today, not up to the DII, even though the _sal_ate_dii docstring says 'Invalidez e auxílio-doença'. Its qualidade is also checked against today, not the DII. Example: 1000 before DII 15/01/2020 and 7000 after gives auxílio R$ 1.948,66 'limitado à média dos últimos 12 salários (R$ 7.000,00)', and this goes into the invalidez PDF. This conflicts with the rule in resumo.regras, which uses the DII."},
+      {"endpoint": "GET /api/invalidez/pdf/{t}", "issue": "The PDF shows TITULAR '—' and CPF 'não informado' even though the office case has a client name. The 'Valor estimado' note says '60,0% de R$ 1.000,00' while the value is R$ 2.026,25 (salário mínimo floor + 25%), and the floor is not explained."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Tempo > Incapacidade > Temporária / Total e permanente", "issue": "The rule list shows '✓ Auxílio por incapacidade temporária · melhor opção hoje' even when Total e permanente is chosen and the invalidez also cumpre (backend resumo.melhor).", "affected_testIDs": ["per-regra-*"]}
+    ],
+    "design_issues": [
+      {"screen": "Tempo de contribuição (per-incapacidade)", "issues": ["sel2 options set accessibilityState.selected, but aria-selected is not rendered on web (null), so the selected state is visual only.", "Switching from Total e permanente to Temporária or Não keeps ajuda_terceiro=true saved while the card is hidden. It is harmless now, but it comes back if the user switches back."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter366_invalidez_dii.py", "/app/test_reports/pytest/iter366.xml"],
+  "action_items": [
+    "Fix resumo.melhor so the auxílio-doença is not chosen as 'melhor opção' when the invalidez (or any aposentadoria) cumpre. For example, skip rules with auxilio:true when computing melhor, or prefer invalidez when total_permanente.",
+    "Calculate the auxílio-doença in _sal_outros up to the DII (use per['_dii']: salaries before the DII month, last 12 before the DII, qualidade at the DII) so the Média screen and the PDF match the Tempo rule.",
+    "Invalidez PDF: fill TITULAR/CPF from the case client, and mention the salário mínimo floor in the value note when the floor applies."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 30k lines: it should be split into modules (invalidez, salarios, periodos).",
+    "_sal_saida calls _per_carregar twice and _sal.resumo up to 3 times per request (minor inefficiency).",
+    "caso_invalidez_pdf rebuilds the dc from ticket fields; this is acceptable because the ticket is signed and expires in 5 minutes."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter366_invalidez_dii.py (new)"],
+  "success_rate": {"backend": "100% (56/56 tests: iter362-366); 3 minor logic issues found by probes", "frontend": "100% of the requested flows work; 1 integration issue (melhor label)"},
+  "seed_data_creation": "Only TEST_ cases from ui_setup_iter336_apoio.py / ui_setup_iter365.py and the test module; all removed by id (clean ok).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter336_apoio.py setup, then (UI) python tests/ui_setup_iter365.py setup; clean both at the end. Web auth: localStorage inss_facil_token = JSON.stringify(token), then /periodos?caso=<id>. Run the suites with -n 0. Salaries in early years are capped at the teto (about 1328 in 2000), so use values of about 1000 to check exact médias. The per-inv-relatorio popup never fires 'load' in headless Chromium; check the PDF response through context.on('response'). test_iter366 TestRegrasTxt imports server and calls _regras_caso_txt directly.",
+  "rca_of_issue": "melhor: _per_resumo builds regras = _per_regras + [aux, inv] and melhor = next(cumpre), so aux wins over inv. Auxílio value: _sal_outros(per, res, corr, ...) gets the full res (all salaries) instead of using per['_dii']."
+}

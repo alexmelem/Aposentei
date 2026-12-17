@@ -8,7 +8,7 @@ import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
 type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; idx_especial: Record<string, Record<string, number>> };
-type Inc = { total_permanente?: boolean; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
+type Inc = { total_permanente?: boolean; temporaria?: boolean; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
 const DEF: [string, string][] = [["", "Sem deficiência"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]];
@@ -58,7 +58,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     setBusy(true); setErro("");
     try {
       const atual = d.incapacidade || {};
-      const corpo = { total_permanente: !!atual.total_permanente, inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
+      const corpo = { total_permanente: !!atual.total_permanente, temporaria: !!atual.temporaria, inicio: atual.inicio || "", acidente_trabalho: !!atual.acidente_trabalho, doenca_grave: !!atual.doenca_grave, ajuda_terceiro: !!atual.ajuda_terceiro, desempregado: !!atual.desempregado, ...mud };
       const x = await api<Dados>(`${url}/incapacidade`, { method: "PUT", body: JSON.stringify(corpo) }); setD(x); setDii(br(x.incapacidade?.inicio || ""));
     } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
@@ -102,6 +102,11 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     salvar({ periodos: ps, modo: "periodos" });
   };
   const excluir = () => { if (!selP) { setErro("Toque num período da tabela primeiro."); return; } salvar({ periodos: d.periodos.filter((p) => p.pid !== sel) }); setSel(""); };
+  const relatorioInv = async () => {
+    let u = "";
+    try { u = `${API_URL}${(await api<{ url: string }>(`/casos/${encodeURIComponent(casoId)}/invalidez/relatorio-link`, { method: "POST" })).url}`; } catch (e) { setErro(erroTxt(e)); return; }
+    if (Platform.OS === "web") (globalThis as any).open(u, "_blank"); else await Linking.openURL(u);
+  };
   const relatorio = async () => {
     let u = "";
     try { u = `${API_URL}${(await api<{ url: string }>(`${url}/relatorio-link`, { method: "POST" })).url}`; } catch (e) { setErro(erroTxt(e)); return; }
@@ -145,22 +150,34 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
         {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
       </View>
       <View style={s.dados} testID="per-incapacidade">
-        <View style={s.rowDica}><Text style={s.lab}>Incapacidade (aposentadoria por invalidez)</Text><Dica t="O laudo médico anexado no autopreenchimento preenche estes dados sozinho. Confira: incapacidade total e permanente, a data de início (DII), se a causa é acidente ou doença do trabalho (100% da média), doença grave (dispensa a carência) e se precisa de ajuda permanente de outra pessoa (+25%, Lei 8.213/1991, art. 45)." /></View>
+        <View style={s.rowDica}><Text style={s.lab}>Incapacidade (auxílio-doença e invalidez)</Text><Dica t="O laudo médico anexado no autopreenchimento preenche estes dados sozinho. Confira cada pergunta. Temporária: auxílio por incapacidade temporária. Total e permanente: aposentadoria por invalidez." /></View>
         {inc.origem === "laudo" ? <Text style={s.p} testID="per-inc-laudo">Preenchido pela leitura do laudo médico. Confira e corrija se preciso.</Text> : null}
-        <Text style={s.p}>Incapacidade total e permanente para o trabalho?</Text>
-        {sel2(inc.total_permanente ? "s" : "n", (t) => salvarInc({ total_permanente: t === "s" }), [["n", "Não"], ["s", "Sim"]], "per-inc-total")}
-        {inc.total_permanente ? (<>
-          <TextInput style={s.in} value={dii} keyboardType="number-pad" placeholder="Início da incapacidade (DII) DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-dii"
+        <Text style={s.p}>Há incapacidade para o trabalho?</Text>
+        {sel2(inc.total_permanente ? "perm" : inc.temporaria ? "temp" : "n", (t) => salvarInc({ total_permanente: t === "perm", temporaria: t === "temp" }), [["n", "Não"], ["temp", "Temporária"], ["perm", "Total e permanente"]], "per-inc-tipo")}
+        {inc.total_permanente || inc.temporaria ? (<>
+          <Text style={s.p}>Quando a incapacidade começou (DII)?</Text>
+          <TextInput style={s.in} value={dii} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-dii"
             onChangeText={(t) => { const m = mascara(t); setDii(m); if (m.length === 10 && iso(m) && iso(m) !== inc.inicio) salvarInc({ inicio: iso(m) }); }} />
-          <View style={s.linhaOp}>
-            {([["acidente_trabalho", "Acidente ou doença do trabalho"], ["doenca_grave", "Doença grave (sem carência)"], ["ajuda_terceiro", "Precisa de ajuda permanente (+25%)"], ["desempregado", "Estava desempregado (graça maior)"]] as [keyof Inc, string][]).map(([k, t]) => (
-              <Pressable key={k} onPress={() => salvarInc({ [k]: !inc[k] })} disabled={busy} style={[s.op, inc[k] && s.opOn]} testID={`per-inc-${k}`} accessibilityRole="checkbox" accessibilityState={{ checked: !!inc[k] }} aria-checked={!!inc[k]}>
-                <Text style={[s.opT, inc[k] && s.opTOn]}>{inc[k] ? "✓ " : ""}{t}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {([["acidente_trabalho", "A causa é acidente ou doença do trabalho?", "Invalidez passa a 100% da média e a carência é dispensada."],
+            ["doenca_grave", "É doença grave da lista que dispensa carência?", "Ex.: câncer, cardiopatia grave, Parkinson, esclerose múltipla, cegueira (Lei 8.213/1991, art. 151)."],
+            ["desempregado", "Estava desempregado antes da incapacidade?", "Aumenta o período de graça em 12 meses (art. 15, § 2º)."]] as [keyof Inc, string, string][]).map(([k, q, dica]) => (
+            <View key={k} style={{ gap: spacing.xs }} testID={`per-inc-q-${k}`}>
+              <View style={s.rowDica}><Text style={s.p}>{q}</Text><Dica t={dica} /></View>
+              {sel2(inc[k] ? "s" : "n", (t) => salvarInc({ [k]: t === "s" }), [["n", "Não"], ["s", "Sim"]], `per-inc-${k}`)}
+            </View>
+          ))}
         </>) : null}
       </View>
+      {inc.total_permanente ? (
+        <View style={s.dados} testID="per-adicional25">
+          <View style={s.rowDica}><Text style={s.lab}>Adicional de 25% (grande invalidez)</Text><Dica t="Para quem se aposenta por invalidez e precisa da ajuda permanente de outra pessoa nas atividades do dia a dia (Lei 8.213/1991, art. 45; Decreto 3.048/1999, Anexo I). Pode passar do teto." /></View>
+          <Text style={s.p}>Precisa da ajuda permanente de outra pessoa?</Text>
+          {sel2(inc.ajuda_terceiro ? "s" : "n", (t) => salvarInc({ ajuda_terceiro: t === "s" }), [["n", "Não"], ["s", "Sim: somar 25%"]], "per-inc-ajuda_terceiro")}
+          <Pressable onPress={relatorioInv} disabled={busy} testID="per-inv-relatorio" accessibilityRole="button" style={[s.ac, s.acPrim]}>
+            <Text style={[s.acT, { color: colors.onBrandPrimary }]}>📄 Relatório da invalidez (PDF) para o cliente</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {d.modo === "direto" ? (<>
         <TextInput style={s.in} keyboardType="number-pad" placeholder="Tempo total em dias" placeholderTextColor={colors.muted} value={direto} onChangeText={(t) => setDireto(t.replace(/\D/g, ""))}
           onBlur={() => { const n = Number(direto) || 0; if (n !== d.tempo_direto_dias) salvar({ tempo_direto_dias: n }); }} onSubmitEditing={() => salvar({ tempo_direto_dias: Number(direto) || 0 })} testID="per-direto" />

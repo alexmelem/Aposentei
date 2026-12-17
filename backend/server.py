@@ -26515,15 +26515,15 @@ def _per_resumo(d: dict) -> dict:
         idade = {"anos": anos, "texto": _amd(nb, hoje), "necessario": nec_i, "falta_texto": _amd(hoje, alvo_i) if alvo_i > hoje else "", "data_atinge": alvo_i.strftime("%d/%m/%Y")}
     anos_nec = _TEMPO_DEF["F" if sexo == "F" else "M"].get(alvo) or (15 if sexo == "F" else 20)
     nec_tempo = anos_nec * 365.25
-    regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo) + [_regra_invalidez(d, meses, hoje)]
-    return {"regras": regras, "melhor": next((r["regra"] for r in regras if r["cumpre"]), None), "tempo": {"dias": int(total), "texto": fmt(total), "dias_sem": int(total_sem), "sem_texto": fmt(total_sem), "projetado": abs(total - total_sem) >= 1,
+    regras = _per_regras(d, tipos, total, total_sem, idade, sexo, alvo) + [_regra_invalidez(d, meses, hoje, auxilio=True), _regra_invalidez(d, meses, hoje)]
+    return {"regras": regras, "melhor": next((r["regra"] for r in regras if r["cumpre"] and not r.get("auxilio")), None), "tempo": {"dias": int(total), "texto": fmt(total), "dias_sem": int(total_sem), "sem_texto": fmt(total_sem), "projetado": abs(total - total_sem) >= 1,
                       "necessario": f"{anos_nec} anos" + (f" (deficiência {alvo})" if alvo else ""), "falta": fmt(max(0, nec_tempo - total)) if total < nec_tempo else ""},
             "carencia": {"meses": car, "necessario": 180, "falta": max(0, 180 - car)},
             "idade": idade and {**idade, "atingido": idade["anos"] >= idade["necessario"]},
             "ec98": None if ec98 is None else {"texto": fmt(ec98), "dias": int(ec98)}, "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})}}
 
 
-def _regra_invalidez(d: dict, meses: set, hoje) -> dict:
+def _regra_invalidez(d: dict, meses: set, hoje, auxilio: bool = False) -> dict:
     """Aposentadoria por incapacidade permanente (Lei 8.213/1991, arts. 25, 26, 42 e 15; EC 103/2019, art. 26): incapacidade total e permanente em laudo,
     carência de 12 contribuições antes do início da incapacidade (dispensada em acidente e doença grave) e qualidade de segurado nessa data."""
     from datetime import date as _d
@@ -26539,13 +26539,18 @@ def _regra_invalidez(d: dict, meses: set, hoje) -> dict:
     sem = (dii.year * 12 + dii.month) - (antes[-1][0] * 12 + antes[-1][1]) if antes else None
     qualidade = sem is not None and sem <= graca + 1  # prazo vai até o dia 15 do 2º mês seguinte (art. 15, § 4º)
     falta = []
-    if not inc.get("total_permanente"):
+    if auxilio and not (inc.get("temporaria") or inc.get("total_permanente")):
+        falta.append("laudo de incapacidade para o trabalho habitual (temporária)")
+    elif not auxilio and not inc.get("total_permanente"):
         falta.append("laudo de incapacidade total e permanente")
     if not isenta and contrib < 12:
         falta.append(f"{12 - contrib} contribuição(ões) de carência antes do início da incapacidade")
     if not qualidade:
         falta.append("qualidade de segurado no início da incapacidade" + (f" (ficou {sem} meses sem contribuir; período de graça de {graca})" if sem is not None else " (sem contribuições antes)"))
     br = dii.strftime("%d/%m/%Y") if inc.get("inicio") else "a data do laudo (informe a DII)"
+    if auxilio:
+        return {"regra": "Auxílio por incapacidade temporária (auxílio-doença)", "cumpre": not falta, "falta": "; ".join(falta), "tempo": round(contrib / 12, 1), "auxilio": True,
+                "necessario": f"incapacidade para o trabalho habitual desde {br}, por mais de 15 dias; {'carência dispensada (acidente ou doença grave)' if isenta else f'12 contribuições antes ({contrib} lançadas)'}; qualidade de segurado (Lei 8.213/1991, arts. 59 a 63)"}
     return {"regra": "Aposentadoria por incapacidade permanente (invalidez)", "cumpre": not falta, "falta": "; ".join(falta), "tempo": round(contrib / 12, 1), "invalidez": True,
             "necessario": f"incapacidade total e permanente desde {br}; {'carência dispensada (acidente ou doença grave)' if isenta else f'12 contribuições antes ({contrib} lançadas)'}; qualidade de segurado"
                           + (" · +25% por ajuda permanente de outra pessoa" if inc.get("ajuda_terceiro") else "")}
@@ -26756,10 +26761,11 @@ TEMPO_CERT_PROMPT = (
 TEMPO_LAUDO_PROMPT = (
     "Você lê um laudo médico ou avaliação biopsicossocial. Responda SOMENTE JSON: "
     '{"deficiencia":false,"grau":"leve|moderada|grave|","inicio":"dd/mm/aaaa ou vazio","cid":"","resumo":"",'
-    '"incapacidade":{"total_permanente":false,"inicio":"dd/mm/aaaa ou vazio","acidente_trabalho":false,"doenca_grave":false,"ajuda_terceiro":false}}. '
+    '"incapacidade":{"total_permanente":false,"temporaria":false,"inicio":"dd/mm/aaaa ou vazio","acidente_trabalho":false,"doenca_grave":false,"ajuda_terceiro":false}}. '
     "deficiencia=true só quando o laudo descreve impedimento de longo prazo (físico, mental, intelectual ou sensorial) que limita o trabalho. "
     "grau como o laudo indicar (se não indicar, estime pela limitação descrita). inicio = data de início da deficiência ou do diagnóstico. "
     "incapacidade.total_permanente=true só quando o laudo diz que a pessoa não pode trabalhar em nenhuma atividade e sem previsão de recuperação ou reabilitação; "
+    "incapacidade.temporaria=true quando a pessoa não pode exercer o trabalho habitual por um tempo, com previsão de recuperação ou reabilitação; "
     "incapacidade.inicio = data de início da incapacidade (DII) indicada ou a do primeiro afastamento; acidente_trabalho=true se a causa for acidente de trabalho ou doença "
     "profissional/do trabalho; doenca_grave=true para doenças que dispensam carência (câncer, cardiopatia grave, HIV/aids, tuberculose ativa, hanseníase, alienação mental, "
     "esclerose múltipla, Parkinson, cegueira, paralisia irreversível, nefropatia grave, hepatopatia grave, espondiloartrose anquilosante, Paget avançado, contaminação por radiação); "
@@ -26858,16 +26864,16 @@ def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
         per = {**per, "deficiencia_alvo": per.get("deficiencia_alvo") or g}
         msgs.append(f"Laudo: deficiência {g}{' desde ' + br(ini) if ini else ''} marcada em {n} período(s); a aposentadoria da pessoa com deficiência entrou nas regras.")
     inc = lt.get("incapacidade") if kind == "laudos" and isinstance(lt.get("incapacidade"), dict) else None
-    if inc and inc.get("total_permanente"):
+    if inc and (inc.get("total_permanente") or inc.get("temporaria")):
         dii = iso(inc.get("inicio"))
         dii = dii if dii and dii <= hoje else ""  # laudo com data futura ou ilegível: fica sem DII para o profissional informar
-        novo_inc = {"total_permanente": True, "inicio": dii, "acidente_trabalho": bool(inc.get("acidente_trabalho")), "doenca_grave": bool(inc.get("doenca_grave")),
+        novo_inc = {"total_permanente": bool(inc.get("total_permanente")), "temporaria": not inc.get("total_permanente"), "inicio": dii, "acidente_trabalho": bool(inc.get("acidente_trabalho")), "doenca_grave": bool(inc.get("doenca_grave")),
                     "ajuda_terceiro": bool(inc.get("ajuda_terceiro")), "origem": "laudo"}
         per = {**per, "incapacidade": {**(per.get("incapacidade") or {}), **novo_inc}}
-        msgs.append(f"Laudo: incapacidade total e permanente{' desde ' + br(dii) if dii else ''}"
+        msgs.append(f"Laudo: incapacidade {'total e permanente' if novo_inc['total_permanente'] else 'temporária'}{' desde ' + br(dii) if dii else ''}"
                     + ("; causa acidente ou doença do trabalho (100% da média)" if novo_inc["acidente_trabalho"] else "")
                     + ("; doença grave (carência dispensada)" if novo_inc["doenca_grave"] else "")
-                    + ("; precisa de ajuda permanente (+25%)" if novo_inc["ajuda_terceiro"] else "") + ". A aposentadoria por invalidez foi avaliada.")
+                    + ("; precisa de ajuda permanente (+25%)" if novo_inc["ajuda_terceiro"] else "") + ". Auxílio-doença e aposentadoria por invalidez foram avaliados.")
     return {**per, "periodos": ps}, msgs
 
 
@@ -27021,6 +27027,7 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
 
 class IncapacidadeIn(BaseModel):
     total_permanente: bool = False
+    temporaria: bool = False  # auxílio por incapacidade temporária
     inicio: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")  # data de início da incapacidade (DII)
     acidente_trabalho: bool = False
     doenca_grave: bool = False
@@ -27068,6 +27075,18 @@ async def caso_periodos_desfazer(caso_id: str, hid: str = FPath(..., pattern=r"^
     return await caso_periodos(caso_id, user)
 
 
+async def _regras_caso_txt(dc: dict) -> str:
+    """Regras do RGPS avaliadas no Tempo de contribuição e valores da Média do caso: entram no relatório e no parecer (não inventar além disso)."""
+    with suppress(Exception):
+        rs = _per_resumo(await _per_carregar(dc))
+        linhas = [f"- {x['regra']}: {'cumpre' if x['cumpre'] else 'falta ' + x['falta']} (necessário {x['necessario']})" for x in rs.get("regras") or []]
+        ben = (await _sal_saida(dc))["beneficios"]
+        vals = [f"- {x['regra']}: {x['valor']}" + (" (melhor)" if x.get("melhor") else "") for x in ben.get("itens") or [] if x.get("valor")][:20]
+        return ("\nRegras avaliadas no tempo de contribuição: tempo " + rs["tempo"]["texto"] + f", carência {rs['carencia']['meses']}\n" + "\n".join(linhas)
+                + ("\nValores estimados (R$):\n" + "\n".join(vals) if vals else ""))[:8000]
+    return ""
+
+
 async def _trilha_simplificada(dc: dict, user: dict, codigo: str) -> dict:
     """Parecer na trilha: sem perfil de advogado nem OAB, sai relatório simplificado."""
     off = await db.offices.find_one({"office_id": dc["office_id"]}, {"_id": 0, "kind": 1, "cnpj": 1}) if dc.get("office_id") else None
@@ -27097,7 +27116,8 @@ async def trilha_relatorio_simplificado_gerar(caso_id: str, codigo: str = FPath(
     ph = await caso_parecer_hibrido(caso_id, user)
     fatos = (f"Dados informados na trilha: {json.dumps(t.get('dados_informados') or {}, ensure_ascii=False, default=str)[:20000]}\n"
              f"Vínculos no tempo de contribuição: {ph['total_vinculos']}\n"
-             f"Pendências dos vínculos: {'; '.join((p['vinculo'] + ': ' if p['vinculo'] else '') + p['texto'] for p in ph['pendencias_criticas']) or 'nenhuma'}")
+             f"Pendências dos vínculos: {'; '.join((p['vinculo'] + ': ' if p['vinculo'] else '') + p['texto'] for p in ph['pendencias_criticas']) or 'nenhuma'}"
+             + await _regras_caso_txt(dc))
     r = await _relatorio_simplificado(fatos, codigo, tr["texto"])
     doc = {"rel_id": f"rs_{uuid.uuid4().hex[:10]}", "chave": dc["chave"], "caso_id": caso_id, "slug": codigo, "user_id": user["user_id"],
            "office_id": dc.get("office_id"), "case_id": caso_id if dc.get("office_id") else None, "aviso": r["aviso"], "texto": r["texto"], "created_at": now_utc()}
@@ -27209,6 +27229,51 @@ async def _per_pdf(dc: dict):
            "aviso": "Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão."}
     pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Tempo de contribuição", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="tempo-contribuicao.pdf"'})
+
+
+# ---------------------------------------------------------------- Relatório da invalidez (requisitos, valor e acréscimo de 25%) para entregar ao cliente
+@api.post("/casos/{caso_id}/invalidez/relatorio-link")
+async def caso_invalidez_link(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": user["user_id"], "aud": "inv_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/invalidez/pdf/{t}"}
+
+
+@api.get("/invalidez/pdf/{ticket}")
+async def caso_invalidez_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="inv_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "TP-04", "texto": "Link vencido. Gere o relatório de novo."})
+    dc = {"chave": t["k"], "caso_id": t["c"], "user_id": t["u"], **({"office_id": t["k"][2:]} if t["k"].startswith("o:") else {})}
+    per = await _per_carregar(dc)
+    inc = per.get("incapacidade") or {}
+    rs = _per_resumo(per)
+    regs = {("aux" if x.get("auxilio") else "inv"): x for x in rs["regras"] if x.get("auxilio") or x.get("invalidez")}
+    sal = await _sal_saida(dc)
+    bi = next((x for x in sal["beneficios"]["itens"] if "incapacidade permanente" in x["regra"]), None)
+    aux = next((x for x in sal["beneficios"].get("outros") or [] if "temporária" in x.get("beneficio", "")), None)
+    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if v or v == 0 else "—"
+    dii = "/".join(reversed(inc["inicio"].split("-"))) if inc.get("inicio") else "não informada"
+    resumo = [{"rotulo": "Início da incapacidade (DII)", "valor": dii},
+              {"rotulo": "Aposentadoria por invalidez", "valor": "Requisitos atingidos" if regs["inv"]["cumpre"] else "Ainda não cumpre", "nota": regs["inv"]["falta"] or regs["inv"]["necessario"]}]
+    if bi:
+        resumo.append({"rotulo": "Valor estimado", "valor": brl(bi["valor"]), "nota": f"{str(bi.get('coeficiente') or '').replace('.', ',')}% de {brl(bi.get('media') or 0)}"})
+        if bi.get("acrescimo_25"):
+            resumo.append({"rotulo": "Adicional de 25% (ajuda permanente)", "valor": brl(bi["acrescimo_25"]), "nota": f"Sem o adicional: {brl(bi.get('valor_sem_acrescimo') or 0)}"})
+    req = [("Incapacidade total e permanente comprovada em laudo", bool(inc.get("total_permanente"))),
+           ("Carência de 12 contribuições antes da DII" + (" (dispensada: acidente ou doença grave)" if inc.get("acidente_trabalho") or inc.get("doenca_grave") else ""), "contribuição" not in regs["inv"]["falta"]),
+           ("Qualidade de segurado na DII", "qualidade" not in regs["inv"]["falta"])]
+    rel = {"titulo": "Aposentadoria por incapacidade permanente (invalidez)", "subtitulo": "Requisitos, valor estimado e adicional de 25%",
+           "resumo": resumo,
+           "achados": [{"nivel": "ok" if ok else "alerta", "texto": f"{t_}: {'atingido' if ok else 'pendente'}."} for t_, ok in req]
+                      + [{"nivel": "ok" if regs["aux"]["cumpre"] else "alerta", "texto": f"Auxílio por incapacidade temporária: {'requisitos atingidos' if regs['aux']['cumpre'] else 'falta ' + regs['aux']['falta']}."}],
+           "blocos": [{"titulo": "Como o valor foi calculado", "itens": [{"rotulo": "Fundamento", "valor": bi["fundamento"]}] if bi else [{"rotulo": "Valor", "valor": "Lance os salários em Média e rendimentos para estimar o valor."}]}]
+                     + ([{"titulo": "Auxílio por incapacidade temporária", "itens": [{"rotulo": "Valor estimado", "valor": brl(aux.get("valor"))}, {"rotulo": "Fundamento", "valor": aux.get("fundamento") or ""}]}] if aux else []),
+           "base_legal": ["Lei 8.213/1991, arts. 15, 25, 26, 42, 44, 45, 59 a 63", "EC 103/2019, art. 26, §§ 2º e 3º", "Decreto 3.048/1999, art. 45 e Anexo I"],
+           "aviso": "Estimativa de apoio com base nos documentos e dados informados. A concessão depende da perícia médica do INSS; não é o cálculo oficial."}
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Invalidez", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="invalidez.pdf"'})
 
 
 # ---------------------------------------------------------------- Assinatura eletrônica (Autentique) para escritório e contabilidade: 1 uso de crédito por documento enviado
@@ -27392,6 +27457,20 @@ async def _sal_carregar(dc: dict) -> dict:
     return {**f, "itens": [], "originais": [], "regra": "ec103"}  # o CNIS só entra depois que o usuário confere a prévia (importar-cnis)
 
 
+def _sal_ate_dii(per: dict, itens: list, pers: list, regra: str) -> Optional[dict]:
+    """Invalidez e auxílio-doença: tempo e salários só até o início da incapacidade (DII) — o que veio depois não entra no cálculo."""
+    dii = (per.get("incapacidade") or {}).get("inicio") or ""
+    if not dii:
+        return None
+    dd = date.fromisoformat(dii)
+    lim = (dd.year, dd.month)
+    its = [x for x in itens if (_sal.comp(x["competencia"]) or (9999, 0)) < lim]
+    ps = [{**p, "fim": min(p["fim"], dii)} for p in pers if p.get("inicio") and p["inicio"] <= dii]
+    r = _sal.resumo(its, ps, regra, dd)
+    rp = _per_resumo({**per, "periodos": ps})
+    return {"media_100": r.get("media_100") or 0, "anos": (rp["tempo"]["dias_sem"] or 0) / 365.25, "salarios": len(its), "data": dii}
+
+
 async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] = None) -> dict:
     d = d or await _sal_carregar(dc)
     pers = (await _per_carregar(dc)).get("periodos") or []
@@ -27404,6 +27483,7 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     if dib:
         corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
     res_ = _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)
+    per = {**per, "_dii": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103")}
     return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, res_, corr, dib, hoje),
             "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento") or "", "uniao_anos": d.get("uniao_anos"), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
             "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
@@ -27447,15 +27527,20 @@ def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) 
             coef, media, fund = min(1.0, 0.7 + 0.01 * (contrib // 12)), m80, "70% + 1% a cada 12 contribuições (LC 142/2013, art. 8º, IV)"
         elif g.get("invalidez"):
             inc = per.get("incapacidade") or {}
+            dx = per.get("_dii") or {}
+            media = dx.get("media_100", m100) if dx else m100  # até a DII
+            anos_inv = dx.get("anos", anos_tc) if dx else anos_tc
+            ate = f" Tempo ({int(anos_inv)} anos) e salários ({dx.get('salarios')}) contados só até a DII ({'/'.join(reversed(dx['data'].split('-')))})." if dx else " Informe a DII para contar só até o início da incapacidade."
             if inc.get("acidente_trabalho"):
                 coef, fund = 1.0, "100% da média: incapacidade por acidente de trabalho, doença profissional ou do trabalho (EC 103/2019, art. 26, § 3º, II)"
             else:
                 lim = 15 if F else 20
-                coef, fund = min(1.0, 0.6 + 0.02 * max(0, int(anos_tc) - lim)), f"60% + 2% por ano acima de {lim} anos de contribuição (EC 103/2019, art. 26, § 2º)"
+                coef, fund = min(1.0, 0.6 + 0.02 * max(0, int(anos_inv) - lim)), f"60% + 2% por ano acima de {lim} anos de contribuição (EC 103/2019, art. 26, § 2º)"
+            fund += "." + ate
             if inc.get("ajuda_terceiro"):
-                base_v = v(m100, coef)
+                base_v = v(media, coef)
                 out.append({"regra": n, "cumpre": g["cumpre"], "valor": round(base_v * 1.25, 2), "valor_sem_acrescimo": base_v, "acrescimo_25": round(base_v * 0.25, 2), "coeficiente": round(coef * 100, 1),
-                            "media": m100, "fundamento": fund + ". Mais 25% por precisar de ajuda permanente de outra pessoa, mesmo acima do teto (Lei 8.213/1991, art. 45)", "falta": g["falta"]})
+                            "media": media, "fundamento": fund + " Mais 25% por precisar de ajuda permanente de outra pessoa, mesmo acima do teto (Lei 8.213/1991, art. 45)", "falta": g["falta"]})
                 continue
         if n.startswith("Rural"):
             out.append({"regra": n, "cumpre": g["cumpre"], "valor": round(piso, 2), "coeficiente": None, "media": None, "fundamento": "Um salário mínimo (Lei 8.213/1991, art. 39, I)", "falta": g["falta"]})
@@ -27551,7 +27636,13 @@ def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, te
     base = corr or res
     m100 = base.get("media_100") or 0
     lin = [x for x in res.get("linhas") or [] if x["soma"] > 0]
-    contrib = res.get("com_contribuicao") or len(lin)
+    dx = per.get("_dii") or {}
+    if dx:  # com DII: auxílio usa só o que veio antes da incapacidade (média, últimos 12 e qualidade nessa data)
+        from datetime import date as _dd
+        dd = _dd.fromisoformat(dx["data"])
+        lin = [x for x in lin if (int(x["competencia"][3:]), int(x["competencia"][:2])) < (dd.year, dd.month)]
+        m100, ref = dx.get("media_100") or 0, dd
+    contrib = len(lin) if dx else (res.get("com_contribuicao") or len(lin))
     ult = lin[-1]["competencia"] if lin else ""
     meses_sem = 0
     if ult:

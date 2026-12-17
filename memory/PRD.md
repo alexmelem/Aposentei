@@ -952,3 +952,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Média e rendimentos usa os mesmos espaços de documentos (AutoDocsTempo).
 - Página inicial usa o mesmo catálogo da aba Serviços (CatalogoServicos compartilhado).
 - Aposentadoria por incapacidade permanente: regra no Tempo (_regra_invalidez: laudo total/permanente, carência 12 antes da DII salvo acidente/doença grave, qualidade de segurado com graça 12/24/36), valor na Média (60%+2% ou 100% acidente; +25% ajuda de terceiro, art. 45), card de incapacidade (PUT /api/casos/{id}/periodos/incapacidade) e leitura do laudo preenchendo DII e marcações.
+- iter366: auxílio-doença como regra no Tempo (mesma DII/laudo), invalidez e auxílio calculados só até a DII, card próprio do adicional de 25%, PDF da invalidez (POST /api/casos/{id}/invalidez/relatorio-link), regras do Tempo e valores da Média entram no relatório simplificado (_regras_caso_txt).
+- Pendente: auxílio-acidente ainda só como valor em Média (outros), sem regra no Tempo.
