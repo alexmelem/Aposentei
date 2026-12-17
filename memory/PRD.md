@@ -972,3 +972,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Cartão do catálogo abre o serviço exato (src/utils/servicoAlvo.ts: definirAlvo/tomarAlvo) em ACBr, Integra Contador, eSocial e FGTS; GradeAcoes abre o grupo do serviço escolhido.
 - Tour por perfil (TourEscritorio kind): advocacia (atual), contabilidade (DAS pelo Integra Contador), empresa (NFS-e).
 - Pensão: dependentes um a um (PensaoIn.dependentes), direito por classe (art. 16) e 21 anos, rateio igual, duração por dependente; PDF POST /api/casos/{id}/pensao/relatorio-link.
+
+## Dez/2026 — iter377
+- Pensão: leitura da certidão de óbito (POST /api/casos/{id}/pensao/obito/{doc_id}/ler, 1 crédito, preenche só o vazio); pedido no Meu INSS com passos, prazo 90/180 dias e documentos por dependente (GET /pensao/pedido); carta por e-mail (POST /pensao/enviar, link do PDF 30 dias, marca do escritório) e WhatsApp (POST /pensao/whatsapp). Componente PensaoExtras.tsx. Novos espaços na pasta do cliente: certidao_obito, certidoes_familia, uniao_estavel, dependencia.

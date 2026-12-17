@@ -26720,7 +26720,8 @@ async def _per_carregar(d_caso: dict) -> dict:
     return {**f, "modo": "periodos", "periodos": [], "originais": [], "tempo_direto_dias": 0, "nascimento": "", "sexo": "", "deficiencia_alvo": ""}
 
 
-_KIND_FICHA = {"rg": "rg_cpf", "cnh": "rg_cpf", "cpf": "rg_cpf", "contrato_trabalho": "ctps", "laudo": "laudos", "exame": "laudos", "atestado": "laudos"}
+_KIND_FICHA = {"rg": "rg_cpf", "cnh": "rg_cpf", "cpf": "rg_cpf", "contrato_trabalho": "ctps", "laudo": "laudos", "exame": "laudos", "atestado": "laudos",
+               "certidao_casamento": "certidoes_familia", "certidao_nascimento": "certidoes_familia"}
 
 
 @api.post("/casos/{caso_id}/documentos")
@@ -27550,6 +27551,226 @@ async def caso_pensao_pdf(ticket: str):
         nome, cpf = u.get("name") or "", u.get("cpf") or ""
     pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Pensão", cliente=nome, cpf=str(cpf or ""), emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="pensao-por-morte.pdf"'})
+
+
+OBITO_PROMPT = (
+    "Você lê uma certidão de óbito brasileira. Responda SOMENTE JSON: "
+    '{"falecido":"","cpf":"","nascimento":"dd/mm/aaaa","sexo":"F|M|","data_obito":"dd/mm/aaaa","estado_civil":"","conjuge":"",'
+    '"filhos":[{"nome":"","idade":null}],"causa":"","acidente_trabalho":false,"aposentado":null}. '
+    "falecido = nome de quem morreu; conjuge = nome do cônjuge ou companheiro(a) citado; filhos = os filhos citados (idade em anos se constar). "
+    "acidente_trabalho=true só se a certidão disser acidente de trabalho ou doença do trabalho; aposentado=true só se constar profissão aposentado(a). "
+    "Deixe vazio o que não estiver legível. Não invente.")
+
+
+async def _pensao_cliente(dc: dict) -> dict:
+    """Cliente do caso (escritório) ou o próprio usuário (consumidor): nome, CPF, e-mail e WhatsApp."""
+    if dc.get("office_id"):
+        cs_ = await db.office_cases.find_one({"case_id": dc["caso_id"], "office_id": dc["office_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (cs_ or {}).get("client_id")}, {"_id": 0}) if (cs_ or {}).get("client_id") else None
+        return cl or {}
+    return await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "name": 1, "cpf": 1, "email": 1, "phone": 1}) or {}
+
+
+async def _pensao_docs(dc: dict, kinds: list) -> list:
+    if dc.get("office_id"):
+        cl = await _pensao_cliente(dc)
+        if not cl.get("client_id"):
+            return []
+        rows = await db.office_client_docs.find({"office_id": dc["office_id"], "client_id": cl["client_id"], "kind": {"$in": kinds}, "deleted_at": None}, {"_id": 0}).sort("created_at", 1).to_list(60)
+        return [{**r, "ofc": True} for r in rows]
+    pf = {"certidoes_familia": ["certidao_casamento", "certidao_nascimento", "certidoes_familia"], "laudos": ["laudo", "laudos", "exame", "atestado"],
+          "rg_cpf": ["rg", "cpf", "cnh", "rg_cpf"], "residencia": ["comprovante", "residencia"]}
+    ks = [y for k in kinds for y in pf.get(k, [k])]
+    inv = {y: k for k, ys in pf.items() for y in ys}
+    rows = await db.documents.find({"user_id": dc["user_id"], "kind": {"$in": ks}, "deleted_at": None}, {"_id": 0}).sort("created_at", 1).to_list(60)
+    return [{**r, "kind": inv.get(r["kind"], r["kind"])} for r in rows]
+
+
+def _iso_br(s: str) -> str:
+    m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", (s or "").strip())
+    if not m:
+        return ""
+    with suppress(ValueError):
+        return date(int(m[3]), int(m[2]), int(m[1])).isoformat()
+    return ""
+
+
+@api.get("/casos/{caso_id}/pensao/obito")
+async def pensao_obito_docs(caso_id: str, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    return {"arquivos": [{"doc_id": d["doc_id"], "arquivo": d.get("filename") or "Certidão de óbito", "lido": bool(d.get("leitura_obito")), "resumo": d.get("leitura_obito_resumo") or ""}
+                         for d in await _pensao_docs(dc, ["certidao_obito"])]}
+
+
+@api.post("/casos/{caso_id}/pensao/obito/{doc_id}/ler")
+async def pensao_obito_ler(caso_id: str, doc_id: str, req: Request, user=Depends(get_user)):
+    """Lê a certidão de óbito (1 crédito de leitura; o mesmo arquivo não cobra de novo) e preenche a pensão: data do óbito, instituidor, nascimento,
+    sexo e os dependentes citados (cônjuge e filhos). Só completa o que está vazio; o que já foi digitado não muda."""
+    dc = await _caso_dono(caso_id, user)
+    d = next((x for x in await _pensao_docs(dc, ["certidao_obito"]) if x["doc_id"] == doc_id), None)
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "PO-01", "texto": "Certidão não encontrada neste caso."})
+    lt = d.get("leitura_obito")
+    if not lt:
+        cota = {"office_id": ((ctx := await office_ctx(req, user)).get("cobra_office_id") or ctx["office_id"])} if d.get("ofc") else {"user_id": user["user_id"]}
+        await _motor_limite_leitura(cota)
+        lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, OBITO_PROMPT, "leitura_obito") or {}
+        if not _iso_br(lt.get("data_obito") or ""):
+            raise HTTPException(status_code=422, detail={"codigo": "PO-02", "texto": "Não foi possível ler a data do óbito. Envie uma foto mais nítida ou o PDF da certidão."})
+        await _cobrar_leitura_ia(cota, "pensao-obito", [(doc_id.encode(), "")])
+    per = await _per_carregar(dc)
+    pn = {**(per.get("pensao") or {}), "ativo": True}
+    feito = []
+    ob = _iso_br(lt.get("data_obito") or "")
+    if ob and ob <= datetime.now(TZ).date().isoformat() and not pn.get("obito"):
+        pn["obito"] = ob; feito.append(f"óbito em {lt['data_obito']}")
+    if lt.get("falecido") and not pn.get("nome"):
+        pn["nome"] = str(lt["falecido"])[:120]; feito.append(f"instituidor {pn['nome']}")
+    if lt.get("acidente_trabalho") is True and not pn.get("acidente_trabalho"):
+        pn["acidente_trabalho"] = True; feito.append("óbito por acidente do trabalho")
+    if lt.get("aposentado") is True and not pn.get("aposentado"):
+        pn["aposentado"] = True; feito.append("instituidor aposentado (informe o valor da aposentadoria)")
+    deps = list(pn.get("dependentes") or [])
+    nomes = {(x.get("nome") or "").strip().lower() for x in deps}
+    novos = ([{"nome": str(lt["conjuge"])[:120], "parentesco": "conjuge", "nascimento": "", "uniao_anos": 0}] if lt.get("conjuge") else []) + \
+            [{"nome": str(f.get("nome"))[:120], "parentesco": "filho", "nascimento": "", "uniao_anos": 0} for f in (lt.get("filhos") or []) if isinstance(f, dict) and f.get("nome")]
+    add = [x for x in novos if x["nome"].strip().lower() not in nomes][: max(0, 12 - len(deps))]
+    if add:
+        deps += add; feito.append(f"{len(add)} dependente(s) citado(s): complete o nascimento de cada um")
+    pn["dependentes"] = deps
+    sets = {"pensao": pn, "updated_at": now_utc()}
+    nb = _iso_br(lt.get("nascimento") or "")
+    if nb and not per.get("nascimento"):
+        sets["nascimento"] = nb; feito.append("nascimento do instituidor")
+    if lt.get("sexo") in ("F", "M") and not per.get("sexo"):
+        sets["sexo"] = lt["sexo"]; feito.append("sexo do instituidor")
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": sets, "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    resumo = ("Certidão lida: " + "; ".join(feito) + ".") if feito else "Certidão lida: os dados já estavam preenchidos, nada mudou."
+    col = db.office_client_docs if d.get("ofc") else db.documents
+    await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_obito": lt, "leitura_obito_resumo": resumo[:600]}})
+    return {"resumo": resumo, "periodos": await caso_periodos(caso_id, user)}
+
+
+_PEN_DOC = {  # documento → (espaço na pasta do cliente, nome, como conseguir)
+    "certidao_obito": ("certidao_obito", "Certidão de óbito", "Cartório onde o óbito foi registrado (2ª via no site do cartório ou em registrocivil.org.br)."),
+    "inst_doc": ("rg_cpf", "Documento com foto e CPF do instituidor", "RG, CNH ou CPF de quem faleceu."),
+    "inst_cnis": ("cnis", "CNIS do instituidor", "Meu INSS com a senha do instituidor, ou pedido no INSS pelo dependente."),
+    "dep_doc": ("rg_cpf", "Documento com foto e CPF", "RG, CNH ou CPF do dependente (do responsável, se menor)."),
+    "casamento": ("certidoes_familia", "Certidão de casamento atualizada", "Cartório do casamento; emitida após o óbito, com a averbação."),
+    "uniao": ("uniao_estavel", "Provas de união estável (pelo menos 2, uma de até 24 meses antes do óbito)", "Escritura de união, conta conjunta, mesmo endereço, plano de saúde, declaração do IR (Lei 8.213/1991, art. 16, § 5º)."),
+    "nascimento": ("certidoes_familia", "Certidão de nascimento", "Cartório de registro do filho; termo de guarda ou tutela, se for o caso."),
+    "laudo": ("laudos", "Laudos da invalidez ou deficiência", "Laudos e exames com CID e data de início; o INSS fará perícia."),
+    "dependencia": ("dependencia", "Provas de dependência econômica", "Declaração do IR com o dependente, comprovantes de despesas pagas pelo falecido, mesmo endereço."),
+    "residencia": ("residencia", "Comprovante de residência", "Conta recente no nome do dependente ou do responsável."),
+}
+
+
+@api.get("/casos/{caso_id}/pensao/pedido")
+async def pensao_pedido(caso_id: str, user=Depends(get_user)):
+    """Passo a passo do pedido de pensão no Meu INSS e os documentos de cada dependente, com o que já está na pasta do cliente."""
+    dc = await _caso_dono(caso_id, user)
+    per = await _per_carregar(dc)
+    pn = per.get("pensao") or {}
+    tem = {d["kind"] for d in await _pensao_docs(dc, list({v[0] for v in _PEN_DOC.values()}))}
+    item = lambda k: {"id": k, "kind": _PEN_DOC[k][0], "nome": _PEN_DOC[k][1], "como": _PEN_DOC[k][2], "ok": _PEN_DOC[k][0] in tem}
+    ob = date.fromisoformat(pn["obito"]) if pn.get("obito") else None
+    direito = _pensao_direito(pn.get("dependentes") or [], ob) if ob else [[x, ""] for x in pn.get("dependentes") or []]
+    grupos = [{"titulo": f"Instituidor{(': ' + pn['nome']) if pn.get('nome') else ''}", "itens": [item("certidao_obito"), item("inst_doc"), item("inst_cnis")]}]
+    for x, motivo in direito:
+        par = x.get("parentesco") or "conjuge"
+        ks = ["dep_doc", "residencia"] + {"conjuge": ["casamento", "uniao"], "filho": ["nascimento"], "filho_invalido": ["nascimento", "laudo"], "pais": ["dependencia"], "irmao": ["nascimento", "dependencia"]}[par]
+        grupos.append({"titulo": f"{x.get('nome') or 'Dependente'} · {dict(PARENTESCO_PEN)[par]}", "aviso": motivo, "itens": [item(k) for k in ks]})
+    prazo = ""
+    if ob:
+        lim90 = (ob + timedelta(days=90)).strftime("%d/%m/%Y")
+        lim180 = (ob + timedelta(days=180)).strftime("%d/%m/%Y")
+        prazo = (f"Peça até {lim90} (90 dias do óbito) para receber desde a data do óbito; filhos menores de 16 anos têm até {lim180} (180 dias). "
+                 "Depois disso, a pensão é paga só a partir do pedido (Lei 8.213/1991, art. 74).")
+    passos = [
+        {"t": "Entre no Meu INSS", "d": "Site meu.inss.gov.br ou app Meu INSS, com a conta gov.br do dependente (ou do responsável pelo menor)."},
+        {"t": "Toque em “Pedir benefício”", "d": "Na busca, digite “pensão” e escolha “Pensão por morte urbana” (ou “rural”, se o instituidor era trabalhador rural)."},
+        {"t": "Informe o instituidor", "d": "CPF de quem faleceu e a data do óbito. Confira se o sistema mostra o nome certo."},
+        {"t": "Confirme os dados e os dependentes", "d": "Atualize telefone e e-mail. Inclua todos os dependentes no mesmo pedido, cada um com CPF."},
+        {"t": "Anexe os documentos", "d": "Um arquivo por documento, em PDF ou foto nítida, como na lista abaixo."},
+        {"t": "Acompanhe o pedido", "d": "Guarde o número do protocolo. Veja em “Consultar pedidos” e responda a qualquer exigência em até 30 dias."},
+    ]
+    falta = sum(1 for g in grupos for i in g["itens"] if not i["ok"])
+    return {"ativo": bool(pn.get("ativo")), "prazo": prazo, "passos": passos, "grupos": grupos, "faltam": falta}
+
+
+PARENTESCO_PEN = [("conjuge", "Cônjuge ou companheiro(a)"), ("filho", "Filho(a)"), ("filho_invalido", "Filho(a) inválido ou com deficiência"), ("pais", "Pai ou mãe"), ("irmao", "Irmão(ã)")]
+
+
+class PensaoEnvioIn(BaseModel):
+    email: str = Field("", max_length=200)
+
+
+async def _pensao_link_publico(dc: dict, user: dict, dias: int = 30) -> str:
+    t = jwt.encode({"c": dc["caso_id"], "k": dc["chave"], "u": user["user_id"], "aud": "pen_pdf", "exp": datetime.now(timezone.utc) + timedelta(days=dias)}, JWT_SECRET, algorithm="HS256")
+    return f"{PUBLIC_BASE['url']}/api/pensao/pdf/{t}"
+
+
+async def _pensao_resumo_txt(dc: dict) -> tuple:
+    sal = await _sal_saida(dc)
+    pn = sal["pensao"] or {}
+    pi = next((x for x in sal["beneficios"].get("outros") or [] if x.get("instituidor")), None)
+    if not pn.get("ativo") or not pi:
+        raise HTTPException(status_code=422, detail={"codigo": "PM-02", "texto": "Marque a pensão por morte no Tempo de contribuição antes de enviar."})
+    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    linhas = [f"Pensão por morte{(' de ' + pn['nome']) if pn.get('nome') else ''}: valor estimado {brl(pi['valor'])} por mês."]
+    for x in pi.get("por_dependente") or []:
+        linhas.append(f"• {x['nome']} ({x['parentesco']}): {brl(x['cota'])} · {x['duracao']}")
+    if not pi["cumpre"]:
+        linhas.append(f"Atenção: {pi['requisitos']}")
+    return linhas, pi
+
+
+@api.post("/casos/{caso_id}/pensao/enviar")
+async def pensao_enviar(caso_id: str, b: PensaoEnvioIn, user=Depends(get_user)):
+    """Carta da pensão: resumo no corpo do e-mail e o PDF do relatório pelo link (vale 30 dias), com a marca do escritório quando ativa."""
+    dc = await _caso_dono(caso_id, user)
+    if not PUBLIC_BASE["url"]:
+        raise HTTPException(status_code=503, detail={"codigo": "PE-03", "texto": "Envio de e-mail indisponível agora."})
+    cl = await _pensao_cliente(dc)
+    email = (b.email or "").strip().lower() or next((x.strip().lower() for x in (cl.get("email"), cl.get("contact")) if x and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", str(x).strip())), "")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=422, detail={"codigo": "PE-01", "texto": "Informe o e-mail do dependente (o cliente não tem e-mail no cadastro)."})
+    ult = await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "pensao_enviada_em": 1})
+    if (ult or {}).get("pensao_enviada_em") and _aware(ult["pensao_enviada_em"]) > now_utc() - timedelta(minutes=2):
+        raise HTTPException(status_code=429, detail={"codigo": "PE-02", "texto": "A carta acabou de ser enviada. Aguarde um pouco para reenviar."})
+    linhas, _ = await _pensao_resumo_txt(dc)
+    link = await _pensao_link_publico(dc, user)
+    marca, remet = None, "Aposentei!"
+    if dc.get("office_id"):
+        off = await db.offices.find_one({"office_id": dc["office_id"]}, {"_id": 0}) or {}
+        remet = off.get("name") or remet
+        logo, cor, ativa = await _marca(off)
+        if ativa:
+            marca = {"nome": remet, "cor": cor, "logo_url": f"{PUBLIC_BASE['url']}/api/marca/{off['office_id']}/logo.png?k={_logo_k(off['office_id'])}" if logo else None}
+    corpo = (f"<table role='presentation' width='100%'><tr><td style='padding:24px;font-family:Arial,sans-serif;font-size:15px;color:#1F1F1F'>"
+             f"<p>Olá{(', ' + html_lib.escape(cl.get('name') or '')) if cl.get('name') else ''}.</p><p>{html_lib.escape(remet)} preparou o resumo da pensão por morte:</p>"
+             f"<p style='background:#F2F6F9;padding:12px;border-radius:6px'>{'<br>'.join(html_lib.escape(x) for x in linhas)}</p>"
+             f"<p><a href='{link}' style='display:inline-block;background:#1F5FD6;color:#FFFFFF;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:700'>Abrir o relatório em PDF</a></p>"
+             f"<p style='font-size:12px;color:#666'>O link vale 30 dias. Valores estimados, não são o cálculo oficial do INSS. Nunca pedimos senha por e-mail.</p></td></tr></table>")
+    eid = await send_email(to=email, subject=f"Resumo da pensão por morte — {remet}", html=corpo, marca=marca)
+    if not eid:
+        raise HTTPException(status_code=502, detail={"codigo": "PE-04", "texto": "Não foi possível enviar o e-mail agora. Tente de novo em instantes."})
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"pensao_enviada_em": now_utc(), "pensao_enviada_para": email}})
+    return {"enviado_para": email}
+
+
+@api.post("/casos/{caso_id}/pensao/whatsapp")
+async def pensao_whatsapp(caso_id: str, user=Depends(get_user)):
+    """Texto pronto para o WhatsApp do dependente: resumo e link do PDF (vale 30 dias)."""
+    dc = await _caso_dono(caso_id, user)
+    if not PUBLIC_BASE["url"]:
+        raise HTTPException(status_code=503, detail={"codigo": "PE-03", "texto": "Link indisponível agora."})
+    linhas, _ = await _pensao_resumo_txt(dc)
+    cl = await _pensao_cliente(dc)
+    fone = re.sub(r"\D", "", str(cl.get("whatsapp") or cl.get("phone") or (cl.get("contact") if "@" not in str(cl.get("contact") or "") else "") or ""))
+    if fone and len(fone) <= 11:
+        fone = "55" + fone
+    return {"texto": "\n".join(linhas) + f"\n\nRelatório em PDF (vale 30 dias): {await _pensao_link_publico(dc, user)}", "fone": fone if len(fone) >= 12 else ""}
 
 
 @api.post("/casos/{caso_id}/invalidez/relatorio-link")

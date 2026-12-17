@@ -1,0 +1,46 @@
+{
+  "summary": "Iter377 tested the 3 new pensão features, backend and frontend at 390x844. Backend: office flow 15/15 pass (test_iter377_pensao_obito_pedido_carta.py). Reading a generated certidão PNG with the AI filled obito 2024-05-10, nome JOÃO TESTE DA SILVA, cônjuge MARIA plus 2 filhos, nascimento 1965-03-20 and sexo M. Reading again used no AI or credit, kept the manually changed name and added no duplicates. A blank image gives 422 PO-02, an unknown doc gives 404 PO-01. Pedido: prazo 08/08/2024 and 06/11/2024, 6 passos, 4 grupos, right items per parentesco, aviso for a filho without right, faltam count consistent. Enviar: 401 signed out, PM-02 when pensão is inactive, PE-01 without email, 200 for delivered@resend.dev, then 429 PE-02. Extra to/html/subject fields are ignored. WhatsApp: fone 5511987654321, https link on the public host, PDF 200. Another user gets 404 CS-01 on all routes. Consumer (PF) flow: 2 of 4 fail. A certidoes_familia or laudos file sent from the pedido list never turns 'ok'. Frontend: everything works. The certidão upload auto-reads and fills per-pen-nome and per-pen-obito plus 3 dependents. The pedido opens with prazo, steps and groups, a per-item upload lowers faltam from 12 to 11, the email sends (pen-carta-ok), the 2nd send shows the 429 text, and WhatsApp opens wa.me/5511987654321?text=... Problems: the error text shows far from the action, the WhatsApp button contrast is low, and some UX details.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/casos/meu-caso/pensao/pedido (consumer/PF)", "issue": "A certidoes_familia or laudos file uploaded from the pedido list never marks its item ok. Reproduced: test_iter377_pensao_pf.py, 2 failed. Cause: in _pensao_docs (server.py:27581) the PF branch expands certidoes_familia to [certidao_casamento, certidao_nascimento], but upload_document stores kind='certidoes_familia' literally. Also caso_documento_enviar maps laudos->laudo (_TEMPO_KIND_PF) while the pedido queries 'laudos'. Docs the client already has under PF kinds (rg, cpf, cnh, comprovante) are not recognized for rg_cpf or residencia either.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/pensao/pedido", "issue": "'ok' is per document kind, not per person. One rg_cpf upload (e.g. the instituidor's) marks 'Documento com foto e CPF' ok for every dependent. One certidão de casamento (certidoes_familia) also marks every child's 'Certidão de nascimento' ok. residencia works the same way. So faltam can say complete while documents are missing."},
+      {"endpoint": "POST /api/casos/{id}/pensao/enviar", "issue": "The recipient comes from the request body (b.email), so any address can be emailed. The content is fixed and it is limited to 1 send per case every 2 min. The managed-email playbook wants no request-supplied recipient, or at least a check against the client or dependents. The response has no email_id (only enviado_para)."},
+      {"endpoint": "POST /api/casos/{id}/pensao/obito/{doc}/ler", "issue": "The AI returns filhos[].idade (e.g. 10 and 5 anos) but it is thrown away. The dependents are created with an empty nascimento, so duration says 'informe o nascimento'. You could keep it as a hint. Also, _motor_limite_leitura counts the attempt toward the 40/day limit even when the read fails (PO-02)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PensaoExtras error placement", "issue": "pen-erro is rendered at the very bottom of pen-extras, after the pedido and carta blocks. A PO-02 error after uploading the certidão appeared at y=3109 while the upload button was at y=584 (pedido expanded), so the user sees nothing happen. Show the error inside each slot (obito / carta). Reference: PensaoExtras.tsx:115", "testID": "pen-erro", "priority": "MEDIUM"},
+      {"component": "PensaoExtras ler failure", "issue": "When the read fails, carregar() is not called (only on success, line 32). The newly uploaded certidão does not appear in the list with 'Ler · 1 crédito' until the screen reloads. Reference: PensaoExtras.tsx:30-34,64", "testID": "pen-obito-enviar", "priority": "LOW"},
+      {"component": "Carta 429", "issue": "The 2nd send within 2 min clears the previous success message (pen-carta-ok) and only shows the error at the bottom. Reference: PensaoExtras.tsx:38", "testID": "pen-carta-email-enviar", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tempo > Pensão > PensaoExtras", "issues": ["WhatsApp button: white text on #25D366 has a contrast of about 2:1, which fails WCAG AA. Use a darker green (e.g. #128C7E or #075E54) or dark text.", "Pedido list: every missing item shows its own row of 3 buttons (Câmera/Galeria/PDF). With 3 dependents that is 13 items and about 39 buttons, a very long list. Use a single 'Enviar' button that opens the picker, or compact buttons.", "The read summary appears twice: in the file row (a.resumo, in a narrow column that wraps to about 10 lines) and in pen-obito-aviso right below.", "On first load the pedido header briefly has no 'faltam N' tag until /pedido returns. This is acceptable."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter377_pensao_obito_pedido_carta.py", "/app/backend/tests/test_iter377_pensao_pf.py", "/app/backend/tests/ui_setup_iter377.py", "/app/test_reports/pytest/pytest_iter377.xml"],
+  "action_items": [
+    "HIGH: Fix PF kind mapping in _pensao_docs and the pedido: certidoes_familia uploaded by PF must count (keep the literal kind in the $in, or map the upload to certidao_casamento/certidao_nascimento). Map laudos to laudo for the query (or don't remap on upload). Also accept PF kinds rg/cpf/cnh for rg_cpf and comprovante/comprovante_residencia for residencia.",
+    "Pedido 'ok' per person: shared kinds (rg_cpf, certidoes_familia, residencia) make every dependent look complete after one upload. Track the doc per dependent, or at least count how many files of that kind exist compared with how many are needed.",
+    "PensaoExtras: show errors next to the action that caused them (obito slot / carta slot) instead of at the bottom. Call carregar() also when the read fails, so the uploaded file shows.",
+    "WhatsApp button contrast: use a darker green or dark text.",
+    "Optional: pensao_enviar could limit the recipient to the client's or a dependent's email, and return email_id. You could also use filhos[].idade from the certidão as a hint."
+  ],
+  "critical_code_review_comments": [
+    "pensao_obito_ler only fills empty fields, dedupes by lowercase name, caps at 12, ignores future óbito dates, and caches leitura_obito on the doc so it is not charged again. This works.",
+    "whats() on web calls window.open after an await. iOS Safari and popup blockers may block it because it is no longer inside the user gesture. Consider opening the window synchronously and then setting its location, or using Linking.openURL.",
+    "server.py is about 30.8k lines in one file. That is far over the 700-line guideline.",
+    "No deprecated Expo packages in PensaoExtras (uses expo-document-picker via EnviarDoc)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "17/19 (89%): office 15/15, PF pedido 2/4", "frontend": "~90%: all requested flows work; 1 medium UX bug (error placement)"},
+  "seed_data_creation": "TEST_i377 client and cases (office of test_owner_desat), TEST_i377ui client and case, and minted TEST_ PF users. All were deleted by their own ids (clean script plus fixtures). A leftover check found 0. motor_leituras usage rows (about 3) from the AI reads remain, because they are logs.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run the pytest files with -n 0, because class-level xdist loadscope splits the module fixture. UI: python ui_setup_iter377.py setup, put localStorage inss_facil_token = JSON.stringify(token), open /periodos?caso=<id>, click per-extras if pen-extras is absent. Upload with page.expect_file_chooser on pen-obito-enviar-foto (EnviarDoc testIDs get -camera/-foto/-pdf suffixes). The certidão PNG generator is certidao_png() in test_iter377_pensao_obito_pedido_carta.py (the AI reads it reliably). Stub window.open via add_init_script to capture the wa.me URL.",
+  "rca_of_issue": "PF pedido items never turn ok because of a kind mismatch between upload and query: upload_document saves the literal form kind, _TEMPO_KIND_PF renames laudos to laudo, and _pensao_docs expands certidoes_familia to only the two certidão kinds."
+}

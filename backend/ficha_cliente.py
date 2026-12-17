@@ -18,6 +18,10 @@ CHECKLIST = [
     ("cadunico", "Folha resumo do CadÚnico (BPC)", False, "account-group-outline"),
     ("renda", "Comprovantes de renda da família (BPC)", False, "cash-multiple"),
     ("receitas", "Receitas e notas de gastos com saúde (BPC)", False, "pill"),
+    ("certidao_obito", "Certidão de óbito (pensão)", False, "file-cross-outline"),
+    ("certidoes_familia", "Certidões de casamento e nascimento (pensão)", False, "account-heart-outline"),
+    ("uniao_estavel", "Provas de união estável (pensão)", False, "ring"),
+    ("dependencia", "Provas de dependência econômica (pensão)", False, "hand-heart-outline"),
 ]
 KINDS = {k for k, *_ in CHECKLIST}
 

@@ -1,4 +1,5 @@
 import { Dica } from "@/src/components/ui/Dica";
+import { PensaoExtras } from "@/src/components/PensaoExtras";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -219,6 +220,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           <Pressable onPress={relatorioPen} disabled={busy} testID="per-pen-relatorio" accessibilityRole="button" style={[s.ac, s.acPrim]}>
             <Text style={[s.acT, { color: colors.onBrandPrimary }]}>📄 Relatório da pensão (PDF)</Text>
           </Pressable>
+          <PensaoExtras casoId={casoId} versao={JSON.stringify(pn)} onAplicado={(x) => { setD(x); setNasc(br(x.nascimento)); setPen({ obito: br(x.pensao?.obito || ""), nome: x.pensao?.nome || "", valor: x.pensao?.valor_aposentadoria ? String(x.pensao.valor_aposentadoria).replace(".", ",") : "" }); }} />
         </>) : null}
       </View>
       <View style={s.dados} testID="per-incapacidade">
