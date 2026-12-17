@@ -1,6 +1,7 @@
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Stack, router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
@@ -40,8 +41,9 @@ export default function SaudeBase() {
   if (d === false) return <View style={s.center}><Text style={s.p}>Não foi possível abrir a saúde da base.</Text></View>;
   const c = d.contagem;
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="saude-base">
-      <Stack.Screen options={{ title: "Saúde da base" }} />
+    <View style={s.root}>
+      <ScreenHeader title="Saúde da base" />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="saude-base">
       <View style={[s.card, { borderColor: d.resumo.confere ? colors.success : colors.error }]} testID="saude-resumo">
         <Text style={s.h}>{d.resumo.confere ? "A base confere" : "A base tem divergências bloqueantes"}</Text>
         <Text style={s.p}>Versão {d.versao} · modo {d.modo === "producao" ? "produção" : "construção"} · trava {d.trava}</Text>
@@ -102,7 +104,8 @@ export default function SaudeBase() {
 
       {d.arquivos?.length ? <Text style={s.h2}>Planilhas enviadas</Text> : null}
       {d.arquivos?.map((a: any) => <Text key={a.sha256 + a.em} style={s.p}>• {a.nome} ({a.tipo}) · {new Date(a.em).toLocaleString("pt-BR")} · {a.por}{a.ativo ? " · em uso" : ""}</Text>)}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

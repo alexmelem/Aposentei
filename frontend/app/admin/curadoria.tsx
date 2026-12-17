@@ -1,6 +1,7 @@
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { AnaliseItem } from "@/src/components/admin/AnaliseItem";
@@ -29,8 +30,9 @@ export default function Curadoria() {
   const b = busca.trim().toLowerCase();
   const itens = d ? d.itens.filter((x: any) => !b || x.codigo.toLowerCase().includes(b) || String(x.titulo || "").toLowerCase().includes(b)) : [];
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="curadoria" keyboardShouldPersistTaps="handled">
-      <Stack.Screen options={{ title: "Curadoria: avaliar e autorizar" }} />
+    <View style={s.root}>
+      <ScreenHeader title="Curadoria: avaliar e autorizar" />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="curadoria" keyboardShouldPersistTaps="handled">
       <View style={s.card}>
         <Text style={s.h}>Avalie, corrija e autorize</Text>
         <Text style={s.p}>Corrija o que estiver pendente e salve. Para aprovar ou recusar, informe o curador responsável e o parecer: a autorização fica registrada no histórico do item.</Text>
@@ -50,7 +52,8 @@ export default function Curadoria() {
       <TextInput testID="curadoria-busca" value={busca} onChangeText={setBusca} placeholder="Buscar por código ou título" placeholderTextColor={colors.muted} style={s.input} />
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.p}>Não foi possível abrir a curadoria.</Text>
         : itens.length ? itens.map((x: any) => <Item key={`${x.tipo}-${x.codigo}`} x={x} onDone={load} atos={d.atos || {}} />) : <Text style={s.p} testID="curadoria-vazio">Nada pendente aqui.</Text>}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

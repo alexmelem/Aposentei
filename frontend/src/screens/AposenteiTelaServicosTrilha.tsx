@@ -4112,6 +4112,7 @@ export function AposenteiTelaServicosTrilha({
     <View style={styles.root} testID="aposentei-tela-servicos-trilha">
       <ScreenHeader
         title="APOSENTEI! · Serviços"
+        noBack={!router.canGoBack()}
         acao={{
           texto: "Escritório",
           icone: "briefcase-outline",

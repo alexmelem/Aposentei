@@ -1,0 +1,26 @@
+{
+  "summary": "Frontend retest of the iteration 325 fixes: graphite header #4A5462 with a gold line #E2C878. All requested items PASS at 390px and 1920px. (1) /periodos, /salarios and /painel-caso now use ScreenHeader: rgb(74,84,98), border-bottom rgb(226,200,120) 3px, white title, 67px tall, header-back 48x48. Opened by direct link and after a reload, header-back goes to '/' with no GO_BACK error. With in-app history (/painel-caso -> 'abrir' -> /periodos?caso=meu-caso), back returns to /painel-caso. (2) /admin header: graphite with gold line. Title 'Painel da equipe' is rgb(255,255,255), the email equipe@inssfacil.com is rgb(226,200,120), and the switch-profile and logout icons are white and 48x48. admin-switch-profile goes to /choose-profile. admin-logout goes to /pin and clears the token. (3) /admin/curadoria, /admin/qualidade-ia, /admin/base-curada and /admin/textos-servicos each have a ScreenHeader with the right title. The content scrolls (scrollTop moves, the header stays at the top) and the header-back fallback goes to /admin. Opening these screens from the /admin 'Mais' items and tapping back returns to /admin. Back from base-curada -> curadoria returns to base-curada. No console errors and no pageerrors. The only console messages are the known expo-notifications web warnings. One minor issue found outside the requested scope: the consumer Início tab shows a back arrow that does nothing at the root.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AposenteiTelaServicosTrilha header (consumer Início tab, '/')", "issue": "ScreenHeader is rendered without noBack, so the home tab root shows an arrow-left (header-back). Tapping it does nothing: it calls router.replace('/(tabs)') while already on '/'. It should show the logo (noBack) on this root tab. Reference: /app/frontend/src/screens/AposenteiTelaServicosTrilha.tsx:4113", "testID": "header-back", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin (390px)", "issues": ["The title 'Painel da equipe' wraps to 2 lines, so the header is 109px tall on mobile (77px on desktop). Consider numberOfLines={1} or a smaller font.", "admin-logout has no accessibilityLabel (admin-switch-profile has 'Trocar perfil')."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter326/setup_iter326.py"],
+  "action_items": [
+    "Optional: pass noBack to the ScreenHeader in AposenteiTelaServicosTrilha when it is shown as the consumer home tab, so there is no dead back arrow.",
+    "Optional: add accessibilityLabel='Sair' to admin-logout, and keep the /admin title on one line at 390px."
+  ],
+  "critical_code_review_comments": [],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% of requested checks"},
+  "seed_data_creation": "Created a TEST_ consumer 'TEST_ Cabecalho Grafite' (user_fba0104b9c44, perfil consumidor) and deleted it at the end by user_id. Admin sessions were created through /api/auth/login. Did not touch the demo account.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python /app/test_reports/scripts_iter326/setup_iter326.py (then POST /api/me/perfil-inicial {perfil:'consumidor'} for the consumer, or it lands on /perfil-inicial). Cleanup: same script with the 'cleanup' argument. Inject 'inss_facil_token' and 'inss_facil_user' into localStorage. The admin lands on /choose-profile; click 'Equipe de Suporte Administrativo'. The Stack keeps earlier screens mounted, so use '[data-testid=\"header-back\"]:visible'. The admin-open-* items are under admin-group-mais. The curadoria entry is saude-curadoria on /admin/base-curada. admin-logout revokes the session, so log in again afterwards."
+}

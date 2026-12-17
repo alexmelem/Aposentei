@@ -1,6 +1,7 @@
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Stack, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { MargemIA } from "@/src/components/admin/MargemIA";
@@ -17,8 +18,9 @@ export default function QualidadeIA() {
   }, [dias]);
   useFocusEffect(load);
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="qualidade-ia">
-      <Stack.Screen options={{ title: "Qualidade da IA" }} />
+    <View style={s.root}>
+      <ScreenHeader title="Qualidade da IA" />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="qualidade-ia">
       <View style={s.card}>
         <Text style={s.h}>Quem escreveu cada documento</Text>
         <Text style={s.p}>Cada peça, relatório e documento guarda a IA que escreveu o texto. “Reserva” indica que a primeira IA falhou e outra assumiu. Use para comparar a qualidade entre os modelos.</Text>
@@ -55,7 +57,8 @@ export default function QualidadeIA() {
           )) : <Text style={s.p}>Nenhum documento no período.</Text>}
         </View>
       </>)}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

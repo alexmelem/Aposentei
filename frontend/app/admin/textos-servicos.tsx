@@ -1,6 +1,7 @@
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { Stack, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -21,8 +22,9 @@ export default function TextosServicos() {
   const b = busca.trim().toLowerCase();
   const itens = d ? d.itens.filter((x: any) => !b || x.slug.includes(b) || x.atual.nome.toLowerCase().includes(b)) : [];
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="textos-servicos" keyboardShouldPersistTaps="handled">
-      <Stack.Screen options={{ title: "Textos dos serviços" }} />
+    <View style={s.root}>
+      <ScreenHeader title="Textos dos serviços" />
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={s.body} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="textos-servicos" keyboardShouldPersistTaps="handled">
       <View style={s.card}>
         <Text style={s.h}>Edite e aprove os textos</Text>
         <Text style={s.p}>Cada serviço tem título, descrição, vantagem do plano e o resultado para o cliente e para o profissional. Salve como rascunho para revisar; ao aprovar, o texto aparece no app e na página web na hora, com o seu nome registrado.</Text>
@@ -37,7 +39,8 @@ export default function TextosServicos() {
       <TextInput testID="textos-busca" value={busca} onChangeText={setBusca} placeholder="Buscar serviço" placeholderTextColor={colors.muted} style={s.input} />
       {d === null ? <ActivityIndicator color={colors.brandPrimary} /> : d === false ? <Text style={s.p}>Não foi possível abrir os textos.</Text>
         : itens.length ? itens.map((x: any) => <Item key={`${perfil}-${x.slug}`} perfil={perfil} x={x} onDone={load} />) : <Text style={s.p}>Nenhum serviço encontrado.</Text>}
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 

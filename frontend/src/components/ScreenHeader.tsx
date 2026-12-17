@@ -18,13 +18,13 @@ export function ScreenHeader({ title, onBack, noBack = false, acao }: { title: s
       <StatusBar style="light" />
       {noBack ? <LogoMark size={30} /> : (
         <Pressable testID="header-back" onPress={back} style={styles.icone} hitSlop={10} accessibilityRole="button" accessibilityLabel="Voltar">
-          <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onBrandPrimary} />
+          <MaterialCommunityIcons name="arrow-left" size={28} color={colors.onHeader} />
         </Pressable>
       )}
       <Text style={styles.title} numberOfLines={1} accessibilityRole="header">{title}</Text>
       {acao ? (
         <Pressable testID={acao.testID} onPress={acao.onPress} style={styles.icone} accessibilityRole="button" accessibilityLabel={acao.texto} hitSlop={6}>
-          <MaterialCommunityIcons name={acao.icone as any} size={26} color={colors.onBrandPrimary} />
+          <MaterialCommunityIcons name={acao.icone as any} size={26} color={colors.onHeader} />
         </Pressable>
       ) : null}
     </View>
@@ -32,7 +32,7 @@ export function ScreenHeader({ title, onBack, noBack = false, acao }: { title: s
 }
 
 const styles = StyleSheet.create({
-  wrap: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 60, paddingHorizontal: spacing.md, paddingBottom: spacing.xs, backgroundColor: colors.brandPrimary },
+  wrap: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 60, paddingHorizontal: spacing.md, paddingBottom: spacing.xs, backgroundColor: colors.header, borderBottomWidth: 3, borderBottomColor: colors.headerAccent },
   icone: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
-  title: { flex: 1, fontSize: 20, fontWeight: "800", color: colors.onBrandPrimary },
+  title: { flex: 1, fontSize: 20, fontWeight: "800", color: colors.onHeader },
 });

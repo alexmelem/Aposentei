@@ -1,3 +1,4 @@
+import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -25,11 +26,8 @@ export default function PainelCaso() {
   useEffect(() => { api<Painel>(`/casos/${encodeURIComponent(id)}/painel`).then(setD).catch((e) => setErro(String(e?.message || e))); }, [id]);
   const ir = (p: string) => router.push({ pathname: p, params: { caso: id } } as never);
   return (
-    <View style={[s.tela, { paddingTop: insets.top }]}>
-      <View style={s.topo}>
-        <Pressable onPress={() => router.back()} style={s.voltar} accessibilityRole="button" accessibilityLabel="Voltar" testID="painel-voltar"><Text style={s.voltarT}>←</Text></Pressable>
-        <Text style={s.t}>Painel do caso</Text>
-      </View>
+    <View style={s.tela}>
+      <ScreenHeader title="Painel do caso" />
       <ScrollView contentContainerStyle={[s.wrap, { paddingBottom: insets.bottom + spacing.xl }]}>
         {!d ? (erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />) : (
           <>
@@ -87,10 +85,6 @@ export default function PainelCaso() {
 
 const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  topo: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, minHeight: 56, backgroundColor: colors.brandPrimary },
-  voltar: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
-  voltarT: { fontSize: fontSize.xl, color: colors.onBrandPrimary, fontWeight: "800" },
-  t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onBrandPrimary },
   wrap: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 960, alignSelf: "center" },
   linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   cardLinha: { flexGrow: 1, flexBasis: 280 },

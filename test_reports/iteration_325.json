@@ -1,0 +1,35 @@
+{
+  "summary": "Tested only the frontend, checking the new graphite header (#4A5462 with a 3px gold bottom line #E2C878). I read the computed styles of every full-width bar at the top of the screen on about 75 routes. Accounts used: a TEST_ consumer (created and then deleted), the office owner test_owner_desat and the admin (equipe@inssfacil.com). Widths 390px and 1920px. On every screen that has a ScreenHeader, the header is rgb(74,84,98) with border-bottom rgb(226,200,120) 3px and a white title rgb(255,255,255). That is a contrast of about 7.7:1, which passes AAA. The same holds on /periodos, /salarios and /painel-caso (56px, while ScreenHeader is 67px) and on the /documentos tab (60px). No screen uses navy #24396B as its top bar. The only navy elements found are a status card on /notifications at y=83 and buttons or chips, which is intended. The ScreenHeader back button (header-back, 48x48) works: with no history it falls back to '/'. No JS errors or pageerrors. The only console errors are 4xx responses from the backend, which are unrelated to the header (made-up slugs and tokens, 403 for an office without a plan). Two issues found: (1) the back arrow on /periodos, /salarios and /painel-caso does nothing when the screen was opened directly by link or after a reload (GO_BACK not handled); (2) 4 admin screens and /admin itself have no colored top bar.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "periodos / salarios / painel-caso back button", "issue": "onPress={() => router.back()} has no fallback. When the screen is opened directly or after a reload there is no history, so the tap does nothing and the console shows 'The action GO_BACK was not handled by any navigator'. The user gets stuck. ScreenHeader already handles this (canGoBack ? back : replace('/(tabs)' or '/admin')). Reference: app/periodos.tsx:17, app/salarios.tsx:17, app/painel-caso.tsx:32", "testID": "periodos-voltar, salarios-voltar, painel-voltar", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "admin/curadoria, admin/qualidade-ia, admin/base-curada, admin/textos-servicos", "issues": ["These screens only use <Stack.Screen options={{ title }} />, but the root Stack has headerShown:false, so they show no header at all: no graphite bar, no title and no back button. This existed before this change, but it means 'header on every screen' is not true for them. Use <ScreenHeader title=... /> instead. Reference: app/admin/curadoria.tsx:33, qualidade-ia.tsx:21, base-curada.tsx:44, textos-servicos.tsx:25"]},
+      {"screen": "/admin (panel home)", "issues": ["The header (styles.header, app/admin/index.tsx:374) has no backgroundColor, so it is white with no gold line. That is inconsistent with the other screens if the intent was 'all screens'. It may be on purpose; please confirm."]},
+      {"screen": "periodos / salarios / painel-caso", "issues": ["The bar is 56px with a text arrow '←', while ScreenHeader is 67px with the MaterialCommunityIcons arrow-left icon. The size and icon differ slightly between screens; consider using ScreenHeader."]},
+      {"screen": "/ppp, /profile, /trilha, /(auth)/pin, /convite/[token], /consentimento-ia", "issues": ["No colored top bar (content starts straight away). This existed before and is not navy, so it is not a regression; listed for completeness."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/scripts_iter325/setup_iter325.py"],
+  "action_items": [
+    "In periodos.tsx, salarios.tsx and painel-caso.tsx, change the back button to the same pattern ScreenHeader uses: router.canGoBack() ? router.back() : router.replace('/(tabs)'). Better still, use <ScreenHeader title=... /> to keep the bar the same height and icon.",
+    "Add <ScreenHeader> to admin/curadoria, admin/qualidade-ia, admin/base-curada and admin/textos-servicos (Stack.Screen title has no effect because headerShown is false).",
+    "Optional: decide whether the /admin home bar should also use colors.header with the gold line."
+  ],
+  "critical_code_review_comments": [
+    "theme.ts: the header, onHeader and headerAccent keys are correct, and ScreenHeader uses colors.header, colors.headerAccent and colors.onHeader on its icons and title.",
+    "No hard-coded #24396B was found in any .tsx file; navy only comes from brand/brandPrimary on buttons, chips and cards, as intended.",
+    "The theme comment says the header matches the reports ('igual aos relatórios'), but reportHeader is still #2340A8 (blue) in RelatorioTopo. Fine if that is on purpose."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "95% (header color, border and title correct on all screens that have a bar; 1 back-button bug on 3 custom screens; 4 admin screens have no header)"},
+  "seed_data_creation": "Created a TEST_ consumer through /api/auth/pin/criar-conta (private-ack and IA consent given for that TEST user only) and deleted it at the end by user_id. The demo account revisao@aposentei.com was NOT changed (it falls into /consentimento-ia and was not accepted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Fast login on web: set localStorage 'inss_facil_token' = JSON.stringify(token) and 'inss_facil_user' = JSON.stringify(user). The admin falls into /choose-profile; click 'Equipe de Suporte Administrativo'. The demo account has no IA consent, so it redirects to /consentimento-ia. Use a TEST_ consumer (setup_iter325.py).",
+  "rca_of_issue": "Back button on periodos/salarios/painel-caso: it calls router.back() directly without checking canGoBack(). On a direct link or reload the stack holds a single route, so GO_BACK is ignored. Reproduce: open /periodos directly and tap ←; the URL stays /periodos."
+}

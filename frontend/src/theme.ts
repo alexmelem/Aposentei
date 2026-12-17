@@ -28,6 +28,10 @@ const light = {
   brandTertiary: "#E3EEF0",
   onBrandTertiary: "#1E3F5C",
   accent: "#E9B23C",
+  // Topo das telas: grafite suave com filete dourado, nos tons do logo (igual aos relatórios)
+  header: "#4A5462",
+  onHeader: "#FFFFFF",
+  headerAccent: "#E2C878",
   onAccent: "#1C1F23",
 
   // Degradê suave do destaque (usado só em pequenos detalhes)

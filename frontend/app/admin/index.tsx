@@ -233,11 +233,11 @@ export default function AdminHome() {
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
         <Logo size={44} showText={false} />
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Painel da equipe</Text>
-          <Text style={styles.sub}>{user?.email}</Text>
+          <Text style={styles.title} numberOfLines={1}>Painel da equipe</Text>
+          <Text style={styles.hSub}>{user?.email}</Text>
         </View>
-        <Pressable testID="admin-switch-profile" onPress={() => router.push("/choose-profile" as any)} style={styles.iconBtn} accessibilityLabel="Trocar perfil"><MaterialCommunityIcons name="account-switch" size={26} color={colors.brandPrimary} /></Pressable>
-        <Pressable testID="admin-logout" onPress={signOut} style={styles.iconBtn}><MaterialCommunityIcons name="logout" size={26} color={colors.error} /></Pressable>
+        <Pressable testID="admin-switch-profile" onPress={() => router.push("/choose-profile" as any)} style={styles.iconBtn} accessibilityLabel="Trocar perfil"><MaterialCommunityIcons name="account-switch" size={26} color={colors.onHeader} /></Pressable>
+        <Pressable testID="admin-logout" onPress={signOut} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Sair"><MaterialCommunityIcons name="logout" size={26} color={colors.onHeader} /></Pressable>
       </View>
       <View style={styles.tabsRow}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingHorizontal: spacing.md, alignItems: "center", flexGrow: wide ? 1 : 0 }}>
@@ -371,8 +371,9 @@ const styles = StyleSheet.create({
   doneBtn: { flexDirection: "row", gap: 6, alignItems: "center", minHeight: 44, alignSelf: "flex-start" },
   doneBtnText: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
   root: { flex: 1, backgroundColor: colors.surface },
-  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
-  title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.md, paddingBottom: spacing.sm, backgroundColor: colors.header, borderBottomWidth: 3, borderBottomColor: colors.headerAccent },
+  title: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onHeader },
+  hSub: { fontSize: fontSize.sm, color: colors.headerAccent },
   sub: { fontSize: fontSize.sm, color: colors.muted },
   iconBtn: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   tabsRow: { minHeight: 56, justifyContent: "center", borderBottomWidth: 1, borderBottomColor: colors.border },
