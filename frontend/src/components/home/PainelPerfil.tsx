@@ -5,12 +5,14 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ListRow } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { CatalogoServicos } from "@/src/components/office/CatalogoServicos";
+import { guardarPendente } from "@/src/components/office/CasosTrilha";
 
 type Kind = "contabil" | "empresa" | "escritorio";
 const TXT = {
-  escritorio: { h: "Ferramentas do escritório", sem: "Crie o espaço do escritório para cadastrar clientes e usar os serviços." },
-  contabil: { h: "Ferramentas contábeis", sem: "Crie o espaço da sua contabilidade para usar as ferramentas e cadastrar clientes." },
-  empresa: { h: "Serviços para a sua empresa", sem: "Crie o espaço da empresa para contratar os serviços com o CNPJ." },
+  escritorio: { h: "Serviços", sem: "Crie o espaço do escritório para cadastrar clientes e usar os serviços." },
+  contabil: { h: "Serviços", sem: "Crie o espaço da sua contabilidade para usar as ferramentas e cadastrar clientes." },
+  empresa: { h: "Serviços", sem: "Crie o espaço da empresa para contratar os serviços com o CNPJ." },
 };
 
 /** Início do contador (ferramentas, créditos e clientes) e da empresa (serviços), sempre do espaço ativo da sessão. */
@@ -71,7 +73,6 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
       <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>{st.nome}</Text><Text style={s.sub}>As ferramentas {kind === "contabil" ? "contábeis" : kind === "escritorio" ? "do escritório" : "da empresa"} abrem no site do Aposentei!, pelo navegador do computador ou do celular, com a mesma conta.</Text></View>
     </View>
   );
-  const abrir = (x: any) => router.push(x.pode ? ({ pathname: "/espaco-servico/[slug]", params: { slug: x.slug } } as any) : "/escritorio");
   return (
     <View style={{ gap: spacing.xl }} testID={`painel-${kind}`}>
       <View style={s.topo}>
@@ -87,20 +88,8 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
       </Pressable> : null}
       <View testID="painel-servicos">
         <Text style={s.h2}>{TXT[kind].h}</Text>
-        <View style={s.grid}>
-          {st.servicos.map((x) => (
-            <Pressable key={x.slug} testID={`painel-servico-${x.slug}`} onPress={() => abrir(x)} accessibilityRole="button" accessibilityLabel={x.pode ? x.nome : `${x.nome}. Travado: ${x.texto || ""}`}
-              style={({ pressed }) => [s.tile, !x.pode && { borderStyle: "dashed" }, pressed && { borderColor: colors.brandPrimary }]}>
-              <MaterialCommunityIcons name={x.pode ? "briefcase-check-outline" : "lock-outline"} size={24} color={colors.brandPrimary} />
-              <Text style={s.tileT}>{x.nome}</Text>
-              {!x.pode && x.texto ? <Text style={[s.sub, { color: colors.onSurface }]}>{x.texto.replace(/ Quer abrir esse espaço agora\?/, "")}</Text> : null}
-            </Pressable>
-          ))}
-        </View>
-        {!st.servicos.length ? <Text style={s.sub}>Nenhum serviço disponível neste espaço.</Text> : null}
-        <ListRow testID="painel-outros-perfis" title="Serviços dos outros perfis" sub="Use no mesmo espaço, sem criar outra empresa ou escritório" onPress={() => router.push("/escritorio")} />
-        {kind === "contabil" ? <ListRow testID="painel-ler-cnis" title="Ler CNIS e PPP" sub="Leitura dos documentos dos clientes" onPress={() => router.push("/office-tools" as any)} />
-          : <ListRow testID="painel-empresa-ppp" title="Guia de orientação da empresa" sub="Perguntas sobre exposição, PPP e laudos" onPress={() => router.push("/office-empresa" as any)} />}
+        <Text style={[s.sub, { marginBottom: spacing.sm }]}>Mesma organização da aba Serviços do escritório. Toque no serviço e escolha o cliente.</Text>
+        <CatalogoServicos kind={kind} idPrefixo="painel" onTocar={(sv) => { guardarPendente(sv); router.push({ pathname: "/escritorio", params: { aba: "Serviços", tipo: sv.tipo } } as any); }} />
       </View>
 
       {kind === "contabil" ? <View testID="painel-clientes">

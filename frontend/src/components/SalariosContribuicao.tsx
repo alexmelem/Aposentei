@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
-import { CnisAnexo } from "@/src/components/CnisAnexo";
+import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 
 type It = { sid: string; competencia: string; valor: number; empresa: string; vinculo: string; origem: string; documento: string; pagina: string; lote: string; ajustado: boolean; desconsiderar: boolean };
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
@@ -129,7 +129,6 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
 
   return (
     <View style={s.wrap} testID="salarios">
-      <CnisAnexo casoId={casoId} alvo="salarios" onAplicado={setD} aplicarSalarios={() => rodar(post("/importar-cnis"), (x) => `${x.importados || 0} salários trazidos do CNIS; os lançados à mão foram mantidos.`)} />
       <Text style={s.h}>Como deseja informar os salários de contribuição?</Text>
       {op(aba, (t) => { setAba(t as "mes" | "lote"); setPainel(t === "lote" ? "lote" : ""); }, [["mes", "Por competência (mês a mês)"], ["lote", "Lançar em lote / colar planilha ou CNIS"]], "sal-aba")}
       <Text style={s.lab}>Regra da aposentadoria ou do pedido</Text>
@@ -358,6 +357,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
         ))}
       </View>
       <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>
+      <AutoDocsTempo casoId={casoId} texto="Anexe cada documento no seu espaço. O CNIS já traz os salários mês a mês; os demais ajustam os vínculos usados na média." onAplicado={() => rodar(api<Dados>(url), () => "Documento aplicado: salários e vínculos atualizados.")} />
       <Text style={s.aviso}>Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS.</Text>
     </View>
   );

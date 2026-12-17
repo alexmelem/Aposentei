@@ -7,10 +7,12 @@ import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
-type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; idx_especial: Record<string, Record<string, number>> };
+type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; idx_especial: Record<string, Record<string, number>> };
+type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
 const DEF: [string, string][] = [["", "Sem deficiência"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]];
 
+const dataBr = (x: string) => { const t = new Date(x); return isNaN(t.getTime()) ? "" : t.toLocaleDateString("pt-BR"); };
 const br = (iso: string) => (iso ? iso.split("-").reverse().join("/") : "");
 const iso = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
 const mascara = (t: string) => t.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3");
@@ -30,6 +32,8 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [busy, setBusy] = useState(false);
   const [nasc, setNasc] = useState("");
   const [direto, setDireto] = useState("");
+  const [confH, setConfH] = useState("");
+  const [verHist, setVerHist] = useState(false);
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
     api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
@@ -46,6 +50,11 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const restaurar = async (pid = "") => {
     setBusy(true); setErro("");
     try { setD(await api<Dados>(`${url}/restaurar${pid ? `?pid=${encodeURIComponent(pid)}` : ""}`, { method: "POST" })); setSel(""); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+  };
+  const desfazer = async (hid: string) => {
+    if (confH !== hid) { setConfH(hid); return; }
+    setConfH(""); setBusy(true); setErro("");
+    try { setD(await api<Dados>(`${url}/historico/${hid}/desfazer`, { method: "POST" })); setSel(""); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
 
@@ -141,6 +150,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
                 {d.periodos.length === 0 ? <Text style={[s.cel, { padding: spacing.md }, !largo && { maxWidth: 330 }]}>Nenhum período ainda. Use “+ Incluir vínculo” ou anexe o CNIS no autopreenchimento, abaixo.</Text> : null}
                 {d.periodos.map((p, i) => {
                   const doc = p.origem === "documento" && !p.ajustado;
+                  const h = (d.historico || []).find((x) => !x.desfeito && x.pids.includes(p.pid));
                   return (
                     <Pressable key={p.pid} onPress={() => setSel(sel === p.pid ? "" : p.pid)} style={[s.lin, sel === p.pid && s.linSel, p.desconsiderar && { opacity: 0.55 }]} testID={`per-linha-${i + 1}`} accessibilityState={{ selected: sel === p.pid }}>
                       <Text style={[s.cel, { flex: 0.5 }]}>{String(i + 1).padStart(3, "0")}</Text>
@@ -150,6 +160,12 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
                       <Text style={[s.cel, { flex: 1.5 }]}>{TIPOS[p.tipo] || p.tipo}{p.tipo === "especial" ? ` ${p.grau || 25} anos · índice ${String(p.indice).replace(".", ",")}` : ""}{p.deficiencia ? ` · deficiência ${p.deficiencia}` : ""}{p.desconsiderar ? " · desconsiderado" : ""}</Text>
                       <View style={[s.celV, { flex: 2 }]}>
                         <Text style={[s.selo, doc ? s.seloDoc : s.seloMan]}>{doc ? `Documento: ${p.documento || "—"}${p.pagina ? ` pág. ${p.pagina}` : ""}` : "Ajuste manual"}</Text>
+                        {h ? (
+                          <Pressable onPress={() => desfazer(h.hid)} disabled={busy} testID={`per-hist-${i + 1}`} style={s.histLin} accessibilityRole="button" accessibilityLabel={`Desfazer mudança do ${h.documento}`}>
+                            <Text style={s.histT}>Mudado pelo {h.documento} em {dataBr(h.quando)} · </Text>
+                            <Text style={s.link}>{confH === h.hid ? "Toque para confirmar" : "Desfazer"}</Text>
+                          </Pressable>
+                        ) : null}
                         {!doc && d.originais_ids.includes(p.pid) ? <Pressable onPress={() => restaurar(p.pid)} testID={`per-restaurar-${i + 1}`} style={{ minHeight: 44, justifyContent: "center" }}><Text style={s.link}>Restaurar</Text></Pressable> : null}
                       </View>
                     </Pressable>
@@ -170,6 +186,25 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           {cartoes}
         </View>
       )}
+      {d.historico?.length ? (
+        <View style={s.dados} testID="per-historico">
+          <Pressable onPress={() => setVerHist(!verHist)} style={s.histCab} testID="per-historico-abrir" accessibilityRole="button" accessibilityState={{ expanded: verHist }}>
+            <Text style={[s.lab, { flex: 1 }]}>Histórico das mudanças por documento ({d.historico.length})</Text>
+            <Text style={s.link}>{verHist ? "Ocultar" : "Ver"}</Text>
+          </Pressable>
+          {verHist ? d.historico.map((h) => (
+            <View key={h.hid} style={[s.histItem, h.desfeito && s.histDesf]} testID={`per-historico-${h.hid}`}>
+              <Text style={s.lab}>{h.documento} · {dataBr(h.quando)}{h.arquivo && h.arquivo !== h.documento ? ` · ${h.arquivo}` : ""}</Text>
+              <Text style={s.p}>{h.texto}</Text>
+              {h.desfeito ? <Text style={s.tagDesf}>Desfeito</Text> : (
+                <Pressable onPress={() => desfazer(h.hid)} disabled={busy} style={[s.ac, { alignSelf: "flex-start" }]} testID={`per-desfazer-${h.hid}`} accessibilityRole="button">
+                  <Text style={s.acT}>{confH === h.hid ? "Confirmar: desfazer" : "Desfazer esta mudança"}</Text>
+                </Pressable>
+              )}
+            </View>
+          )) : null}
+        </View>
+      ) : null}
       <Modal visible={!!form} transparent animationType="fade" onRequestClose={() => setForm(null)}>
         <View style={s.veu}>
           <ScrollView contentContainerStyle={s.modalC} keyboardShouldPersistTaps="handled">
@@ -280,6 +315,12 @@ const s = StyleSheet.create({
   resultados: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   veu: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)" },
   modalC: { flexGrow: 1, justifyContent: "center", padding: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
+  histLin: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", minHeight: 44, flexShrink: 1, maxWidth: "100%" },
+  histT: { fontSize: 12, color: colors.muted, flexShrink: 1 },
+  histCab: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: spacing.sm },
+  histDesf: { borderWidth: 1, borderStyle: "dashed", borderColor: colors.border, backgroundColor: colors.surface },
+  tagDesf: { alignSelf: "flex-start", fontSize: 12, fontWeight: "800", color: colors.onSurface, paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.warningContainer, overflow: "hidden" },
+  histItem: { gap: 4, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary },
   fechar: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
   tab: { backgroundColor: colors.surface, overflow: "hidden" },
   lin: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderColor: colors.border, minHeight: 52 },
@@ -287,7 +328,7 @@ const s = StyleSheet.create({
   cab: { borderTopWidth: 0, backgroundColor: colors.surfaceSecondary },
   cel: { paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, fontSize: fontSize.sm, color: colors.onSurface },
   celCab: { fontWeight: "800" },
-  celV: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs, paddingHorizontal: spacing.sm },
+  celV: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.xs, paddingHorizontal: spacing.sm, minWidth: 0 },
   selo: { fontSize: 12, fontWeight: "700", paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: 999, overflow: "hidden" },
   seloDoc: { backgroundColor: colors.brandTertiary, color: colors.brandPrimary },
   seloMan: { backgroundColor: colors.warningContainer, color: colors.warning },

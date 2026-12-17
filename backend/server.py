@@ -26841,11 +26841,26 @@ async def _tempo_docs_raw(dc: dict) -> list:
     return [{**r, "k": inv.get(r["kind"], r["kind"])} for r in rows]
 
 
+def _tempo_hist(antes: dict, depois: dict, documento: str, arquivo: str, msgs: list) -> dict:
+    """Guarda no histórico o que o documento mudou (vínculos antes e os pids novos ou alterados), para mostrar no vínculo e poder desfazer."""
+    a = {p["pid"]: p for p in antes.get("periodos") or []}
+    d = {p["pid"]: p for p in depois.get("periodos") or []}
+    mud = [pid for pid, p in d.items() if a.get(pid) != p]
+    velhos = [p for pid, p in a.items() if d.get(pid) != p]
+    alvo_mudou = (antes.get("deficiencia_alvo") or "") != (depois.get("deficiencia_alvo") or "")
+    if not mud and not velhos and not alvo_mudou:
+        return depois
+    h = {"hid": f"h{uuid.uuid4().hex[:8]}", "documento": documento, "arquivo": (arquivo or documento)[:120], "quando": now_utc().isoformat(),
+         "texto": (" ".join(msgs) or f"Períodos incluídos pelo {documento}.")[:600], "pids": mud, "antes": velhos,
+         "alvo_antes": antes.get("deficiencia_alvo") or "" if alvo_mudou else None, "desfeito": False}
+    return {**depois, "historico": ((depois.get("historico") or []) + [h])[-100:]}
+
+
 async def _tempo_salvar(dc: dict, per: dict, feitos: set, user: dict):
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"]},
                                        {"$set": {**{k: per.get(k) for k in ("tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "modo": per.get("modo") or "periodos",
                                                  "periodos": per.get("periodos") or [], "originais": per.get("originais") or [], "docs_aplicados": sorted(feitos),
-                                                 "por": user["user_id"], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
+                                                 "historico": per.get("historico") or [], "por": user["user_id"], "updated_at": now_utc()}, "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
 
 
 async def _tempo_sync(dc: dict, user: dict):
@@ -26879,7 +26894,8 @@ async def _tempo_sync(dc: dict, user: dict):
             usados.add(p["pid"])
             novos.append(p)
         nasc = str(leit.get("nascimento") or "")
-        per = {**per, "periodos": atuais + novos, "originais": (per.get("originais") or []) + novos}
+        per = _tempo_hist(per, {**per, "periodos": atuais + novos, "originais": (per.get("originais") or []) + novos}, "CNIS", "CNIS",
+                          [f"{len(novos)} vínculo(s) incluído(s) pelo CNIS."])
         if not per.get("nascimento") and re.match(r"^\d{2}/\d{2}/\d{4}$", nasc):
             per["nascimento"] = "-".join(reversed(nasc.split("/")))
         if not per.get("sexo") and leit.get("sexo") in ("F", "M"):
@@ -26888,7 +26904,8 @@ async def _tempo_sync(dc: dict, user: dict):
         mudou = True
     for d in await _tempo_docs_raw(dc):
         if d.get("leitura_tempo") and d["doc_id"] not in feitos:
-            per, msgs = _tempo_aplicar(per, d["k"], d["leitura_tempo"])
+            novo, msgs = _tempo_aplicar(per, d["k"], d["leitura_tempo"])
+            per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs)
             feitos.add(d["doc_id"])
             await (db.office_client_docs if d.get("ofc") else db.documents).update_one(
                 {"doc_id": d["doc_id"]}, {"$set": {"leitura_tempo_resumo": (" ".join(msgs) or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos).")[:600]}})
@@ -26936,7 +26953,8 @@ async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, user=Depends(ge
     feitos = set(per.get("docs_aplicados") or [])
     msgs = []
     if doc_id not in feitos:
-        per, msgs = _tempo_aplicar(per, d["k"], lt)
+        novo, msgs = _tempo_aplicar(per, d["k"], lt)
+        per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs)
         feitos.add(doc_id)
         await _tempo_salvar(dc, per, feitos, user)
     resumo = " ".join(msgs) or d.get("leitura_tempo_resumo") or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos)."
@@ -26950,8 +26968,36 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     dc = await _caso_dono(caso_id, user)
     await _tempo_sync(dc, user)
     d = await _per_carregar(dc)
+    hist = [{k: h.get(k) for k in ("hid", "documento", "arquivo", "quando", "texto", "pids", "desfeito")} for h in d.get("historico") or []]
     return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
-            "resumo": _per_resumo(d), "indices": _INDICES}
+            "resumo": _per_resumo(d), "indices": _INDICES, "historico": hist[::-1]}
+
+
+@api.post("/casos/{caso_id}/periodos/historico/{hid}/desfazer")
+async def caso_periodos_desfazer(caso_id: str, hid: str = FPath(..., pattern=r"^h[0-9a-f]{8}$"), user=Depends(get_user)):
+    """Desfaz a mudança de um documento: tira os vínculos que ele criou ou alterou e devolve os de antes (o documento não é aplicado de novo sozinho)."""
+    dc = await _caso_dono(caso_id, user)
+    per = await _per_carregar(dc)
+    hs = per.get("historico") or []
+    h = next((x for x in hs if x.get("hid") == hid), None)
+    if not h:
+        raise HTTPException(status_code=404, detail={"codigo": "TH-01", "texto": "Mudança não encontrada."})
+    if h.get("desfeito"):
+        raise HTTPException(status_code=409, detail={"codigo": "TH-02", "texto": "Esta mudança já foi desfeita."})
+    tira = set(h.get("pids") or [])
+    pos = hs.index(h)
+    dep = next((x for x in hs[pos + 1:] if not x.get("desfeito") and (tira & (set(x.get("pids") or []) | {p["pid"] for p in x.get("antes") or []}))), None)
+    if dep:
+        raise HTTPException(status_code=409, detail={"codigo": "TH-03", "texto": f"Desfaça primeiro a mudança mais nova do {dep.get('documento')}, que alterou os mesmos vínculos."})
+    volta = [p for p in h.get("antes") or [] if p["pid"] not in {q["pid"] for q in per.get("periodos") or [] if q["pid"] not in tira}]
+    ps = sorted([p for p in per.get("periodos") or [] if p["pid"] not in tira] + volta, key=lambda p: (p.get("inicio") or "", p.get("pid")))
+    sets = {"periodos": ps, "historico": [{**x, "desfeito": True, "desfeito_em": now_utc().isoformat()} if x.get("hid") == hid else x for x in hs], "updated_at": now_utc()}
+    if h.get("alvo_antes") is not None:
+        sets["deficiencia_alvo"] = h["alvo_antes"]
+    if h.get("documento") == "CNIS":  # o Restaurar não traz de volta o que o CNIS desfeito incluiu
+        sets["originais"] = [o for o in per.get("originais") or [] if o.get("pid") not in tira]
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": sets})
+    return await caso_periodos(caso_id, user)
 
 
 async def _trilha_simplificada(dc: dict, user: dict, codigo: str) -> dict:

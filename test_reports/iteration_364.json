@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the shared CatalogoServicos on the home page and in the office Serviços tab, plus a retest of the iter363 fixes (backend, and web at 390 and 1280 widths). Backend: 14/14 pass (iter363 suite with the outdated chained test updated, plus new test_iter364_desfazer_dep.py); iter362 regression 10/10 passed earlier in the run. Undoing the older PPP while the newer laudo is active gives 409 TH-03 and changes nothing. Undoing the laudo first and then the PPP restores the single original comum period, and a repeat gives TH-02. After a CNIS undo, originais_ids is empty, Restaurar (Limpar) returns [] and a GET does not re-import. Home: painel-servicos appears after 'Ir ao Escritório'. Tabs painel-tipo-prev/cont/adm (48px tall), the search painel-servicos-busca and the empty state work. Families and card slugs are IDENTICAL to office-tipo-* / office-servico-* for all 3 tipos (prev 6 families, cont 3, adm 2). Tapping a home card opens /escritorio?aba=Serviços&tipo=<tipo> with the right tipo tab selected and office-servico-pendente naming the service. A second card tap replaces the pending service. After choosing the client: peca-administrativa-fiscal opens /espaco-servico/peca-administrativa-fiscal?office&caso, planejamento opens /planejamento?caso, and trilha services open /trilha. Office tab: client first then card opens /trilha; the 'fiscal' search returns 5; the card first, then client flow works; assinatura-digital opens /office-assinaturas. Tempo at 1280: the 'Mudado pelo … · Desfazer' link stays inside the Origem column (box right edge 1015 vs row 1027), is visible and works with 2 taps. The history PPP undo shows the TH-03 message in the UI. The laudo undo followed by the PPP undo gives the original single row. The 'Desfeito' tag is dark #1F1F1F on amber #FFF4DC at opacity 1 (readable). No page errors. No deprecated Expo packages.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CasosTrilha pending service", "issue": "A service tapped on the home page (or in the tab) without picking a client stays pending in the module-level variable after the user leaves /escritorio. It shows again the next time the user opens Serviços (for example via 'Ir ao Escritório'). There is no way to cancel it.", "testID": "office-servico-pendente", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Home painel-servicos", "issues": ["The subtitle 'Mesma organização da aba Serviços do escritório.' is internal-sounding copy that repeats the change request; consider 'Toque no serviço e escolha o cliente.' only"]},
+      {"screen": "Tempo table at 1280", "issues": ["When a row's Origem column has a badge plus the 2-line 'Mudado pelo…' link, the 'Ajuste manual' badge touches or clips the top border of the row. A long employer name (numberOfLines=2) shows a partly clipped third line ('Ltda')"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter364_desfazer_dep.py", "/app/backend/tests/test_iter363_tempo_historico.py", "/app/backend/tests/ui_setup_iter364.py", "/app/test_reports/pytest/pytest_iter364.xml"],
+  "action_items": [
+    "LOW: Clear the pending service when leaving /escritorio (or add a 'cancelar' next to office-servico-pendente) so an old home tap doesn't reappear later.",
+    "LOW: Remove dead code left by the refactor: the unused busca/setBusca state in CasosTrilha.tsx, and in PainelPerfil.tsx the unused 'abrir', the unused styles grid/tile/tileT, and the /espaco/servicos fetch plus st.servicos, which are no longer rendered (wasted request).",
+    "LOW: Simplify the home subtitle copy.",
+    "LOW: Give the Tempo table rows enough height or padding for a badge plus a wrapped history link. Fix the clipped third line of the employer name."
+  ],
+  "critical_code_review_comments": [
+    "PainelPerfil still calls GET /espaco/servicos on every focus but no longer uses the result.",
+    "CatalogoServicos uses tipoInicial only as the initial state. That works because CasosTrilha is keyed by tipoParam, so keep that key.",
+    "The dependency check in caso_periodos_desfazer looks only at newer entries (hs[pos+1:]) by pids and antes-pids. That is correct for the PPP→laudo chain."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter363_tempo_historico.py (TestHistEncadeado updated to the new TH-03 design: older-first now expects 409, then undo newer then older)", "/app/backend/tests/test_iter364_desfazer_dep.py (new)", "/app/backend/tests/ui_setup_iter364.py (new)"],
+  "success_rate": {"backend": "100%", "frontend": "100% of requested flows (1 low UX issue)"},
+  "seed_data_creation": "ui_setup_iter336_apoio.py setup plus a TEST_i364 client and a case with a planted PPP and laudo. All removed via 'ui_setup_iter364.py clean' and 'ui_setup_iter336_apoio.py clean' (verified 0 remaining).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Home services render only after choosing 'Ir ao Escritório' in the same session (sessaoInicio is module-level, so page.goto resets it). Tap inicio-escritorio, then page.go_back(). In /escritorio the tab testIDs are office-tab-Tempo / office-tab-Serviços. In Tempo, pick aba-tempo-cli-<cli>, then aba-tempo-item-<case>. Run: pytest -n 0 tests/test_iter363_tempo_historico.py tests/test_iter364_desfazer_dep.py.",
+  "rca_of_issue": "The iter363 TestHistEncadeado failure in this run came from an outdated test, not a regression: the fix intentionally returns 409 TH-03 for older-first undo, so the test was updated."
+}

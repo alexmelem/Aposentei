@@ -14,7 +14,7 @@ const NOMES: Record<string, string> = { ppp: "PPP (um por empresa)", ltcat: "LTC
 
 /** Autopreenchimento do tempo, recolhido: um espaço por documento (CNIS, PPP, LTCAT, DTS, DTC, CTC, CTPS, laudo), com lâmpada em cada.
  * O documento lido já muda o tempo (normal, especial ou da pessoa com deficiência) e vale para todas as telas do caso. */
-export function AutoDocsTempo({ casoId, onAplicado }: { casoId: string; onAplicado: (periodos: any) => void }) {
+export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; onAplicado: (periodos: any) => void; texto?: string }) {
   const [aberto, setAberto] = useState(false);
   const [l, setL] = useState<Lista | null>(null);
   const [lendo, setLendo] = useState("");
@@ -30,7 +30,7 @@ export function AutoDocsTempo({ casoId, onAplicado }: { casoId: string; onAplica
       setAviso(r.resumo); onAplicado(r.periodos); await carregar();
     } catch (e) { setErro(erroTxt(e)); } finally { setLendo(""); }
   };
-  const cnisEnviado = async () => { setErro(""); try { onAplicado(await api(`${base}/periodos`)); setAviso("CNIS lido: os vínculos entraram no tempo e os salários na Média e rendimentos."); await carregar(); } catch (e) { setErro(erroTxt(e)); } };
+  const cnisEnviado = async () => { setErro(""); try { onAplicado(await api(`${base}/periodos`)); setAviso("CNIS lido: os vínculos entraram no Tempo de contribuição e os salários na Média e rendimentos."); await carregar(); } catch (e) { setErro(erroTxt(e)); } };
 
   return (
     <View style={s.card} testID="autodocs">
@@ -38,7 +38,7 @@ export function AutoDocsTempo({ casoId, onAplicado }: { casoId: string; onAplica
         <MaterialCommunityIcons name="file-document-multiple-outline" size={22} color={colors.brandPrimary} />
         <View style={{ flex: 1 }}>
           <Text style={s.h}>Importar dos documentos (autopreenchimento)</Text>
-          <Text style={s.p}>Anexe cada documento no seu espaço. A leitura já ajusta o tempo e vale para todas as telas do caso.</Text>
+          <Text style={s.p}>{texto || "Anexe cada documento no seu espaço. A leitura já ajusta o tempo e vale para todas as telas do caso."}</Text>
         </View>
         <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={24} color={colors.onSurface} />
       </Pressable>

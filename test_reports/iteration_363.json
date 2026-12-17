@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the 'Histórico das mudanças' undo and the move of AutoDocsTempo to 'Média e rendimentos' (backend plus web at 390 and 1280 widths). Backend: 17/18 new iter363 tests pass and all 10 iter362 regression tests pass. Covered: PPP /ler creates 1 historico entry (documento PPP, 3 pids incl. split and m1, no 'antes' in the response); desfazer restores the single original comum period and sets desfeito=true; a second call gives 409 TH-02; unknown hid gives 404 TH-01; a bad hid gives 422; no auth gives 401/403; another office gets 404; GET /periodos does not reapply. Laudo undo restores deficiencia, def_inicio and deficiencia_alvo. CNIS auto-sync creates a 'CNIS' entry and undo removes its periods. FAILED: chained undo (PPP then laudo, undo PPP and then the laudo) brings the PPP split pieces back. Frontend: the rows changed by a document show 'Mudado pelo PPP em dd/mm/aaaa · Desfazer'. The two-tap flow works ('Toque para confirmar', then the table goes back to the original rows). Tapping the link does not select the row. The 'Histórico das mudanças por documento (n)' card toggles and lists its items, and its two-tap 'Confirmar: desfazer' works and shows 'Desfeito.'. Média tab: the collapsed autodocs card sits at the bottom (only the disclaimer is below it). When opened it shows 8 lamps (cnis, ppp, ltcat, dts, dtc, ctc, ctps, laudos). cnis-salarios is gone. A laudo planted while on the Média tab was applied through the salarios sync and then appeared in the Tempo history. Regression is fine: no 'Todos' chip, the actions are present and Resultados is below the table and history. UI bug: at 1280 the 'Mudado pelo …' text in the origin column is cut off and the 'Desfazer' link is not visible.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{id}/periodos/historico/{hid}/desfazer", "issue": "Chained undo corrupts the data. Steps: PPP splits e1 into 3 pieces, then a laudo marks deficiency on those pieces (laudo.antes = the PPP pieces). Undoing the PPP removes the laudo-modified pieces and restores the pre-PPP e1, which silently drops the laudo's deficiency while the laudo entry is still active. Undoing the laudo after that restores its 'antes', so the PPP's comum/especial/comum pieces come back. Result: [e1 2000-2002 comum, especial 2003-2005, comum 2006-2010] instead of the single original. Test: TestHistEncadeado.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST .../desfazer (CNIS)", "issue": "Undoing the CNIS entry removes its periods but leaves them in casos_periodos.originais (so 'Restaurar' or restore-all can bring them back). It also leaves the CNIS-imported salaries in casos_salarios, so Média still uses the undone CNIS data."},
+      {"endpoint": "POST .../desfazer", "issue": "Manual edits made later (PUT, which keeps the pid) on periods touched by a document are dropped without warning when that document's change is undone."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PeriodosContribuicao origin column", "issue": "At 1280px width the 'Mudado pelo Laudo médico em …' text overflows the column and the action panel cuts it off, so the 'Desfazer' link is not visible. Cause: histLin (row, flexWrap) and histT have no flexShrink/minWidth:0, so the text does not wrap. Fix: add flexShrink:1 to histT, add maxWidth:'100%' or flexShrink:1 to the histLin Pressable, and add minWidth:0 to celV. Reference: PeriodosContribuicao.tsx:164-166,318-319,329", "testID": "per-hist-<n>", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tempo - historico card", "issues": ["Entries marked desfeito use opacity 0.55 on muted text over a grey item, so contrast is low.", "Switching from the Média tab to the Tempo tab resets the client to the first one (the client chosen on Média is not kept)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter363_tempo_historico.py", "/app/backend/tests/test_iter362_tempo_autodocs.py", "/app/test_reports/pytest/pytest_iter363.xml"],
+  "action_items": [
+    "HIGH: Fix chained undo in caso_periodos_desfazer. Return 409 if a newer non-undone history entry touches any of the same pids (pids or antes pids) and tell the user to undo the newer one first. Alternatively, cascade-mark the dependent newer entries. Re-run TestHistEncadeado.",
+    "MEDIUM: Make the 'Mudado pelo … · Desfazer' text wrap inside the origin column at desktop widths (flexShrink/minWidth:0).",
+    "LOW: On CNIS undo, also remove those periods from 'originais', and consider undoing or flagging the CNIS-imported salaries.",
+    "LOW: Make the opacity of undone history items easier to read."
+  ],
+  "critical_code_review_comments": [
+    "_tempo_hist copies the periods correctly (_tempo_aplicar uses dict(p)), so the diff detection is correct.",
+    "desfazer has no dependency check between history entries (the root cause of the HIGH bug).",
+    "historico is limited to 100 entries, and 'antes' is stored inline in the casos_periodos document. That is fine for now."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter363_tempo_historico.py"],
+  "success_rate": {"backend": "96% (27/28 incl. iter362 regression)", "frontend": "92% (all flows work; desktop link clipped)"},
+  "seed_data_creation": "TEST_ office/clients/cases/docs via ui_setup_iter336_apoio.py and ui_setup_iter362_tempo.py, plus planted leitura_tempo (no AI calls). All cleaned.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter336_apoio.py setup, then python tests/ui_setup_iter362_tempo.py setup. Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The value MUST be JSON-stringified, otherwise the app redirects to /pin. Open /escritorio, then office-tab-Tempo, then aba-tempo-cli-<cli>. Média is office-tab-Vínculos, then aba-vinculos-cli-<cli>. GET /salarios also runs _tempo_sync, so planted docs are applied when the Média tab is opened. Run: pytest -n 0 tests/test_iter363_tempo_historico.py. Clean up with both scripts using 'clean'.",
+  "rca_of_issue": "Chained undo: each history entry stores 'antes' (the versions before that document) and 'pids' (what it created or changed). Undoing an older entry A ignores the fact that a newer entry B changed the same pids: A removes B's versions and restores pre-A versions, while B stays active with antes = A's output. Undoing B afterwards re-inserts A's output. Mitigation: before undoing, check for newer active entries whose pids or antes pids overlap and refuse with 409 (or cascade)."
+}
