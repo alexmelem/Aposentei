@@ -4,7 +4,7 @@ import { GestaoCard } from "@/src/components/office/GestaoCard";
 import { EmpresaVisao } from "@/src/components/office/EmpresaVisao";
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -70,6 +70,8 @@ export default function Escritorio() {
   const [inv, setInv] = useState({ email: "", role: "apoio" as string });
   const [cli, setCli] = useState({ name: "", contact: "" });
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [fichaCli, setFichaCli] = useState<string | null>(null);
+  const rolagem = useRef<{ scrollTo: (o: { y: number; animated: boolean }) => void } | null>(null);
   const [busy, setBusy] = useState(false);
   const [cur, setCur] = useState<string | null>(null);
   const [lastCode, setLastCode] = useState<string | null>(null);
@@ -79,6 +81,7 @@ export default function Escritorio() {
   const [proto, setProto] = useState<any>(null);
   const [check, setCheck] = useState<Record<string, boolean>>({});
   const [tab, setTab] = useState<Aba>("Carteira");
+  useEffect(() => { rolagem.current?.scrollTo({ y: 0, animated: false }); }, [tab]);  // cada área abre no topo
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
   const [q, setQ] = useState("");
@@ -159,7 +162,7 @@ export default function Escritorio() {
           </View>
         </View>
       ) : null}
-      <ScrollView contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
+      <ScrollView ref={rolagem as any} contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {msg ? <Text testID="office-msg" style={[styles.t, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         {assento ? (
           <View style={styles.card} testID="office-assento-bloqueado">
@@ -244,7 +247,8 @@ export default function Escritorio() {
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide}
             onNovoCliente={() => { setTab("Clientes"); setNovoCli(true); }} onImportarCnis={() => router.push({ pathname: "/office-tools", params: { office: cur, aba: "leitura" } } as any)}
-            onNovoCaso={() => setTab("Casos")} onVerClientes={() => setTab("Clientes")} onVerCasos={() => setTab("Casos")} /> : null}
+            onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} onNovoCasoCliente={(c) => { setCaseCli(c.client_id); setCaseTitle(`Atendimento de ${c.nome}`); setTab("Casos"); }}
+            onNovoCaso={() => { setCaseCli(null); setCaseTitle(""); setTab("Casos"); }} onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerCasos={() => setTab("Casos")} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
             {d.office?.kind === "escritorio" ? <><FiscalResumo /><NfeGuiada /><AcbrConsole /><FontesTema tema="fiscal" testID="fin-fontes" /></> : null}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
@@ -262,7 +266,7 @@ export default function Escritorio() {
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" && d.office?.kind === "escritorio" ? <><DjenCard /><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
-          {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}`} clients={clients} onCadastrar={() => setNovoCli(true)}
+          {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}-${fichaCli || ""}`} abrirId={fichaCli} clients={clients} onCadastrar={() => setNovoCli(true)}
             podeApagar={d.role !== "apoio"} onMudou={(t) => { setMsg({ ok: !/Não foi/.test(t), t }); load(); }}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
           {tab === "Casos" ? <View style={styles.card} testID="office-cases">
@@ -311,7 +315,7 @@ export default function Escritorio() {
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <QuizPerfil perfil={String(perfilParam || d?.office?.kind || perfilIni || "escritorio")} testID="office-quiz" noEspaco /> : null}
       </ScrollView>
       {d && !faltaEspaco ? <BarraInferior areas={[{ id: "__app", rotulo: "App", icone: "cellphone", testID: "office-tab-app" }, ...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: nome, icone, testID: `office-tab-${ts[0]}` }))]} ativa={atual?.[0]}
-        aoTrocar={(nome) => (nome === "__app" ? router.replace("/(tabs)" as any) : setTab(areas.find(([n]) => n === nome)![2][0]))} /> : null}
+        aoTrocar={(nome) => { setFichaCli(null); if (nome === "__app") router.replace("/(tabs)" as any); else setTab(areas.find(([n]) => n === nome)![2][0]); }} /> : null}
     </View>
   );
 }

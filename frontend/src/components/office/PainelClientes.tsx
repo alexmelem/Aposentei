@@ -13,7 +13,7 @@ const norm = (t?: string) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]
 const FILTROS = ["Todos", "Com pendência", "Sem pendência"] as const;
 
 /** Painel do escritório: todos os clientes com a melhor regra, a data prevista e o que falta em cada caso. */
-export function PainelClientes({ wide, onAbrirCliente, onNovoCaso }: { wide: boolean; onAbrirCliente: () => void; onNovoCaso: () => void }) {
+export function PainelClientes({ wide, onAbrirCliente, onNovoCaso }: { wide: boolean; onAbrirCliente: (id: string) => void; onNovoCaso: (c: { client_id: string; nome: string }) => void }) {
   const [d, setD] = useState<any>(null);
   const [q, setQ] = useState("");
   const [filtro, setFiltro] = useState<(typeof FILTROS)[number]>("Todos");
@@ -43,7 +43,7 @@ export function PainelClientes({ wide, onAbrirCliente, onNovoCaso }: { wide: boo
       <View style={[s.grade, wide && { flexDirection: "row", flexWrap: "wrap" }]}>
         {lista.map((c) => (
           <View key={c.client_id} style={[s.card, wide && { flexBasis: 420, flexGrow: 1, maxWidth: 640 }]} testID={`painel-cliente-${c.client_id}`}>
-            <Pressable onPress={onAbrirCliente} style={s.topo} accessibilityRole="button" testID={`painel-cliente-${c.client_id}-abrir`}>
+            <Pressable onPress={() => onAbrirCliente(c.client_id)} style={s.topo} accessibilityRole="button" testID={`painel-cliente-${c.client_id}-abrir`}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={s.nome} numberOfLines={2}>{c.nome}</Text>
                 <Text style={s.p} numberOfLines={1}>{c.casos.length} caso(s){c.contato ? ` · ${c.contato}` : ""}</Text>
@@ -75,7 +75,7 @@ export function PainelClientes({ wide, onAbrirCliente, onNovoCaso }: { wide: boo
             {!c.casos.length ? (
               <View style={s.row}><MaterialCommunityIcons name="alert-circle-outline" size={18} color={colors.warning} />
                 <Text style={[s.falta, { flex: 1 }]}>Sem caso aberto.</Text>
-                <Pressable onPress={onNovoCaso} style={s.btn} accessibilityRole="button" testID={`painel-cliente-${c.client_id}-novo-caso`}><Text style={s.btnT}>Abrir caso</Text></Pressable>
+                <Pressable onPress={() => onNovoCaso(c)} style={s.btn} accessibilityRole="button" testID={`painel-cliente-${c.client_id}-novo-caso`}><Text style={s.btnT}>Abrir caso</Text></Pressable>
               </View>
             ) : null}
             {c.documentos_faltando.length ? (

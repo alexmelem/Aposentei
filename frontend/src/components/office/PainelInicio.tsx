@@ -6,6 +6,7 @@ import { PainelClientes } from "@/src/components/office/PainelClientes";
 
 type Props = {
   nome?: string; escritorio?: string; clients: any[]; cases: any[]; wide: boolean;
+  onAbrirCliente: (id: string) => void; onNovoCasoCliente: (c: { client_id: string; nome: string }) => void;
   onNovoCliente: () => void; onImportarCnis: () => void; onNovoCaso: () => void; onVerClientes: () => void; onVerCasos: () => void;
 };
 
@@ -16,7 +17,7 @@ const quando = (iso?: string) => {
 };
 
 /** Início do escritório: saudação, números da carteira, ações rápidas e atualizações recentes. */
-export function PainelInicio({ nome, escritorio, clients, cases, wide, onNovoCliente, onImportarCnis, onNovoCaso, onVerClientes, onVerCasos }: Props) {
+export function PainelInicio({ nome, escritorio, clients, cases, wide, onAbrirCliente, onNovoCasoCliente, onNovoCliente, onImportarCnis, onNovoCaso, onVerClientes, onVerCasos }: Props) {
   const versoes = cases.reduce((t, c) => t + (Number(c.versions) || 0), 0);
   const kpis = [
     { k: "clientes", rot: "Clientes", n: clients.length, icon: "account-group-outline", cor: colors.brandPrimary, onPress: onVerClientes },
@@ -56,7 +57,7 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, onNovoCli
           ))}
         </View>
       </View>
-      <PainelClientes wide={wide} onAbrirCliente={onVerClientes} onNovoCaso={onNovoCaso} />
+      <PainelClientes wide={wide} onAbrirCliente={onAbrirCliente} onNovoCaso={onNovoCasoCliente} />
       <ConsultasLista modo="espaco" limite={6} titulo="Últimos serviços usados" vazio="Os serviços usados nos casos aparecem aqui para acompanhar. Toque num deles para emitir os relatórios do cliente." testID="office-ultimos" />
       <View style={{ gap: spacing.sm }} testID="office-clients">
         <Text style={s.h}>Atualizações recentes</Text>

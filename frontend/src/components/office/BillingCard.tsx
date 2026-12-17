@@ -58,7 +58,7 @@ export function BillingCard({ officeId, owner }: { officeId: string; owner: bool
       {owner && compraNoApp() ? (<>
         <Text style={styles.label}>Assinatura</Text>
         <Pressable testID="billing-ver-planos" accessibilityRole="button" onPress={() => router.push("/planos" as any)} style={styles.chip}>
-          <Text style={styles.chipText}>Ver e contratar os assinaturas</Text>
+          <Text style={styles.chipText}>Ver e contratar as assinaturas</Text>
         </Pressable>
         <View style={styles.wrap}>
           <Chip testID="billing-ia" on={ia} label={`IA · ${brl(d.catalogo.taxas.ia.valor)}/mês`} onPress={() => setIa(!ia)} />

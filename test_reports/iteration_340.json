@@ -1,0 +1,45 @@
+{
+  "summary": "Iter340: general layout and error review, frontend only, at 390x844 and 1920x1080. Logged-out screens (perfil-inicial, /pin), consumer teste@inssfacil.com (logged in by CPF + senha, read-only) and a TEST_ owner (ui_setup_iter336_apoio.py plus 2 TEST_i340 clients, all cleaned up). No page errors, no blank screens and no unexpected 4xx/5xx on any screen at either size. Body never scrolls sideways. PASS: the consumer service catalog starts with families collapsed and expands correctly. PASS: the trilha shows Início/Meio/Fim with an Avançar button that stays disabled until the fields are filled. PASS: /periodos, /salarios, /planejamento, /bpc, /documentos, /meu-caso, Perfil ('Excluir meus dados agora' visible, button >=44px) and Suporte (Termos and Privacidade open in a new tab with content). PASS: the professional /(tabs) bar has 5 tabs of 78px at 390 with no label cut. PASS: in /escritorio all 11 menu areas can be reached and render. PASS: ficha Editar/Duplicar/Apagar are 44px and Lixeira is visible. PASS: iter339 regression at both sizes (painel abrir, then menu Clientes shows 0 fichas, both directly and via Início). PASS: quick 'Abrir caso' has an empty title and no client chip selected. FAIL: the DJEN OAB/UF row overflows its card at 390. FAIL: /escritorio keeps the old scroll position when switching tabs. FAIL: the 5th item of the bottom menu is cut at 390. Several small touch targets and text issues are listed below. Deprecated packages: none (no expo-av, expo-barcode-scanner or expo-background-fetch). SafeAreaView issues: none found.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "DjenCard (Escritório > Início, 390px)", "issue": "The row with the OAB number and UF overflows the card: the UF input ends at right=565px in a 390px viewport. On web, TextInput keeps its built-in width, and flex:2/flex:1 without minWidth:0 does not shrink it. When the UF field is focused or scrolled into view, the whole Início column shifts sideways and the content is cut on the left (screenshot i340_djen390). 1920 is fine. Reference: /app/frontend/src/components/office/DjenCard.tsx:53-55", "testID": "djen-oab-uf", "priority": "HIGH"},
+      {"component": "Escritório ScrollView on tab change (390 + 1920)", "issue": "Switching an area in the bottom menu keeps the previous scroll offset. Example: Início scrolled to 1500px, then Serviços opens at scrollTop 1500 (390) or 766 (1920), so the '1. Cliente' step and the espaço selector are above the screen. Conta also opens in the middle (Planos/fatura). Reference: /app/frontend/app/escritorio.tsx:163 (ScrollView has no ref) and :316 (aoTrocar)", "testID": "barra-inferior", "priority": "MEDIUM"},
+      {"component": "BarraInferior menu rápido (390px)", "issue": "Each item has a fixed width of 86px. On load the 5th item (office-tab-CRM, x 352-438) is cut at the right edge ('C…'). After sliding, the leftmost item is cut ('erviços', 'po'). Reference: /app/frontend/src/components/BarraInferior.tsx:35 (itemRol width 86)", "testID": "office-tab-CRM", "priority": "MEDIUM"},
+      {"component": "BillingCard", "issue": "Typo: 'Ver e contratar os assinaturas' should be 'as assinaturas'. Reference: /app/frontend/src/components/office/BillingCard.tsx:61", "testID": "", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Consumidor Início/Serviços (390 + 1920)", "issues": ["ritmo-novo/ritmo-ativo ('Estou começando'/'Acesso rápido') are 42px tall (<44).", "At 390 the search placeholder 'Buscar por assunto (teto, NF, IR…' is cut. Reference: AposenteiTelaServicosTrilha.tsx:2534"]},
+      {"screen": "Documentos (390 + 1920)", "issues": ["The 'Saiba mais' link is 92x41 (<44 tall)."]},
+      {"screen": "Perfil (390 + 1920)", "issues": ["Official notice links profile-official-notice-links-inss and -meuinss are only 17px tall (OfficialNotice)."]},
+      {"screen": "/periodos (390)", "issues": ["The empty-state text inside the periods table is cut ('Use “Incluir vínculo” ou a…') because it sits inside the horizontal table scroller.", "The 2-line selected option 'Informar os períodos trabalhados em cada empresa' has very little padding."]},
+      {"screen": "Escritório > Equipe (390)", "issues": ["Member e-mail breaks in the middle of a word ('…@exemplo.c' / 'om'). Reference: escritorio.tsx:195"]},
+      {"screen": "Escritório > Financeiro (390)", "issues": ["The heading 'Nota de produto guiada (NF-e e NFC-e)' breaks as 'NFC-' / 'e)'.", "The text says 'Assine um plano em Ajustes', but the menu area is called 'Conta'."]},
+      {"screen": "Escritório > Conta (390 + 1920)", "issues": ["The PaginaCard 'Página fora do ar' Switch is 50x25 (<44). At 1920 it sits at the far right, away from its label."]},
+      {"screen": "(tabs) sidebar at 1920", "issues": ["Sidebar items (Início, Meu caso, Documentos, Escritório, Conta) are 175x30, so their hit area is 30px tall."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter340_revisao.py", "/app/backend/tests/ui_setup_iter336_apoio.py"],
+  "action_items": [
+    "HIGH: DjenCard.tsx:54-55: add minWidth: 0 (or width: 0 with flexGrow) to the djen-oab-numero and djen-oab-uf inputs so the row fits 390px and the Início column does not shift sideways.",
+    "MEDIUM: escritorio.tsx: add a ref to the main ScrollView and call scrollTo({ y: 0, animated: false }) when the tab changes (aoTrocar, Ajustes, painel shortcuts).",
+    "MEDIUM: BarraInferior.tsx: at 390, make the item width fit a whole number of items, e.g. (width - 2*spacing.xs)/5 ≈ 76px, or use snapToInterval, so the 5th item is not cut.",
+    "LOW: BillingCard.tsx:61: fix the typo 'os assinaturas' to 'as assinaturas'.",
+    "LOW: make these at least 44px tall: ritmo-novo/ritmo-ativo, Documentos 'Saiba mais', the OfficialNotice links, the PaginaCard Switch (wrap in a 44px Pressable/label row) and the desktop sidebar tab items.",
+    "LOW: shorten the catalog search placeholder at 390. Move the /periodos empty-state text outside the horizontal table. Avoid the mid-word e-mail break in Equipe. Use 'Conta' instead of 'Ajustes' in the Financeiro text."
+  ],
+  "critical_code_review_comments": [
+    "AposenteiTelaServicosTrilha.tsx is 5050 lines (limit 700). It should be split into catalog, trilha/etapas and helper modules.",
+    "escritorio.tsx: unused useSafeAreaInsets import and unused styles (tabs, mrow, planLink2, linkT2).",
+    "Inputs placed side by side in a row with flex on web need minWidth: 0. The same pattern may exist in other cards (only DjenCard overflowed in this scan)."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter340_revisao.py (new helper only, no app code changed)"],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "88% (3 FAIL layout items out of ~25 checked flows/screens; no functional errors)"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py setup (TEST_ owner/apoio/outro plus offices) and 2 TEST_i340 clients. All removed with the clean command, verified: 0 offices and 0 client docs left. Consumer account was only read (logged in via CPF + senha). No real data changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python ui_setup_iter336_apoio.py setup, then python ui_setup_iter340_revisao.py (writes /tmp/iter340.json with owner_token, client_ids and consumer_token). Web: localStorage inss_facil_token = JSON.stringify(token). Retest: (1) at 390 on /escritorio Início, djen-oab-uf right edge <= 390. (2) Set main ScrollView scrollTop to 1500, click office-tab-Serviços, scrollTop should be 0. (3) BarraInferior at 390: no [role=tab] partly visible on load (5th item right edge <= 390). Run clean afterwards.",
+  "rca_of_issue": "DJEN overflow: react-native-web renders TextInput as <input>, which has a built-in min-content width (~20ch). Inside a flexDirection row, flex:2 and flex:1 do not shrink it below that width unless minWidth: 0 is set, so the row is wider than the card and the browser scrolls the parent to show the focused input. Scroll persistence: a single ScrollView in escritorio.tsx renders every tab, and changing tab state never resets its offset."
+}

@@ -22,12 +22,12 @@ function etapa(funcoes: any[]): number {
 const iniciais = (n: string) => n.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
 /** Aba Clientes (perfis profissionais): cada cliente em um cartão com contato rápido e a ficha com etapas e serviços feitos. */
-export function ClientesServicos({ clients, onCadastrar, onAbrirCaso, podeApagar, onMudou }: { clients: any[]; onCadastrar: () => void; onAbrirCaso: (c: any) => void; podeApagar: boolean; onMudou: (msg: string) => void }) {
+export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, podeApagar, onMudou }: { abrirId?: string | null; clients: any[]; onCadastrar: () => void; onAbrirCaso: (c: any) => void; podeApagar: boolean; onMudou: (msg: string) => void }) {
   const [d, setD] = useState<any>(null);
   const [tok, setTok] = useState("");
   const [q, setQ] = useState("");
   const [filtro, setFiltro] = useState<(typeof FILTROS)[number]>("Todos");
-  const [aberto, setAberto] = useState<string | null>(null);
+  const [aberto, setAberto] = useState<string | null>(abrirId || null);
   const load = useCallback(() => {
     getToken().then((t) => setTok(t || ""));
     api<any>("/espaco/funcoes").then(setD).catch(() => setD(false));  // usa o espaço atual (sem cabeçalho extra)
@@ -45,7 +45,7 @@ export function ClientesServicos({ clients, onCadastrar, onAbrirCaso, podeApagar
   const lista = clients.filter((c) => !q || norm(c.name).includes(norm(q)) || norm(c.contact).includes(norm(q))).filter((c) => {
     const i = info(c);
     return filtro === "Todos" || (filtro === "Com serviço" ? i.fs.length > 0 : i.cs.length === 0);
-  });
+  }).sort((a, b) => Number(b.client_id === abrirId) - Number(a.client_id === abrirId));  // vindo do painel: a ficha do cliente abre no topo
   return (
     <View style={{ gap: spacing.md }} testID="office-clientes-servicos">
       <View style={s.topo}>

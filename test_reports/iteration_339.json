@@ -1,0 +1,28 @@
+{
+  "summary": "Iter339 (frontend only, 390px + 1920px, owner TEST_ via ui_setup_iter336_apoio.py). Painel shortcut 'abrir' (painel-cliente-{id}-abrir): PASS at both sizes. It switches to Clientes with clientes-{id}-ficha open (exactly 1 ficha), the client is first in the list, and the card is in the viewport. Painel 'Abrir caso' (painel-cliente-{id}-novo-caso): PASS at both sizes. The Casos tab opens with the title 'Atendimento de <nome>' and the client chip selected (only that chip has the brand background). Creating the case shows 'Caso aberto.' and the API confirms it is linked to the client (Bruno at 390px, Carla at 1920px). The form clears after creation. Regression: the KPI Clientes opens the list with no ficha and the normal order (PASS). In a ficha opened from the painel, Editar (saved and persisted), Duplicar (the copy appears) and Apagar (to the lixeira) all work (PASS). FAIL: the bottom-menu tab Clientes (office-tab-Clientes) opens the last painel client's ficha again and pins it to the top after the painel shortcut has been used. No page errors. Deprecated packages: none in the reviewed files.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "BarraInferior > Clientes (escritorio.tsx:316)", "issue": "After tapping painel-cliente-{id}-abrir, going Início -> menu Clientes still shows clientes-{id}-ficha open and that client pinned to the top. fichaCli is never cleared because aoTrocar only calls setTab. Reproduced at 390px and 1920px.", "testID": "office-tab-Clientes", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/tmp/s339/m_ficha.jpg", "/tmp/s339/m_caso.jpg", "/tmp/s339/d_ficha.jpg", "/tmp/s339/d_after.jpg"],
+  "action_items": [
+    "escritorio.tsx:316 BarraInferior aoTrocar: call setFichaCli(null) when the user changes tab (or whenever leaving Clientes), so the menu Clientes opens the plain list like the KPI does.",
+    "Minor: caseCli/caseTitle prefilled by the painel 'Abrir caso' stay set if the user leaves Casos without creating. Later, the quick action 'Abrir caso' (onNovoCaso) or the Casos menu shows the old client selected, and EspacoSeletor treats the form as unsaved (sujo). Consider clearing them in onNovoCaso and on tab change."
+  ],
+  "critical_code_review_comments": [
+    "ClientesServicos key includes cases.length/clients.length, so any create/duplicate/delete remounts the component and reopens the abrirId ficha even if the user closed it manually. Minor UX issue.",
+    "RN-web Pressable accessibilityState.selected did not show up as an aria-selected attribute on office-case-cliente-* chips; selection is visual only (background color)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "90% (9/10 checks; menu Clientes regression failed)"},
+  "seed_data_creation": "ui_setup_iter336_apoio.py setup + 3 TEST_ clients and 1 case via API; everything cleaned (clean script + office_clients_lixeira/pasta_links for the TEST office ids).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run setup, then create clients via POST /api/office/clients with the owner token + X-Office-Id. Web: localStorage inss_facil_token=JSON.stringify(token), then open /escritorio. Painel testIDs: painel-cliente-{id}-abrir / -novo-caso. Fichas: clientes-{id}-ficha. Casos form: office-case-title, office-case-cliente-{id}, office-case-add. Retest: painel abrir -> office-tab-Carteira -> office-tab-Clientes should show no ficha.",
+  "rca_of_issue": "fichaCli is set by onAbrirCliente and cleared only by onVerClientes (the KPI). The bottom bar's aoTrocar (escritorio.tsx:316) calls only setTab, so ClientesServicos gets the old abrirId again, reopens that ficha and sorts the client to the top."
+}
