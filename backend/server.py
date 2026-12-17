@@ -24256,6 +24256,44 @@ class AcbrExecIn(BaseModel):
     confirmar: bool = False
 
 
+@api.get("/office/integracoes/catalogo")
+async def integracoes_catalogo(ctx=Depends(office_ctx)):
+    """Todos os serviços das integrações (Integra Contador, ACBr, Infosimples e eMensageria), um por cartão, com descrição curta e o custo."""
+    tipo_txt = {"Consultar": "Consulta · 1 crédito a cada 20", "Emitir": "Emissão · 1 crédito a cada 15", "Declarar": "Declaração · 1 crédito a cada 12",
+                "Apoiar": "Apoio · sem crédito", "Monitorar": "Monitoramento · sem crédito"}
+    acao = {"GET": "Consulta", "POST": "Envio", "PUT": "Atualização", "DELETE": "Exclusão"}
+    ints = [
+        {"id": "integra", "nome": "Integra Contador (Receita Federal)", "abre": "integra", "resumo": "Serviços da Receita pelo Serpro, com procuração do cliente no e-CAC.",
+         "servicos": [{"id": f"ic-{k}", "nome": v["nome"], "grupo": v["grupo"], "descricao": f"{v['grupo']} · {v['tipo'].lower()} pela Receita" + (f". Informe: {', '.join(r for _, r in v['campos'])}" if v.get("campos") else ""),
+                       "custo": tipo_txt.get(v["tipo"], v["tipo"])} for k, v in _ic.SERVICOS.items()]},
+        {"id": "acbr", "nome": "ACBr (notas fiscais e consultas)", "abre": "acbr", "resumo": "Emissão e consulta de NF-e, NFC-e, NFS-e, CT-e, MDF-e, CNPJ, CEP e certificados.",
+         "servicos": [{"id": f"acbr-{o['id']}", "nome": o["nome"], "grupo": o.get("grupo") or "Outros", "descricao": f"{o.get('grupo') or 'ACBr'} · {acao.get(o['metodo'], o['metodo']).lower()} pela integração ACBr",
+                       "custo": "Emissão · 1 crédito de nota" if o["id"] in _ACBR_EMISSAO else "Sem crédito", "abre": "nfe" if o["id"] in _ACBR_EMISSAO and "nfe" in o["id"] else "acbr"} for o in _ACBR_OPS.values()]},
+        {"id": "infosimples", "nome": "Infosimples (FGTS e Caixa)", "abre": "fgts", "resumo": "Regularidade e guias do FGTS do empregador.",
+         "servicos": [{"id": "info-crf", "nome": "Certificado de Regularidade do FGTS (CRF)", "grupo": "Caixa", "descricao": "Confere se a empresa está regular com o FGTS e guarda o certificado em PDF.", "custo": "1 crédito por consulta"},
+                      {"id": "info-guia_rapida", "nome": "Guia rápida do FGTS", "grupo": "FGTS Digital", "descricao": "Gera a guia do FGTS do mês pelo CNPJ, sem montar a folha.", "custo": "1 crédito por consulta"},
+                      {"id": "info-guias", "nome": "Guias do FGTS (completa)", "grupo": "FGTS Digital", "descricao": "Lista e baixa as guias do FGTS da competência escolhida.", "custo": "1 crédito por consulta"}]},
+        {"id": "emensageria", "nome": "eMensageria (eSocial)", "abre": "esocial", "resumo": "Envio e acompanhamento de eventos do eSocial com o certificado da empresa.",
+         "servicos": [{"id": f"es-{c}", "nome": f"{c.upper()[:1]}-{c[1:]} · {n}", "grupo": g, "descricao": dsc, "custo": "Conferência grátis · envio pelo plano"} for c, n, g, dsc in [
+             ("s1000", "Informações do empregador", "Tabelas", "Cadastro inicial da empresa no eSocial."), ("s1005", "Estabelecimentos e obras", "Tabelas", "Filiais, obras e lotações da empresa."),
+             ("s1010", "Rubricas", "Tabelas", "Tabela de verbas da folha (salário, horas extras, descontos)."), ("s1020", "Lotações tributárias", "Tabelas", "Onde cada trabalhador é lotado para fins de contribuição."),
+             ("s1200", "Remuneração do trabalhador", "Folha", "Valores pagos a cada trabalhador no mês."), ("s1210", "Pagamentos de rendimentos", "Folha", "Data e valor efetivamente pago."),
+             ("s1298", "Reabertura da folha", "Folha", "Reabre a folha do mês para corrigir."), ("s1299", "Fechamento da folha", "Folha", "Fecha a folha do mês e gera a DCTFWeb."),
+             ("s2200", "Admissão do trabalhador", "Trabalhadores", "Cadastro e contrato do novo empregado."), ("s2205", "Alteração cadastral", "Trabalhadores", "Endereço, estado civil, documentos."),
+             ("s2206", "Alteração contratual", "Trabalhadores", "Salário, cargo, jornada."), ("s2210", "Comunicação de acidente (CAT)", "SST", "Acidente de trabalho ou doença ocupacional."),
+             ("s2220", "Monitoramento da saúde (ASO)", "SST", "Exames ocupacionais do trabalhador."), ("s2240", "Condições do ambiente (agentes nocivos)", "SST", "Exposição a agentes nocivos: base do PPP."),
+             ("s2230", "Afastamento temporário", "Trabalhadores", "Doença, licença, acidente e retorno."), ("s2298", "Reintegração", "Trabalhadores", "Volta do empregado por decisão."),
+             ("s2299", "Desligamento", "Trabalhadores", "Demissão e verbas rescisórias."), ("s2300", "Trabalhador sem vínculo: início", "Trabalhadores", "Estagiário, diretor, autônomo."),
+             ("s2399", "Trabalhador sem vínculo: término", "Trabalhadores", "Fim da atividade sem vínculo."), ("s3000", "Exclusão de evento", "Correções", "Apaga um evento enviado por engano.")]]
+         + [{"id": "es-certificado", "nome": "Cadastrar certificado da empresa", "grupo": "Configuração", "descricao": "Certificado A1 usado para assinar os eventos.", "custo": "Sem crédito"},
+            {"id": "es-transmissor", "nome": "Cadastrar transmissor", "grupo": "Configuração", "descricao": "CNPJ ou CPF que envia os eventos ao eSocial.", "custo": "Sem crédito"}]},
+    ]
+    for it in ints:
+        for s_ in it["servicos"]:
+            s_.setdefault("abre", it["abre"])
+    return {"integracoes": ints}
+
+
 @api.get("/office/acbr/operacoes")
 async def acbr_operacoes(ctx=Depends(office_ctx)):
     _nf_perfil(ctx)
@@ -27070,8 +27108,40 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     await _tempo_sync(dc, user)
     d = await _per_carregar(dc)
     hist = [{k: h.get(k) for k in ("hid", "documento", "arquivo", "quando", "texto", "pids", "desfeito")} for h in d.get("historico") or []]
+    res = await _per_resumo_rmi(dc, d)
     return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "incapacidade": d.get("incapacidade") or {}, "regra_escolhida": d.get("regra_escolhida") or "", "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
-            "resumo": _per_resumo(d), "indices": _INDICES, "historico": hist[::-1]}
+            "pensao": d.get("pensao") or {}, "resumo": res, "indices": _INDICES, "historico": hist[::-1]}
+
+
+async def _per_resumo_rmi(dc: dict, d: dict) -> dict:
+    """Regras do Tempo com a RMI estimada da Média: a mais vantajosa é a de maior RMI entre as já cumpridas na DER (data do pedido;
+    sem ela, hoje). Regra que só se cumpre depois da DER não é indicada, mesmo com valor maior (ela aparece em "Melhor data do pedido")."""
+    res = _per_resumo(d)
+    if (d.get("pensao") or {}).get("ativo"):  # pensão por morte: não se indica aposentadoria para o instituidor
+        res["melhor"], res["melhor_motivo"] = None, "pensão por morte: as regras de aposentadoria não se aplicam; o valor da pensão está em Média e rendimentos"
+        return res
+    res["melhor_motivo"] = "primeira regra cumprida: lance os salários em Média e rendimentos para comparar pela RMI" if res["melhor"] else ""
+    try:
+        o = await _sal_saida(dc)
+    except Exception:  # sem salários ou dados incompletos: fica a primeira regra cumprida
+        return res
+    b = o["beneficios"]
+    val = {x["regra"]: x for x in b["itens"]}
+    for r in res["regras"]:
+        if r["regra"] in val:
+            r["rmi"] = val[r["regra"]].get("valor")
+    nomes = {r["regra"] for r in res["regras"]}
+    res["regras"] += [{"regra": x["regra"], "cumpre": x["cumpre"], "falta": x.get("falta") or "", "rmi": x.get("valor"), "transicao": True,
+                       "necessario": "requisitos completos até 13/11/2019" if x.get("adquirido") else "regra de transição (EC 103/2019)"}
+                      for x in b["itens"] if x["regra"] not in nomes and (x.get("transicao") or x.get("adquirido"))]
+    ok = [r for r in res["regras"] if r["cumpre"] and not r.get("auxilio") and not r.get("aux_acidente") and r.get("rmi")]
+    if ok and o["resumo"]["competencias"]:
+        res["melhor"] = max(ok, key=lambda r: r["rmi"])["regra"]
+        der = "/".join(reversed(o["dib"].split("-"))) if o["dib"] else "hoje"
+        res["melhor_motivo"] = f"maior RMI entre as regras cumpridas na DER ({der})"
+    res["der"] = o["dib"]
+    res["media_ok"] = bool(o["resumo"]["competencias"])
+    return res
 
 
 async def _pericia_agenda(dc: dict, b, user: dict, antes: dict):
@@ -27169,6 +27239,35 @@ async def caso_periodos_regra(caso_id: str, b: RegraEscolhaIn, user=Depends(get_
     """Regra que o profissional escolheu usar no caso (o sistema continua destacando a mais vantajosa)."""
     dc = await _caso_dono(caso_id, user)
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"regra_escolhida": b.regra, "updated_at": now_utc()},
+                                                                                    "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    if b.regra:  # a Média acompanha a regra escolhida: 80% maiores no direito adquirido e na deficiência, salário mínimo no rural
+        n = b.regra.lower()
+        adq = False
+        with suppress(Exception):
+            adq = bool(next((x for x in (await _sal_saida(dc))["beneficios"]["itens"] if x["regra"] == b.regra), {}).get("adquirido"))
+        rg = "pcd" if "deficiência" in n else "rural" if n.startswith("rural") else "direito_adquirido" if adq else "ec103"
+        await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"regra": rg, "updated_at": now_utc()},
+                                           "$setOnInsert": {"created_at": now_utc(), "itens": [], "originais": []}}, upsert=True)
+    return await caso_periodos(caso_id, user)
+
+
+class PensaoIn(BaseModel):
+    ativo: bool = False  # pensão por morte: o tempo e os salários lançados são do instituidor (quem faleceu)
+    obito: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    nome: str = Field("", max_length=120)
+    aposentado: bool = False
+    valor_aposentadoria: float = Field(0, ge=0, le=1_000_000)
+    acidente_trabalho: bool = False
+
+
+@api.put("/casos/{caso_id}/periodos/pensao")
+async def caso_periodos_pensao(caso_id: str, b: PensaoIn, user=Depends(get_user)):
+    """Pensão por morte: a média e o tempo são do instituidor, contados até a data do óbito."""
+    dc = await _caso_dono(caso_id, user)
+    if b.obito:
+        if b.obito > datetime.now(TZ).date().isoformat():
+            raise HTTPException(status_code=422, detail={"codigo": "PM-01", "texto": "A data do óbito não pode ser futura."})
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"pensao": b.model_dump(), "updated_at": now_utc()},
                                                                                     "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
     return await caso_periodos(caso_id, user)
 
@@ -27656,16 +27755,23 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
     itens = sorted(d.get("itens") or [], key=lambda x: ((_sal.comp(x["competencia"]) or (0, 0)), x.get("empresa") or ""))
     lac = _sal.lacunas(pers, itens, hoje)
     per = await _per_carregar(dc)
+    pn = per.get("pensao") or {}
+    calc = itens
+    if pn.get("ativo") and pn.get("obito"):  # pensão: a média e as contagens usam só os salários do instituidor até o óbito
+        ob = date.fromisoformat(pn["obito"])
+        calc = [x for x in itens if (_sal.comp(x["competencia"]) or (9999, 0)) < (ob.year, ob.month)]
     dib = d.get("dib") or ""
     corr = None
     if dib:
-        corr = _sal.corrigir(_sal.resumo(itens, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
-    res_ = _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)
-    per = {**per, "_dii": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103"), "_acid": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103", "acidente_data")}
-    return {"dib": dib, "correcao": corr, "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, res_, corr, dib, hoje),
+        corr = _sal.corrigir(_sal.resumo(calc, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
+    res_ = _sal.resumo(calc, pers, d.get("regra") or "ec103", hoje)
+    per = {**per, "_dii": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103"), "_acid": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103", "acidente_data"),
+           "_obito": _sal_ate_dii({**per, "incapacidade": {"inicio": pn["obito"]}}, itens, pers, d.get("regra") or "ec103") if pn.get("ativo") and pn.get("obito") else None}
+    return {"dib": dib, "correcao": corr, "pensao": pn, "regra_escolhida": per.get("regra_escolhida") or "",
+            "tempo_ok": bool(per.get("nascimento") and per.get("sexo") in ("F", "M") and (pers or per.get("tempo_direto_dias"))), "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, res_, corr, dib, hoje),
             "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento") or "", "uniao_anos": d.get("uniao_anos"), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
-            "resumo": _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje) if not corr else {**(r_ := _sal.resumo(itens, pers, d.get("regra") or "ec103", hoje)),
-                      "alertas": [x for x in r_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
+            "resumo": res_ if not corr else {**res_,
+                      "alertas": [x for x in res_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
             "vinculos": [{"pid": p["pid"], "empresa": p.get("empresa") or "", "inicio": p["inicio"], "fim": p["fim"], "desconsiderar": bool(p.get("desconsiderar"))} for p in pers],
             **(extra or {})}
 
@@ -27836,6 +27942,13 @@ def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, te
     inval = m100 * min(1.0, 0.6 + 0.02 * max(0, int(anos_tc) - (15 if F else 20)))
     dep = max(1, int(per.get("dependentes") or 1))
     cota = min(1.0, 0.5 + 0.1 * dep)
+    pensao = {"beneficio": f"Pensão por morte ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})", "valor": lim(inval * cota), "cumpre": qualidade,
+              "fundamento": f"Cota de {int(cota * 100)}% (50% + 10% por dependente, EC 103/2019, art. 23) sobre a aposentadoria por incapacidade permanente que o segurado teria ({_mot._brl(inval)}); se já aposentado, sobre a aposentadoria dele; morte por acidente de trabalho usa 100% da média",
+              "requisitos": f"Dependentes na data do óbito (cônjuge ou companheiro, filhos menores de 21 ou inválidos); {q_txt}. Filhos recebem até 21 anos.",
+              "duracao": _pensao_duracao({**per, "contribuicoes_obito": contrib}, ref)}
+    pn = per.get("pensao") or {}
+    if pn.get("ativo"):
+        pensao = _sal_pensao_instituidor(per, pn, res, piso, teto, F, dep, cota, lim, base.get("media_100") or 0, anos_tc) or pensao
     return [
         {"beneficio": "Auxílio por incapacidade temporária (auxílio-doença)", "valor": lim(aux), "cumpre": qualidade and contrib >= 12,
          "fundamento": f"91% da média (art. 61), limitado à média dos últimos 12 salários ({_mot._brl(lim12)}) (art. 29, § 10)",
@@ -27845,11 +27958,43 @@ def _sal_outros(per: dict, res: dict, corr: Optional[dict], ref, piso: float, te
          "ate_acidente": (per.get("_acid") or {}).get("data") or "",
          "fundamento": "50% da média, sem carência; pode ser menor que o salário mínimo e é pago junto com o salário (art. 86)",
          "requisitos": f"Sequela de acidente que reduz a capacidade para o trabalho; para empregado, doméstico, avulso e segurado especial; {q_txt}."},
-        {"beneficio": f"Pensão por morte ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})", "valor": lim(inval * cota), "cumpre": qualidade,
-         "fundamento": f"Cota de {int(cota * 100)}% (50% + 10% por dependente, EC 103/2019, art. 23) sobre a aposentadoria por incapacidade permanente que o segurado teria ({_mot._brl(inval)}); se já aposentado, sobre a aposentadoria dele; morte por acidente de trabalho usa 100% da média",
-         "requisitos": f"Dependentes na data do óbito (cônjuge ou companheiro, filhos menores de 21 ou inválidos); {q_txt}. Filhos recebem até 21 anos.",
-         "duracao": _pensao_duracao({**per, "contribuicoes_obito": contrib}, ref)},
+        pensao,
     ]
+
+
+def _sal_pensao_instituidor(per: dict, pn: dict, res: dict, piso: float, teto: float, F: bool, dep: int, cota: float, lim, m100: float, anos_tc: float) -> Optional[dict]:
+    """Pensão por morte calculada com o instituidor (quem faleceu): média e tempo até o óbito, qualidade de segurado na data do óbito
+    (EC 103/2019, art. 23; Lei 8.213/1991, arts. 15, 74 e 75). Os dados do Tempo e da Média são os do instituidor."""
+    from datetime import date as _dd
+    if not pn.get("obito"):
+        return {"beneficio": f"Pensão por morte · instituidor{(' ' + pn['nome']) if pn.get('nome') else ''}", "valor": 0, "cumpre": False, "instituidor": True,
+                "fundamento": "Informe a data do óbito no Tempo de contribuição para calcular com a média do instituidor até essa data.",
+                "requisitos": "Os períodos e salários lançados devem ser os do instituidor (anexe o CNIS dele).", "duracao": ""}
+    ob = _dd.fromisoformat(pn["obito"])
+    ox = per.get("_obito") or {}
+    m_o, anos_o = (ox.get("media_100") or 0, ox.get("anos", anos_tc)) if ox else (m100, anos_tc)
+    lin = [x for x in res.get("linhas") or [] if x["soma"] > 0 and (int(x["competencia"][3:]), int(x["competencia"][:2])) < (ob.year, ob.month)]
+    ult = lin[-1]["competencia"] if lin else ""
+    meses_sem = (ob.year - int(ult[3:])) * 12 + ob.month - int(ult[:2]) - 1 if ult else 999
+    graca = 12 + (12 if len(lin) > 120 else 0)
+    qualidade = bool(pn.get("aposentado")) or (bool(ult) and meses_sem <= graca)
+    if pn.get("aposentado") and pn.get("valor_aposentadoria"):
+        base_p, como = float(pn["valor_aposentadoria"]), f"sobre a aposentadoria que o instituidor recebia ({_mot._brl(float(pn['valor_aposentadoria']))})"
+    elif pn.get("acidente_trabalho"):
+        base_p, como = m_o, f"sobre 100% da média do instituidor ({_mot._brl(m_o)}): óbito por acidente de trabalho ou doença do trabalho"
+    else:
+        coef = min(1.0, 0.6 + 0.02 * max(0, int(anos_o) - (15 if F else 20)))
+        base_p = m_o * coef
+        como = (f"sobre a aposentadoria por incapacidade permanente que o instituidor teria na data do óbito: {int(round(coef * 100))}% da média dele "
+                f"({_mot._brl(m_o)}), com {int(anos_o)} anos de contribuição")
+    br = ob.strftime("%d/%m/%Y")
+    q_txt = "instituidor aposentado (mantém a qualidade)" if pn.get("aposentado") else (
+        f"última contribuição do instituidor {ult}; " + ("tinha qualidade de segurado no óbito" if qualidade else f"sem qualidade de segurado no óbito (mais de {graca} meses sem contribuir)") if ult else "sem salários do instituidor antes do óbito")
+    return {"beneficio": f"Pensão por morte · instituidor{(' ' + pn['nome']) if pn.get('nome') else ''} ({dep}{' ou mais' if dep >= 5 else ''} dependente{'s' if dep > 1 else ''})",
+            "valor": lim(base_p * cota) if base_p else 0, "cumpre": qualidade, "instituidor": True, "media_instituidor": round(m_o, 2), "salarios_instituidor": ox.get("salarios") if ox else len(lin),
+            "fundamento": f"Cota de {int(cota * 100)}% (50% + 10% por dependente, EC 103/2019, art. 23) {como}. Média e tempo contados só até o óbito ({br}).",
+            "requisitos": f"Óbito em {br}; {q_txt}; dependentes na data do óbito. Filhos recebem até 21 anos.",
+            "duracao": _pensao_duracao({**per, "contribuicoes_obito": len(lin)}, ob)}
 
 
 def _sal_elegibilidade(per: dict) -> dict:
@@ -28115,6 +28260,9 @@ async def caso_painel(caso_id: str, user=Depends(get_user)):
     o = await _sal_saida(dc)
     b = o["beneficios"]
     ok = sorted([x for x in b["itens"] if x["cumpre"]], key=lambda x: -(x["valor"] or 0))
+    if (o["pensao"] or {}).get("ativo"):  # pensão: o resultado é a pensão do instituidor, não uma aposentadoria
+        pi = next((x for x in b.get("outros") or [] if x.get("instituidor")), None)
+        ok = [{"regra": pi["beneficio"], "valor": pi["valor"], "cumpre": pi["cumpre"]}] if pi and pi["cumpre"] else []
     md = b.get("melhor_data") or {}
     rec = md.get("recomendacao")
     quando = "Agora" if ok and (rec == "agora" or not rec) else (rec or "—")
@@ -28124,8 +28272,9 @@ async def caso_painel(caso_id: str, user=Depends(get_user)):
     else:
         enviados = await db.documents.distinct("kind", {"user_id": dc.get("user_id"), "deleted_at": None})
     return {"tempo": rp["tempo"], "idade": rp.get("idade"), "ec103": rp.get("ec103"), "carencia": o["resumo"]["com_contribuicao"],
+            "tempo_ok": o["tempo_ok"], "media_ok": bool(o["resumo"]["competencias"]), "pensao": o["pensao"], "der": o["dib"],
             "salarios": {"competencias": o["resumo"]["competencias"], "media": (o["correcao"] or o["resumo"])["media"], "corrigida": bool(o["correcao"]), "dib": o["dib"]},
-            "melhor": ok[0] if ok else None, "cumpridas": ok[:5], "quando": quando, "melhor_data": md.get("melhor"), "primeira": md.get("primeira"),
+            "melhor": ok[0] if ok else None, "cumpridas": ok[:5], "quando": quando, "melhor_data": md.get("melhor"), "primeira": None if (o["pensao"] or {}).get("ativo") else md.get("primeira"),
             "outros": b.get("outros") or [], "pedido": _pedido_guiado(ok[0]["regra"] if ok else None, quando, per, enviados),
             "pendencias": ([] if per.get("nascimento") else ["Informe o nascimento em Tempo de contribuição"]) + ([] if per.get("sexo") in ("F", "M") else ["Informe o sexo em Tempo de contribuição"])
                           + ([] if o["resumo"]["competencias"] else ["Lance os salários ou importe o CNIS"]) + ([] if o["dib"] else ["Informe a DIB para corrigir os salários"])}

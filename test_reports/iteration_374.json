@@ -1,0 +1,41 @@
+{
+  "summary": "Iter374 retest of the iter373 fixes. BLOCKER found and fixed: SalariosContribuicao.tsx:266 was missing the opening <View testID='sal-total-linha'> of the desktop total row. That JSX syntax error made Metro return 500 on entry.bundle, so the whole app loaded as a blank white screen. After the 1-line fix, all 5 fixes passed. Backend: 20/20 pytest passed (8 new iter374 tests and 12 from iter373). FIX1: with pensão active, resumo.media/competencias/com_contribuicao are cut at the óbito (245 competências, media equal to media_instituidor) and itens still lists all 336. FIX2: /periodos melhor=null with a pensão motivo; /painel melhor is the pensão item, or null when cumpre=false; ResumoTempo title is 'Pensão por morte (instituidor)'. FIX3: at 390px the sal-media-gl lamp stays inside the card and does not overlap sal-c-total/teto. FIX4: at 390px there is no horizontal scroll; compact rows, year rows with Soma/Na média and the total row all work; desktop keeps the 7 columns. FIX5: tempo-resumo-gl sits below the title row; the pensão card is green when cumpre and dashed with a grey border otherwise; catalog chips are 44px; descriptions use the new wording; unmet rules show RMI muted. Regression passed: catalog in Serviços>Contábeis and Fiscal (search, groups), rule RMI and per-melhor-motivo, EtapasCalculo in both directions. New minor issue: Média rows after the óbito still show 'média R$ X'. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/painel (pensão ativa, cumpre=false)", "issue": "melhor=null is correct, but 'primeira' (melhor_data of the instituidor's retirement rules) is still returned. ResumoTempo then shows 'Prévia da RMI R$ 4.029,07 · Projeção: primeira regra cumprida a partir de 12/2026' for a deceased instituidor. painel.primeira should be null (or the tempo-rmi-projecao block hidden) when pensão is active."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SalariosContribuicao desktop total row", "issue": "FIXED BY TESTER: the opening <View style={[s.lin, s.total]} testID=\"sal-total-linha\"> was missing at line ~266. Babel error 'Adjacent JSX elements must be wrapped'. The bundle returned 500 and the app was blank on every screen.", "testID": "sal-total-linha", "priority": "CRITICAL"},
+      {"component": "Média table rows after the óbito (pensão)", "issue": "Rows for competências after the óbito (e.g. 06/2021–12/2022 with óbito 15/06/2021) still show 'média R$ 3.300,00' on mobile and the 'Na média' column value on desktop. Yet the year header says 'Na média R$ 0,00' for 2022, and the headline Média excludes them. Root cause: the fallback `c?.corrigido ?? l?.considerado ?? x.valor` (SalariosContribuicao.tsx ~line 234 mobile, ~line 247 desktop). Those competências are not in resumo.linhas, so it falls back to x.valor. Show 'fora da média · após o óbito' instead.", "testID": "sal-linha-N", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Média year header (390px)", "issues": ["'Na média R$ …' wraps to a second, left-aligned line under 'Soma R$ …' (right-aligned). Acceptable, but alignment looks uneven; consider a 2-line right-aligned stack."]},
+      {"screen": "Tempo (pensão ativa)", "issues": ["per-melhor-motivo reads '★ Mais vantajosa: pensão por morte: as regras de aposentadoria não se aplicam…'. The 'Mais vantajosa:' prefix makes no sense when there is no best rule; drop the prefix or the ★ in the pensão case."]},
+      {"screen": "Catalog search", "issues": ["Search 'DAS' returns 42 services because it matches substrings ('todas', 'dados'...). Consider word-start matching."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter374_pensao_media_melhor.py", "/app/backend/tests/test_iter373_catalogo_pensao_rmi.py", "/app/backend/tests/ui_setup_iter373.py", "/app/test_reports/pytest/pytest_iter374.xml"],
+  "action_items": [
+    "Always check the Metro bundle after editing: a missing <View> in SalariosContribuicao.tsx blanked the whole app (fixed by tester; please review the desktop total row markup).",
+    "Média table: for competências on/after the óbito (pensão active), show 'fora da média' instead of falling back to x.valor in the mobile 'média R$' label and the desktop 'Na média' column.",
+    "Painel/ResumoTempo with pensão active: suppress 'primeira' (retirement projection) and its RMI preview when the pensão is not cumpre.",
+    "Optional: remove the 'Mais vantajosa:' prefix from per-melhor-motivo when pensão is active."
+  ],
+  "critical_code_review_comments": [
+    "SalariosContribuicao.tsx was shipped with a JSX syntax error. Run `npx tsc --noEmit` or check the expo log before handing off.",
+    "_sal_saida calls _per_carregar twice (lines ~27753 and ~27757). This is a redundant DB read.",
+    "SalariosContribuicao.tsx is 553 lines and the mobile/desktop row renderers duplicate the média-value logic. Extract a helper for the 'na média' value so the post-óbito fix applies to both."
+  ],
+  "updated_files": ["/app/frontend/src/components/SalariosContribuicao.tsx (added missing <View testID=\"sal-total-linha\"> wrapper for desktop total row)", "/app/backend/tests/test_iter374_pensao_media_melhor.py (new)"],
+  "success_rate": {"backend": "100% (20/20)", "frontend": "95% (all 5 fixes and the regression pass after the blocker fix; 1 new minor display inconsistency)"},
+  "seed_data_creation": "TEST_i373ui Carlos client and case created via ui_setup_iter373.py and cleaned. Pytest TEST_i374/TEST_i373 clients and cases are removed in fixture teardown.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: localStorage 'inss_facil_token' = JSON.stringify(token). UI data: python /app/backend/tests/ui_setup_iter373.py setup|clean (salaries 2015-2022). Toggle pensão via PUT /api/casos/{id}/periodos/pensao. Média table paginates 60 rows (sal-mais). Pickers: aba-tempo-cli-/aba-tempo-item-, aba-vinculos-cli-/aba-vinculos-item-. Catalog prefixes: office-intcat (Serviços>Contábeis, office-tipo-cont) and fiscal-intcat. EtapasCalculo link testID etapas-calculo-ir.",
+  "rca_of_issue": "Blank app: Metro returned 500 for entry.bundle with a Babel SyntaxError at SalariosContribuicao.tsx:268. The desktop total-row branch `{itens.length > 0 && largo ? ( <Text/>... </View> ) : null}` had lost its opening <View>, probably during the FIX 4 edit that added the mobile total row. Mitigation: restored <View style={[s.lin, s.total]} testID=\"sal-total-linha\">. The bundle then returned 200 and all screens render."
+}

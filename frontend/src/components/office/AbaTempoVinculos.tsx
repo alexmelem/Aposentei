@@ -5,8 +5,8 @@ import { PeriodosContribuicao } from "@/src/components/PeriodosContribuicao";
 import { SalariosContribuicao } from "@/src/components/SalariosContribuicao";
 
 /** Tempo de contribuição e Média e rendimentos: escolhe o cliente, depois o caso; a calculadora vem primeiro, a importação dos documentos fica embaixo. */
-export function AbaTempoVinculos({ tipo, casos, clientes, casoInicial, onAbrirCasos, onIrMedia }: {
-  tipo: "tempo" | "vinculos"; casos: any[]; clientes: any[]; casoInicial?: string | null; onAbrirCasos: () => void; onIrMedia?: (caso: string) => void;
+export function AbaTempoVinculos({ tipo, casos, clientes, casoInicial, onAbrirCasos, onIrMedia, onIrTempo }: {
+  tipo: "tempo" | "vinculos"; casos: any[]; clientes: any[]; casoInicial?: string | null; onAbrirCasos: () => void; onIrMedia?: (caso: string) => void; onIrTempo?: (caso: string) => void;
 }) {
   const ativos = casos.filter((c) => !["encerrado", "arquivado"].includes(c.status));
   const ini = ativos.find((c) => c.case_id === casoInicial);
@@ -46,7 +46,7 @@ export function AbaTempoVinculos({ tipo, casos, clientes, casoInicial, onAbrirCa
           </>
         )}
       </View>
-      {atual ? (tipo === "tempo" ? <PeriodosContribuicao key={atual} casoId={atual} comResumo onAbrirMedia={() => onIrMedia?.(atual)} /> : <SalariosContribuicao key={atual} casoId={atual} />) : null}
+      {atual ? (tipo === "tempo" ? <PeriodosContribuicao key={atual} casoId={atual} comResumo onAbrirMedia={() => onIrMedia?.(atual)} /> : <SalariosContribuicao key={atual} casoId={atual} onAbrirTempo={onIrTempo ? () => onIrTempo(atual) : undefined} />) : null}
     </View>
   );
 }

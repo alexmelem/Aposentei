@@ -7,7 +7,8 @@ import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
 import { ResumoTempo } from "@/src/components/office/ResumoTempo";
 
 type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: string; indice: number; grau: string; deficiencia: string; def_inicio?: string; origem: string; documento: string; pagina: string; ajustado: boolean; desconsiderar?: boolean };
-type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; regra_escolhida?: string; idx_especial: Record<string, Record<string, number>> };
+type Pen = { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean; valor_aposentadoria?: number; acidente_trabalho?: boolean };
+type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; regra_escolhida?: string; pensao?: Pen; idx_especial: Record<string, Record<string, number>> };
 type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; pericia_data?: string; pericia_hora?: string; dcb?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
@@ -38,9 +39,12 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [dii, setDii] = useState("");
   const [dac, setDac] = useState("");
   const [per2, setPer2] = useState({ data: "", hora: "", dcb: "" });  // perícia e fim do auxílio-doença (vão para o calendário)
+  const [pen, setPen] = useState({ obito: "", nome: "", valor: "" });  // pensão por morte: dados do instituidor
+  const [verExtras, setVerExtras] = useState<boolean | null>(null);
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
     api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || ""));
+      setPen({ obito: br(x.pensao?.obito || ""), nome: x.pensao?.nome || "", valor: x.pensao?.valor_aposentadoria ? String(x.pensao.valor_aposentadoria).replace(".", ",") : "" });
       setPer2({ data: br(x.incapacidade?.pericia_data || ""), hora: x.incapacidade?.pericia_hora || "", dcb: br(x.incapacidade?.dcb || "") }); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
   }, [url]);
   const selP = useMemo(() => d?.periodos.find((p) => p.pid === sel) || null, [d, sel]);
@@ -69,6 +73,15 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const escolherRegra = async (regra: string) => {
     setBusy(true); setErro("");
     try { setD(await api<Dados>(`${url}/regra`, { method: "PUT", body: JSON.stringify({ regra }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+  };
+  const salvarPen = async (mud: Pen) => {
+    if (!d) return;
+    setBusy(true); setErro("");
+    try {
+      const a = d.pensao || {};
+      const corpo = { ativo: !!a.ativo, obito: a.obito || "", nome: a.nome || "", aposentado: !!a.aposentado, valor_aposentadoria: a.valor_aposentadoria || 0, acidente_trabalho: !!a.acidente_trabalho, ...mud };
+      setD(await api<Dados>(`${url}/pensao`, { method: "PUT", body: JSON.stringify(corpo) }));
+    } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const desfazer = async (hid: string) => {
     if (confH !== hid) { setConfH(hid); return; }
@@ -140,14 +153,16 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
     </View>
   );
   const inc = d.incapacidade || {};
-  const versao = `${JSON.stringify(inc)}|${r.tempo?.texto}|${r.melhor}|${d.periodos.length}|${d.deficiencia_alvo}|${d.nascimento}`;
+  const pn = d.pensao || {};
+  const abertos = verExtras ?? !!(inc.total_permanente || inc.temporaria || inc.sequela || pn.ativo);
+  const versao = `${JSON.stringify(inc)}|${JSON.stringify(pn)}|${r.tempo?.texto}|${r.melhor}|${d.periodos.length}|${d.deficiencia_alvo}|${d.nascimento}|${d.regra_escolhida}`;
 
   return (
     <View style={s.wrap} testID="periodos">
       <Text style={s.h}>Como deseja informar o tempo de contribuição?</Text>
       {sel2(d.modo, (m) => salvar({ modo: m as Dados["modo"] }), [["periodos", "Informar os períodos trabalhados em cada empresa"], ["direto", "Informar diretamente o tempo de contribuição"]], "per-modo")}
       <View style={s.dados} testID="per-dados">
-        <Text style={s.lab}>Dados do segurado</Text>
+        <Text style={s.lab}>{pn.ativo ? "Dados do instituidor (quem faleceu)" : "Dados do segurado"}</Text>
         <View style={s.lin2}>
           <TextInput style={[s.in, { flex: 1, minWidth: 180 }]} placeholder="Nascimento DD/MM/AAAA" placeholderTextColor={colors.muted} value={nasc} keyboardType="number-pad" testID="per-nasc"
             onChangeText={(t) => { const m = mascara(t); setNasc(m); if (m.length === 10 && iso(m) !== d.nascimento) salvar({ nascimento: iso(m) }); }}
@@ -157,13 +172,40 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
         <View style={s.rowDica}><Text style={s.lab}>Aposentadoria da pessoa com deficiência</Text><Dica t="Escolha o grau da aposentadoria pretendida. O grau de cada período fica no próprio vínculo (Alterar). Vínculos sem deficiência são convertidos pelos índices oficiais." /></View>
         {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
       </View>
+      <Pressable onPress={() => setVerExtras(!abertos)} style={s.extrasBt} testID="per-extras" accessibilityRole="button" accessibilityState={{ expanded: abertos }}>
+        <Text style={s.lab}>{abertos ? "▾" : "▸"} Outros benefícios: incapacidade, auxílio-acidente e pensão por morte</Text>
+        {!abertos && (inc.total_permanente || inc.temporaria || inc.sequela || pn.ativo) ? <Text style={s.p}>em uso</Text> : null}
+      </Pressable>
+      {abertos ? (<>
+      <View style={s.dados} testID="per-pensao">
+        <View style={s.rowDica}><Text style={s.lab}>Pensão por morte</Text><Dica t="Na pensão, o tempo e os salários são os de quem faleceu (o instituidor), não do cliente. Lance os vínculos e salários dele (anexe o CNIS do instituidor) e informe a data do óbito: a média e o tempo contam só até essa data." termos={["Instituidor", "Cota familiar", "Qualidade de segurado"]} /></View>
+        <Text style={s.p}>Este caso é de pensão por morte?</Text>
+        {sel2(pn.ativo ? "s" : "n", (t) => salvarPen({ ativo: t === "s" }), [["n", "Não"], ["s", "Sim: calcular com o instituidor"]], "per-pen-ativo")}
+        {pn.ativo ? (<>
+          <View style={s.lin2}>
+            <TextInput style={[s.in, { flex: 2, minWidth: 180 }]} value={pen.nome} placeholder="Nome do instituidor" placeholderTextColor={colors.muted} testID="per-pen-nome"
+              onChangeText={(t) => setPen({ ...pen, nome: t })} onBlur={() => { if (pen.nome !== (pn.nome || "")) salvarPen({ nome: pen.nome }); }} />
+            <TextInput style={[s.in, { flex: 1, minWidth: 140 }]} value={pen.obito} keyboardType="number-pad" placeholder="Óbito DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-pen-obito"
+              onChangeText={(t) => { const m = mascara(t); setPen({ ...pen, obito: m }); if ((m.length === 10 && iso(m) && iso(m) !== pn.obito) || (!m && pn.obito)) salvarPen({ obito: m ? iso(m) : "" }); }} />
+          </View>
+          <Text style={s.p}>O instituidor já era aposentado?</Text>
+          {sel2(pn.aposentado ? "s" : "n", (t) => salvarPen({ aposentado: t === "s" }), [["n", "Não"], ["s", "Sim"]], "per-pen-aposentado")}
+          {pn.aposentado ? (
+            <TextInput style={s.in} value={pen.valor} keyboardType="decimal-pad" placeholder="Valor da aposentadoria dele (R$)" placeholderTextColor={colors.muted} testID="per-pen-valor"
+              onChangeText={(t) => setPen({ ...pen, valor: t.replace(/[^\d,]/g, "") })} onBlur={() => salvarPen({ valor_aposentadoria: Number(pen.valor.replace(",", ".")) || 0 })} />
+          ) : null}
+          <Text style={s.p}>O óbito foi por acidente ou doença do trabalho?</Text>
+          {sel2(pn.acidente_trabalho ? "s" : "n", (t) => salvarPen({ acidente_trabalho: t === "s" }), [["n", "Não"], ["s", "Sim: 100% da média"]], "per-pen-acidente")}
+          <Text style={[s.p, s.penAviso]} testID="per-pen-aviso">Os vínculos, o nascimento e o sexo acima devem ser os do instituidor. O valor da pensão aparece em Média e rendimentos.</Text>
+        </>) : null}
+      </View>
       <View style={s.dados} testID="per-incapacidade">
         <View style={s.rowDica}><Text style={s.lab}>Incapacidade (auxílio-doença e invalidez)</Text><Dica t="O laudo médico anexado no autopreenchimento preenche estes dados sozinho. Confira cada pergunta. Temporária: auxílio por incapacidade temporária. Total e permanente: aposentadoria por invalidez." /></View>
         {inc.origem === "laudo" ? <Text style={s.p} testID="per-inc-laudo">Preenchido pela leitura do laudo médico. Confira e corrija se preciso.</Text> : null}
         <Text style={s.p}>Há incapacidade para o trabalho?</Text>
         {sel2(inc.total_permanente ? "perm" : inc.temporaria ? "temp" : "n", (t) => salvarInc({ total_permanente: t === "perm", temporaria: t === "temp" }), [["n", "Não"], ["temp", "Temporária"], ["perm", "Total e permanente"]], "per-inc-tipo")}
         {inc.total_permanente || inc.temporaria ? (<>
-          <Text style={s.p}>Quando a incapacidade começou (DII)?</Text>
+          <View style={s.rowDica}><Text style={s.p}>Quando a incapacidade começou (DII)?</Text><Dica termos={["DII", "DID"]} /></View>
           <TextInput style={s.in} value={dii} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-dii"
             onChangeText={(t) => { const m = mascara(t); setDii(m); if (m.length === 10 && iso(m) && iso(m) !== inc.inicio) salvarInc({ inicio: iso(m) }); }} />
           {([["acidente_trabalho", "A causa é acidente ou doença do trabalho?", "Invalidez passa a 100% da média e a carência é dispensada."],
@@ -182,7 +224,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
               onChangeText={(t) => { const d0 = t.replace(/\D/g, "").slice(0, 4); const m = d0.length > 2 ? `${d0.slice(0, 2)}:${d0.slice(2)}` : d0; setPer2({ ...per2, hora: m }); if (m.length === 5) salvarInc({ pericia_hora: m }); }} />
           </View>
           {inc.temporaria ? (<>
-            <View style={s.rowDica}><Text style={s.p}>Fim do auxílio-doença (DCB)</Text><Dica t="O pedido de prorrogação é feito pelo Meu INSS nos 15 dias antes do fim do benefício. O lembrete entra sozinho no Calendário." /></View>
+            <View style={s.rowDica}><Text style={s.p}>Fim do auxílio-doença (DCB)</Text><Dica t="O pedido de prorrogação é feito pelo Meu INSS nos 15 dias antes do fim do benefício. O lembrete entra sozinho no Calendário." termos={["DCB"]} /></View>
             <TextInput style={s.in} value={per2.dcb} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="per-inc-dcb"
               onChangeText={(t) => { const m = mascara(t); setPer2({ ...per2, dcb: m }); if ((m.length === 10 && iso(m)) || !m) salvarInc({ dcb: m ? iso(m) : "" }); }} />
           </>) : null}
@@ -210,6 +252,7 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
           </Pressable>
         </View>
       ) : null}
+      </>) : null}
       {d.modo === "direto" ? (<>
         <TextInput style={s.in} keyboardType="number-pad" placeholder="Tempo total em dias" placeholderTextColor={colors.muted} value={direto} onChangeText={(t) => setDireto(t.replace(/\D/g, ""))}
           onBlur={() => { const n = Number(direto) || 0; if (n !== d.tempo_direto_dias) salvar({ tempo_direto_dias: n }); }} onSubmitEditing={() => salvar({ tempo_direto_dias: Number(direto) || 0 })} testID="per-direto" />
@@ -341,11 +384,15 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
         {comResumo ? <ResumoTempo casoId={casoId} versao={versao} onAbrirMedia={onAbrirMedia} /> : null}
         {r.ec103 ? <Text style={s.info} testID="per-ec103">ⓘ Tempo em 13/11/2019 (EC 103/2019): {r.ec103.texto} ({r.ec103.contribuicoes} contribuições)</Text> : null}
         <View style={s.regras} testID="per-regras">
-          <View style={s.rowDica}><Text style={s.lab}>Escolha a regra que quer usar</Text><Dica t="Toque na regra para usá-la no caso. A de borda verde é a mais vantajosa hoje. Tempo especial, rural, híbrida, professor e deficiência são conferidos com o tipo marcado em cada vínculo." /></View>
+          <View style={s.rowDica}><Text style={s.lab}>Escolha a regra que quer usar</Text><Dica t="Toque na regra para usá-la no caso: a Média passa a usar a média dessa regra. A de borda verde é a mais vantajosa: a de maior RMI entre as regras já cumpridas na DER (data do pedido informada em Média e rendimentos; sem ela, hoje). Uma regra de valor maior que só se cumpre depois da DER não é indicada; ela aparece em “Melhor data do pedido”. Sem salários lançados, a indicada é a primeira regra cumprida." termos={["RMI", "DER", "Direito adquirido", "Regra de transição"]} testID="per-regras-dica" /></View>
+          {r.melhor_motivo ? <Text style={s.p} testID="per-melhor-motivo">{r.melhor ? "★ Mais vantajosa: " : "ⓘ "}{r.melhor_motivo}.</Text> : null}
           {(r.regras || []).map((x: any, i: number) => { const esc = d.regra_escolhida === x.regra; return (
             <Pressable key={x.regra} onPress={() => escolherRegra(esc ? "" : x.regra)} disabled={busy} style={[s.regra, esc && s.regraEsc, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}
               accessibilityRole="radio" accessibilityState={{ checked: esc }} aria-checked={esc}>
-              <Text style={s.regraT}>{esc ? "◉" : "○"} {x.regra}{x.regra === r.melhor ? " · mais vantajosa" : ""}{esc ? " · escolhida" : ""}</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                <Text style={[s.regraT, { flex: 1 }]}>{esc ? "◉" : "○"} {x.regra}{x.regra === r.melhor ? " · mais vantajosa" : ""}{esc ? " · escolhida" : ""}</Text>
+                {x.rmi ? <Text style={[s.regraV, !x.cumpre && { color: colors.muted, fontWeight: "600" }, x.regra === r.melhor && { color: colors.success }]} testID={`per-regra-rmi-${i}`}>{`R$ ${Number(x.rmi).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`}</Text> : null}
+              </View>
               <Text style={s.p}>{x.cumpre ? "✓ Requisitos atingidos" : `Falta: ${x.falta}`} · Necessário: {x.necessario}</Text>
             </Pressable>); })}
         </View>
@@ -433,6 +480,9 @@ const s = StyleSheet.create({
   regraMelhor: { borderColor: colors.success, borderWidth: 2 },
   regraEsc: { backgroundColor: colors.brandTertiary, borderColor: colors.brandPrimary, borderWidth: 2 },
   regraT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  regraV: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface, fontVariant: ["tabular-nums"] },
+  extrasBt: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  penAviso: { padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.warningContainer, color: colors.onSurface },
   relat: { minHeight: 56, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.success, paddingHorizontal: spacing.lg },
   relatT: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSuccess },
   erro: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },

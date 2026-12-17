@@ -1,0 +1,48 @@
+{
+  "summary": "Iter373: I tested the integrations catalog, RMI per rule and best rule in Tempo, pensão por morte using the instituidor's salaries, the painel tempo_ok/media_ok flags, EtapasCalculo, the redesigned Média screen and the lamp glossary. Backend: 12/12 pytest passed. Frontend: all requested flows work at 390px and at 1920px. That covers the catalog chips, search, groups and Mostrar mais, a card opening the Fiscal tab with the right integration, and the fiscal-intcat catalog. In Tempo it covers RMI on the rule cards, per-melhor-motivo, the pensão block with the PM-01 error shown in the UI, and the 'Dados do instituidor' label. In Média it covers the totals band, year grouping, the total row, the regra-tempo and pensão banners, the comparativo being hidden when pensão is active, the glossaries, and the Etapas buttons in both directions. Found 1 logic inconsistency (the headline Média includes salaries after the óbito) and 3 UI/layout issues on mobile. No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/salarios (pensão ativa)", "issue": "resumo.media and resumo.competencias still use ALL salaries, including those after the óbito. Only beneficios.outros[instituidor] is cut at the óbito. Repro: salaries 01/2015-12/2022, óbito 15/06/2021 gives resumo.media=3175.00 with 96 competências, while media_instituidor=3136.36. The UI headline 'Média apurada' therefore contradicts the banner 'Média e tempo contados só até o óbito'."},
+      {"endpoint": "GET /api/casos/{id}/periodos and /painel (pensão ativa)", "issue": "Tempo still works out retirement rules and the 'Regra indicada' for the instituidor (who has died) at DER=hoje, not at the óbito. ResumoTempo shows 'Regra indicada: Pedágio de 50%' in a pensão case. This is misleading."},
+      {"endpoint": "GET /api/office/integracoes/catalogo", "issue": "Descriptions are machine-built and awkward. ACBr: 'Consulta em Consulta CNPJ', 'Consulta em CEP'. Integra: 'Consultar no Procurações', 'Mensagens no Caixa Postal e-CAC' (wrong gender and duplicated words)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SalariosContribuicao totals band (mobile)", "issue": "On 390px, opening the lamp sal-media-gl makes the glossary text overflow the 'Média apurada' card and cover the sal-c-total/teto cards; the R$ value is hidden behind them. Cause: styles.totMain has flex:1.2 (flexBasis 0) inside the column layout used when !largo. Fix: on mobile use flexGrow:0 / flex:undefined (or flexBasis:'auto').", "testID": "sal-c-media / sal-media-gl", "priority": "MEDIUM"},
+      {"component": "ResumoTempo header (mobile)", "issue": "The tempo-resumo-gl Dica sits in the same row as 'Regra indicada'. When opened, the glossary renders in a narrow column next to the title (very long, wrapped text with the title vertically centred). Put the Dica/glossary below the header row (full width).", "testID": "tempo-resumo-gl", "priority": "LOW"},
+      {"component": "Média table year header (mobile)", "issue": "The table is in a horizontal ScrollView with minWidth 780. On 390px the year row sal-ano-YYYY shows only '▾ 2017 12 meses'. 'Soma' and 'Na média' (marginLeft:auto) are off-screen, and so are the Corrigido/Na média columns; the Salário column is clipped ('R$ 3.050,0'). Consider a stacked card per month or keeping the yearly totals visible on mobile.", "testID": "sal-ano-YYYY", "priority": "MEDIUM"},
+      {"component": "sal-pensao-instituidor card", "issue": "Always uses the benMelhor style with a green value, even when cumpre=false (no qualidade de segurado at the óbito). Use a neutral or warning style when it is not met.", "testID": "sal-pensao-instituidor", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CatalogoIntegracoes", "issues": ["The group chips (-grupo-*) are 36px tall, below the 44px touch target.", "Desktop: on some cards the 'Abrir ›' label wraps to 2 lines and the cost text is truncated ('Declaração · 1 crédito a cad...').", "Tapping a card opens only the integration in Fiscal (for example the FGTS tab), not the specific service. The Fiscal screen stays scrolled at the top, so the user has to scroll to find the opened panel."]},
+      {"screen": "Tempo rule cards", "issues": ["RMI is shown in the same bold style on rules that are NOT met (for example 'Rural por idade · Falta 15 anos' shows R$ 1.621,00). Consider labelling it 'se cumprir' or muting it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter373_catalogo_pensao_rmi.py", "/app/backend/tests/ui_setup_iter373.py", "/app/test_reports/pytest/pytest_iter373.xml"],
+  "action_items": [
+    "Pensão ativa: cut resumo.media and competencias (the headline Média and the Na média/competências counters in sal-totais) at the óbito, or label the headline clearly as not being the pensão base. Today the headline is R$ 3.175,00 while the instituidor's média is R$ 3.136,36.",
+    "Pensão ativa: in ResumoTempo/Tempo, do not present 'Regra indicada' and retirement rules for the deceased as if they applied. Show the pensão summary instead, or evaluate at the óbito.",
+    "Fix the sal-c-media card overflow on mobile when the glossary is open (totMain flex:1.2 in a column layout).",
+    "Mobile Média table: keep the yearly Soma/Na média visible and avoid the clipped Salário column at 390px.",
+    "Move the tempo-resumo-gl glossary to full width under the 'Regra indicada' header.",
+    "Raise the catalog group chips to minHeight 44. Optionally improve the ACBr and Integra descriptions.",
+    "Use a neutral style on sal-pensao-instituidor when cumpre=false."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 30.4k lines and integracoes_catalogo hardcodes a large data table inline; move it to a module.",
+    "_per_resumo_rmi swallows every exception from _sal_saida (bare except Exception) and silently falls back to 'primeira regra cumprida'. Log the exception.",
+    "Painel 'melhor' (sorted by valor over beneficios.itens) and periodos resumo.melhor (max RMI over cumpridas) use different code paths. They matched in my tests (both 'Pedágio de 50%'), but the duplicated logic could diverge.",
+    "CatalogoServicos hides the integrations catalog while the main 'Buscar serviço' has text, so integration services cannot be found from that search box. Only the inner -busca searches them."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter373_catalogo_pensao_rmi.py (new)", "/app/backend/tests/ui_setup_iter373.py (new)"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "~90% (all flows functional; layout issues on mobile)"},
+  "seed_data_creation": "Created TEST_i373 clients and cases in the office of test_owner_desat (pytest fixture plus the UI setup script). All were deleted by id; verified 0 left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: localStorage key 'inss_facil_token' must hold the JSON-stringified token (JSON.stringify(tok)). UI data: python /app/backend/tests/ui_setup_iter373.py setup|clean. Tempo/Média case picker testIDs: aba-tempo-cli-<client_id>, aba-tempo-item-<case_id> (aba-vinculos-* for Média). URL shortcuts: /escritorio?aba=Serviços|Tempo|Vínculos|Fiscal.",
+  "rca_of_issue": "Headline Média during pensão: _sal_saida builds resumo from all itens via _sal.resumo(itens, ...). Only per['_obito'] (via _sal_ate_dii) is cut at the óbito and fed to _sal_pensao_instituidor."
+}

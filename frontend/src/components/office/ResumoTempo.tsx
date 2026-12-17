@@ -4,6 +4,8 @@ import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { Dica } from "@/src/components/ui/Dica";
+import { EtapasCalculo } from "./EtapasCalculo";
 
 const brl = (v?: number | null) => (v || v === 0 ? v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : "—");
 
@@ -16,7 +18,9 @@ export function ResumoTempo({ casoId, versao = 0, onAbrirMedia }: { casoId: stri
   const temSal = !!p.salarios?.competencias;
   return (
     <View style={s.card} testID="tempo-resumo">
-      <View style={s.row}><MaterialCommunityIcons name="star-circle-outline" size={24} color={colors.brandPrimary} /><Text style={s.h}>Regra indicada</Text></View>
+      <EtapasCalculo tempoOk={!!p.tempo_ok} mediaOk={!!p.media_ok} atual="tempo" onIr={onAbrirMedia} />
+      <View style={s.row}><MaterialCommunityIcons name="star-circle-outline" size={22} color={colors.brandPrimary} /><Text style={s.h}>{p.pensao?.ativo ? "Pensão por morte (instituidor)" : "Regra indicada"}</Text></View>
+      <Dica termos={["RMI", "DER", "DIB"]} testID="tempo-resumo-gl" />
       <Text style={s.v} testID="tempo-regra">{p.melhor ? p.melhor.regra : "Nenhuma regra cumprida ainda"}</Text>
       <Text style={s.p}>{p.melhor ? `Quando pedir: ${p.quando}` : "Veja abaixo o que falta em cada regra."}</Text>
       {temSal ? (

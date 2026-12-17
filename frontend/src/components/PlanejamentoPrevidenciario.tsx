@@ -5,6 +5,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 import { brl } from "@/src/components/SalariosContribuicao";
+import { Dica } from "@/src/components/ui/Dica";
 
 type Cen = { id: string; nome: string; categoria: string; salario: number };
 type Regra = { regra: string; ordem: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null };
@@ -71,6 +72,7 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
     <View style={{ gap: spacing.md }} testID="planejamento">
       <View style={s.card}>
         <Text style={s.h}>Quando você vai se aposentar</Text>
+        <Dica termos={["RMI", "DER", "Carência", "Regra de transição", "Fator previdenciário"]} testID="plan-gl" />
         <Text style={s.p}>O foco é o futuro: em cada cenário de contribuição, a data em que cumpre cada regra, o valor estimado e quanto vai pagar até lá.</Text>
         {d.tempo_hoje ? <Text style={s.p}>Hoje: {d.tempo_hoje} de contribuição · média {d.media_hoje ? brl(d.media_hoje) : "sem salários lançados"}{d.media_corrigida ? " (corrigida)" : ""}.</Text> : null}
       </View>

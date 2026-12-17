@@ -3,16 +3,19 @@ import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
 import { AutoDocsTempo } from "@/src/components/AutoDocsTempo";
+import { Dica } from "@/src/components/ui/Dica";
+import { EtapasCalculo } from "@/src/components/office/EtapasCalculo";
 
 type It = { sid: string; competencia: string; valor: number; empresa: string; vinculo: string; origem: string; documento: string; pagina: string; lote: string; ajustado: boolean; desconsiderar: boolean };
 type Lin = { competencia: string; vinculos: number; soma: number; teto: number | null; minimo: number | null; acima: boolean; abaixo: boolean; considerado: number; restituivel: number };
 type Vin = { pid: string; empresa: string; inicio: string; fim: string; desconsiderar: boolean };
 type Ben = { regra: string; cumpre: boolean; valor: number | null; coeficiente: number | null; media: number | null; fundamento: string; falta: string; melhor: boolean; transicao?: boolean; adquirido?: boolean; acrescimo_25?: number; valor_sem_acrescimo?: number };
-type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string; duracao?: string };
+type Outro = { beneficio: string; valor: number; cumpre: boolean; fundamento: string; requisitos: string; duracao?: string; instituidor?: boolean };
 type MelhorData = { serie: { mes: string; valor: number | null; regra: string | null }[]; melhor: { mes: string; valor: number; regra: string; espera_meses: number; ganho_mensal?: number; compensa_em_meses?: number } | null; recomendacao?: string | null; hoje: number | null; primeira: { mes: string; valor: number | null } | null; nota: string } | null;
 type Dados = {
   beneficios: { itens: Ben[]; melhor: string | null; referencia: string; corrigida: boolean; piso: number; teto: number; outros: Outro[]; melhor_data: MelhorData };
   dependentes: number; conjuge_nascimento: string; uniao_anos: number | null;
+  tempo_ok?: boolean; regra_escolhida?: string; pensao?: { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean };
   importados?: number;
   dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
@@ -41,12 +44,14 @@ const erroTxt = (e: any) => {
 };
 const ENTRADA: Record<string, string> = { documento: "Base CNIS / documento", manual: "Ajuste manual", lote: "Lote / intervalo", colado: "Planilha colada", minimo: "Salário mínimo autorizado" };
 const REGRA_CURTA: [string, string][] = [["ec103", "Após a Reforma (100%)"], ["direito_adquirido", "Direito adquirido (80% maiores)"], ["pcd", "Pessoa com deficiência"], ["rural", "Rural"]];
+const COLS: [string, number, boolean][] = [["Nº", 0.45, false], ["Competência", 0.9, false], ["Salário", 1.3, true], ["Corrigido", 1.1, true], ["Na média", 1.1, true], ["Empresa", 1.6, false], ["Origem", 1.5, false]];
 
 /** Salários de contribuição do caso, mês a mês ou em lote, no modelo da tela de períodos. Apoio à conferência, não cálculo oficial. */
-export function SalariosContribuicao({ casoId }: { casoId: string }) {
+export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string; onAbrirTempo?: () => void }) {
   const { width } = useWindowDimensions();
   const largo = width >= 960;
   const [d, setD] = useState<Dados | null>(null);
+  const [fechados, setFechados] = useState<string[]>([]);
   const [sel, setSel] = useState("");
   const [painel, setPainel] = useState<Painel>("");
   const [aba, setAba] = useState<"mes" | "lote">("mes");
@@ -109,6 +114,11 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
   };
   const r = d.resumo;
   const itens = filtro === "limites" ? d.itens.filter((x) => lin[x.competencia]?.acima || lin[x.competencia]?.abaixo) : d.itens;
+  const anos: { ano: string; its: { x: It; i: number }[] }[] = [];
+  itens.slice(0, ver).forEach((x, i) => { const a = x.competencia.slice(3); const g = anos[anos.length - 1]; if (g && g.ano === a) g.its.push({ x, i }); else anos.push({ ano: a, its: [{ x, i }] }); });
+  const pen = d.pensao?.ativo ? d.pensao : null;
+  const pensaoItem = pen ? d.beneficios.outros.find((o) => o.instituidor) : undefined;
+  const mediaFinal = d.correcao ? d.correcao.media : r.media;
   const op = (v: string, on: (t: string) => void, ops: [string, string][], id: string) => (
     <View style={s.linhaOp}>{ops.map(([k, t]) => <Pressable key={k} onPress={() => on(k)} style={[s.op, v === k && s.opOn]} testID={`${id}-${k}`} accessibilityState={{ selected: v === k }}><Text style={[s.opT, v === k && s.opTOn]}>{t}</Text></Pressable>)}</View>
   );
@@ -129,17 +139,43 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
 
   return (
     <View style={s.wrap} testID="salarios">
+      <EtapasCalculo tempoOk={!!d.tempo_ok} mediaOk={d.itens.length > 0} atual="media" onIr={onAbrirTempo} />
+      {pen ? (
+        <View style={[s.banner, s.bannerPen]} testID="sal-pensao-banner">
+          <Text style={s.lab}>Pensão por morte: salários do instituidor{pen.nome ? ` (${pen.nome})` : ""}</Text>
+          <Text style={s.p}>{pen.obito ? `Média e tempo contados só até o óbito (${pen.obito.split("-").reverse().join("/")}).` : "Informe a data do óbito em Tempo de contribuição."} O cálculo usa os dados de quem faleceu, não do cliente.</Text>
+        </View>
+      ) : d.regra_escolhida ? (
+        <View style={s.banner} testID="sal-regra-tempo">
+          <Text style={s.lab}>Regra escolhida no Tempo: {d.regra_escolhida}</Text>
+          <Text style={s.p}>A média abaixo segue essa regra ({REGRA_CURTA.find(([k]) => k === d.regra)?.[1] || d.regra}). Para trocar, escolha outra regra no Tempo de contribuição.</Text>
+        </View>
+      ) : null}
+      <View style={[s.totais, !largo && { flexDirection: "column" }]} testID="sal-totais">
+        <View style={[s.totMain, largo && { flex: 1.2 }]} testID="sal-c-media">
+          <View style={s.rowDica}><Text style={s.totT}>{d.correcao ? "Média corrigida até a DIB" : "Média apurada"}</Text><Dica termos={["Média", "DIB", "Teto"]} testID="sal-media-gl" /></View>
+          <Text style={s.totV}>{r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(mediaFinal)}</Text>
+          <Text style={s.p}>{`100%: ${brl(d.correcao ? d.correcao.media_100 : r.media_100)} · 80% maiores: ${brl(d.correcao ? d.correcao.media_80 : r.media_80)}`}</Text>
+          {d.correcao ? <Text style={s.p}>Sem correção: {brl(r.media)}{d.correcao.completa ? "" : ` · faltam índices de ${d.correcao.meses_sem_indice.slice(0, 3).join(", ")}`}</Text> : <Text style={s.p}>Informe a DIB para corrigir</Text>}
+        </View>
+        <View style={[s.totGrade, largo && { flex: 1.8 }]}>
+          <Mini t="Competências" v={String(r.competencias)} n={`${r.com_contribuicao} com contribuição`} id="sal-c-total" />
+          <Mini t="Na média" v={String(r.na_media)} n={`${d.lacunas.total} sem recolhimento`} />
+          <Mini t="Acima do teto" v={String(r.acima_teto)} n={r.restituivel ? `restituição ${brl(r.restituivel)}` : "sem restituição"} tom={r.acima_teto ? "warn" : ""} id="sal-c-teto" />
+          <Mini t="Abaixo do mínimo" v={String(r.abaixo_minimo)} n="após a Reforma" tom={r.abaixo_minimo ? "err" : ""} />
+        </View>
+      </View>
       <Text style={s.h}>Como deseja informar os salários de contribuição?</Text>
       {op(aba, (t) => { setAba(t as "mes" | "lote"); setPainel(t === "lote" ? "lote" : ""); }, [["mes", "Por competência (mês a mês)"], ["lote", "Lançar em lote / colar planilha ou CNIS"]], "sal-aba")}
-      <Text style={s.lab}>Regra da aposentadoria ou do pedido</Text>
+      {pen ? null : <><Text style={s.lab}>Regra da aposentadoria ou do pedido</Text>
       {op(d.regra, (t) => salvar(d.itens, t), REGRA_CURTA.map(([k, t]) => [k, `${d.elegibilidade?.[k]?.cumpre ? "✓" : "○"} ${t}`] as [string, string]), "sal-regra")}
       {d.elegibilidade?.[d.regra] ? (
         <Text style={[s.info, d.elegibilidade[d.regra].cumpre ? s.eleOk : s.eleNao]} testID="sal-elegibilidade">
           {d.elegibilidade[d.regra].cumpre ? "✓ " : "⚠ "}{d.elegibilidade[d.regra].texto}{d.elegibilidade[d.regra].cumpre ? "" : ". A média é mostrada, mas esta regra ainda não pode ser usada."}
         </Text>
       ) : null}
-      <Text style={s.dica} testID="sal-dica-regra">💡 A média muda conforme a regra: após a Reforma usa 100% dos salários desde 07/1994; no direito adquirido até 13/11/2019 e na pessoa com deficiência, os 80% maiores; no rural, o benefício é de um salário mínimo.</Text>
-      <Text style={s.lab}>Data do pedido (DIB) para corrigir os salários</Text>
+      <Dica t="A média muda conforme a regra: após a Reforma usa 100% dos salários desde 07/1994; no direito adquirido até 13/11/2019 e na pessoa com deficiência, os 80% maiores; no rural, o benefício é de um salário mínimo." termos={["Direito adquirido", "Salário de benefício"]} testID="sal-dica-regra" /></>}
+      <View style={s.rowDica}><Text style={s.lab}>{pen ? "Data do óbito ou do pedido (DIB) para corrigir os salários" : "Data do pedido (DIB) para corrigir os salários"}</Text><Dica t="Cada salário é corrigido até o mês anterior à DIB pelo índice oficial da Previdência (INPC; IGP-DI de 05/1996 a 01/2004), como o INSS faz na média. A DIB também é a DER usada para conferir as regras no Tempo." termos={["DIB", "DER", "DIP"]} testID="sal-dib-gl" /></View>
       <TextInput style={s.in} value={dibTxt ?? (d.dib ? d.dib.split("-").reverse().join("/") : "")} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="sal-dib"
         onChangeText={(t) => {
           const m = t.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3");
@@ -149,7 +185,6 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
           if (iso !== null && iso !== d.dib) api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: iso }) }).then(setD).catch((e) => setErroDib(erroTxt(e)));
         }} />
       {erroDib ? <Text style={s.erro} testID="sal-dib-erro">{erroDib}</Text> : null}
-      <Text style={s.dica}>💡 Cada salário é corrigido até o mês anterior à DIB pelo índice oficial da Previdência (INPC; IGP-DI de 05/1996 a 01/2004), como o INSS faz na média.</Text>
       {d.lacunas.total ? (
         <View style={s.lacuna} testID="sal-lacunas">
           <Text style={s.lab}>{d.lacunas.total} mês(es) de vínculo registrado sem salário lançado</Text>
@@ -163,30 +198,81 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
       ) : null}
       <View style={[s.area, largo && { flexDirection: "row", alignItems: "flex-start" }]}>
         <View style={{ flex: 1, gap: spacing.sm, minWidth: 0 }}>
-          <Text style={s.h}>Salários de contribuição (rendimentos apurados)</Text>
-          <Text style={s.p}>{r.competencias} competências{d.itens.length ? ` · ${d.itens[0].competencia} a ${d.itens[d.itens.length - 1].competencia}` : ""}</Text>
+          <View style={s.tabCab}>
+            <Text style={[s.h, { flex: 1 }]}>{d.pensao?.ativo ? "Salários do instituidor, mês a mês" : "Salários de contribuição, mês a mês"}</Text>
+            <Text style={s.p}>{r.competencias} competências{d.itens.length ? ` · ${d.itens[0].competencia} a ${d.itens[d.itens.length - 1].competencia}` : ""}</Text>
+          </View>
           {op(filtro, (t) => setFiltro(t as "todas" | "limites"), [["todas", `Todas (${d.itens.length})`], ["limites", `Acima do teto / abaixo do mínimo (${r.acima_teto + r.abaixo_minimo})`]], "sal-filtro")}
-          <ScrollView horizontal={!largo} contentContainerStyle={!largo ? { minWidth: 760 } : { flex: 1 }}>
+          <ScrollView horizontal={false} contentContainerStyle={{ flex: 1 }}>
             <View style={[s.tab, { flex: 1 }]}>
-              <View style={[s.lin, s.cab]}>{["Nº", "Competência", "Valor (R$)", "Empresa / Empregador", "Tipo de entrada", "Origem / Rastreabilidade"].map((c, i) => <Text key={c} style={[s.cel, s.celCab, { flex: [0.5, 1, 1.3, 1.8, 1.4, 2][i] }]}>{c}</Text>)}</View>
+              {largo ? <View style={[s.lin, s.cab]}>{COLS.map(([c, fx, dir]) => <Text key={c} style={[s.cel, s.celCab, { flex: fx }, dir && s.num]}>{c}</Text>)}</View> : null}
               {itens.length === 0 ? <Text style={[s.cel, { padding: spacing.md }]}>Nenhum salário ainda. Use “Incluir salário”, “Lançar em lote” ou cole as linhas da planilha / CNIS.</Text> : null}
-              {itens.slice(0, ver).map((x, i) => {
-                const l = lin[x.competencia];
-                const doc = x.origem === "documento" && !x.ajustado;
+              {anos.map((g) => {
+                const fech = fechados.includes(g.ano);
+                const soma = g.its.reduce((a, { x }) => a + x.valor, 0);
+                const usado = Array.from(new Set(g.its.map(({ x }) => x.competencia))).reduce((a, c) => a + (corr[c]?.corrigido ?? lin[c]?.considerado ?? 0), 0);
                 return (
-                  <Pressable key={x.sid} onPress={() => setSel(sel === x.sid ? "" : x.sid)} style={[s.lin, sel === x.sid && s.linSel, x.desconsiderar && { opacity: 0.55 }]} testID={`sal-linha-${i + 1}`} accessibilityState={{ selected: sel === x.sid }}>
-                    <Text style={[s.cel, { flex: 0.5 }]}>{String(i + 1).padStart(3, "0")}</Text>
-                    <Text style={[s.cel, { flex: 1 }]}>{x.competencia}</Text>
-                    <Text style={[s.cel, { flex: 1.3, fontWeight: "700" }]}>{brl(x.valor)}{l?.acima ? <Text style={{ color: colors.warning }}> (acima do teto)</Text> : null}{l?.abaixo ? <Text style={{ color: colors.error }}> (abaixo do mínimo)</Text> : null}{corr[x.competencia] && corr[x.competencia].fator !== 1 ? <Text style={s.p}>{`\ncorrigido: ${brl(corr[x.competencia].corrigido)} (×${corr[x.competencia].fator.toFixed(4).replace(".", ",")})`}</Text> : null}</Text>
-                    <Text style={[s.cel, { flex: 1.8 }]} numberOfLines={2}>{x.empresa || "—"}{l && l.vinculos > 1 ? ` · soma ${l.vinculos} vínculos: ${brl(l.soma)}` : ""}</Text>
-                    <Text style={[s.cel, { flex: 1.4 }]}>{x.desconsiderar ? "Desconsiderado" : ENTRADA[x.origem] || x.origem}</Text>
-                    <View style={[s.celV, { flex: 2 }]}>
-                      <Text style={[s.selo, doc ? s.seloDoc : s.seloMan]}>{doc ? `Documento: ${x.documento || "—"}${x.pagina ? ` pág. ${x.pagina}` : ""}` : x.lote || "Ajuste manual"}</Text>
-                      {!doc && d.originais_ids.includes(x.sid) ? <Pressable onPress={() => rodar(post(`/restaurar?sid=${encodeURIComponent(x.sid)}`))} testID={`sal-restaurar-${i + 1}`} style={{ minHeight: 44, justifyContent: "center" }}><Text style={s.link}>Restaurar</Text></Pressable> : null}
-                    </View>
-                  </Pressable>
+                  <View key={g.ano}>
+                    <Pressable onPress={() => setFechados(fech ? fechados.filter((a) => a !== g.ano) : [...fechados, g.ano])} style={s.ano} testID={`sal-ano-${g.ano}`} accessibilityRole="button" accessibilityState={{ expanded: !fech }}>
+                      <Text style={s.anoT}>{fech ? "▸" : "▾"} {g.ano}</Text>
+                      <Text style={s.anoP}>{g.its.length} {g.its.length === 1 ? "mês" : "meses"}</Text>
+                      <Text style={[s.anoP, { marginLeft: "auto" }]}>Soma {brl(soma)}</Text>
+                      <Text style={[s.anoT, s.num]}>Na média {brl(usado)}</Text>
+                    </Pressable>
+                    {fech ? null : g.its.map(({ x, i }) => {
+                      const l = lin[x.competencia];
+                      const c = corr[x.competencia];
+                      const doc = x.origem === "documento" && !x.ajustado;
+                      const fora = x.desconsiderar || (!!pen?.obito && chave(x.competencia) >= `${pen.obito.slice(0, 4)}${pen.obito.slice(5, 7)}`);
+                      if (!largo) return (  // celular: linha compacta, sem rolagem lateral
+                        <Pressable key={x.sid} onPress={() => setSel(sel === x.sid ? "" : x.sid)} style={[s.linM, i % 2 === 1 && s.zebra, sel === x.sid && s.linSel, x.desconsiderar && { opacity: 0.55 }]} testID={`sal-linha-${i + 1}`} accessibilityState={{ selected: sel === x.sid }}>
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <Text style={s.anoP}>{x.competencia}{l?.acima ? "  · acima do teto" : ""}{l?.abaixo ? "  · abaixo do mínimo" : ""}</Text>
+                            <Text style={[s.miniN, { fontSize: 12 }]} numberOfLines={1}>{x.empresa || "—"} · {x.desconsiderar ? "Desconsiderado" : doc ? x.documento || "Documento" : x.lote || ENTRADA[x.origem] || "Ajuste manual"}</Text>
+                          </View>
+                          <View style={{ alignItems: "flex-end", gap: 2 }}>
+                            <Text style={[s.num, s.valor, { color: colors.onSurface }]}>{brl(x.valor)}</Text>
+                            <Text style={[s.num, { fontSize: 12, fontWeight: "800", color: fora ? colors.muted : colors.brandPrimary }]}>{fora ? (x.desconsiderar ? "fora da média" : "após o óbito: fora") : `média ${brl(c?.corrigido ?? l?.considerado ?? x.valor)}`}</Text>
+                          </View>
+                        </Pressable>
+                      );
+                      return (
+                        <Pressable key={x.sid} onPress={() => setSel(sel === x.sid ? "" : x.sid)} style={[s.lin, i % 2 === 1 && s.zebra, sel === x.sid && s.linSel, x.desconsiderar && { opacity: 0.55 }]} testID={`sal-linha-${i + 1}`} accessibilityState={{ selected: sel === x.sid }}>
+                          <Text style={[s.cel, s.muted, { flex: COLS[0][1] }]}>{String(i + 1).padStart(3, "0")}</Text>
+                          <Text style={[s.cel, { flex: COLS[1][1], fontWeight: "700" }]}>{x.competencia}</Text>
+                          <View style={[s.celV, { flex: COLS[2][1], justifyContent: "flex-end" }]}>
+                            <Text style={[s.cel, s.num, s.valor, { paddingHorizontal: 0 }]}>{brl(x.valor)}</Text>
+                            {l?.acima ? <Text style={[s.chip, s.chipTeto]}>acima do teto</Text> : null}
+                            {l?.abaixo ? <Text style={[s.chip, s.chipMin]}>abaixo do mínimo</Text> : null}
+                          </View>
+                          <Text style={[s.cel, s.num, { flex: COLS[3][1] }, !c && s.muted]}>{c ? `${brl(c.corrigido)}\n×${c.fator.toFixed(4).replace(".", ",")}` : "—"}</Text>
+                          <Text style={[s.cel, s.num, { flex: COLS[4][1], fontWeight: "800", color: fora ? colors.muted : colors.brandPrimary }]}>{fora ? "fora" : brl(c?.corrigido ?? l?.considerado ?? x.valor)}</Text>
+                          <Text style={[s.cel, { flex: COLS[5][1] }]} numberOfLines={2}>{x.empresa || "—"}{l && l.vinculos > 1 ? ` · ${l.vinculos} vínculos somam ${brl(l.soma)}` : ""}</Text>
+                          <View style={[s.celV, { flex: COLS[6][1] }]}>
+                            <Text style={[s.selo, doc ? s.seloDoc : s.seloMan]} numberOfLines={1}>{x.desconsiderar ? "Desconsiderado" : doc ? `${x.documento || "Documento"}${x.pagina ? ` p. ${x.pagina}` : ""}` : x.lote || ENTRADA[x.origem] || "Ajuste manual"}</Text>
+                            {!doc && d.originais_ids.includes(x.sid) ? <Pressable onPress={() => rodar(post(`/restaurar?sid=${encodeURIComponent(x.sid)}`))} testID={`sal-restaurar-${i + 1}`} style={{ minHeight: 44, justifyContent: "center" }}><Text style={s.link}>Restaurar</Text></Pressable> : null}
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 );
               })}
+              {itens.length > 0 && !largo ? (
+                <View style={[s.linM, s.total]} testID="sal-total-linha">
+                  <Text style={[s.anoT, { flex: 1 }]}>Média usada · {r.na_media} competências</Text>
+                  <Text style={[s.anoT, s.num]}>{brl(d.correcao ? d.correcao.media : r.media)}</Text>
+                </View>
+              ) : null}
+              {itens.length > 0 && largo ? (
+                <View style={[s.lin, s.total]} testID="sal-total-linha">
+                  <Text style={[s.cel, s.celCab, { flex: COLS[0][1] + COLS[1][1] }]}>Média usada</Text>
+                  <Text style={[s.cel, s.num, { flex: COLS[2][1] }]}>{brl(r.media)}</Text>
+                  <Text style={[s.cel, s.num, { flex: COLS[3][1] }]}>{d.correcao ? brl(d.correcao.media) : "—"}</Text>
+                  <Text style={[s.cel, s.num, s.celCab, { flex: COLS[4][1], color: colors.brandPrimary }]}>{brl(d.correcao ? d.correcao.media : r.media)}</Text>
+                  <Text style={[s.cel, s.muted, { flex: COLS[5][1] + COLS[6][1] }]}>{r.na_media} competências na média · {r.regra_texto}</Text>
+                </View>
+              ) : null}
               {itens.length > ver ? <Pressable onPress={() => setVer(ver + 120)} style={[s.ac, { margin: spacing.sm }]} testID="sal-mais"><Text style={s.acT}>Mostrar mais ({itens.length - ver})</Text></Pressable> : null}
             </View>
           </ScrollView>
@@ -277,16 +363,21 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
         </View>
       ) : null}
       {envioMsg ? <Text style={s.info} testID="sal-enviar-msg">{envioMsg}</Text> : null}
-      <View style={[s.cards, !largo && s.cardsCol]}>
-        <Card col={!largo} t="Total de competências" v={`${r.competencias} competências`} l1={`${r.com_contribuicao} com contribuição · ${d.lacunas.total} sem recolhimento`} l2="Carência necessária: 180" id="sal-c-total" />
-        <Card col={!largo} t={d.correcao ? "Média corrigida até a DIB" : "Média apurada"} v={r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(d.correcao ? d.correcao.media : r.media)}
-          l1={d.correcao ? `100%: ${brl(d.correcao.media_100)} · 80% maiores: ${brl(d.correcao.media_80)}` : `100%: ${brl(r.media_100)} · 80% maiores: ${brl(r.media_80)}`}
-          l2={d.correcao ? `Sem correção: ${brl(r.media)}${d.correcao.completa ? "" : ` · faltam índices de ${d.correcao.meses_sem_indice.slice(0, 3).join(", ")}`}` : `${r.na_media} competências na média · informe a DIB para corrigir`} id="sal-c-media" />
-        <Card col={!largo} t="Teto / limites" v={`${r.acima_teto} acima do teto`} l1={r.abaixo_minimo ? `${r.abaixo_minimo} abaixo do mínimo após a Reforma` : "✓ Sem competências abaixo do mínimo"} l2={r.restituivel ? `Possível restituição: ${brl(r.restituivel)}` : "Sem restituição estimada"} id="sal-c-teto" />
-      </View>
+      {pensaoItem ? (
+        <View style={[s.ben, pensaoItem.cumpre ? s.benMelhor : { borderStyle: "dashed" }]} testID="sal-pensao-instituidor">
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={s.lab}>{pensaoItem.cumpre ? "✓ " : "○ "}{pensaoItem.beneficio}</Text>
+            <Text style={s.p}>{pensaoItem.fundamento}</Text>
+            <Text style={s.p}>{pensaoItem.requisitos}</Text>
+            {pensaoItem.duracao ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>Duração: {pensaoItem.duracao}</Text> : null}
+          </View>
+          <Text style={[s.benV, pensaoItem.cumpre && { color: colors.success }]}>{brl(pensaoItem.valor)}</Text>
+        </View>
+      ) : null}
+      {pen ? null : <>
       <View style={s.form} testID="sal-comparativo">
-        <Text style={s.h}>Comparativo de regras: valor estimado</Text>
-        <Text style={s.dica}>💡 Valor estimado em cada regra, com a média {d.beneficios.corrigida ? "corrigida até a DIB" : "sem correção (informe a DIB acima)"}, piso de {brl(d.beneficios.piso)} e teto de {brl(d.beneficios.teto)}. A melhor regra que o cliente já cumpre fica destacada.</Text>
+        <Text style={s.h}>Comparativo de regras: valor estimado (RMI)</Text>
+        <Dica t={`Valor estimado em cada regra, com a média ${d.beneficios.corrigida ? "corrigida até a DIB" : "sem correção (informe a DIB acima)"}, piso de ${brl(d.beneficios.piso)} e teto de ${brl(d.beneficios.teto)}. A melhor é a de maior RMI entre as regras já cumpridas na DER; ela é a mesma indicada no Tempo de contribuição.`} termos={["RMI", "Coeficiente", "Fator previdenciário"]} testID="sal-comp-gl" />
         {[...d.beneficios.itens].sort((a, b) => Number(b.cumpre) - Number(a.cumpre) || (b.valor || 0) - (a.valor || 0)).map((b, i) => (
           <View key={b.regra} style={[s.ben, b.melhor && s.benMelhor, !b.cumpre && { borderStyle: "dashed" }]} testID={`sal-ben-${i}`}>
             <View style={{ flex: 1, gap: 2 }}>
@@ -318,6 +409,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
           ) : null}
         </View>
       ) : null}
+      </>}
       <View style={s.form} testID="sal-outros">
         <Text style={s.h}>Outros benefícios: auxílio-doença, auxílio-acidente e pensão</Text>
         <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente. Informe quantos dependentes o segurado tem.</Text>
@@ -345,7 +437,7 @@ export function SalariosContribuicao({ casoId }: { casoId: string }) {
           }}><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Calcular duração da pensão</Text></Pressable>
         ) : null}
         {erroConj ? <Text style={s.erro} testID="sal-conj-erro">{erroConj}</Text> : null}
-        {d.beneficios.outros.map((o, i) => (
+        {d.beneficios.outros.filter((o) => !o.instituidor).map((o, i) => (
           <View key={o.beneficio} style={[s.ben, !o.cumpre && { borderStyle: "dashed" }]} testID={`sal-outro-${i}`}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={s.lab}>{o.cumpre ? "✓ " : "○ "}{o.beneficio}</Text>
@@ -373,18 +465,42 @@ function Botoes({ onCancel, onOk, busy, ok = "Salvar" }: { onCancel: () => void;
   );
 }
 
-function Card({ t, v, l1, l2, id, col }: { t: string; v: string; l1: string; l2: string; id: string; col: boolean }) {
+function Mini({ t, v, n, id, tom = "" }: { t: string; v: string; n: string; id?: string; tom?: string }) {
   return (
-    <View style={[s.card, col && { flexGrow: 0, flexBasis: "auto" }]} testID={id}>
-      <Text style={s.cardT}>{t}</Text>
-      <Text style={s.cardV}>{v}</Text>
-      <Text style={s.tag}>{l1}</Text>
-      <Text style={s.p}>{l2}</Text>
+    <View style={[s.mini, tom === "warn" && { borderColor: colors.warning }, tom === "err" && { borderColor: colors.error }]} testID={id}>
+      <Text style={s.miniT}>{t}</Text>
+      <Text style={[s.miniV, tom === "warn" && { color: colors.warning }, tom === "err" && { color: colors.error }]}>{v}</Text>
+      <Text style={s.miniN} numberOfLines={1}>{n}</Text>
     </View>
   );
 }
 
 const s = StyleSheet.create({
+  rowDica: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: spacing.sm },
+  banner: { gap: 2, padding: spacing.sm, borderRadius: radius.md, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  bannerPen: { borderLeftColor: colors.warning, backgroundColor: colors.warningContainer },
+  totais: { flexDirection: "row", gap: spacing.sm, alignItems: "stretch" },
+  totMain: { gap: 2, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  totT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.muted },
+  totV: { fontSize: 30, fontWeight: "900", color: colors.brandPrimary, fontVariant: ["tabular-nums"] },
+  totGrade: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  mini: { flexGrow: 1, flexBasis: 130, gap: 2, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  miniT: { fontSize: 12, fontWeight: "800", color: colors.muted, textTransform: "uppercase" },
+  miniV: { fontSize: fontSize.xl, fontWeight: "900", color: colors.onSurface, fontVariant: ["tabular-nums"] },
+  miniN: { fontSize: 12, color: colors.muted },
+  tabCab: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm },
+  ano: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm, backgroundColor: colors.brandTertiary, borderTopWidth: 1, borderColor: colors.border },
+  anoT: { fontSize: fontSize.sm, fontWeight: "900", color: colors.brandPrimary },
+  anoP: { fontSize: 13, fontWeight: "700", color: colors.onSurface },
+  zebra: { backgroundColor: colors.surfaceSecondary },
+  linM: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: 1, borderColor: colors.border },
+  num: { textAlign: "right", fontVariant: ["tabular-nums"] },
+  valor: { fontWeight: "800", fontSize: fontSize.base },
+  muted: { color: colors.muted },
+  chip: { fontSize: 11, fontWeight: "800", paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999, overflow: "hidden" },
+  chipTeto: { backgroundColor: colors.warningContainer, color: colors.warning },
+  chipMin: { backgroundColor: colors.surfaceSecondary, color: colors.error },
+  total: { backgroundColor: colors.surfaceSecondary, borderTopWidth: 2, borderTopColor: colors.brandPrimary },
   wrap: { gap: spacing.md },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted },

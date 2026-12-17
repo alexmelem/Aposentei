@@ -5,6 +5,7 @@ import { api } from "@/src/utils/api";
 import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 import { brl } from "@/src/components/SalariosContribuicao";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+import { Dica } from "@/src/components/ui/Dica";
 
 type Membro = { name: string; relation: string; civil: string; income: number; min_benefit: boolean };
 type Gasto = { categoria: string; descricao: string; valor: number; sus: boolean };
@@ -77,6 +78,7 @@ export function BpcCaso({ casoId }: { casoId: string }) {
     <View style={{ gap: spacing.md }} testID="bpc-caso">
       <View style={[s.card, { borderColor: av.requisitos.some((q) => q.status === "falta") ? colors.error : colors.success }]} testID="bpc-resultado">
         <Text style={s.h}>{av.situacao}</Text>
+        <Dica termos={["BPC", "DER", "DIB"]} testID="bpc-gl" />
         {av.requisitos.map((q) => (
           <View key={q.id} style={s.req} testID={`bpc-req-${q.id}`}>
             <Text style={[s.pill, { color: COR[q.status], borderColor: COR[q.status] }]}>{TXT[q.status]}</Text>

@@ -959,3 +959,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - iter370-371: guia "Estou começando" em etapas (GuiaEtapas + src/utils/guia.ts, avança sozinho), menu lateral do app na ordem do escritório, excluir caso (DELETE /api/office/cases/{id}, soft delete), aba Publicações (DJEN) só para escritório/advogado, serviços das integrações no catálogo (Contábeis/Administrativos), pacote web gerado com scripts/build_web.sh (backend/webapp) — RODAR após mudanças no frontend antes de publicar.
 - iter372: e-mail ao cliente 2 dias antes da perícia (_pericia_aviso_2dias), prazos dos 7 dias com urgência no Início, escolha da regra no Tempo (PUT /api/casos/{id}/periodos/regra), aviso de crédito na leitura, web 80% (CSS injetado em app/_layout.tsx; +html.tsx não vale em output single).
 - PENDENTE (pedido do usuário): catálogo completo do Integra Contador e demais integrações (um cartão por serviço, com busca); tour por perfil (contábil e empresa); redesenho da tabela de Média e rendimentos; média adaptada ao benefício escolhido; pensão por morte com média do instituidor; glossário nas lâmpadas (RMI, DIP, DII...); envio de documentos individualizado em todas as telas de serviço com preenchimento em lote opcional; fontes menores nas partes informativas; regras de transição/direito adquirido na lista do Tempo.
+
+## Dez/2026 — iter373/374
+- Catálogo das integrações (GET /api/office/integracoes/catalogo): Integra Contador (117), ACBr (217), Infosimples (3), eMensageria (22), um cartão por serviço com busca e grupos (CatalogoIntegracoes.tsx) em Serviços > Contábeis e na aba Fiscal.
+- Média e rendimentos redesenhada: faixa de totais, tabela por ano (recolhível) com Salário/Corrigido/Na média, linha de total; no celular, linhas compactas.
+- Pensão por morte com instituidor: PUT /api/casos/{id}/periodos/pensao; média e tempo só até o óbito; aposentado usa o valor recebido; acidente de trabalho 100%.
+- Melhor regra = maior RMI entre as cumpridas na DER (_per_resumo_rmi); regra escolhida no Tempo ajusta a regra da Média.
+- EtapasCalculo liga Tempo e Média (resultado final só com os dois preenchidos).
+- Glossário (src/utils/glossario.ts) nas lâmpadas via Dica termos=[...].

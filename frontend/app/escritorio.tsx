@@ -43,6 +43,7 @@ import { AcbrConsole } from "@/src/components/office/AcbrConsole";
 import { NfeGuiada } from "@/src/components/office/NfeGuiada";
 import { FontesTema, OfficialBanner } from "@/src/components/OfficialNotice";
 import { AbaTempoVinculos } from "@/src/components/office/AbaTempoVinculos";
+import { CatalogoIntegracoes } from "@/src/components/office/CatalogoIntegracoes";
 import { GuiaEtapas } from "@/src/components/office/GuiaEtapas";
 import { gravarGuia, lerGuia } from "@/src/utils/guia";
 
@@ -305,7 +306,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} casoInicial={casoSel} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }}
+          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} casoInicial={casoSel} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }}
             onAbrirCasos={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} /> : null}
           {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => rolagem.current?.scrollTo({ y: Math.max(trilhaY.current - spacing.md, 0), animated: true })} key={`ct-${tipoParam || ""}-${cliNovo || ""}-${cliAtivo || ""}`} tipoInicial={tipoParam} clienteNovo={cliNovo || cliAtivo} clienteNovoNome={cliNovo ? cliNovoNome : clients.find((c) => c.client_id === cliAtivo)?.name} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
@@ -332,6 +333,7 @@ export default function Escritorio() {
                   </Pressable>); })}
               </View>
             </View>
+            {!fiscalSel ? <View style={styles.card}><CatalogoIntegracoes idPrefixo="fiscal-intcat" onAbrir={(f) => setFiscalSel(f)} /></View> : null}
             {fiscalSel === "resumo" ? <FiscalResumo /> : null}
             {fiscalSel === "nfe" ? <NfeGuiada /> : null}
             {fiscalSel === "nfse" || fiscalSel === "integra" ? <CrmAutomacoes /> : null}

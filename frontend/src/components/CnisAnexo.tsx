@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
+import { Dica } from "@/src/components/ui/Dica";
 
 type Per = { pid: string; inicio: string; fim: string; empresa: string };
 type PreviaPer = { lidos: number; novos: Per[]; ja_incluidos: number; nascimento: string };
@@ -47,6 +48,7 @@ export function CnisAnexo({ casoId, alvo, onAplicado, aplicarSalarios }: {
   return (
     <View style={s.card} testID={tid}>
       <Text style={s.h}>Anexar o CNIS e preencher</Text>
+      <Dica termos={["CNIS", "NIT"]} testID={`${tid}-gl`} />
       <Text style={s.p}>Envie o extrato do CNIS (PDF do Meu INSS ou foto). O app lê e mostra o que encontrou para você conferir antes de gravar.</Text>
       <EnviarDoc kind="cnis" caso={casoId} onSent={(r) => { if (!r || r.lido) previa(); }} testID={`${tid}-anexar`} />
       <Pressable onPress={previa} style={s.bt2} testID={`${tid}-previa`} accessibilityRole="button">
