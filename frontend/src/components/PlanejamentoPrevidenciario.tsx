@@ -51,8 +51,9 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
     setBusy(true); setMsg("");
     const w = Platform.OS === "web" && envio.canal === "whatsapp" ? (globalThis as any).open("", "_blank") : null;
     try {
-      const x = await api<{ url?: string }>(`${url}/carta-enviar`, { method: "POST", body: JSON.stringify(envio) });
-      if (x.url) { if (w) w.location.href = x.url; else await Linking.openURL(x.url); setMsg("WhatsApp aberto com o resumo e o link do relatório (vale 7 dias)."); }
+      const x = await api<{ url?: string; enviado?: boolean }>(`${url}/carta-enviar`, { method: "POST", body: JSON.stringify(envio) });
+      if (x.enviado) { w?.close(); setMsg("Enviado pelo WhatsApp do escritório, com o resumo e o link do relatório (vale 7 dias)."); }
+      else if (x.url) { if (w) w.location.href = x.url; else await Linking.openURL(x.url); setMsg("WhatsApp aberto com o resumo e o link do relatório (vale 7 dias)."); }
       else setMsg("E-mail enviado com o resumo e o link do relatório (vale 7 dias).");
     } catch (e) { w?.close(); setMsg(erroTxt(e)); } finally { setBusy(false); }
   };

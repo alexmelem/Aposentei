@@ -6510,6 +6510,7 @@ async def _weekly_loop():
             await _nudge_once()
             await _plan_reminder_once()
             await _aviso_creditos_once()
+            await _agenda_wa_clientes_once()
         except Exception as e:
             logger.error("weekly digest error: %s", e)
         await asyncio.sleep(3600)
@@ -6539,45 +6540,28 @@ async def _due_reminders_once():
                                  html=f"<p>Olá, {_esc(u.get('name') or '')}!</p><p>Lembrete: a parcela {p.get('installment_number') or ''} de <b>{_brl(float(p.get('value') or 0))}</b> vence em <b>{due}</b>.</p>{line}{btn}<p>Se já pagou, desconsidere. Equipe Aposentei!</p>")
 
 
-ZAPI = "https://api.z-api.io/instances/{i}/token/{t}"
-
-
-def _zapi_creds(rec: Optional[dict] = None) -> Optional[tuple]:
-    """WhatsApp sincronizado por QR code (Z-API): o do profissional, se ele conectou o dele; senão, o da equipe."""
-    if rec and rec.get("zapi_instance_id") and rec.get("zapi_instance_token"):
-        return rec["zapi_instance_id"], rec["zapi_instance_token"]
-    if os.environ.get("ZAPI_INSTANCE_ID") and os.environ.get("ZAPI_INSTANCE_TOKEN"):
-        return os.environ["ZAPI_INSTANCE_ID"], os.environ["ZAPI_INSTANCE_TOKEN"]
-    return None
-
-
-async def _zapi(method: str, path: str, creds: tuple, body: Optional[dict] = None) -> dict:
-    async with httpx.AsyncClient(timeout=20) as hc:
-        r = await hc.request(method, ZAPI.format(i=creds[0], t=creds[1]) + path, json=body, headers={"Client-Token": os.environ.get("ZAPI_CLIENT_TOKEN", "")})
-    return r.json() if r.content else {}
-
-
 async def _phone_send(phone: Optional[str], text: str, ref: str, rec: Optional[dict] = None):
     """WhatsApp para o cliente pelo número sincronizado (profissional ou equipe). Sem WhatsApp conectado, fica na fila (phone_outbox)."""
     d = re.sub(r"\D", "", phone or "")
     if len(d) < 10:
         return
     d = d if d.startswith("55") and len(d) >= 12 else "55" + d
-    status, creds = "aguardando_whatsapp", _zapi_creds(rec)
-    if creds:
+    status = "aguardando_whatsapp"
+    inst = (rec or {}).get("zap_instance") or os.environ.get("ZAP_EQUIPE_INSTANCIA") or "t-aposentei"  # instância da equipe do Aposentei!
+    if _zap.configurado():
         try:
-            r = await _zapi("POST", "/send-text", creds, {"phone": d, "message": text})
-            status = "enviado" if (r.get("zaapId") or r.get("messageId")) else "falhou"
+            await _zap.enviar(inst, d, text)
+            status = "enviado"
         except Exception as e:
-            logger.warning("zapi send: %s", e)
+            logger.warning("zap send: %s", e)
             status = "falhou"
     with suppress(Exception):
         await db.phone_outbox.insert_one({"ref": ref, "phone": d, "text": text, "status": status, "created_at": now_utc()})
 
 
 class ZapiIn(BaseModel):
-    instance_id: str = Field(min_length=8, max_length=64)
-    instance_token: str = Field(min_length=8, max_length=64)
+    instance_id: str = Field("", max_length=64)
+    instance_token: str = Field("", max_length=64)
 
 
 async def _wa_owner(user: dict) -> tuple:
@@ -6594,7 +6578,10 @@ async def wa_set_instance(body: ZapiIn, user=Depends(get_user)):
     if coll is None:
         raise HTTPException(status_code=400, detail="equipe_usa_configuracao")
     k = "lawyer_id" if "lawyer_id" in rec else "doctor_id"
-    await coll.update_one({k: rec[k]}, {"$set": {"zapi_instance_id": body.instance_id.strip(), "zapi_instance_token": body.instance_token.strip()}})
+    inst = _zap.nome_instancia(f"p-{rec[k]}")  # dez/2026: instância própria no servidor de WhatsApp, conectada pelo QR code
+    with suppress(Exception):
+        await _zap.criar(inst)
+    await coll.update_one({k: rec[k]}, {"$set": {"zap_instance": inst}})
     return {"ok": True}
 
 
@@ -6604,17 +6591,20 @@ async def wa_qr(user=Depends(get_user)):
     if user.get("role") not in ("admin", "lawyer", "doctor"):
         raise HTTPException(status_code=403, detail="forbidden")
     _, rec = await _wa_owner(user)
-    creds = _zapi_creds(rec) if rec is None or rec.get("zapi_instance_id") else None
-    if not creds:
+    inst = (rec or {}).get("zap_instance") if rec is not None else (os.environ.get("ZAP_EQUIPE_INSTANCIA") or "t-aposentei")
+    if not inst or not _zap.configurado():
         return {"configured": False, "connected": False, "qr": None}
     try:
-        st = await _zapi("GET", "/status", creds)
-        if st.get("connected"):
+        if rec is None:
+            with suppress(_zap.ZapErro):
+                await _zap.criar(inst)  # a equipe conecta o número dela pelo QR
+        if await _zap.estado(inst) == "open":
             return {"configured": True, "connected": True, "qr": None}
-        q = await _zapi("GET", "/qr-code/image", creds)
-        return {"configured": True, "connected": False, "qr": q.get("value")}
+        q = await _zap.qr(inst)
+        b64 = q.get("base64") or ""
+        return {"configured": True, "connected": False, "qr": (b64 if b64.startswith("data:") else f"data:image/png;base64,{b64}") if b64 else None, "codigo": q.get("pairingCode")}
     except Exception as e:
-        logger.warning("zapi qr: %s", e)
+        logger.warning("zap qr: %s", e)
         raise HTTPException(status_code=502, detail="whatsapp_indisponivel")
 
 
@@ -19504,6 +19494,10 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=400, detail="pacote_fora_de_venda")
     if body.periodicidade not in _cob.CICLOS:
         raise HTTPException(status_code=400, detail="ciclo_invalido")
+    if body.assentos_extra and not body.plano:
+        sub0 = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "plano": 1, "status": 1, "ilimitado": 1}) or {}
+        if not (sub0.get("ilimitado") and sub0.get("plano") and sub0.get("status") == "ativa"):
+            raise HTTPException(status_code=400, detail={"codigo": "AD-02", "texto": "Usuário extra exige um plano ativo: escolha o Básico, o Intermediário ou o Pró."})
     if body.folha or body.peca or body.ia:  # dez/2026: folha, peças e IA entram em todos os planos
         raise HTTPException(status_code=400, detail={"codigo": "AD-01", "texto": "Folha, peças e IA já estão incluídas em todos os planos. Os adicionais são usuário extra, White Label e créditos avulsos."})
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
@@ -19560,6 +19554,26 @@ async def _creditos_restam(oid: str, sub: dict, usados: Optional[int] = None) ->
         usados = await _cob.creditos_usados_mes(db, oid)
     lim_, ext_, pac_ = _cob.LIMITE_MES.get(pl or "", 0), int(sub.get("usos_extras") or 0), await _pacote_saldo(oid)
     return lim_, ext_, pac_, int(max(0, lim_ - usados) + ext_ + pac_)
+
+
+async def _agenda_wa_clientes_once():
+    """Calendário → WhatsApp: na véspera, o cliente recebe o lembrete do compromisso pelo WhatsApp conectado do escritório (uma vez por evento)."""
+    amanha = (datetime.now(TZ).date() + timedelta(days=1)).isoformat()
+    async for a in db.office_agenda.find({"data": amanha, "status": "marcado", "removido_em": None, "client_id": {"$ne": None}, "wa_cliente_em": None,
+                                          "tipo": {"$nin": ["prazo", "tarefa", "interno"]}}, {"_id": 0}).limit(300):
+        c = await db.office_clients.find_one({"office_id": a["office_id"], "client_id": a["client_id"]}, {"_id": 0, "name": 1, "whatsapp": 1, "contact": 1, "phone": 1})
+        fone = re.sub(r"\D", "", (c or {}).get("whatsapp") or (c or {}).get("phone") or (c or {}).get("contact") or "")
+        if len(fone) < 10:
+            continue
+        r = await db.office_agenda.update_one({"ag_id": a["ag_id"], "wa_cliente_em": None}, {"$set": {"wa_cliente_em": now_utc()}})
+        if not r.modified_count:
+            continue
+        off = await db.offices.find_one({"office_id": a["office_id"]}, {"_id": 0, "name": 1})
+        txt = (f"Olá, {((c or {}).get('name') or '').split(' ')[0] or 'tudo bem'}! Lembrete do {(off or {}).get('name') or 'escritório'}: "
+               f"{a.get('titulo') or 'compromisso'} amanhã ({_br(amanha)}){' às ' + a['hora'] if a.get('hora') else ''}"
+               f"{'. Local: ' + a['local'] if a.get('local') else ''}. Se não puder, responda esta mensagem.")
+        if not await _wa_mandar(a["office_id"], fone, txt, a["client_id"]):
+            await db.office_agenda.update_one({"ag_id": a["ag_id"]}, {"$set": {"wa_cliente_em": None}})  # sem WhatsApp conectado: tenta de novo na próxima hora
 
 
 async def _aviso_creditos_once():
@@ -19636,6 +19650,39 @@ async def office_uso(ctx=Depends(office_ctx)):
             # dez/2026: conversa com a IA e folha entram em todos os planos (a IA gasta 1 crédito por pergunta; quem tinha o adicional antigo usa a franquia)
             "ia": {"ativa": bool(pl) or bool(ia.get("ativa")), "restante": ia.get("restante") if ia.get("ativa") else None, "franquia": ia.get("franquia"), "inclusa": True, "creditos_por_pergunta": 1},
             "folha": {"ativa": bool(pl), "inclusa": True, "disponivel": ctx["office"]["kind"] in _cob.FOLHA_KINDS}}
+
+
+@api.get("/office/creditos/extrato")
+async def creditos_extrato(ctx=Depends(office_ctx)):
+    """Extrato de créditos: cada compra de créditos avulsos (quanto comprou, quanto gastou e em quê, quanto resta e quando vence) e o uso do mês no plano."""
+    _billing_reader(ctx)
+    oid = ctx.get("cobra_office_id") or ctx["office_id"]
+    t = now_utc()
+    nomes = {it["slug"]: it["nome"] for it in _cob.CATALOGO["escritorio"] + _cob.CATALOGO["empresa"]}
+    def rot(k):
+        k = str(k or "")
+        if k.startswith("leitura:"):
+            return "Leitura de documento por IA"
+        return "Conversa com a IA" if k == "ia-conversa" else nomes.get(k) or ("Nota ou declaração acima da franquia" if not k or k in ("nota", "declaracao") else k.replace("-", " ").capitalize())
+    grants = await db.credit_grants.find({"office_id": oid, "tipo": "pacote"}, {"_id": 0}).sort("paid_at", DESCENDING).to_list(200)
+    usos = await db.credit_usos_extra.find({"office_id": oid, "grant_id": {"$in": [g["grant_id"] for g in grants]}}, {"_id": 0}).sort("em", DESCENDING).to_list(5000)
+    pacotes = []
+    for g in grants:
+        meus = [u for u in usos if u["grant_id"] == g["grant_id"]]
+        venc = _aware(g["expira_em"]) if g.get("expira_em") else None
+        resta = int(g.get("quantidade") or 0)
+        sit = "vencido" if venc and venc <= t and resta else "esgotado" if resta <= 0 else "ativo" if g.get("ativo", True) else "encerrado"
+        por: dict = {}
+        for u in meus:
+            por[rot(u.get("motivo"))] = por.get(rot(u.get("motivo")), 0) + 1
+        pacotes.append({"grant_id": g["grant_id"], "comprado_em": _iso_t(g.get("paid_at") or g.get("at")), "creditos": int(g.get("concedido") or 0) + int(g.get("bonus") or 0),
+                        "usados": len(meus), "restam": max(resta, 0) if sit == "ativo" else 0, "valor": float(g.get("valor_pago") or 0), "vence_em": _iso_t(venc),
+                        "vence_em_dias": (venc - t).days if venc and sit == "ativo" else None, "situacao": sit,
+                        "gastos": [{"servico": k, "vezes": v} for k, v in sorted(por.items(), key=lambda x: -x[1])],
+                        "ultimos": [{"servico": rot(u.get("motivo")), "em": _iso_t(u.get("em"))} for u in meus[:20]]})
+    sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0}) or {}
+    lim_, ext_, pac_, restam_ = await _creditos_restam(oid, sub)
+    return {"plano": {"limite": lim_, "usados": await _cob.creditos_usados_mes(db, oid)}, "antigos": ext_, "avulsos_restam": pac_, "restam": restam_, "pacotes": pacotes}
 
 
 @api.get("/office/billing/troca")
@@ -25769,6 +25816,7 @@ class PedidoDocsIn(BaseModel):
     kinds: List[str] = Field(min_length=1, max_length=12)
     email: bool = True
     procurador: Optional[str] = Field(None, max_length=18)  # CPF/CNPJ de quem recebe a procuração eletrônica
+    whatsapp_direto: bool = True  # dez/2026: WhatsApp do escritório conectado → a mensagem sai direto
 
 
 @api.post("/office/clients/{cid}/pedido-docs")
@@ -25797,8 +25845,9 @@ async def pedido_docs_criar(cid: str, b: PedidoDocsIn, ctx=Depends(office_ctx)):
         html = (f"<p>Olá, {_esc(nome)}.</p><p>O {_esc(off.get('name') or 'escritório')} precisa de alguns documentos para seguir com o seu atendimento:</p><ul>"
                 + "".join(f"<li>{_esc(i['rotulo'])}</li>" for i in itens) + f"</ul><p><a href='{url}'>Abra este link</a> para ver o passo a passo e enviar os arquivos. O link vale {_pdoc.DIAS} dias.</p>")
         enviado = bool(await send_email(to=c["email"], subject="Documentos para o seu atendimento", html=html, force=True))
+    wa_ok = bool(b.whatsapp_direto and fone and await _wa_mandar(ctx["office_id"], fone, msg, cid, ctx["user_id"])) if hasattr(b, "whatsapp_direto") else False
     return {"url": url, "whatsapp": f"https://wa.me/{fone}?text={quote(msg)}" if fone else f"https://wa.me/?text={quote(msg)}",
-            "mensagem": msg, "email_enviado": enviado, "email": c.get("email") or None}
+            "mensagem": msg, "email_enviado": enviado, "email": c.get("email") or None, "whatsapp_enviado": wa_ok}
 
 
 async def _pdoc_opcoes(ctx: dict) -> list:
@@ -29252,6 +29301,10 @@ async def caso_salarios_carta_enviar(caso_id: str, b: CartaEnviarIn, req: Reques
             raise HTTPException(status_code=422, detail={"codigo": "CT-01", "texto": "Informe o WhatsApp com DDD."})
         num = num if num.startswith("55") and len(num) >= 12 else "55" + num
         await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "salarios", "canal": "whatsapp", "destino": num, "at": now_utc()})
+        if dc.get("office_id"):  # WhatsApp do escritório conectado: sai direto do número dele
+            cli_ = (await db.office_cases.find_one({"case_id": caso_id}, {"_id": 0, "client_id": 1}) or {}).get("client_id")
+            if await _wa_mandar(dc["office_id"], num, msg, cli_, user["user_id"]):
+                return {"ok": True, "canal": "whatsapp", "enviado": True, "url": None}
         return {"ok": True, "canal": "whatsapp", "url": f"https://wa.me/{num}?text={quote(msg)}"}
     em = b.destino.strip().lower()
     if await db.audit_log.count_documents({"action": "carta_enviada", "canal": {"$ne": "whatsapp"}, "user_id": user["user_id"], "at": {"$gte": now_utc() - timedelta(days=1)}}) >= 20:
@@ -29472,6 +29525,10 @@ async def caso_planejamento_carta(caso_id: str, b: CartaEnviarIn, req: Request, 
             raise HTTPException(status_code=422, detail={"codigo": "CT-01", "texto": "Informe o WhatsApp com DDD."})
         num = num if num.startswith("55") and len(num) >= 12 else "55" + num
         await db.audit_log.insert_one({"action": "carta_enviada", "user_id": user["user_id"], "caso_id": caso_id, "tipo": "planejamento", "canal": "whatsapp", "destino": num, "at": now_utc()})
+        if dc.get("office_id"):  # WhatsApp do escritório conectado: sai direto do número dele
+            cli_ = (await db.office_cases.find_one({"case_id": caso_id}, {"_id": 0, "client_id": 1}) or {}).get("client_id")
+            if await _wa_mandar(dc["office_id"], num, msg, cli_, user["user_id"]):
+                return {"ok": True, "canal": "whatsapp", "enviado": True, "url": None}
         return {"ok": True, "canal": "whatsapp", "url": f"https://wa.me/{num}?text={quote(msg)}"}
     em = b.destino.strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", em):
@@ -30118,15 +30175,30 @@ async def _wa_destino(ctx: dict, cid: str) -> tuple:
 async def _wa_pdf_cliente(ctx: dict, cid: str, pdf: bytes, arquivo: str, legenda: str, rotulo: str, historico: str) -> str:
     """Manda um PDF ao WhatsApp do cliente pelo número conectado do escritório e registra conversa e histórico. Devolve o final do número."""
     fone, o = await _wa_destino(ctx, cid)
-    res = await _wa_call(o, "POST", "/send-document/pdf", {"phone": fone, "document": "data:application/pdf;base64," + base64.b64encode(pdf).decode(),
-                                                           "fileName": arquivo, "caption": legenda})  # o texto vai junto, como legenda do PDF
-    mid = str(res.get("messageId") or res.get("zaapId") or uuid.uuid4().hex)
+    # dez/2026: o servidor de WhatsApp manda texto; o PDF vai por link de 7 dias junto da mensagem
+    pid = uuid.uuid4().hex
+    await db.wa_pdfs.insert_one({"pid": pid, "office_id": ctx["office_id"], "arquivo": arquivo[:120], "pdf": pdf, "expira_em": now_utc() + timedelta(days=7)})
+    t = jwt.encode({"p": pid, "aud": "wa_pdf", "exp": datetime.now(timezone.utc) + timedelta(days=7)}, JWT_SECRET, algorithm="HS256")
+    mid = await _wa_envio_bruto(o, fone, f"{legenda}\n\n📄 {arquivo}: {PUBLIC_BASE['url'] or ''}/api/wa-pdf/{t} (o link vale 7 dias)")
     with suppress(DuplicateKeyError):
         await db.office_wa_msgs.insert_one({"office_id": ctx["office_id"], "phone": fone, "msg_id": mid, "de_mim": True, "texto": rotulo, "por": ctx.get("user_id"), "em": now_utc()})
     await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": fone}, {"$set": {"ultima": rotulo, "ultima_em": now_utc()},
                                                                                            "$setOnInsert": {"client_id": cid, "nao_lidas": 0}}, upsert=True)
     await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "sistema", "texto": historico, "por": ctx.get("user_id"), "em": now_utc()}))
     return fone[-4:]
+
+
+@api.get("/wa-pdf/{ticket}")
+async def wa_pdf_baixar(ticket: str):
+    """PDF enviado ao cliente pelo WhatsApp do escritório (link de 7 dias)."""
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="wa_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=404, detail="link_vencido")
+    d = await db.wa_pdfs.find_one({"pid": t["p"]}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="link_vencido")
+    return Response(content=d["pdf"], media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{re.sub(r"[^A-Za-z0-9_.-]", "_", d["arquivo"])}"'})
 
 
 async def _crm_rel_wa(ctx: dict, cid: str, d0: date, d1: date) -> str:
@@ -30361,9 +30433,9 @@ async def _startup_rotina_contabil():
 
 
 # ---- WhatsApp do espaço no CRM (só na versão web): conexão por QR code (Z-API do próprio espaço), caixa de conversas e cadastro pela conversa
-class WaConectarIn(BaseModel):
-    instance_id: str = Field(min_length=8, max_length=64)
-    instance_token: str = Field(min_length=8, max_length=64)
+class WaConectarIn(BaseModel):  # dez/2026: a conexão é só pelo QR code (os campos antigos da Z-API são ignorados)
+    instance_id: str = Field("", max_length=64)
+    instance_token: str = Field("", max_length=64)
     client_token: str = Field("", max_length=64)
 
 
@@ -30384,25 +30456,24 @@ def _wa_fone(p: str) -> str:
     return d if d.startswith("55") or len(d) > 11 else ("55" + d if len(d) >= 10 else d)
 
 
-def _wa_creds(o: dict) -> Optional[tuple]:
+import core.zap as _zap  # noqa: E402  dez/2026: WhatsApp por QR code no servidor próprio (substitui a Z-API)
+
+
+def _wa_creds(o: dict) -> Optional[str]:
+    """Nome da instância do WhatsApp do espaço (None se não conectou)."""
     w = (o or {}).get("wa") or {}
-    if not w.get("instance_id") or not w.get("ct"):
-        return None
-    tok = _AESGCM(_PROT_KEY).decrypt(w["nonce"], w["ct"], o["office_id"].encode()).decode()
-    ctk = _AESGCM(_PROT_KEY).decrypt(w["cnonce"], w["cct"], o["office_id"].encode()).decode() if w.get("cct") else ""
-    return w["instance_id"], tok, ctk
+    return w.get("instance") if w.get("instance") and _zap.configurado() else None
 
 
-async def _wa_call(o: dict, method: str, path: str, body: Optional[dict] = None, creds: Optional[tuple] = None) -> dict:
-    c = creds or _wa_creds(o)
-    if not c:
-        raise HTTPException(status_code=409, detail="whatsapp_nao_conectado")
-    async with httpx.AsyncClient(timeout=20) as hc:
-        r = await hc.request(method, ZAPI.format(i=c[0], t=c[1]) + path, json=body, headers={"Client-Token": c[2]} if c[2] else {})
-    if r.status_code >= 400:
-        logger.warning("zapi %s %s: %s", path, r.status_code, r.text[:200])
+async def _wa_zap(fn, *a):
+    try:
+        return await fn(*a)
+    except _zap.ZapErro as e:
+        logger.warning("zap %s: %s", getattr(fn, "__name__", ""), e)
         raise HTTPException(status_code=424, detail="whatsapp_indisponivel")  # 424: o proxy não troca a mensagem como faz com 5xx
-    return r.json() if r.content else {}
+    except httpx.HTTPError as e:
+        logger.warning("zap rede: %s", e)
+        raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
 
 
 async def _wa_office(ctx: dict) -> dict:
@@ -30413,45 +30484,42 @@ async def _wa_office(ctx: dict) -> dict:
 async def wa_estado(ctx=Depends(crm_ctx)):
     o = await _wa_office(ctx)
     pode = ctx["role"] == "proprietario" or bool(ctx.get("isento"))
-    base = {"pode_configurar": pode, "provedor": "zapi" if _wa_creds(o) else None}
-    if not _wa_creds(o):
+    inst = _wa_creds(o)
+    base = {"pode_configurar": pode, "provedor": "qr" if inst else None, "servico_ok": _zap.configurado()}
+    if not inst:
         return {**base, "configurado": False, "conectado": False, "qr": None}
     try:
-        st = await _wa_call(o, "GET", "/status")
-        if st.get("connected"):
+        if await _wa_zap(_zap.estado, inst) == "open":
+            if not (o.get("wa") or {}).get("conectado_em"):
+                await db.offices.update_one({"office_id": o["office_id"]}, {"$set": {"wa.conectado_em": now_utc()}})
             return {**base, "configurado": True, "conectado": True, "qr": None}
-        q = await _wa_call(o, "GET", "/qr-code/image") if pode else {}
-        return {**base, "configurado": True, "conectado": False, "qr": q.get("value")}
-    except (HTTPException, httpx.HTTPError):
+        q = await _wa_zap(_zap.qr, inst) if pode else {}
+        b64 = q.get("base64") or ""
+        return {**base, "configurado": True, "conectado": False, "qr": (b64 if b64.startswith("data:") else f"data:image/png;base64,{b64}") if b64 else None, "codigo": q.get("pairingCode")}
+    except HTTPException:
         return {**base, "configurado": True, "conectado": False, "qr": None, "erro": True}
 
 
 @api.put("/office/whatsapp")
-async def wa_conectar(body: WaConectarIn, req: Request, ctx=Depends(crm_ctx)):
+async def wa_conectar(req: Request, body: Optional[WaConectarIn] = None, ctx=Depends(crm_ctx)):
+    """Cria (ou reaproveita) a instância do espaço no servidor de WhatsApp, liga o webhook e devolve o QR code para escanear."""
     if ctx["role"] != "proprietario" and not ctx.get("isento"):
         raise HTTPException(status_code=403, detail="so_proprietario")
+    if not _zap.configurado():
+        raise HTTPException(status_code=503, detail={"codigo": "WA-01", "texto": "O serviço de WhatsApp ainda não foi configurado pela equipe do Aposentei!."})
     oid = ctx["office_id"]
-    anterior = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "wa": 1}) or {}).get("wa")
-    teste = (body.instance_id.strip(), body.instance_token.strip(), body.client_token.strip())
-    try:  # confere na Z-API antes de salvar: dados recusados não ficam gravados
-        await _wa_call({}, "GET", "/status", creds=teste)
+    inst = _zap.nome_instancia(oid)
+    segredo = ((await db.offices.find_one({"office_id": oid}, {"_id": 0, "wa": 1}) or {}).get("wa") or {}).get("segredo") or uuid.uuid4().hex
+    try:
+        await _zap.criar(inst)
+    except _zap.ZapErro as e:
+        if e.status not in (400, 403, 409):  # já existe: segue
+            raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
     except httpx.HTTPError:
         raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
-    n1, n2 = os.urandom(12), os.urandom(12)
-    wa = {"instance_id": body.instance_id.strip(), "nonce": n1, "ct": _AESGCM(_PROT_KEY).encrypt(n1, body.instance_token.strip().encode(), oid.encode()),
-          "segredo": uuid.uuid4().hex, "por": ctx["user_id"], "em": now_utc()}
-    if body.client_token.strip():
-        wa.update({"cnonce": n2, "cct": _AESGCM(_PROT_KEY).encrypt(n2, body.client_token.strip().encode(), oid.encode())})
-    await db.offices.update_one({"office_id": oid}, {"$set": {"wa": wa}})
-    o = await _wa_office(ctx)
-    url = f"{_public_base(req)}/api/whatsapp/entrada/{oid}/{wa['segredo']}"
-    try:
-        await _wa_call(o, "PUT", "/update-webhook-received", {"value": url})  # mensagens recebidas
-    except HTTPException:
-        await db.offices.update_one({"office_id": oid}, {"$set": {"wa": anterior}})  # sem webhook, volta a conexão anterior
-        raise
-    with suppress(HTTPException):
-        await _wa_call(o, "PUT", "/update-notify-sent-by-me", {"notifySentByMe": True})  # o que a equipe responde pelo celular também entra
+    alvo = (_zap.webhook_alvo() or _public_base(req)).rstrip("/")
+    await _wa_zap(_zap.webhook, inst, f"{alvo}/api/whatsapp/entrada/{oid}/{segredo}")
+    await db.offices.update_one({"office_id": oid}, {"$set": {"wa": {"instance": inst, "segredo": segredo, "por": ctx["user_id"], "em": now_utc()}}})
     return await wa_estado(ctx)
 
 
@@ -30460,6 +30528,9 @@ async def wa_desligar(ctx=Depends(crm_ctx)):
     if ctx["role"] != "proprietario" and not ctx.get("isento"):
         raise HTTPException(status_code=403, detail="so_proprietario")
     o = await _wa_office(ctx)
+    if _wa_creds(o):
+        with suppress(Exception):
+            await _zap.sair(_wa_creds(o))  # desconecta o celular
     await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa": None, "wa_desligado_em": now_utc()}})  # as conversas ficam guardadas
     return {"ok": True}
 
@@ -30474,14 +30545,17 @@ async def wa_entrada(oid: str, segredo: str, req: Request):
         b = await req.json()
     except Exception:
         return {"ok": True}
-    if b.get("type") != "ReceivedCallback" or b.get("isGroup") or b.get("isNewsletter") or not b.get("phone"):
+    if str(b.get("event") or "").lower().replace("_", ".") == "connection.update":
+        st = str((b.get("data") or {}).get("state") or "")
+        await db.offices.update_one({"office_id": oid}, {"$set": {"wa.estado": st, **({"wa.conectado_em": now_utc()} if st == "open" else {})}})
         return {"ok": True}
-    fone = _wa_fone(str(b["phone"]))
-    txt = ((b.get("text") or {}).get("message") or (b.get("image") or {}).get("caption") or (b.get("document") or {}).get("fileName")
-           or ("[áudio]" if b.get("audio") else "[imagem]" if b.get("image") else "[documento]" if b.get("document") else "[mensagem]"))[:4000]
-    de_mim = bool(b.get("fromMe"))
-    em = datetime.fromtimestamp(int(b["momment"]) / 1000, tz=timezone.utc) if str(b.get("momment") or "").isdigit() else now_utc()
-    mid = str(b.get("messageId") or uuid.uuid4().hex)
+    ev = _zap.ler_evento(b)  # Evolution (servidor próprio): MESSAGES_UPSERT
+    if not ev or not ev["phone"]:
+        return {"ok": True}
+    fone, txt, de_mim = _wa_fone(ev["phone"]), ev["texto"], ev["de_mim"]
+    em = datetime.fromtimestamp(ev["ts"], tz=timezone.utc) if ev["ts"] else now_utc()
+    mid = ev["id"] or uuid.uuid4().hex
+    b = {"senderName": ev["nome"]}
     try:
         await db.office_wa_msgs.insert_one({"office_id": oid, "phone": fone, "msg_id": mid, "de_mim": de_mim, "texto": txt, "em": em})
     except DuplicateKeyError:
@@ -30529,9 +30603,33 @@ async def wa_conversa(phone: str, ctx=Depends(crm_ctx)):
 
 
 async def _wa_envio_bruto(o: dict, phone: str, texto: str) -> str:
-    """Envia um texto pela Z-API do espaço e devolve o id da mensagem."""
-    r = await _wa_call(o, "POST", "/send-text", {"phone": phone, "message": texto})
-    return str(r.get("messageId") or r.get("zaapId") or uuid.uuid4().hex)
+    """Envia um texto pelo WhatsApp do espaço e devolve o id da mensagem."""
+    inst = _wa_creds(o)
+    if not inst:
+        raise HTTPException(status_code=409, detail="whatsapp_nao_conectado")
+    r = await _wa_zap(_zap.enviar, inst, phone, texto)
+    return str((r.get("key") or {}).get("id") or r.get("id") or uuid.uuid4().hex)
+
+
+async def _wa_mandar(oid: str, fone: str, texto: str, client_id: Optional[str] = None, por: Optional[str] = None) -> bool:
+    """Calendário, cartas, pedidos de documentos e demais serviços: se o espaço conectou o WhatsApp, a mensagem sai direto do número dele
+    e entra na caixa do CRM e no histórico do cliente. Sem WhatsApp conectado (ou falha): False, e o app usa o link do WhatsApp."""
+    o = await db.offices.find_one({"office_id": oid}, {"_id": 0, "office_id": 1, "wa": 1}) or {}
+    fone = _wa_fone(fone)
+    if not _wa_creds(o) or len(fone) < 12:
+        return False
+    try:
+        mid = await _wa_envio_bruto(o, fone, texto)
+    except HTTPException:
+        return False
+    agora = now_utc()
+    with suppress(DuplicateKeyError):
+        await db.office_wa_msgs.insert_one({"office_id": oid, "phone": fone, "msg_id": mid, "de_mim": True, "texto": texto, "por": por, "em": agora})
+    await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"ultima": texto, "ultima_em": agora, **({"client_id": client_id} if client_id else {})},
+                                            "$setOnInsert": {"office_id": oid, "phone": fone, "criada_em": agora, "nao_lidas": 0, **({} if client_id else {"client_id": None})}}, upsert=True)
+    if client_id:
+        await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": client_id, "tipo": "whatsapp", "texto": f"Equipe: {texto}", "por": por, "em": agora})
+    return True
 
 
 @api.post("/office/whatsapp/conversas/{phone}/enviar")

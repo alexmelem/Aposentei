@@ -13,7 +13,7 @@ const geraisDo = (perfil?: string): [string, string, string][] => [
   ...(perfil !== "empresa" ? [["Acompanhamento", "Acompanhamento", "timeline-clock-outline"] as [string, string, string]] : []),
   ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !((perfil === "contabil" || perfil === "empresa") && (a === "Tempo" || a === "Vínculos"))),
   ...(perfil !== "contabil" && perfil !== "empresa" ? [["Pecas", "Peças e análises", "file-document-edit-outline"] as [string, string, string]] : []),
-  ["CRM", "CRM", "view-column-outline"], ["Relatorios", "Relatórios", "file-chart-outline"], ["Gestão", "Administrador", "shield-account-outline"]];
+  ["CRM", "CRM", "view-column-outline"], ["WhatsApp", "WhatsApp", "whatsapp"], ["Relatorios", "Relatórios", "file-chart-outline"], ["Gestão", "Administrador", "shield-account-outline"]];
 
 export function MenuLateral({ state, navigation, prof, cliente, perfil }: { state: any; navigation: any; prof: boolean; cliente?: boolean; perfil?: string }) {
   const ativa = state.routes[state.index]?.name;

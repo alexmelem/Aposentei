@@ -20,6 +20,7 @@ export function PedidoDocs({ clientId }: { clientId: string }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [wa, setWa] = useState<string | null>(null);
+  const [waOk, setWaOk] = useState(false);  // saiu direto pelo WhatsApp conectado do escritório
   const [pedidos, setPedidos] = useState<any[]>([]);
   const loadOps = useCallback(() => api<any>("/office/pedido-docs/modelos").then((r) => setOps(r.opcoes || [])).catch(() => {}), []);
   const load = useCallback(() => api<any>(`/office/clients/${clientId}/pedidos`).then((r) => setPedidos(r.pedidos || [])).catch(() => {}), [clientId]);
@@ -30,7 +31,7 @@ export function PedidoDocs({ clientId }: { clientId: string }) {
     setBusy(true); setMsg(null); setWa(null);
     try {
       const r = await api<any>(`/office/clients/${clientId}/pedido-docs`, { method: "POST", body: JSON.stringify({ kinds: sel, email: true, procurador: proc || null }) });
-      setConf(false); setSel([]); setWa(r.whatsapp);
+      setConf(false); setSel([]); setWa(r.whatsapp_enviado ? null : r.whatsapp); setWaOk(!!r.whatsapp_enviado);
       setMsg({ ok: true, t: r.email_enviado ? `E-mail enviado para ${r.email}. Agora mande pelo WhatsApp também.` : r.email ? "O e-mail não saiu. Mande pelo WhatsApp." : "O cliente não tem e-mail na ficha. Mande pelo WhatsApp." });
       if (Platform.OS !== "web") await Share.share({ message: r.mensagem }).catch(() => {});
       load();
@@ -100,6 +101,7 @@ export function PedidoDocs({ clientId }: { clientId: string }) {
         </View>
       )}
       {msg ? <Text style={[cs.p, { color: msg.ok ? colors.success : colors.error }]}>{msg.t}</Text> : null}
+      {waOk ? <Text style={[cs.p, { color: colors.success, fontWeight: "800" }]} testID="pedido-wa-enviado">Enviado pelo WhatsApp do escritório.</Text> : null}
       {wa ? <BotaoAcao testID="pedido-whatsapp" icon="whatsapp" title="Abrir o WhatsApp" onPress={() => Linking.openURL(wa)} /> : null}
       {pedidos.length ? <PassoTitulo>Pedidos enviados</PassoTitulo> : null}
       {pedidos.slice(0, 3).map((p) => (

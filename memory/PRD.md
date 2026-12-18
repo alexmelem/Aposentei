@@ -1013,3 +1013,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Adicionais: usuário extra e White Label. Folha, peças e conversa com IA incluídas em todos os planos (IA: 1 crédito por pergunta, "ia-conversa").
 - Créditos avulsos: R$ 5,00; pacotes 5/10/20/50(-3%)/100(-5%)/500(-7%)/1000(-10%); valem 12 meses (credit_grants tipo pacote); debitar_extra usa usos_extras antigos e depois pacotes; devolver_uso em falha.
 - Regra única: motor = uso livre; IA ou serviço externo = crédito.
+
+## Dez/2026 — iter386/387
+- Extrato de créditos: GET /api/office/creditos/extrato; página /creditos-extrato (links em Adicionais e no contador).
+- Usuário extra na Equipe (UsuarioExtra.tsx): POST /office/billing/orders {assentos_extra:n}; exige plano ativo (AD-02).
+- WhatsApp: Z-API removida. core/zap.py fala com o servidor próprio (ZAP_API_URL base /api/zap, ZAP_API_KEY; opcional ZAP_WEBHOOK_TARGET, ZAP_EQUIPE_INSTANCIA). Instância do espaço t-<office_id>; webhook /api/whatsapp/entrada/{oid}/{segredo} (Evolution MESSAGES_UPSERT/CONNECTION_UPDATE).
+- Integração: CRM (caixa, disparos, PDFs por link /api/wa-pdf/{t}), Calendário (lembrete ao cliente na véspera, _agenda_wa_clientes_once), pedidos de documentos e cartas saem direto pelo WhatsApp conectado (_wa_mandar); sem conexão, link wa.me.
+- Menu: item WhatsApp (CrmWhatsApp) em todos os perfis, no menu do escritório e no menu lateral. core/zap tolera valor salvo com 'NOME = ' e sem https.

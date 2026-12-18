@@ -11,25 +11,25 @@ import { CrmRespostas } from "./CrmRespostas";
 
 const fone = (p: string) => (p.length >= 12 ? `+${p.slice(0, 2)} (${p.slice(2, 4)}) ${p.slice(4, -4)}-${p.slice(-4)}` : p);
 
-/** Conexão do WhatsApp do espaço por QR code (Z-API). */
+/** Conexão do WhatsApp do espaço por QR code (servidor de WhatsApp do Aposentei!, sem cadastro em outro site). */
 function Conectar({ st, onMudou, onDesligar }: { st: any; onMudou: () => void; onDesligar: () => void }) {
-  const [f, setF] = useState({ instance_id: "", instance_token: "", client_token: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { if (st.configurado && !st.conectado) { const t = setInterval(onMudou, 20000); return () => clearInterval(t); } }, [st, onMudou]);
-  const salvar = async () => {
+  useEffect(() => { if (st.configurado && !st.conectado) { const t = setInterval(onMudou, 15000); return () => clearInterval(t); } }, [st, onMudou]);
+  const conectar = async () => {
     setBusy(true); setErr(null);
-    try { await api("/office/whatsapp", { method: "PUT", body: JSON.stringify(f) }); onMudou(); }
-    catch (e) { setErr(msgErro(e, "Não foi possível conectar. Confira os dados da Z-API.")); } finally { setBusy(false); }
+    try { await api("/office/whatsapp", { method: "PUT", body: JSON.stringify({}) }); onMudou(); }
+    catch (e) { setErr(msgErro(e, "Não foi possível gerar o QR code agora. Tente de novo em instantes.")); } finally { setBusy(false); }
   };
   if (!st.pode_configurar) return <Text style={cs.p}>O WhatsApp ainda não foi conectado. Peça ao proprietário do espaço.</Text>;
+  if (st.servico_ok === false) return <View style={cs.card} testID="wa-indisponivel"><Text style={cs.nome}>WhatsApp em preparação</Text><Text style={cs.p}>A conexão por WhatsApp ainda está sendo ligada pela equipe do Aposentei!. Enquanto isso, as mensagens abrem no seu WhatsApp com o texto pronto.</Text></View>;
   if (st.configurado && !st.conectado && st.erro) {
     return (
       <View style={cs.card} testID="wa-erro">
-        <Text style={cs.nome}>A Z-API não respondeu</Text>
-        <Text style={cs.p}>Confira se a instância está ativa no site da Z-API. Você pode tentar de novo ou trocar os dados.</Text>
+        <Text style={cs.nome}>O WhatsApp não respondeu</Text>
+        <Text style={cs.p}>O servidor de WhatsApp está fora do ar agora. Tente de novo em instantes ou gere um novo QR code.</Text>
         <PrimaryButton testID="wa-tentar" title="Tentar de novo" variant="outline" onPress={onMudou} />
-        <PrimaryButton testID="wa-trocar" title="Trocar dados" variant="outline" onPress={onDesligar} />
+        <PrimaryButton testID="wa-trocar" title="Gerar novo QR code" variant="outline" onPress={conectar} />
       </View>
     );
   }
@@ -39,23 +39,18 @@ function Conectar({ st, onMudou, onDesligar }: { st: any; onMudou: () => void; o
         <Text style={cs.nome}>Leia o QR code com o WhatsApp do espaço</Text>
         <Text style={cs.p}>No celular: WhatsApp &gt; Aparelhos conectados &gt; Conectar um aparelho.</Text>
         {st.qr ? <Image source={{ uri: st.qr }} style={{ width: 260, height: 260 }} accessibilityLabel="QR code do WhatsApp" /> : <ActivityIndicator color={colors.brandPrimary} />}
+        {st.codigo ? <Text style={cs.p} testID="wa-codigo">Ou use o código de pareamento: {st.codigo}</Text> : null}
         <PrimaryButton testID="wa-atualizar" title="Já li o código" variant="outline" onPress={onMudou} />
-        <Pressable testID="wa-trocar" onPress={onDesligar} style={cs.mover}><Text style={[cs.moverT, { color: colors.error }]}>Trocar dados da Z-API</Text></Pressable>
+        <Pressable testID="wa-trocar" onPress={onDesligar} style={cs.mover}><Text style={[cs.moverT, { color: colors.error }]}>Cancelar a conexão</Text></Pressable>
       </View>
     );
   }
   return (
     <View style={cs.card} testID="wa-conectar">
       <Text style={cs.nome}>Conectar o WhatsApp do espaço</Text>
-      <Text style={cs.p}>Crie uma instância na Z-API (z-api.io) com o número do espaço e copie os dados abaixo. Depois é só ler o QR code, como no WhatsApp Web.</Text>
-      <Text style={cs.label}>ID da instância</Text>
-      <TextInput testID="wa-instance-id" style={cs.input} value={f.instance_id} onChangeText={(v) => setF({ ...f, instance_id: v.trim() })} autoCapitalize="none" />
-      <Text style={cs.label}>Token da instância</Text>
-      <TextInput testID="wa-instance-token" style={cs.input} value={f.instance_token} onChangeText={(v) => setF({ ...f, instance_token: v.trim() })} autoCapitalize="none" secureTextEntry />
-      <Text style={cs.label}>Token de segurança da conta (se ativado)</Text>
-      <TextInput testID="wa-client-token" style={cs.input} value={f.client_token} onChangeText={(v) => setF({ ...f, client_token: v.trim() })} autoCapitalize="none" secureTextEntry />
+      <Text style={cs.p}>Toque em conectar e leia o QR code com o celular do escritório, como no WhatsApp Web. Depois disso, o CRM, o Calendário (lembrete ao cliente na véspera), os pedidos de documentos, as cartas e os relatórios saem direto por este número, e as respostas entram aqui.</Text>
       {err ? <Text style={cs.err}>{err}</Text> : null}
-      <PrimaryButton testID="wa-salvar" title="Conectar" loading={busy} disabled={f.instance_id.length < 8 || f.instance_token.length < 8} onPress={salvar} />
+      <PrimaryButton testID="wa-salvar" title="Conectar e gerar QR code" loading={busy} onPress={conectar} />
     </View>
   );
 }
@@ -200,7 +195,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
       ) : <Conectar st={st} onMudou={loadSt} onDesligar={desligar} />) : (
         <View style={[cs.row, { flexWrap: "wrap" }]}>
           <MaterialCommunityIcons name="whatsapp" size={20} color="#25D366" />
-          <Text style={[cs.p, { flex: 1, minWidth: 200 }]}>WhatsApp conectado pela Z-API, sem custo extra no app. Mensagens novas aparecem a cada 10 segundos.</Text>
+          <Text style={[cs.p, { flex: 1, minWidth: 200 }]}>WhatsApp conectado, sem custo extra no app. CRM, Calendário, pedidos de documentos, cartas e relatórios saem por este número; mensagens novas aparecem a cada 10 segundos.</Text>
           {st.pode_configurar ? <Pressable testID="wa-desligar" onPress={desligar} style={cs.mover}><Text style={[cs.moverT, { color: colors.error }]}>Desconectar</Text></Pressable> : null}
         </View>
       )}

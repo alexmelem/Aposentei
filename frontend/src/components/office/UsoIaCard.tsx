@@ -43,6 +43,9 @@ export function UsoIaCard() {
         ))}
       </View>
       {msg ? <Text style={s.small} testID="painel-uso-msg">{msg}</Text> : null}
+      <Pressable testID="painel-extrato" onPress={() => router.push("/creditos-extrato" as any)} style={s.ghost} accessibilityRole="button">
+        <Text style={s.ghostT}>Ver extrato de créditos: compras, gastos e vencimentos</Text>
+      </Pressable>
       {u.ia.ativa ? (
         <Pressable testID="painel-assistente" onPress={() => router.push("/assistente-ia" as any)} style={s.cta} accessibilityRole="button">
           <Text style={s.ctaT}>{u.ia.restante != null ? `Conversar com a IA (${u.ia.restante} conversas restantes)` : "Conversar com a IA (1 crédito por pergunta)"}</Text>

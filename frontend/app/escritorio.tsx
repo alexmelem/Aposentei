@@ -1,4 +1,6 @@
 import { ExcluirEspaco } from "@/src/components/office/ExcluirEspaco";
+import { CrmWhatsApp } from "@/src/components/office/crm/CrmWhatsApp";
+import { UsuarioExtra } from "@/src/components/office/UsuarioExtra";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinhaDoTempo } from "@/src/components/office/LinhaDoTempo";
 import { RelatoriosCliente } from "@/src/components/office/RelatoriosCliente";
@@ -61,7 +63,7 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
-const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Relatorios", "RelEscritorio", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Relatorios", "RelEscritorio", "WhatsApp", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
 // Menu rápido inferior (desliza para os lados): todas as áreas do perfil; a seta do cabeçalho volta à página inicial do app.
@@ -77,10 +79,11 @@ const A = (n: string) => AREAS_TODOS.find(([x]) => x === n)!;
 const ACOMP: [string, string, Aba[]] = ["Acompanhamento", "timeline-clock-outline", ["Acompanhamento"]];
 const PECAS: [string, string, Aba[]] = ["Peças e análises", "file-document-edit-outline", ["Pecas"]];
 const RELS: [string, string, Aba[]] = ["Relatórios", "file-chart-outline", ["Relatorios"]];
+const WA: [string, string, Aba[]] = ["WhatsApp", "whatsapp", ["WhatsApp"]];  // dez/2026: caixa de conversas e conexão por QR code no menu
 const AREAS: Record<string, [string, string, Aba[]][]> = {
-  escritorio: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), PECAS, A("Tempo de contribuição"), A("Média e rendimentos"), A("Fiscal"), A("Calendário"), A("CRM"), RELS, AREA_ADMIN, A("Conta")],
-  contabil: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), RELS, AREA_ADMIN, A("Conta")],
-  empresa: [A("Início"), A("Clientes"), A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), RELS, AREA_ADMIN, A("Conta")],
+  escritorio: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), PECAS, A("Tempo de contribuição"), A("Média e rendimentos"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
+  contabil: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
+  empresa: [A("Início"), A("Clientes"), A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
 };
 // Peças e análises: todas as peças, recursos, pareceres e análises, um por cartão
 const FAMILIAS_PECAS = ["defesa_e_parecer", "pecas_judiciais", "proprios-prev", "proprios-cont"];
@@ -338,6 +341,7 @@ export default function Escritorio() {
               </View>
             ))}
             {owner ? (<>
+              <UsuarioExtra membros={d.members.filter((m: any) => m.status === "ativo" || m.status === "convidado").length} />
               <TextInput testID="office-invite-email" style={styles.input} value={inv.email} onChangeText={(v) => setInv({ ...inv, email: v })} autoCapitalize="none" keyboardType="email-address" placeholder="E-mail da pessoa a adicionar" placeholderTextColor={colors.muted} />
               <Text style={styles.small}>Escolha um perfil pronto para a pessoa:</Text>
               <View style={styles.wrap}>
@@ -421,6 +425,7 @@ export default function Escritorio() {
             {fiscalSel === "fontes" ? <FontesTema tema="fiscal" testID="fiscal-fontes" /> : null}
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
+          {tab === "WhatsApp" ? <CrmWhatsApp key={`wa-${cur || ""}`} wide={wide} /> : null}
           {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
           {tab === "Publicacoes" && (d.office?.kind === "escritorio" ? ["advogado", "proprietario"].includes(d.role) : d.role !== "apoio") ? <><Text style={styles.small}>{d.office?.kind === "escritorio" ? "Publicações do Diário de Justiça (DJEN) no nome do escritório ou do advogado com OAB cadastrada." : "Publicações do Diário de Justiça (DJEN) em que o nome acompanhado aparece como parte."} Toque numa publicação para criar o prazo no Calendário.</Text><DjenResumo onVer={() => rolagem.current?.scrollTo({ y: Math.max(djenY.current - spacing.md, 0), animated: true })} /><View onLayout={(e) => { djenY.current = e.nativeEvent.layout.y; }}><DjenCard porNome={d.office?.kind !== "escritorio"} /></View><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}

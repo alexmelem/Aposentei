@@ -1,0 +1,41 @@
+{
+  "summary": "Iter386: Extrato de créditos + Usuário extra rápido na Equipe. Backend 12/12 pytest (extrato shape/ordem/ativo/vencido/esgotado/gastos agrupados, apoio 403, sem auth 401; seats pode_gerir dono/apoio; pedido n assentos com preço do plano, apoio 403, 0→pedido_vazio, 51→422). Frontend (390 e 1280): /creditos-extrato mostra resumo, 3 cartões com selos Em uso/Vencido/Esgotado, barra e tabela de gastos; vazio extrato-vazio OK; links painel-extrato (/adicionais) e contador-extrato (Serviços) navegam OK; cartão equipe-usuario-extra no Administrador > Equipe com +/- limitado 1..20, extra-comprar fez POST {assentos_extra:2,periodicidade:'mensal',forma:'UNDEFINED'} → pedido bo_ com 2 itens assento R$ 49,90 (aguardando_pagamento, não pago). Apoio não vê o cartão. Problemas: botão Comprar estoura a largura do cartão a 390px; backend aceita usuário extra sem plano; pequenos ajustes de texto/estado no extrato.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/billing/orders (assentos_extra sem plano)", "issue": "O escritório sem assinatura (sem plano) consegue pedir usuário extra (200, R$ 49,90). Se for pago, pagar_pedido grava subscriptions {status:'ativa', assentos_extra:1} SEM plano. O frontend já espera um erro com 'exige' (UsuarioExtra.tsx:28), mas o backend nunca o devolve, então esse texto nunca aparece. Sugestão: 400 {codigo:'assento_exige_plano'} quando não há plano ilimitado ativo."},
+      {"endpoint": "POST /api/office/billing/orders (pedido repetido)", "issue": "Cada toque em extra-comprar cria um novo pedido aguardando_pagamento. Não há reaproveitamento nem aviso de pedido de usuário extra em aberto, o que facilita comprar em dobro."},
+      {"endpoint": "GET /api/office/creditos/extrato", "issue": "Pacote estornado (quantidade=0, ativo=False, estornado=True) aparece como 'esgotado'. A ordem das checagens (resta<=0 antes de ativo) faz o ramo 'encerrado' nunca ser alcançado. Também não há campo para os créditos que venceram sem uso (vencido com 3 restantes aparece como restam 0)."},
+      {"endpoint": "cobranca.devolver_uso (fora do escopo, visto na revisão)", "issue": "Para status ilimitado_pacote com custo n>1, apaga só 1 credit_usos_extra e devolve n a um único grant. Os débitos podem ter saído de vários grants, então o extrato fica com usados errados depois da devolução."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "UsuarioExtra (Equipe)", "issue": "A 390px o botão 'Comprar N usuários extra · R$ X/mês' passa da borda do cartão: x=57, largura 302, termina em 359, e a borda do cartão fica em 357 com padding de 24. O texto não quebra porque o Pressable tem flexGrow sem maxWidth/flexShrink. Corrigir com flexBasis:'100%' ou maxWidth:'100%' e o Text com flexShrink:1/textAlign center.", "testID": "extra-comprar", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/creditos-extrato", "issues": ["Pacote vencido mostra 'vence em 16/12/2026'. O certo é 'venceu em', e falta dizer quantos créditos venceram sem uso (hoje aparece '2 usados · 0 restam' num pacote de 5).", "Apoio (403) vê a mensagem genérica 'Não foi possível carregar o extrato agora.' em vez de 'Sem permissão para ver o extrato'.", "O estado vazio diz 'Os pacotes ficam em Adicionais' mas não tem botão/link para /adicionais.", "O trilho da barra (surfaceSecondary) quase some sobre fundo branco."]},
+      {"screen": "/escritorio Equipe (1280)", "issues": ["Os botões extra-menos/extra-mais esticam para cerca de 200px cada, porque cs.chip tem flexGrow:1, e o stepper fica desproporcional no desktop."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter386_extrato_usuario_extra.py", "/app/backend/tests/ui_setup_iter386.py", "/app/test_reports/pytest/pytest_iter386.xml"],
+  "action_items": [
+    "UsuarioExtra.tsx: impedir que extra-comprar passe da borda do cartão a 390px (flexBasis:'100%' ou maxWidth:'100%' no Pressable + flexShrink:1 no Text); no desktop, tirar o flexGrow dos chips +/-.",
+    "server.py office_billing_order: recusar assentos_extra sem plano ilimitado ativo (o frontend já trata a mensagem com 'exige').",
+    "Opcional: avisar ou reaproveitar um pedido de usuário extra que já está aguardando pagamento.",
+    "creditos_extrato: marcar estornado/encerrado antes de 'esgotado' e devolver 'vencidos' (créditos perdidos); no frontend mostrar 'venceu em' e 'X venceram sem uso'.",
+    "creditos-extrato.tsx: mensagem própria para 403 e link para /adicionais no estado vazio."
+  ],
+  "critical_code_review_comments": [
+    "creditos_extrato carrega até 5000 credit_usos_extra na memória. Com pacotes de 1000 créditos isso estoura o limite; melhor agregar no Mongo ($group por grant_id/motivo).",
+    "O rot() do extrato e o do office_uso divergem para motivos desconhecidos: o extrato capitaliza o slug, o office_uso mostra 'Nota ou declaração acima da franquia'."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter386_extrato_usuario_extra.py", "/app/backend/tests/ui_setup_iter386.py"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "~90% (todos os fluxos funcionam; 1 estouro de layout a 390px)"},
+  "seed_data_creation": "Usuários, escritórios, grants e usos TEST_i386/gr_TEST_ criados e removidos pelos ids (fixture e ui_setup_iter386.py clean). Os pedidos de teste (bo_fccfff9bf305 e bo_0838d4190013, nenhum pago) foram apagados pelo office_id TEST_. Nada ficou para trás.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "pytest -n 0 tests/test_iter386_extrato_usuario_extra.py (cria e limpa sozinho). UI: python tests/ui_setup_iter386.py setup (/tmp/iter386.json: owner com 3 pacotes, apoio, vazio) e depois clean; localStorage inss_facil_token = JSON.stringify(token). Para o plano aparecer, plante subscriptions {ilimitado:true,status:'ativa',plano:'ilim_contador'} no office do owner (o clean apaga). Equipe: office-tab-Gestão → office-sub-Equipe. Com ilim_contador o limite é 1 usuário simultâneo, então o apoio fica sem assento enquanto o dono estiver conectado."
+}

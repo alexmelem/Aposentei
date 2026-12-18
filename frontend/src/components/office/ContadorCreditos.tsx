@@ -26,6 +26,7 @@ export function ContadorCreditos() {
         <MaterialCommunityIcons name="lightning-bolt" size={22} color={colors.brandPrimary} />
         <Text style={s.h}>Créditos deste mês</Text>
         <Pressable onPress={() => router.push("/adicionais" as any)} style={s.comprar} testID="contador-comprar" accessibilityRole="button"><Text style={s.comprarT}>Comprar mais</Text></Pressable>
+        <Pressable onPress={() => router.push("/creditos-extrato" as any)} style={s.comprar} testID="contador-extrato" accessibilityRole="button"><Text style={s.comprarT}>Extrato</Text></Pressable>
       </View>
       <View style={s.nums}>
         <View style={s.num}><Text style={s.numV} testID="contador-usados">{usados}</Text><Text style={s.numT}>usados</Text></View>

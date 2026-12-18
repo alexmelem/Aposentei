@@ -355,8 +355,9 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
             setEnviando(true);
             const w = Platform.OS === "web" && envio.canal === "whatsapp" ? (globalThis as any).open("", "_blank") : null;
             try {
-              const x = await api<{ url?: string; canal: string }>(`${url}/carta-enviar`, { method: "POST", body: JSON.stringify(envio) });
-              if (x.url) { if (w) w.location.href = x.url; else await Linking.openURL(x.url); setEnvioMsg("WhatsApp aberto com a mensagem e o link da carta (vale 7 dias)."); }
+              const x = await api<{ url?: string; canal: string; enviado?: boolean }>(`${url}/carta-enviar`, { method: "POST", body: JSON.stringify(envio) });
+              if (x.enviado) { w?.close(); setEnvioMsg("Enviado pelo WhatsApp do escritório, com o link da carta (vale 7 dias)."); }
+              else if (x.url) { if (w) w.location.href = x.url; else await Linking.openURL(x.url); setEnvioMsg("WhatsApp aberto com a mensagem e o link da carta (vale 7 dias)."); }
               else setEnvioMsg("E-mail enviado com o link da carta (vale 7 dias).");
             } catch (e) { w?.close(); setEnvioMsg(erroTxt(e)); } finally { setEnviando(false); }
           }}>{enviando ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={[s.acT, { color: colors.onBrandPrimary }]}>Enviar</Text>}</Pressable>
