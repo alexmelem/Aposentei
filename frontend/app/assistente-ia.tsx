@@ -8,7 +8,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
 const ERR: Record<string, string> = {
-  ia_nao_contratada: "O assistente é do Adicional de IA. Contrate em Planos para conversar.",
+  ia_nao_contratada: "Escolha um plano para conversar com a IA (incluída em todos os planos, 1 crédito por pergunta).",
   franquia_esgotada: "As conversas do mês acabaram. Elas voltam no próximo ciclo.",
   ia_indisponivel: "A IA não respondeu agora. A conversa não foi descontada; tente de novo.",
 };

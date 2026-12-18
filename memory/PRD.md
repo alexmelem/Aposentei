@@ -1007,3 +1007,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - DJEN por nome para contabil/empresa: POST /api/office/djen/nomes (uf "NM"); core/djen.coletar_nome (nomeParte).
 - Tour do escritório v2 (chave tour_escritorio:v2) e "Estou começando" atualizados ao menu novo.
 - Resumo "O que falta fazer" no Acompanhamento: GET /api/office/clients/{cid}/a-fazer (prazos atrasados/7 dias, publicações sem prazo, serviços parados, documentos ilegíveis/sem leitura, CNIS com pendência, caso sem serviço, cadastro incompleto) — ResumoAFazer.tsx.
+
+## Dez/2026 — iter385 (cobrança v13)
+- Planos à venda: Básico, Intermediário, Pró (Volume e pessoa física = legado; Volume renova como Pró).
+- Adicionais: usuário extra e White Label. Folha, peças e conversa com IA incluídas em todos os planos (IA: 1 crédito por pergunta, "ia-conversa").
+- Créditos avulsos: R$ 5,00; pacotes 5/10/20/50(-3%)/100(-5%)/500(-7%)/1000(-10%); valem 12 meses (credit_grants tipo pacote); debitar_extra usa usos_extras antigos e depois pacotes; devolver_uso em falha.
+- Regra única: motor = uso livre; IA ou serviço externo = crédito.

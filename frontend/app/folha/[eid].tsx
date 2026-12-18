@@ -41,7 +41,7 @@ export default function FolhaEmpresa() {
   const [recibo, setRecibo] = useState<any[] | null>(null);
   const load = useCallback(() => {
     api<any>(`/folha/empresas/${eid}/competencias/${comp}`).then((r) => { setD(r); setLanc(r.lancamentos || {}); setEnvEmail((x) => x ?? (r.empresa?.email || "")); })
-      .catch((e) => (String(e?.message) === "folha_adicional" ? setBloq(true) : setMsg({ ok: false, t: "Não foi possível carregar a folha." })));
+      .catch((e) => (["folha_adicional", "folha_exige_assinatura"].includes(String(e?.message)) ? setBloq(true) : setMsg({ ok: false, t: "Não foi possível carregar a folha." })));
   }, [eid, comp]);
   useFocusEffect(load);
   const mover = (n: number) => { const [y, m] = comp.split("-").map(Number); const x = new Date(y, m - 1 + n, 1); setComp(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); setD(null); };

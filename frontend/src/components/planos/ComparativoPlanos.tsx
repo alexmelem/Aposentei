@@ -14,7 +14,8 @@ export function ComparativoPlanos({ planos, sel, atual, adicional, onEscolher }:
     { k: "usuarios", t: "Usuários incluídos", v: (p) => String(p.assentos) },
     { k: "creditos", t: "Créditos de IA por mês", v: (p) => String(p.limite_mes) },
     { k: "crm", t: "CRM (funil, tarefas e WhatsApp)", v: (p) => !p.plano.endsWith("_escritorio") && /_(inter|pro)$/.test(p.plano), destaque: true },
-    { k: "marca", t: "Marca própria e peças judiciais", v: (p) => (p.plano.endsWith("_pro") ? true : `${brl(adicional)} cada`) },
+    { k: "marca", t: "White Label (sua marca)", v: (p) => (p.plano.endsWith("_pro") ? true : `${brl(adicional)} por mês`) },
+    { k: "inclusos", t: "Folha, peças e conversa com a IA", v: () => true },
     { k: "servicos", t: "Todos os serviços do perfil", v: () => true },
   ];
   return (

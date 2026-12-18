@@ -98,8 +98,8 @@ function PlanosTela() {
       <ScreenHeader title="Escolha seu plano" onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))} />
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: spacing.md, paddingHorizontal: wide ? spacing.xl : spacing.lg, maxWidth: wide ? 1100 : 640 }]}>
         <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
-        <Text style={styles.muted} testID="planos-uso-justo">Cada serviço que usa IA gasta 1 crédito da franquia do mês (não acumula): veja o número em cada plano. Notas fiscais e declarações também têm franquia; acima dela, o excedente nunca passa do valor do plano seguinte.{((planos || [])[0]?.pacotes_uso || []).length ? ` Acabou? Pacotes de ${((planos || [])[0]?.pacotes_uso || []).map((x: any) => `${x.creditos} créditos por ${brl(x.valor)}`).join(", ")}.` : ""}</Text>
-        <Text style={styles.muted} testID="planos-crm">Serviços vendidos só pela assinatura (sem compra avulsa). O CRM vem incluído no Intermediário, no Pró e no Volume. Adicionais (marca própria, IA por conversa, folha de pagamento e peças judiciais): R$ 49,90 por mês cada.</Text>
+        <Text style={styles.muted} testID="planos-uso-justo">A mesma regra em todos os planos: o que usa só o motor do app (cálculos, tempo, média, simulações, tabelas) é de uso livre; o que usa IA ou um serviço externo integrado gasta crédito. Cada plano traz os créditos do mês; acabou, compre créditos avulsos (R$ 5,00 cada, com desconto a partir de 50; valem 12 meses).</Text>
+        <Text style={styles.muted} testID="planos-crm">Três planos: Básico, Intermediário e Pró. Folha de pagamento, peças e conversa com a IA estão em todos. Adicionais: usuário extra, White Label (sua marca) e créditos avulsos.</Text>
         <CodigoIndicacao />
         {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} adicional={marcaPreco} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
 
@@ -146,8 +146,8 @@ function PlanosTela() {
                   <Text style={styles.muted}>Todos os serviços do perfil · {x.assentos} usuário{x.assentos > 1 ? "s" : ""} ao mesmo tempo</Text>
                   <View style={styles.priceRow}><Text style={styles.price} testID={`plan-preco-${x.plano}`}>{brl(cc.por_mes)}</Text><Text style={styles.muted}>/mês</Text></View>
                   {cc.meses > 1 ? <Text style={styles.muted}>{brl(cc.total)} no ciclo de {cc.meses} meses · {cc.desconto}% de desconto</Text> : <Text style={styles.muted}>Preço de tabela, sem compromisso</Text>}
-                  <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>{x.limite_mes} créditos de IA por mês, para usar em qualquer serviço · pacote adicional disponível</Text>
-                  {x.plano.endsWith("_pro") ? <Text style={[styles.muted, { color: colors.success, fontWeight: "700" }]} testID={`plan-inclui-${x.plano}`}>Inclui marca própria (seu logo) e peças adicionais</Text> : null}
+                  <Text style={styles.muted} testID={`plan-limite-${x.plano}`}>{x.limite_mes} créditos de IA por mês, para usar em qualquer serviço · créditos avulsos disponíveis</Text>
+                  {x.plano.endsWith("_pro") ? <Text style={[styles.muted, { color: colors.success, fontWeight: "700" }]} testID={`plan-inclui-${x.plano}`}>Inclui White Label (sua marca)</Text> : null}
                   <Text style={styles.muted}>Usuário extra: {brl(x.assento_extra)} por mês</Text>
                 </Pressable>
               );
@@ -165,12 +165,8 @@ function PlanosTela() {
               {proInclui ? <Text style={[styles.muted, { color: colors.success, fontWeight: "700" }]} testID="plans-pro-inclui">Marca própria e peças adicionais já incluídas no Pró.</Text> : null}
               {proInclui ? null : <Pressable testID="plans-marca" onPress={() => setMarca(!marca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: marca }}>
                 <View style={[styles.box, marca && styles.radioOn]}>{marca ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
-                <Text style={[styles.lead, { flex: 1 }]}>Marca própria: seu logo nos documentos e nas telas ({brl(marcaPreco)} por mês)</Text>
+                <Text style={[styles.lead, { flex: 1 }]}>White Label: seu logo nos documentos e nas telas ({brl(marcaPreco)} por mês)</Text>
               </Pressable>}
-              <Pressable testID="plans-ia" onPress={() => setIa(!ia)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: ia }}>
-                <View style={[styles.box, ia && styles.radioOn]}>{ia ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>
-                <Text style={[styles.lead, { flex: 1 }]}>Adicional de IA: use os serviços conversando com a IA, 150 conversas por mês ({brl(iaPreco)} por mês)</Text>
-              </Pressable>
               {pecaPreco && !proInclui ? (sub?.peca?.ativa ? <Text style={styles.muted} testID="plans-peca-ativa">Peças judiciais: adicional ativo.</Text> : (
                 <Pressable testID="plans-peca" onPress={() => setPeca(!peca)} style={styles.row} accessibilityRole="checkbox" accessibilityState={{ checked: peca }}>
                   <View style={[styles.box, peca && styles.radioOn]}>{peca ? <MaterialCommunityIcons name="check" size={18} color={colors.onBrandPrimary} /> : null}</View>

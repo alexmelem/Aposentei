@@ -25,30 +25,31 @@ export function UsoIaCard() {
       api<any>("/office/uso").then(setU).catch(() => {});
     } catch { setMsg("Não foi possível criar o pedido agora."); } finally { setBusy(false); }
   };
-  const fim = u.usados >= u.limite && !u.extras;
+  const avulsos = (u.extras || 0) + (u.pacote || 0);  // créditos avulsos comprados (valem 12 meses) entram depois dos do mês
+  const fim = u.usados >= u.limite && !avulsos;
   return (
     <View style={[s.card, fim && { borderColor: colors.error }]} testID="painel-uso-ia">
       <Text style={s.h}>Créditos de IA neste mês</Text>
-      <Text style={s.big} testID="painel-uso-n">{Math.min(u.usados, u.limite)} de {u.limite}{u.extras ? ` · ${u.extras} adicionais` : ""}</Text>
+      <Text style={s.big} testID="painel-uso-n">{Math.min(u.usados, u.limite)} de {u.limite}{avulsos ? ` · ${avulsos} avulsos` : ""}</Text>
       <Text style={s.small}>A assinatura libera qualquer serviço do seu perfil, sem cobrar por serviço. Cada serviço usa os créditos dele; são {u.limite} créditos por mês, renovados todo mês.</Text>
       {!fim && u.limite && u.usados >= Math.ceil(u.limite * 0.8) ? <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]} testID="painel-uso-80">Você já usou mais de 80% dos créditos do mês. Compre um pacote para não parar antes do próximo mês.</Text> : null}
       {fim ? <Text style={[s.small, { color: colors.error, fontWeight: "700" }]} testID="painel-uso-fim">Limite do mês atingido. Compre um pacote para continuar agora.</Text> : null}
-      <Text style={s.lbl}>Pacote de créditos adicionais</Text>
+      <Text style={s.lbl}>Créditos avulsos · R$ 5,00 cada · valem 12 meses</Text>
       <View style={s.row}>
         {u.pacotes.map((p: any) => (
           <Pressable key={p.usos} testID={`painel-pacote-${p.usos}`} disabled={busy} onPress={() => comprar(p.usos)} accessibilityRole="button" style={({ pressed }) => [s.pk, pressed && { opacity: 0.8 }]}>
-            <Text style={s.pkN}>+{p.usos}</Text><Text style={s.small}>{brl(p.valor)}</Text>
+            <Text style={s.pkN}>+{p.usos}</Text><Text style={s.small}>{brl(p.valor)}</Text>{p.desconto_pct ? <Text style={[s.small, { color: colors.success, fontWeight: "800" }]} testID={`painel-pacote-desc-${p.usos}`}>−{p.desconto_pct}%</Text> : null}
           </Pressable>
         ))}
       </View>
       {msg ? <Text style={s.small} testID="painel-uso-msg">{msg}</Text> : null}
       {u.ia.ativa ? (
         <Pressable testID="painel-assistente" onPress={() => router.push("/assistente-ia" as any)} style={s.cta} accessibilityRole="button">
-          <Text style={s.ctaT}>Conversar com a IA ({u.ia.restante ?? 0} conversas restantes)</Text>
+          <Text style={s.ctaT}>{u.ia.restante != null ? `Conversar com a IA (${u.ia.restante} conversas restantes)` : "Conversar com a IA (1 crédito por pergunta)"}</Text>
         </Pressable>
       ) : !compraNoApp() ? null : (
         <Pressable testID="painel-ia-contratar" onPress={() => router.push("/planos" as any)} style={s.ghost} accessibilityRole="button">
-          <Text style={s.ghostT}>Adicional de IA: use os serviços conversando com a IA ({brl(u.ia.preco)}/mês)</Text>
+          <Text style={s.ghostT}>Escolha um plano para conversar com a IA (incluída em todos os planos)</Text>
         </Pressable>
       )}
     </View>
@@ -61,8 +62,8 @@ const s = StyleSheet.create({
   big: { fontSize: 24, fontWeight: "800", color: colors.onSurface },
   small: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
   lbl: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
-  row: { flexDirection: "row", gap: spacing.sm },
-  pk: { flex: 1, minHeight: 64, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  pk: { flexGrow: 1, flexBasis: "30%", minWidth: 96, minHeight: 64, paddingHorizontal: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
   pkN: { fontSize: fontSize.lg, fontWeight: "800", color: colors.brandPrimary },
   cta: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   ctaT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },

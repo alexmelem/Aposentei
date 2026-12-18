@@ -23,7 +23,7 @@ export default function FolhaPainel() {
   const [f, setF] = useState({ razao: "", cnpj: "", regime: "geral", rat_pct: "2" });
   const [bloq, setBloq] = useState(false);
   const load = useCallback(() => {
-    api<any>("/folha/painel").then(setD).catch((e) => { const m = String(e?.message); if (m === "folha_adicional") setBloq(true); else setErr(m === "folha_so_contador_empresa" ? "A folha de pagamento é do espaço do contador ou da empresa." : "Não foi possível carregar."); });
+    api<any>("/folha/painel").then(setD).catch((e) => { const m = String(e?.message); if (m === "folha_adicional" || m === "folha_exige_assinatura") setBloq(true); else setErr(m === "folha_so_contador_empresa" ? "A folha de pagamento é do espaço do contador ou da empresa." : "Não foi possível carregar."); });
   }, []);
   useFocusEffect(load);
   const criar = async () => {
@@ -39,9 +39,9 @@ export default function FolhaPainel() {
       <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         {bloq ? (
           <View style={s.card} testID="folha-bloq">
-            <Text style={s.t}>Folha de pagamento: adicional da Assinatura</Text>
-            <Text style={s.small}>R$ 49,90 por mês. Cadastre empresas e funcionários sem limite, importe a planilha, emita holerites, guias, férias, 13º e rescisão, os valores para a DCTFWeb e o DARF, os lançamentos contábeis e envie tudo ao cliente por e-mail.</Text>
-            {compraNoApp() ? <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Adicionar a folha ao meu plano</Text></Pressable> : null}
+            <Text style={s.t}>Folha de pagamento: incluída em todos os planos</Text>
+            <Text style={s.small}>Escolha o Básico, o Intermediário ou o Pró para usar. Cadastre empresas e funcionários sem limite, importe a planilha, emita holerites, guias, férias, 13º e rescisão, os valores para a DCTFWeb e o DARF, os lançamentos contábeis e envie tudo ao cliente por e-mail.</Text>
+            {compraNoApp() ? <Pressable testID="folha-bloq-planos" onPress={() => router.push("/planos" as any)} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>Ver os planos</Text></Pressable> : null}
           </View>
         ) : err ? <Text style={s.err}>{err}</Text> : !d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <View style={s.card} testID="folha-vencimentos">

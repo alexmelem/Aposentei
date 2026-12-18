@@ -7,7 +7,7 @@ import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { iconeDe } from "@/src/components/home/Vitrine";
 
-const PERFIS: [string, string, string][] = [["consumidor", "Pessoa física", "account-outline"], ["escritorio", "Escritório de advocacia", "scale-balance"],
+const PERFIS: [string, string, string][] = [["escritorio", "Escritório de advocacia", "scale-balance"],
   ["contabil", "Contabilidade", "calculator-variant-outline"], ["empresa", "Empresa", "domain"]];
 
 /** Serviços dos outros perfis, recolhidos: a assinatura vale em todos, então dá para abrir e usar sem sair da conta. */

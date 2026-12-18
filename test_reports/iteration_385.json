@@ -1,0 +1,41 @@
+{
+  "summary": "Cobrança v13 (créditos avulsos). BACKEND 22/22 pytest pass: tabela pacotes (5=25, 10=50, 20=100, 50=242,50 −3%, 100=475 −5%, 500=2325 −7%, 1000=4500 −10%) em /office/uso, /office/billing (catalogo.pacotes_avulsos, credito_unit 5, folha/peca None) e sem Volume/consumidor em catalogo.ilimitados e /office/assinaturas; POST /office/billing/orders pacote_usos 50 → total 242.5 (pacote 7 → 400 pacote_usos_invalido; sem assinatura → 400); folha/peca/ia → 400 AD-01; ilim_contador_volume → 400 plano_fora_de_venda; pagar_pedido (pedido de teste, sem Asaas) cria credit_grants tipo pacote qtd 50 expira +365d; consumir acima do limite: usos_extras → ilimitado_extra, depois pacote → ilimitado_pacote + credit_usos_extra, depois LimiteUso; /office/ai/ask sem crédito → 402 IA-02 (LLM não chamado); /office/uso mostra 'Conversa com a IA'; /office/adicionais só assento+marca_propria; folha/painel 200 com assinatura sem adicional, 402 folha_exige_assinatura sem; peça: ativa passa o gate, sem assinatura 402 peca_exige_assinatura. FRONTEND: /planos (390) sem Volume, sem toggles IA/folha/peças, textos de regra motor=uso livre e 'Folha de pagamento, peças e conversa com a IA estão em todos' OK; /adicionais mostra 7 pacotes, selos −3/−5/−7/−10% (painel-pacote-desc-50/100/500/1000), botão 'Conversar com a IA (1 crédito por pergunta)', lista só White Label e Usuário extra; tocar +50 cria pedido real de R$ 242,50 (msg 'Pedido criado...'). 1280px OK. OutrosPerfis sem 'Pessoa física'. PROBLEMAS: (1) em 390px os 7 botões de pacote ficam com 34px de largura e preços/rótulos estouram; (2) Comparativo ainda diz 'Marca própria e peças judiciais R$ 49,90 cada' no Básico/Inter; (3) UsoIaCard ignora o saldo de pacote.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/ai/ask", "issue": "Sem a franquia antiga, o crédito ('ia-conversa') é gasto ANTES de chamar _llm_send e não volta se o LLM falhar (502 ia_indisponivel). Só o caminho da franquia tem ia_devolver. server.py ~19840-19852"},
+      {"endpoint": "cobranca.debitar_extra", "issue": "Precisa de UM único grant de pacote com quantidade >= n (e de usos_extras >= n). Saldo espalhado em vários pacotes (ex.: 1+1 para um serviço de 2 créditos) dá LimiteUso mesmo com saldo total suficiente. cobranca.py:254-268"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "UsoIaCard pacotes row (390px)", "issue": "s.row não tem flexWrap: os 7 botões ficam com 34x84px cada; '+1000', 'R$ 2.325,00' e 'R$ 4.500,00' estouram ou cortam e o alvo de toque fica < 44px. Use flexWrap:'wrap' com minWidth ~30% (3-4 por linha) ou um ScrollView horizontal. src/components/office/UsoIaCard.tsx:38-43,67", "testID": "painel-pacote-5..1000", "priority": "HIGH"},
+      {"component": "ComparativoPlanos", "issue": "A linha 'Marca própria e peças judiciais' mostra 'R$ 49,90 cada' no Básico e no Intermediário. Isso contradiz a nova regra (peças estão em todos os planos). Deve passar a 'White Label' apenas. src/components/planos/ComparativoPlanos.tsx:17", "testID": "planos-comparativo", "priority": "MEDIUM"},
+      {"component": "UsoIaCard", "issue": "fim = usados >= limite && !extras ignora u.pacote: quem tem créditos avulsos comprados vê o card em vermelho com 'Limite do mês atingido. Compre um pacote' e o saldo do pacote não aparece (u.pacote / pacote_usados não são usados). UsoIaCard.tsx:28,32", "testID": "painel-uso-fim", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [{"screen": "/adicionais 390px", "issues": ["Botões de pacote com 34px de largura (abaixo de 44px) e texto de preço estourando"]}],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter385_creditos_avulsos.py", "/app/test_reports/pytest/pytest_iter385.xml"],
+  "action_items": [
+    "UsoIaCard: quebrar a linha dos 7 pacotes (flexWrap + minWidth, ou ScrollView horizontal) para 390px; alvo de toque >= 44px",
+    "ComparativoPlanos.tsx:17: trocar 'Marca própria e peças judiciais' por White Label (peças estão inclusas em todos os planos)",
+    "UsoIaCard: levar u.pacote em conta no estado 'fim' e mostrar o saldo de créditos avulsos",
+    "office_ai_ask: devolver o crédito consumido (desfazer o consumo ou o debitar_extra) quando _llm_send falhar",
+    "Opcional: debitar_extra deve aceitar saldo somado de vários pacotes; limpar as mensagens de erro antigas de peça/folha em planos.tsx:89"
+  ],
+  "critical_code_review_comments": [
+    "office_ai_ask cobra o crédito antes do LLM e não devolve quando falha",
+    "debitar_extra é atômico por grant, mas não soma saldo entre grants",
+    "planos.tsx:89 ainda tem textos de erro do adicional de peças (inofensivo, mas desatualizado)",
+    "Caminho de sucesso de /office/ai/ask não testado por HTTP (LLM pago); foi testado só o _cob.consumir('ia-conversa') que a rota chama"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter385_creditos_avulsos.py"],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "85% (fluxos OK; 3 problemas de UI/texto)"},
+  "seed_data_creation": "Usuários/escritórios TEST_i385 (do pytest) e TEST_i375 (ui_setup), assinaturas e pedidos plantados; todos limpos por office_id (pedido bo_d5670a316230 da UI apagado).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode pytest -n 0 tests/test_iter385_creditos_avulsos.py (ele mesmo cria e limpa). Para a UI: ui_setup_iter375.py setup, plantar subscriptions {ilimitado:true,status:'ativa',plano:'ilim_contador'} no office contabil, localStorage inss_facil_token = JSON.stringify(token). Usuário TEST_ sem CPF: o pedido não chama o Asaas.",
+  "rca_of_issue": "Estouro dos pacotes: UsoIaCard s.row = flexDirection row sem wrap e pk flex:1; com 7 itens em 326px cada um fica com cerca de 34px."
+}

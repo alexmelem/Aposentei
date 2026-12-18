@@ -20,7 +20,7 @@ PLANOS = {  # planilha v12 (dez/2026): crédito proporcional ao preço (preço �
 }
 ASSENTO_EXTRA = {"escritorio": 49.90, "pro": 49.90, "multi": 49.90}  # por assento, por mês (v12)
 ADICIONAL_MES = 49.90  # dez/2026: cada serviço adicional custa o valor da menor assinatura (Básico), por mês
-TAXAS = {"marca_propria": ("Marca própria", ADICIONAL_MES), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", ADICIONAL_MES),
+TAXAS = {"marca_propria": ("White Label (marca própria)", ADICIONAL_MES), "ia": ("Adicional de IA: usar os serviços conversando com a IA (150 conversas por mês)", ADICIONAL_MES),
          "assento": ("Usuário extra", 49.90),
          "folha": ("Folha de pagamento: adicional da Assinatura (cadastro, cálculo, documentos e envio ao cliente)", ADICIONAL_MES)}
 TAXAS["peca"] = ("Peças judiciais: adicional da Assinatura (minutas de peças para os casos)", ADICIONAL_MES)
@@ -38,18 +38,20 @@ NIVEIS = (("", "Básico", 479.04, 1, 1), ("_inter", "Intermediário", 1439.04, 3
 BASE_KIND = {"ilim_consumidor": "consumidor", "ilim_escritorio": "escritorio", "ilim_contador": "contabil", "ilim_empresa": "empresa"}
 SUFIXO = {"basico": "", "inter": "_inter", "pro": "_pro", "volume": "_volume"}
 NOME_NIVEL = {"basico": "Básico", "inter": "Intermediário", "pro": "Pró", "volume": "Volume"}
-ILIMITADOS = {f"ilim_consumidor{suf}": {"nome": f"Assinatura {nome}", "nivel": nome, "assentos": 1, "anual": anual, "assento_extra": 0.0, "kind": "consumidor", "multiplo": m}
+ILIMITADOS = {f"ilim_consumidor{suf}": {"nome": f"Assinatura {nome}", "nivel": nome, "assentos": 1, "anual": anual, "assento_extra": 0.0, "kind": "consumidor", "multiplo": m, "legado": True}  # dez/2026: pessoa física fora da venda
               for suf, nome, anual, m, ass in NIVEIS}
 for _b, _k in BASE_KIND.items():
     if _k == "consumidor":
         continue
     for _pl in _P.degraus(_k):
         ILIMITADOS[f"{_b}{SUFIXO[_pl.codigo]}"] = {"nome": f"Assinatura {NOME_NIVEL[_pl.codigo]}", "nivel": NOME_NIVEL[_pl.codigo], "assentos": _pl.assentos,
+                                                  "legado": _pl.codigo == "volume",  # dez/2026: Volume saiu da venda; quem já paga segue até o fim do ciclo
                                                   "anual": float(_P.preco(_k, _pl.codigo, "anual")["total"]), "assento_extra": float(_P.ASSENTO_EXTRA), "kind": _k,
                                                   "codigo": _pl.codigo, "franquia": _P.franquia(_k, _pl.codigo), "oabs": _P.oabs_do_plano(_pl.codigo)}
 # assinatura antiga: quem já paga segue no valor até o fim do ciclo; na renovação passa para a nova (com aviso)
 ILIMITADOS["ilim_advogado"] = {"nome": "Assinatura Advogado (antiga)", "assentos": 1, "anual": 2690.0, "assento_extra": 199.0, "kind": "escritorio", "legado": True, "multiplo": 1}
 LEGADO_PARA = {"ilim_advogado": "ilim_escritorio", **{k: "ilim_escritorio" for k in ("escritorio", "pro", "multi")}}
+LEGADO_PARA.update({"ilim_contador_volume": "ilim_contador_pro", "ilim_empresa_volume": "ilim_empresa_pro"})  # dez/2026: Volume renova como Pró
 INCLUI_PRO = ("marca_propria", "peca")  # já vêm na assinatura Pró
 
 
@@ -80,7 +82,7 @@ def preco_uso(plano: str) -> float:
 def pacotes_uso(plano: Optional[str]) -> list:
     if plano not in LIMITE_MES:
         return []
-    return [{"creditos": n, "usos": n, "valor": valor_pacote(plano, n)} for n in PACOTES_IA]
+    return [{"creditos": n, "usos": n, "valor": valor_pacote(plano, n), "desconto_pct": d, "unitario": round(valor_pacote(plano, n) / n, 2)} for n, d in PACOTES_AVULSOS.items()]
 
 
 def inicio_mes(t: Optional[datetime] = None) -> datetime:
@@ -239,8 +241,37 @@ PACOTES_IA = {5: 49.90, 10: 99.80, 20: 199.60}  # consumidor: pacote adicional d
 PACOTES_PROF = {n: float(_P.q(_P.EXCEDENTE["ia"] * n)) for n in (5, 10, 20)}  # profissional: excedente de IA de core/precos (R$ 3,60 por leitura)
 
 
+# dez/2026 (v13): créditos avulsos iguais para todos os planos — R$ 5,00 cada, com desconto nos pacotes grandes; valem 12 meses
+CREDITO_UNIT = 5.00
+PACOTES_AVULSOS = {5: 0, 10: 0, 20: 0, 50: 3, 100: 5, 500: 7, 1000: 10}  # créditos: % de desconto
+PACOTE_VALIDADE = timedelta(days=365)
+
+
 def valor_pacote(plano: Optional[str], n: int) -> float:
-    return (PACOTES_PROF if (ILIMITADOS.get(plano or "") or {}).get("codigo") else PACOTES_IA)[n]
+    return float((Decimal(str(CREDITO_UNIT)) * n * (100 - PACOTES_AVULSOS[n]) / 100).quantize(_C))
+
+
+async def debitar_extra(db, office_id: str, n: int, motivo: str) -> str:
+    """Passou dos créditos do mês: usa primeiro os créditos antigos (sem vencimento) e depois o pacote avulso que vence antes. Sem saldo: LimiteUso."""
+    r = await db.subscriptions.update_one({"office_id": office_id, "usos_extras": {"$gte": n}}, {"$inc": {"usos_extras": -n}})
+    if r.modified_count:
+        return "ilimitado_extra"
+    t = now()
+    q = {"office_id": office_id, "tipo": "pacote", **_vigente(t)}
+    tot = sum([int(x.get("quantidade") or 0) async for x in db.credit_grants.find(q, {"_id": 0, "quantidade": 1})])
+    if tot < n:
+        raise LimiteUso()
+    gs = []  # o saldo pode estar em mais de um pacote: tira 1 de cada vez, do que vence antes
+    for _ in range(n):
+        g = await db.credit_grants.find_one_and_update({**q, "quantidade": {"$gte": 1}}, {"$inc": {"quantidade": -1}}, sort=[("expira_em", 1), ("at", 1)])
+        if not g:  # outra chamada levou o saldo no meio: devolve o que já tirou
+            for x in gs:
+                await db.credit_grants.update_one({"grant_id": x}, {"$inc": {"quantidade": 1}})
+            raise LimiteUso()
+        gs.append(g["grant_id"])
+    for x in gs:
+        await db.credit_usos_extra.insert_one({"office_id": office_id, "grant_id": x, "motivo": motivo, "em": t})
+    return "ilimitado_pacote"
 PACOTES_PF = (MAIOR_PF, 2 * MAIOR_PF, 3 * MAIOR_PF)
 DESCONTO_ANUAL_CONSUMIDOR = 15  # cliente (pessoa física): o anual é 15% de desconto sobre 12 mensalidades; crédito a mais é só nos planos profissionais
 for _it in CATALOGO.get("consumidor", []):
@@ -352,6 +383,8 @@ CREDITOS_EMPRESA = {  # v6, Tabela 15 (a folha de pagamento é adicional mensal 
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
     if servico == "crm-ia":  # CRM personalizado montado pela IA
         return 2
+    if servico == "ia-conversa":  # dez/2026: conversa com a IA do escritório (antes era adicional): 1 crédito por pergunta
+        return 1
     if servico in ("integra-contador", "nfse"):  # pacotes de requisições (Serpro: integra_contador.REQ_POR_CREDITO; ACBr: nfse_acbr.USOS_POR_CREDITO)
         return 1
     if perfil == "empresa" and servico in CREDITOS_EMPRESA:  # Especificação v6, Tabela 15: créditos próprios do perfil empresa
@@ -447,11 +480,8 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
         lim = LIMITE_MES.get(sub.get("plano"), 0)
         usados = await creditos_usados_mes(db, office_id)
         st = "ilimitado"
-        if lim and usados + n > lim:  # passou dos créditos do mês: usa os créditos adicionais comprados em pacote
-            r = await db.subscriptions.update_one({"office_id": office_id, "usos_extras": {"$gte": n}}, {"$inc": {"usos_extras": -n}})
-            if not r.modified_count:
-                raise LimiteUso()
-            st = "ilimitado_extra"
+        if lim and usados + n > lim:  # passou dos créditos do mês: usa os créditos avulsos comprados em pacote
+            st = await debitar_extra(db, office_id, n, servico)
         g = {**doc, "creditos": 0, "status": st, "custo_normal": n}
         try:
             await db.consumos.insert_one(dict(g))
@@ -490,6 +520,22 @@ async def consumir(db, office_id: str, key: str, servico: str, reaproveita: bool
         raise
     await db.consumos.update_one({"office_id": office_id, "key": key, "status": "pendente"}, {"$set": {"status": "debitado", "grant_id": gid, "debitado_em": now()}})
     return {**_out({**doc, "status": "debitado", "grant_id": gid})}
+
+
+async def devolver_uso(db, office_id: str, key: str, uso: dict) -> None:
+    """Falha técnica logo após o consumo: desfaz o registro e devolve o crédito ao lugar de onde saiu."""
+    c = await db.consumos.find_one_and_delete({"office_id": office_id, "key": key})
+    if not c:
+        return
+    n = int(c.get("custo_normal") or c.get("creditos") or 0)
+    if c["status"] == "ilimitado_extra":
+        await db.subscriptions.update_one({"office_id": office_id}, {"$inc": {"usos_extras": n}})
+    elif c["status"] == "ilimitado_pacote":
+        u = await db.credit_usos_extra.find_one_and_delete({"office_id": office_id, "motivo": c.get("servico")}, sort=[("em", -1)])
+        if u:
+            await db.credit_grants.update_one({"grant_id": u["grant_id"]}, {"$inc": {"quantidade": n}})
+    elif c["status"] == "debitado" and c.get("grant_id"):
+        await db.credit_grants.update_one({"grant_id": c["grant_id"]}, {"$inc": {"quantidade": n}})
 
 
 # ---------------------------------------------------------------- franquia de IA
@@ -569,9 +615,9 @@ async def pagar_pedido(db, order_id: str) -> Optional[dict]:
         upd = {"office_id": oid, "status": "ativa", "atualizado_em": now()}
         plano = next((it for it in o["itens"] if it["tipo"] == "plano"), None)
         adic = [it for it in o["itens"] if it["codigo"] in ("assento", "marca_propria", "ia", "folha", "peca")]
-        usos = sum(int(it.get("usos") or 0) for it in o["itens"] if it["tipo"] == "pacote_usos")
-        if usos:  # pacote de usos adicionais: soma aos que sobraram (não vencem no fim do mês)
-            await db.subscriptions.update_one({"office_id": oid}, {"$inc": {"usos_extras": usos}})
+        for i, it in enumerate(o["itens"]):  # créditos avulsos: valem 12 meses e são usados depois dos créditos do mês
+            if it["tipo"] == "pacote_usos" and int(it.get("usos") or 0):
+                await conceder(db, oid, "pacote", int(it["usos"]), it["valor"], f"{order_id}:{i}:avulso", paid_at=t, expira_em=t + PACOTE_VALIDADE)
         sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0}) or {}
         # renovação ou nova compra soma ao tempo já pago; na troca de plano o tempo restante já virou desconto, então começa no pagamento
         base = lambda k: t if (o.get("troca") and k == "pago_ate") else max(_aware(sub[k]), t) if sub.get(k) and sub.get("ilimitado") else t

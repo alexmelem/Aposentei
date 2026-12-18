@@ -17677,8 +17677,9 @@ async def _peca_liberada(ctx: dict):
     if ctx.get("isento"):
         return
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1, "peca": 1}) or {}
-    if sub.get("ilimitado") and sub.get("status") == "ativa" and not (sub.get("peca") or {}).get("ativa"):
-        raise HTTPException(status_code=402, detail="peca_adicional")
+    # dez/2026: peças entram em todos os planos (a geração com IA gasta crédito); fica só a exigência de assinatura ativa
+    if not (sub.get("ilimitado") and sub.get("status") == "ativa"):
+        raise HTTPException(status_code=402, detail="peca_exige_assinatura")
 
 
 @api.post("/office/cases/{case_id}/pecas/questionario")
@@ -19466,16 +19467,13 @@ async def office_billing(ctx=Depends(office_ctx)):
             "catalogo": {"planos": _cob.PLANOS, "taxas": {k: {"nome": v[0], "valor": v[1]} for k, v in _cob.TAXAS.items()}, "credito_avulso": _cob.CREDITO_AVULSO,
                          "pacotes": _cob.PACOTES, "prateleira": _compat.prateleira(ctx["office"]["kind"] if ctx["office"]["kind"] in ("escritorio", "contabil", "empresa") else "escritorio"),
                          "ilimitados": _cob.ilimitados_para(ctx["office"]["kind"]),
-                         "marca_propria": _cob.TAXAS["marca_propria"][1], "ia_preco": _cob.TAXAS["ia"][1], "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
-                         "folha": _cob.TAXAS["folha"][1] if ctx["office"]["kind"] in _cob.FOLHA_KINDS else None,
-                         "peca": _cob.TAXAS["peca"][1] if ctx["office"]["kind"] in _cob.PECA_KINDS else None}}
+                         "marca_propria": _cob.TAXAS["marca_propria"][1], "ia_preco": None, "tolerancia_dias_uteis": _cob.TOLERANCIA_DIAS_UTEIS,
+                         "folha": None, "peca": None,  # dez/2026: folha, peças e IA entram em todos os planos (não são mais adicionais)
+                         "pacotes_avulsos": _cob.pacotes_uso("ilim_escritorio"), "credito_unit": _cob.CREDITO_UNIT}}
 
 
-_ADIC_DESC = {
-    "ia": ("Conversar com a IA para usar os serviços (150 conversas por mês).", None),
-    "folha": ("Folha de pagamento: cadastro, cálculo, documentos e envio ao cliente.", None),
-    "peca": ("Minutas de peças judiciais e recursos nos casos.", "Exige OAB cadastrada; sem OAB o serviço entrega relatório simplificado."),
-    "marca_propria": ("Sua marca (logo e cor) nos PDFs, e-mails e páginas enviados aos clientes.", None),
+_ADIC_DESC = {  # dez/2026: adicionais à venda = usuário extra e White Label (créditos avulsos ficam nos pacotes)
+    "marca_propria": ("White Label: sua marca (logo e cor) nos PDFs, e-mails e páginas enviados aos clientes.", None),
     "assento": ("Mais um usuário na equipe do escritório.", None),
 }
 
@@ -19506,6 +19504,8 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=400, detail="pacote_fora_de_venda")
     if body.periodicidade not in _cob.CICLOS:
         raise HTTPException(status_code=400, detail="ciclo_invalido")
+    if body.folha or body.peca or body.ia:  # dez/2026: folha, peças e IA entram em todos os planos
+        raise HTTPException(status_code=400, detail={"codigo": "AD-01", "texto": "Folha, peças e IA já estão incluídas em todos os planos. Os adicionais são usuário extra, White Label e créditos avulsos."})
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
     plano_precos = body.plano or sub.get("plano")  # adicional avulso usa o preço do plano atual
     if body.folha:
@@ -19608,8 +19608,15 @@ async def office_uso(ctx=Depends(office_ctx)):
         {"$match": {"office_id": oid, "em": {"$gte": _cob.inicio_mes()}}}, {"$group": {"_id": "$motivo", "n": {"$sum": 1}}}]).to_list(20)]
     extra_debit = (await db.consumos.aggregate([{"$match": {"office_id": oid, "status": {"$in": ["ilimitado_extra", "debitado"]}, "at": {"$gte": _cob.inicio_mes()}}},
                                                  {"$group": {"_id": None, "t": {"$sum": custo_}}}]).to_list(1) or [{"t": 0}])[0]["t"]
-    rot = lambda k: ("Leitura de documento por IA" if str(k).startswith("leitura:") else ("Nota ou declaração acima da franquia" if str(k).startswith("extra:") else None)
-                     or nomes.get(k) or str(k or "Outros").replace("-", " ").capitalize())
+    def rot(k):
+        k = str(k or "Outros")
+        if k.startswith("extra:"):  # crédito avulso: mostra o serviço que usou (nota/declaração acima da franquia quando não é serviço)
+            k = k[6:]
+            if not (k.startswith("leitura:") or k in nomes or k == "ia-conversa"):
+                return "Nota ou declaração acima da franquia"
+        if k.startswith("leitura:"):
+            return "Leitura de documento por IA"
+        return "Conversa com a IA" if k == "ia-conversa" else nomes.get(k) or k.replace("-", " ").capitalize()
     agrup: dict = {}
     for r in por:
         a = agrup.setdefault(rot(r["_id"]), {"servico": rot(r["_id"]), "vezes": 0, "creditos": 0})
@@ -19619,14 +19626,16 @@ async def office_uso(ctx=Depends(office_ctx)):
               {"servico": "Integra Contador: consultas", "creditos": "1 a cada 20"}, {"servico": "Integra Contador: emissões (DAS, guias)", "creditos": "1 a cada 15"},
               {"servico": "Integra Contador: declarações", "creditos": "1 a cada 12"}, {"servico": "Nota fiscal emitida (ACBr)", "creditos": "1 por nota acima da franquia"},
               {"servico": "FGTS (Infosimples)", "creditos": "1 por consulta"}, {"servico": "Assinatura digital (Autentique)", "creditos": "1 por documento"},
+              {"servico": "Conversa com a IA", "creditos": "1 por pergunta"},
               {"servico": "CNIS em PDF do Meu INSS, cálculos de tempo e média", "creditos": "uso livre"}]
     lim_, ext_, pac_, restam_ = await _creditos_restam(oid, sub, usados)
     pac_us = await db.credit_usos_extra.count_documents({"office_id": oid, "em": {"$gte": _cob.inicio_mes()}})
     return {"plano": pl, "limite": lim_, "usados": usados, "extras": ext_, "pacote": pac_, "pacote_usados": pac_us,
             "usados_total": int(usados + extra_debit + pac_us), "restam": restam_, "por_servico": sorted(agrup.values(), key=lambda x: -x["creditos"])[:8], "custos": custos,
             "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
-            "ia": {"ativa": bool(ia.get("ativa")), "restante": ia.get("restante"), "franquia": ia.get("franquia"), "preco": _cob.TAXAS["ia"][1]},
-            "folha": {"ativa": bool((sub.get("folha") or {}).get("ativa")), "preco": _cob.TAXAS["folha"][1], "disponivel": ctx["office"]["kind"] in _cob.FOLHA_KINDS}}
+            # dez/2026: conversa com a IA e folha entram em todos os planos (a IA gasta 1 crédito por pergunta; quem tinha o adicional antigo usa a franquia)
+            "ia": {"ativa": bool(pl) or bool(ia.get("ativa")), "restante": ia.get("restante") if ia.get("ativa") else None, "franquia": ia.get("franquia"), "inclusa": True, "creditos_por_pergunta": 1},
+            "folha": {"ativa": bool(pl), "inclusa": True, "disponivel": ctx["office"]["kind"] in _cob.FOLHA_KINDS}}
 
 
 @api.get("/office/billing/troca")
@@ -19825,12 +19834,17 @@ async def office_billing_refund(body: RefundIn, ctx=Depends(office_ctx)):
 async def office_ai_ask(body: OfficeAiIn, ctx=Depends(office_ctx)):
     """Consulta de IA do escritório: franquia mensal de 150; esgotada bloqueia pergunta nova sem cobrar e o histórico fica."""
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ia": 1}) or {}
-    if not (sub.get("ia") or {}).get("ativa"):
-        raise HTTPException(status_code=402, detail="ia_nao_contratada")  # só para quem paga o adicional de IA
-    try:
+    franquia = bool((sub.get("ia") or {}).get("ativa") and (sub.get("ia") or {}).get("restante", 0) >= 1)  # quem ainda tem o adicional antigo usa a franquia
+    if franquia:
         await _cob.ia_debitar(db, ctx["office_id"])
-    except _cob.FranquiaEsgotada:
-        raise HTTPException(status_code=402, detail="franquia_esgotada")
+    else:  # dez/2026: a IA entra em todos os planos e gasta 1 crédito por pergunta
+        try:
+            ask_key = f"ask:{uuid.uuid4().hex}"
+            ask_uso = await _cob.consumir(db, ctx["office_id"], ask_key, "ia-conversa", False, False, ctx["user_id"], ctx["office"]["kind"])
+        except (_cob.LimiteUso, _cob.SaldoInsuficiente):
+            raise HTTPException(status_code=402, detail={"codigo": "IA-02", "texto": "Os créditos acabaram. Compre um pacote de créditos avulsos para continuar conversando com a IA."})
+        except _cob.Bloqueado:
+            raise HTTPException(status_code=402, detail="bloqueado")
     perfil = {"empresa": "empresa", "contabil": "contabil"}.get(ctx["office"]["kind"], "escritorio")
     servs = {i["slug"]: i["nome"] for i in _cob.CATALOGO.get(perfil, [])}
     system = ("Você é o assistente de IA do Aposentei! para um profissional (advogado, contador ou empresa). Converse de forma técnica e objetiva, sem prometer resultado. "
@@ -19842,7 +19856,10 @@ async def office_ai_ask(body: OfficeAiIn, ctx=Depends(office_ctx)):
         resp = await _llm_send(system, finalidade="Assistente do profissional", text=(f"Conversa anterior:\n{contexto}\n" if contexto else "") + f"Profissional: {body.pergunta}", fast=True)
     except Exception as e:
         logger.warning("office ai failed: %s", e)
-        await _cob.ia_devolver(db, ctx["office_id"])  # falha técnica: a consulta volta para a franquia
+        if franquia:
+            await _cob.ia_devolver(db, ctx["office_id"])  # falha técnica: a consulta volta para a franquia
+        else:
+            await _cob.devolver_uso(db, ctx["office_id"], ask_key, ask_uso)  # falha técnica: o crédito volta
         raise HTTPException(status_code=502, detail="ia_indisponivel")
     sl = [m for m in dict.fromkeys(re.findall(r"\[\[servico:([a-z0-9-]+)\]\]", resp or "")) if m in servs][:3]
     resp = re.sub(r"\[\[servico:([a-z0-9-]+)\]\]", lambda m: f"“{servs.get(m.group(1), m.group(1))}”", resp or "")
@@ -20650,8 +20667,9 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
         lim = _cob.LIMITE_MES.get(sub.get("plano") or "", 0)
         st = "ilimitado"
         if lim and await _cob.creditos_usados_mes(db, cota["office_id"]) + n > lim:
-            r = await db.subscriptions.update_one({"office_id": cota["office_id"], "usos_extras": {"$gte": n}}, {"$inc": {"usos_extras": -n}})
-            if not r.modified_count:
+            try:
+                st = await _cob.debitar_extra(db, cota["office_id"], n, f"leitura:{slug}")
+            except _cob.LimiteUso:
                 raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
             st = "ilimitado_extra"
         with suppress(DuplicateKeyError):
@@ -21902,8 +21920,8 @@ async def _folha_ctx(ctx: dict):
     if ctx.get("isento"):
         return
     sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "folha": 1, "ilimitado": 1, "status": 1}) or {}
-    if not ((sub.get("folha") or {}).get("ativa") and sub.get("ilimitado") and sub.get("status") == "ativa"):
-        raise HTTPException(status_code=402, detail="folha_adicional")
+    if not (sub.get("ilimitado") and sub.get("status") == "ativa"):  # dez/2026: folha incluída em todos os planos
+        raise HTTPException(status_code=402, detail="folha_exige_assinatura")
 
 
 FOLHA_FIXOS = ("outros_proventos", "outros_descontos", "insalubridade_pct", "periculosidade")  # repetem todo mês (folha recorrente)
