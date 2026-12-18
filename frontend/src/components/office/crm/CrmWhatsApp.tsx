@@ -176,6 +176,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
       </ScrollView>
       {!conectado ? <Text style={cs.p}>Conecte o WhatsApp para enviar as respostas.</Text> : null}
       <CrmRespostas nome={conv?.conversa?.cliente_nome || conv?.conversa?.nome || ""} onUsar={setTexto} />
+      {/\[(data|valor|link|documento)\]/.test(texto) ? <Text testID="wa-marca-aviso" style={[cs.p, { color: colors.warning, fontWeight: "700" }]}>Complete o que está entre colchetes, como [data] ou [valor], antes de enviar.</Text> : null}
       <View style={cs.row}>
         <TextInput testID="wa-texto" multiline style={[cs.input, { flex: 1 }]} value={texto} onChangeText={setTexto} placeholder="Escreva a resposta" placeholderTextColor={colors.muted} onSubmitEditing={enviar} />
         <Pressable testID="wa-enviar" onPress={enviar} style={[cs.icone, { backgroundColor: colors.brandPrimary }]} accessibilityLabel="Enviar">

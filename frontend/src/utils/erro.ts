@@ -13,7 +13,7 @@ export function msgErro(e: any, padrao = "Não foi possível concluir agora. Ten
   if (m === "crm_teste_usado") return "O teste grátis do CRM já foi usado neste espaço.";
   if (m === "crm_inativo" || m === "crm_plano") return "O CRM vem incluído nos planos Intermediário, Pró e Volume. Mude de plano em Planos para usar.";
   if (m === "whatsapp_nao_conectado") return "Conecte o WhatsApp do espaço primeiro.";
-  if (m === "whatsapp_indisponivel") return "O WhatsApp não respondeu agora. Confira os dados da Z-API e tente de novo.";
+  if (m === "whatsapp_indisponivel") return "O WhatsApp não respondeu agora. Tente de novo em instantes.";
   if (m === "area_invalida") return "Escolha uma das áreas da lista.";
   if (m === "ai_failed") return "A IA não conseguiu responder agora. Tente de novo em instantes.";
   if (m === "disparo_em_andamento") return "Já há um disparo em andamento. Espere terminar ou pare o envio.";

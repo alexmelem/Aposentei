@@ -7,60 +7,122 @@ import { api } from "@/src/utils/api";
 import { Folha } from "./Folha";
 import { cs } from "./estilo";
 
-type R = { titulo: string; texto: string };
+export type Modelo = { categoria: string; titulo: string; texto: string };
+type D = { respostas: Modelo[]; padrao: Modelo[]; espaco: string; pode_editar: boolean };
 
-/** Respostas prontas do WhatsApp: um toque coloca o texto (com o nome do contato) na caixa de resposta. */
-export function CrmRespostas({ nome, onUsar }: { nome: string; onUsar: (t: string) => void }) {
-  const [d, setD] = useState<{ respostas: R[]; espaco: string; pode_editar: boolean } | null>(null);
-  const [editar, setEditar] = useState(false);
-  const [rs, setRs] = useState<R[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(() => api<any>("/office/crm/respostas").then(setD).catch(() => setD(null)), []);
+export const CATS: { key: string; label: string; icone: string }[] = [
+  { key: "documentos", label: "Documentos", icone: "file-document-outline" },
+  { key: "prazos", label: "Prazos", icone: "calendar-clock" },
+  { key: "cobrancas", label: "Cobranças", icone: "cash" },
+  { key: "geral", label: "Geral", icone: "chat-outline" },
+];
+const MARCAS: Record<string, string> = { data: "[data]", valor: "[valor]", link: "[link]", documento: "[documento]" };
+
+/** Preenche {espaco} e, se `nome` vier, {nome}; {data}, {valor}, {link} e {documento} ficam marcados entre colchetes para completar. */
+export function preencherModelo(t: string, espaco: string, nome?: string | null) {
+  let x = t.replace(/\{espaco\}/g, espaco).replace(/\{(data|valor|link|documento)\}/g, (_, k) => MARCAS[k]);
+  if (nome === undefined || nome === null) return x;  // disparo: {nome} continua para ser trocado em cada envio
+  const primeiro = nome.trim().split(/\s+/)[0] || "";
+  x = primeiro ? x.replace(/\{nome\}/g, primeiro) : x.replace(/,?\s*\{nome\}\s*,?/g, " ").replace(/\s+([,.!?])/g, "$1").replace(/\s{2,}/g, " ").trim();
+  return x.charAt(0).toUpperCase() + x.slice(1);
+}
+
+export function useModelos() {
+  const [d, setD] = useState<D | null>(null);
+  const load = useCallback(() => api<D>("/office/crm/respostas").then(setD).catch(() => setD(null)), []);
   useEffect(() => { load(); }, [load]);
-  if (!d) return null;
-  const primeiro = (nome || "").trim().split(/\s+/)[0] || "";
-  const preencher = (t: string) => {
-    let x = t.replace(/\{espaco\}/g, d.espaco);
-    x = primeiro ? x.replace(/\{nome\}/g, primeiro) : x.replace(/,?\s*\{nome\}\s*,?/g, " ").replace(/\s+([,.!?])/g, "$1").replace(/\s{2,}/g, " ").trim();
-    return x.charAt(0).toUpperCase() + x.slice(1);
-  };
-  const salvar = async () => {
-    setBusy(true); setErr(null);
-    try { await api("/office/crm/respostas", { method: "PUT", body: JSON.stringify({ respostas: rs.filter((r) => r.titulo.trim() && r.texto.trim()) }) }); setEditar(false); load(); }
-    catch { setErr("Confira cada resposta: título com 2 a 40 letras e texto com 2 a 1.000 letras."); } finally { setBusy(false); }
-  };
+  return { d, load };
+}
+
+/** Linha de categorias + modelos; um toque usa o modelo. */
+export function ModelosChips({ modelos, onUsar, testID, extra }: { modelos: Modelo[]; onUsar: (m: Modelo) => void; testID: string; extra?: React.ReactNode }) {
+  const [cat, setCat] = useState<string>("todas");
+  const lista = cat === "todas" ? modelos : modelos.filter((m) => m.categoria === cat);
+  const cats = CATS.filter((c) => modelos.some((m) => m.categoria === c.key));
   return (
-    <View style={{ gap: 4 }} testID="wa-respostas">
+    <View style={{ gap: 4 }} testID={testID}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, alignItems: "center" }} keyboardShouldPersistTaps="handled">
         <MaterialCommunityIcons name="lightning-bolt-outline" size={20} color={colors.warning} />
-        {d.pode_editar ? <Pressable testID="wa-respostas-editar" onPress={() => { setRs(d.respostas.map((r) => ({ ...r }))); setErr(null); setEditar(true); }} style={[cs.chip, { minHeight: 44 }]} accessibilityLabel="Editar respostas prontas">
-          <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.onSurface} />
-        </Pressable> : null}
-        {d.respostas.map((r, i) => (
-          <Pressable key={i} testID={`wa-resposta-${i}`} onPress={() => onUsar(preencher(r.texto))} style={[cs.chip, { minHeight: 40 }]} accessibilityRole="button" accessibilityHint="Coloca o texto na resposta">
-            <Text style={cs.chipT}>{r.titulo}</Text>
+        {extra}
+        {[{ key: "todas", label: "Todas", icone: "view-grid-outline" }, ...cats].map((c) => {
+          const on = cat === c.key;
+          return (
+            <Pressable key={c.key} testID={`${testID}-cat-${c.key}`} onPress={() => setCat(c.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on}
+              style={[cs.chip, { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 }, on && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
+              <MaterialCommunityIcons name={c.icone as any} size={16} color={on ? colors.brandPrimary : colors.muted} />
+              <Text style={[cs.chipT, on && { color: colors.brandPrimary, fontWeight: "700" }]}>{c.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <ScrollView key={cat} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }} keyboardShouldPersistTaps="handled">
+        {lista.map((m, i) => (
+          <Pressable key={`${m.titulo}-${i}`} testID={`${testID}-${i}`} onPress={() => onUsar(m)} style={[cs.chip, { minHeight: 44 }]} accessibilityRole="button" accessibilityHint="Coloca o texto na mensagem">
+            <Text style={cs.chipT}>{m.titulo}</Text>
           </Pressable>
         ))}
       </ScrollView>
-      <Folha visivel={editar} titulo="Respostas prontas" sub="Use {nome} para o primeiro nome do contato" onFechar={() => setEditar(false)} testID="wa-respostas-form">
+    </View>
+  );
+}
+
+/** Modelos de mensagem do WhatsApp (documentos, prazos, cobranças), editáveis pelo dono do espaço. */
+export function CrmRespostas({ nome, onUsar }: { nome: string; onUsar: (t: string) => void }) {
+  const { d, load } = useModelos();
+  const [editar, setEditar] = useState(false);
+  const [rs, setRs] = useState<Modelo[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!d) return null;
+  const faltam = d.padrao.filter((p) => !rs.some((r) => r.titulo.trim().toLowerCase() === p.titulo.toLowerCase()));
+  const salvar = async () => {
+    setBusy(true); setErr(null);
+    try { await api("/office/crm/respostas", { method: "PUT", body: JSON.stringify({ respostas: rs.filter((r) => r.titulo.trim() && r.texto.trim()) }) }); setEditar(false); load(); }
+    catch {
+      const i = rs.findIndex((r) => (r.titulo.trim() || r.texto.trim()) && (r.titulo.trim().length < 2 || r.texto.trim().length < 2));
+      setErr(i >= 0 ? `Confira o modelo ${i + 1}: título com 2 a 40 letras e texto com 2 a 1.000 letras.` : "Não foi possível salvar agora. Tente de novo.");
+    } finally { setBusy(false); }
+  };
+  const mudar = (i: number, p: Partial<Modelo>) => setRs(rs.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  return (
+    <>
+      <ModelosChips testID="wa-resposta" modelos={d.respostas} onUsar={(m) => onUsar(preencherModelo(m.texto, d.espaco, nome))}
+        extra={d.pode_editar ? (
+          <Pressable testID="wa-respostas-editar" onPress={() => { setRs(d.respostas.map((r) => ({ ...r }))); setErr(null); setEditar(true); }} style={[cs.chip, { minHeight: 44 }]} accessibilityLabel="Editar modelos de mensagem">
+            <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.onSurface} />
+          </Pressable>
+        ) : null} />
+      <Folha visivel={editar} titulo="Modelos de mensagem" sub="{nome} e {espaco} saem preenchidos. {data}, {valor}, {link} e {documento} ficam marcados para você completar antes de enviar." onFechar={() => setEditar(false)} testID="wa-respostas-form">
         {rs.map((r, i) => (
           <View key={i} style={cs.card}>
             <View style={cs.row}>
               <TextInput testID={`wa-resp-titulo-${i}`} style={[cs.input, { flex: 1, minWidth: 0 }]} value={r.titulo} maxLength={40} placeholder="Título do botão" placeholderTextColor={colors.muted}
-                onChangeText={(v) => setRs(rs.map((x, j) => (j === i ? { ...x, titulo: v } : x)))} />
-              <Pressable testID={`wa-resp-remover-${i}`} onPress={() => setRs(rs.filter((_, j) => j !== i))} style={cs.icone} accessibilityLabel="Remover resposta">
+                onChangeText={(v) => mudar(i, { titulo: v })} />
+              <Pressable testID={`wa-resp-remover-${i}`} onPress={() => setRs(rs.filter((_, j) => j !== i))} style={cs.icone} accessibilityLabel="Remover modelo">
                 <MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} />
               </Pressable>
             </View>
+            <View style={[cs.row, { flexWrap: "wrap" }]}>
+              {CATS.map((c) => {
+                const on = (r.categoria || "geral") === c.key;
+                return (
+                  <Pressable key={c.key} testID={`wa-resp-cat-${i}-${c.key}`} onPress={() => mudar(i, { categoria: c.key })} accessibilityRole="radio" accessibilityState={{ checked: on }} aria-checked={on}
+                    style={[cs.chip, { minHeight: 44 }, on && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
+                    <Text style={[cs.chipT, on && { color: colors.brandPrimary, fontWeight: "700" }]}>{c.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
             <TextInput testID={`wa-resp-texto-${i}`} style={[cs.input, { minHeight: 90, textAlignVertical: "top", paddingTop: 12 }]} multiline maxLength={1000} value={r.texto}
-              onChangeText={(v) => setRs(rs.map((x, j) => (j === i ? { ...x, texto: v } : x)))} />
+              onChangeText={(v) => mudar(i, { texto: v })} />
           </View>
         ))}
-        {rs.length < 20 ? <PrimaryButton testID="wa-resp-nova" title="Nova resposta" variant="outline" onPress={() => setRs([...rs, { titulo: "", texto: "" }])} /> : null}
+        {rs.length < 40 ? <PrimaryButton testID="wa-resp-nova" title="Novo modelo" variant="outline" onPress={() => setRs([...rs, { categoria: "geral", titulo: "", texto: "" }])} /> : null}
+        {faltam.length ? <PrimaryButton testID="wa-resp-prontos" title={`Adicionar ${faltam.length} modelo(s) pronto(s) que faltam`} variant="outline"
+          onPress={() => setRs([...rs, ...faltam.map((p) => ({ ...p }))].slice(0, 40))} /> : null}
         {err ? <Text style={cs.err}>{err}</Text> : null}
-        <PrimaryButton testID="wa-resp-salvar" title="Salvar respostas" loading={busy} onPress={salvar} />
+        <PrimaryButton testID="wa-resp-salvar" title="Salvar modelos" loading={busy} onPress={salvar} />
       </Folha>
-    </View>
+    </>
   );
 }

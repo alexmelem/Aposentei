@@ -1,0 +1,39 @@
+{
+  "summary": "Iter387: tested the WhatsApp message templates (Modelos de Mensagem) in the frontend only, on a 390px phone screen plus one 1920px check. The test office was TEST_ with a CRM trial, 1 CRM client with a fake number and 1 seeded conversation. The office's WhatsApp was not connected, so no real message was sent. Results: (1) CRM > Canais > WhatsApp > conversation: the category chips wa-resposta-cat-todas/documentos/prazos/cobrancas/geral filter correctly (Todas 11, Documentos 3, Prazos 3, Cobranças 3, Geral 2). Tapping a template fills wa-texto with the first name ('Joana'), the office name and the [data]/[valor] markers. Sending text that still has markers shows 'Complete o que está entre colchetes...' and puts the text back in the box. (2) Owner editing sheet wa-respostas-form: renaming, changing category with the radios, removing (wa-resp-remover-1), adding a new template (wa-resp-nova) and saving (wa-resp-salvar) all work. After a reload and reopening the sheet, the categories and titles are still there. wa-resp-prontos is hidden when no default template is missing. It appears as 'Adicionar 2 modelo(s)...' after one was removed and one renamed, adds exactly the missing ones, then hides. A 1-character title shows the validation error and the sheet stays open. Closing the sheet without saving throws the edits away. (3) CRM > Disparo: the disp-modelo-cat-* and disp-modelo-* chips render and filter. Tapping a template keeps {nome} and fills {espaco}. disp-revisar stays disabled while [data], [valor], [link] or [documento] is in the text, including when only one marker is left. It becomes enabled once they are replaced, disp-confirmar appears, and I tapped Voltar without confirming. The pencil does not appear in Disparo, as intended. Not tested: hiding the pencil for a non-owner team member (the backend pode_editar flag was already checked by E1).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ModelosChips template row", "issue": "When you change category, the horizontal template row keeps its old scroll position. For example, after scrolling in 'Todas' and then tapping 'Cobranças', the first chip shows cut off ('te de pagamento'). Fix: reset the scroll, e.g. key={cat} on the second ScrollView. Reference: CrmRespostas.tsx:58", "testID": "wa-resposta-0 / disp-modelo-0", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "CRM WhatsApp chat / Disparo / editing sheet", "issues": [
+        "Touch targets are under 44px: category chips are 36px tall (wa-resposta-cat-*, disp-modelo-cat-*), the pencil wa-respostas-editar is 52x36, template chips are 40px, and the category radios in the sheet are 36px (wa-resp-cat-i-*).",
+        "Chat: sending with markers relies on the backend 422. The error text appears at the top of crm-whatsapp, above the chat card, and can be off-screen on a phone. Suggest disabling wa-enviar, or showing an inline hint next to the input, when the text matches /\\[(data|valor|link|documento)\\]/ (the same rule Disparo uses).",
+        "Disparo: while markers are present, disp-revisar stays disabled with the label 'Enviar para N pessoa(s)' and no message saying why. Only the static hint text explains it. Suggest a dynamic reason such as 'Troque [data] e [valor] antes de enviar'.",
+        "Editing sheet: the validation error is generic and does not say which template is invalid."
+      ]}
+    ],
+    "react_native_issues": [
+      {"component": "a11y accessibilityState on web", "issue": "accessibilityState {selected}/{checked} does not show up as aria-selected/aria-checked on web; both read null in Playwright. CrmDisparo already adds aria-checked explicitly. Reference: CrmRespostas.tsx:50 and :106"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/ui_setup_iter387_modelos.py"],
+  "action_items": [
+    "Low: reset the template row scroll when the category changes (CrmRespostas.tsx:58).",
+    "Low: block sending, or show an inline hint, in the WhatsApp chat while the text has [data]/[valor]/[link]/[documento] (CrmWhatsApp.tsx:180-183).",
+    "Low: show why disp-revisar is disabled when markers are present (CrmDisparo.tsx:88).",
+    "Low: raise chip touch targets to at least 44px (category chips, pencil, radios).",
+    "Low: add aria-selected (category tabs) and aria-checked (category radios) for web accessibility."
+  ],
+  "critical_code_review_comments": [
+    "Checked preencherModelo by reading the code, for an empty name: 'Olá, {nome}! ...' becomes 'Olá! ...', '{nome}, para...' becomes 'Para...', and '..., {nome}. Obrigado!' becomes '... . Obrigado!' collapsed to '.'. The logic is OK.",
+    "useModelos silently returns null on an API error, so the chips simply disappear. This is acceptable, but there is no retry."
+  ],
+  "updated_files": ["/app/backend/tests/ui_setup_iter387_modelos.py (new UI setup/clean helper)"],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100% of requested flows (minor UX items only)"},
+  "seed_data_creation": "ui_setup_iter387_modelos.py setup created a TEST_ owner, a TEST_i387 office with crm_teste_ate +5d, the client TEST_Joana Silva (fake number 5511900007387) and 1 conversation with 1 message. All of it was removed with 'clean', and I confirmed 0 records remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI: python /app/backend/tests/ui_setup_iter387_modelos.py setup writes /tmp/iter387.json; set localStorage inss_facil_token = JSON.stringify(token) and open /escritorio. Navigate with office-tab-CRM (JS click) > crm-ver > crm-aba-canais (WhatsApp) or crm-canal-disparo. Conversation: wa-conversa-5511900007387. The office has no WhatsApp connected, so nothing real is sent. Inside the Folha sheet, click wa-resp-salvar with a JS click (Playwright reports it 'outside viewport' while the slide animation runs). Run 'clean' at the end."
+}

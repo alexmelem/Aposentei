@@ -88,7 +88,7 @@ class TestRespostas:
         r = requests.get(f"{API}/office/crm/respostas", headers=_h(E["tok"]), timeout=30)
         assert r.status_code == 200, r.text
         d = r.json()
-        assert [x["titulo"] for x in d["respostas"]] == ["Boas-vindas", "Pedido de documentos", "Agendar conversa", "Documentos recebidos"]
+        assert [x["titulo"] for x in d["respostas"]][:4] == ["Boas-vindas", "Pedido de documentos", "Agendar conversa", "Documentos recebidos"]
         assert d["espaco"] == "TEST_RP escritorio" and d["pode_editar"] is True
         assert "{nome}" in d["respostas"][0]["texto"] and "{espaco}" in d["respostas"][0]["texto"]
 

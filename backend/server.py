@@ -30754,8 +30754,17 @@ async def _wa_mandar(oid: str, fone: str, texto: str, client_id: Optional[str] =
     return True
 
 
+_MARCA_MODELO = re.compile(r"\[(data|valor|link|documento)\]")
+
+
+def _sem_marca(texto: str):
+    if _MARCA_MODELO.search(texto or ""):
+        raise HTTPException(status_code=422, detail="Complete o que está entre colchetes, como [data] ou [valor], antes de enviar.")
+
+
 @api.post("/office/whatsapp/conversas/{phone}/enviar")
 async def wa_enviar(phone: str, body: WaEnviarIn, ctx=Depends(crm_ctx)):
+    _sem_marca(body.texto)
     cv = await _wa_conversa(ctx, phone)
     o = await _wa_office(ctx)
     mid = await _wa_envio_bruto(o, phone, body.texto.strip())
@@ -30824,51 +30833,76 @@ async def wa_cadastrar(phone: str, body: WaCadastrarIn, ctx=Depends(crm_ctx)):
 
 
 # ---- Respostas prontas do WhatsApp e painel do funil
+CRM_RESP_CATS = ("geral", "documentos", "prazos", "cobrancas")
+# Modelos prontos (categoria, título, texto). Variáveis: {nome} e {espaco} saem preenchidos; {data}, {valor} e {link} ficam marcados para completar.
+_RESP_COBRANCA = [
+    ("cobrancas", "Lembrete de pagamento", "Olá, {nome}! Lembrete: a parcela de {valor} vence em {data}. Se já pagou, desconsidere esta mensagem."),
+    ("cobrancas", "Pagamento em atraso", "{nome}, não identificamos o pagamento de {valor}, vencido em {data}. Podemos ajudar com alguma coisa? Se preferir, enviamos uma nova guia ou boleto."),
+    ("cobrancas", "Pagamento recebido", "Recebemos o seu pagamento de {valor}, {nome}. Obrigado!"),
+]
 CRM_RESPOSTAS_PADRAO = {
     "escritorio": [
-        ("Boas-vindas", "Olá, {nome}! Aqui é do {espaco}. Recebemos sua mensagem e já vamos te atender."),
-        ("Pedido de documentos", "{nome}, para analisarmos o seu caso, envie por aqui: documento com foto (RG ou CNH), CPF, comprovante de residência, carteira de trabalho e o extrato do CNIS (Meu INSS)."),
-        ("Agendar conversa", "{nome}, podemos conversar por ligação? Me diga o melhor dia e horário para você."),
-        ("Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado! Vamos analisar e te damos retorno em breve."),
-    ],
+        ("geral", "Boas-vindas", "Olá, {nome}! Aqui é do {espaco}. Recebemos sua mensagem e já vamos te atender."),
+        ("documentos", "Pedido de documentos", "{nome}, para analisarmos o seu caso, envie por aqui: documento com foto (RG ou CNH), CPF, comprovante de residência, carteira de trabalho e o extrato do CNIS (Meu INSS)."),
+        ("geral", "Agendar conversa", "{nome}, podemos conversar por ligação? Me diga o melhor dia e horário para você."),
+        ("documentos", "Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado! Vamos analisar e te damos retorno em breve."),
+        ("documentos", "Documento pendente", "{nome}, ainda falta um documento para seguirmos: {documento}. Pode enviar por aqui ou pelo link: {link}"),
+        ("prazos", "Prazo se aproximando", "{nome}, o prazo do seu processo vence em {data}. Precisamos dos documentos até lá para não perder a data."),
+        ("prazos", "Perícia ou audiência marcada", "{nome}, sua perícia/audiência está marcada para {data}. Leve documento com foto e os laudos e exames que tiver. Chegue com 30 minutos de antecedência."),
+        ("prazos", "Exigência do INSS", "{nome}, o INSS fez uma exigência no seu pedido e o prazo para cumprir é {data}. Vamos precisar da sua ajuda com os documentos."),
+    ] + _RESP_COBRANCA,
     "contabil": [
-        ("Boas-vindas", "Olá, {nome}! Aqui é da {espaco}. Recebemos sua mensagem e já vamos te atender."),
-        ("Documentos do mês", "{nome}, para fecharmos o mês, envie por aqui as notas fiscais, os extratos bancários e as informações da folha."),
-        ("Guia disponível", "{nome}, sua guia já está disponível. Pague até o vencimento para evitar multa e juros."),
-        ("Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado! Avisamos assim que o fechamento estiver pronto."),
-    ],
+        ("geral", "Boas-vindas", "Olá, {nome}! Aqui é da {espaco}. Recebemos sua mensagem e já vamos te atender."),
+        ("documentos", "Documentos do mês", "{nome}, para fecharmos o mês, envie por aqui as notas fiscais, os extratos bancários e as informações da folha."),
+        ("prazos", "Guia disponível", "{nome}, sua guia já está disponível. Pague até o vencimento para evitar multa e juros."),
+        ("documentos", "Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado! Avisamos assim que o fechamento estiver pronto."),
+        ("documentos", "Documento pendente", "{nome}, ainda falta um documento para o fechamento: {documento}. Pode enviar por aqui ou pelo link: {link}"),
+        ("prazos", "Vencimento de imposto", "{nome}, a guia de {valor} vence em {data}. Pague até lá para evitar multa e juros."),
+        ("prazos", "Prazo de entrega", "{nome}, o prazo para entregarmos a declaração é {data}. Precisamos das informações até 3 dias antes."),
+    ] + _RESP_COBRANCA,
     "empresa": [
-        ("Boas-vindas", "Olá, {nome}! Aqui é do RH da {espaco}. Recebemos sua solicitação e já vamos te atender."),
-        ("Pedido de documentos", "{nome}, para seguirmos com a sua solicitação, envie por aqui: documento com foto, carteira de trabalho e atestados ou laudos que tiver."),
-        ("Solicitação em andamento", "{nome}, sua solicitação está em andamento. Avisamos por aqui assim que houver novidade."),
-        ("Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado!"),
+        ("geral", "Boas-vindas", "Olá, {nome}! Aqui é do RH da {espaco}. Recebemos sua solicitação e já vamos te atender."),
+        ("documentos", "Pedido de documentos", "{nome}, para seguirmos com a sua solicitação, envie por aqui: documento com foto, carteira de trabalho e atestados ou laudos que tiver."),
+        ("geral", "Solicitação em andamento", "{nome}, sua solicitação está em andamento. Avisamos por aqui assim que houver novidade."),
+        ("documentos", "Documentos recebidos", "Recebemos seus documentos, {nome}. Obrigado!"),
+        ("documentos", "Documento pendente", "{nome}, ainda falta um documento: {documento}. Pode enviar por aqui ou pelo link: {link}"),
+        ("prazos", "Prazo se aproximando", "{nome}, o prazo para {documento} vence em {data}. Conte com a gente se precisar de ajuda."),
+        ("cobrancas", "Lembrete de pagamento", "Olá, {nome}! Lembrete: o pagamento de {valor} vence em {data}. Se já pagou, desconsidere esta mensagem."),
     ],
 }
 
 
+def _resp_padrao(kind: str | None) -> list:
+    return [{"categoria": c, "titulo": t, "texto": x} for c, t, x in CRM_RESPOSTAS_PADRAO.get(kind or "escritorio", CRM_RESPOSTAS_PADRAO["escritorio"])]
+
+
 class CrmRespostaIn(BaseModel):
+    categoria: str = "geral"
     titulo: str = Field(min_length=2, max_length=40)
     texto: str = Field(min_length=2, max_length=1000)
 
 
 class CrmRespostasIn(BaseModel):
-    respostas: list[CrmRespostaIn] = Field(max_length=20)
+    respostas: list[CrmRespostaIn] = Field(max_length=40)
 
 
 @api.get("/office/crm/respostas")
 async def crm_respostas(ctx=Depends(crm_ctx)):
     o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_respostas": 1, "name": 1, "kind": 1}) or {}
+    padrao = _resp_padrao(o.get("kind"))
     rs = o.get("crm_respostas")
     if rs is None:
-        rs = [{"titulo": t, "texto": x} for t, x in CRM_RESPOSTAS_PADRAO.get(o.get("kind") or "escritorio", CRM_RESPOSTAS_PADRAO["escritorio"])]
-    return {"respostas": rs, "espaco": o.get("name") or "", "pode_editar": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
+        rs = padrao
+    cat = {p["titulo"]: p["categoria"] for p in padrao}  # respostas salvas antes das categorias ganham a do modelo de mesmo nome
+    rs = [{**r, "categoria": r.get("categoria") or cat.get(r["titulo"], "geral")} for r in rs]
+    return {"respostas": rs, "padrao": padrao, "espaco": o.get("name") or "", "pode_editar": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
 
 
 @api.put("/office/crm/respostas")
 async def crm_respostas_salvar(body: CrmRespostasIn, ctx=Depends(crm_ctx)):
     if ctx["role"] != "proprietario" and not ctx.get("isento"):
         raise HTTPException(status_code=403, detail="so_proprietario")
-    rs = [{"titulo": r.titulo.strip(), "texto": r.texto.strip()} for r in body.respostas]
+    rs = [{"categoria": r.categoria if r.categoria in CRM_RESP_CATS else "geral", "titulo": r.titulo.strip(), "texto": r.texto.strip()} for r in body.respostas]
     await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"crm_respostas": rs}})
     return {"respostas": rs}
 
@@ -31013,6 +31047,7 @@ async def disp_previa(etapas: str = "", ctx=Depends(crm_ctx)):
 async def disp_criar(body: DisparoIn, ctx=Depends(crm_ctx)):
     if not _crm_tudo(ctx):
         raise HTTPException(status_code=403, detail="so_proprietario")
+    _sem_marca(body.texto)
     m = _crm_m(ctx)
     if any(e not in m["etapas"] for e in body.etapas):
         raise HTTPException(status_code=422, detail="etapa_invalida")

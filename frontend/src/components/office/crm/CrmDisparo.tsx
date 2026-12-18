@@ -8,6 +8,7 @@ import { msgErro } from "@/src/utils/erro";
 import { PassoTitulo } from "@/src/components/ui/Etapas";
 import { cs } from "./estilo";
 import { CrmAvisos } from "./CrmAvisos";
+import { ModelosChips, preencherModelo, useModelos } from "./CrmRespostas";
 
 const STATUS: Record<string, string> = { enviando: "Enviando", concluido: "Concluído", cancelado: "Cancelado", pausado: "Pausado: WhatsApp desconectado" };
 
@@ -16,6 +17,7 @@ export function CrmDisparo() {
   const [funil, setFunil] = useState<any>(null);
   const [ets, setEts] = useState<string[]>([]);
   const [texto, setTexto] = useState("");
+  const { d: modelos } = useModelos();
   const [previa, setPrevia] = useState<any>(null);
   const [lista, setLista] = useState<any[]>([]);
   const [confirmar, setConfirmar] = useState(false);
@@ -73,16 +75,17 @@ export function CrmDisparo() {
       </View>
       <View style={cs.card}>
         <PassoTitulo n={2}>Mensagem</PassoTitulo>
+        {modelos?.respostas?.length ? <ModelosChips testID="disp-modelo" modelos={modelos.respostas} onUsar={(m) => setTexto(preencherModelo(m.texto, modelos.espaco))} /> : null}
         <TextInput testID="disp-texto" style={[cs.input, { minHeight: 110, textAlignVertical: "top", paddingTop: 12 }]} multiline maxLength={2000} value={texto} onChangeText={setTexto}
           placeholder="Ex.: Olá, {nome}! Passando para lembrar que…" placeholderTextColor={colors.muted} />
-        <Text style={cs.p}>Use {"{nome}"} para o primeiro nome de cada pessoa.</Text>
+        <Text style={cs.p}>Use {"{nome}"} para o primeiro nome de cada pessoa. Troque o que estiver entre colchetes, como [data] e [valor], antes de enviar.</Text>
       </View>
       <View style={[cs.card, cs.row, { alignItems: "flex-start", backgroundColor: "#FFF4D6", borderColor: colors.accent }]}>
         <MaterialCommunityIcons name="shield-alert-outline" size={22} color={colors.warning} />
         <Text style={[cs.p, { flex: 1, color: colors.warning }]}>Para proteger o número, as mensagens saem uma a uma, com 6 a 12 segundos entre elas (até 300 por vez). Envie só para quem já é seu cliente.</Text>
       </View>
       {msg ? <Text style={[cs.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="disp-msg">{msg.t}</Text> : null}
-      {!confirmar ? <PrimaryButton testID="disp-revisar" title={previa?.total ? `Enviar para ${previa.total} pessoa(s)` : "Escolha as etapas"} disabled={!previa?.total || texto.trim().length < 5 || andamento}
+      {!confirmar ? <PrimaryButton testID="disp-revisar" title={!previa?.total ? "Escolha as etapas" : /\[(data|valor|link|documento)\]/.test(texto) ? "Complete o que está entre colchetes" : `Enviar para ${previa.total} pessoa(s)`} disabled={!previa?.total || texto.trim().length < 5 || /\[(data|valor|link|documento)\]/.test(texto) || andamento}
         onPress={() => setConfirmar(true)} /> : <View style={cs.card}>
         <Text style={cs.t}>Confirma o envio para <Text style={cs.b}>{previa.total} pessoa(s)</Text>? Leva cerca de {minutos} minuto(s).</Text>
         <PrimaryButton testID="disp-confirmar" title="Confirmar e enviar" loading={busy} onPress={enviar} />
