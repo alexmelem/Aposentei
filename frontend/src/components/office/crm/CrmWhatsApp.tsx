@@ -7,6 +7,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { Folha, Opcoes } from "./Folha";
 import { cs } from "./estilo";
+import { WaAutoResposta } from "./WaAutoResposta";
 import { CrmRespostas } from "./CrmRespostas";
 
 const fone = (p: string) => (p.length >= 12 ? `+${p.slice(0, 2)} (${p.slice(2, 4)}) ${p.slice(4, -4)}-${p.slice(-4)}` : p);
@@ -199,6 +200,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
           {st.pode_configurar ? <Pressable testID="wa-desligar" onPress={desligar} style={cs.mover}><Text style={[cs.moverT, { color: colors.error }]}>Desconectar</Text></Pressable> : null}
         </View>
       )}
+      <WaAutoResposta />
       {err ? <Text style={cs.err}>{err}</Text> : null}
       {wide ? <View style={{ flexDirection: "row", gap: spacing.md, alignItems: "flex-start" }}>{caixa}{chat || <View style={[cs.card, cs.vazio, { flex: 1 }]}><Text style={cs.p}>Escolha uma conversa.</Text></View>}</View>
         : aberta ? chat : caixa}

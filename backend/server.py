@@ -6547,7 +6547,7 @@ async def _phone_send(phone: Optional[str], text: str, ref: str, rec: Optional[d
         return
     d = d if d.startswith("55") and len(d) >= 12 else "55" + d
     status = "aguardando_whatsapp"
-    inst = (rec or {}).get("zap_instance") or os.environ.get("ZAP_EQUIPE_INSTANCIA") or "t-aposentei"  # instância da equipe do Aposentei!
+    inst = (rec or {}).get("zap_instance") or os.environ.get("ZAP_EQUIPE_INSTANCIA") or "aposentei"  # instância da equipe do Aposentei!
     if _zap.configurado():
         try:
             await _zap.enviar(inst, d, text)
@@ -6591,7 +6591,7 @@ async def wa_qr(user=Depends(get_user)):
     if user.get("role") not in ("admin", "lawyer", "doctor"):
         raise HTTPException(status_code=403, detail="forbidden")
     _, rec = await _wa_owner(user)
-    inst = (rec or {}).get("zap_instance") if rec is not None else (os.environ.get("ZAP_EQUIPE_INSTANCIA") or "t-aposentei")
+    inst = (rec or {}).get("zap_instance") if rec is not None else (os.environ.get("ZAP_EQUIPE_INSTANCIA") or "aposentei")
     if not inst or not _zap.configurado():
         return {"configured": False, "connected": False, "qr": None}
     try:
@@ -30517,7 +30517,7 @@ async def wa_conectar(req: Request, body: Optional[WaConectarIn] = None, ctx=Dep
             raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
     except httpx.HTTPError:
         raise HTTPException(status_code=424, detail="whatsapp_indisponivel")
-    alvo = (_zap.webhook_alvo() or _public_base(req)).rstrip("/")
+    alvo = _public_base(req).rstrip("/")  # o webhook precisa chegar neste backend (o domínio do site não repassa /api)
     await _wa_zap(_zap.webhook, inst, f"{alvo}/api/whatsapp/entrada/{oid}/{segredo}")
     await db.offices.update_one({"office_id": oid}, {"$set": {"wa": {"instance": inst, "segredo": segredo, "por": ctx["user_id"], "em": now_utc()}}})
     return await wa_estado(ctx)
@@ -30569,7 +30569,129 @@ async def wa_entrada(oid: str, segredo: str, req: Request):
     if cv.get("client_id"):
         await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cv["client_id"], "tipo": "whatsapp",
                                                  "texto": f"{'Equipe' if de_mim else 'Mensagem recebida'}: {txt}", "por": None, "em": em})
+    if not de_mim:
+        with suppress(Exception):
+            await _wa_auto(oid, fone, txt, cv)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- resposta automática (dez/2026)
+DIAS_SEM = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+WA_AUTO_PADRAO = {"ativo": False, "dias": [0, 1, 2, 3, 4], "inicio": "08:00", "fim": "18:00", "intervalo_h": 12,
+                  "msg_fora": "Olá, {nome}! Aqui é o {escritorio}. Recebemos sua mensagem fora do nosso horário ({horario}) e respondemos assim que voltarmos.",
+                  "enviar_horario": True, "enviar_docs": True, "docs_kinds": ["rg_cpf", "residencia"], "link_extra": "", "boas_vindas_ativo": False,
+                  "msg_boas_vindas": "Olá, {nome}! Obrigado por falar com o {escritorio}. Em instantes alguém da equipe responde.", "palavras": []}
+
+
+class WaPalavraIn(BaseModel):
+    palavra: str = Field(min_length=2, max_length=40)
+    resposta: str = Field(min_length=2, max_length=1000)
+
+
+class WaAutoIn(BaseModel):
+    ativo: bool = False
+    dias: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4])
+    inicio: str = Field("08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    fim: str = Field("18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    intervalo_h: int = Field(12, ge=1, le=72)
+    msg_fora: str = Field(WA_AUTO_PADRAO["msg_fora"], min_length=5, max_length=1000)
+    enviar_horario: bool = True
+    enviar_docs: bool = True
+    docs_kinds: List[str] = Field(default_factory=list, max_length=12)
+    link_extra: str = Field("", max_length=300)
+    boas_vindas_ativo: bool = False
+    msg_boas_vindas: str = Field(WA_AUTO_PADRAO["msg_boas_vindas"], max_length=1000)
+    palavras: List[WaPalavraIn] = Field(default_factory=list, max_length=10)
+
+
+def _wa_horario_txt(c: dict) -> str:
+    d = sorted(set(int(x) for x in c.get("dias") or [] if 0 <= int(x) <= 6))
+    dias = f"{DIAS_SEM[d[0]]} a {DIAS_SEM[d[-1]]}" if d and d == list(range(d[0], d[-1] + 1)) and len(d) > 1 else ", ".join(DIAS_SEM[x] for x in d) or "sem dias"
+    return f"{dias}, das {c.get('inicio')} às {c.get('fim')}"
+
+
+def _wa_no_horario(c: dict, agora: datetime) -> bool:
+    hm = agora.strftime("%H:%M")
+    return agora.weekday() in (c.get("dias") or []) and c.get("inicio", "00:00") <= hm < c.get("fim", "23:59")
+
+
+@api.get("/office/whatsapp/auto")
+async def wa_auto_ler(ctx=Depends(crm_ctx)):
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "wa_auto": 1}) or {}
+    c = {**WA_AUTO_PADRAO, **(o.get("wa_auto") or {})}
+    return {**c, "horario_txt": _wa_horario_txt(c), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")),
+            "docs_opcoes": [{"kind": x["kind"], "rotulo": x["rotulo"]} for x in await _pdoc_opcoes(ctx)][:40],
+            "variaveis": ["{nome}", "{escritorio}", "{horario}", "{link_documentos}", "{link}"]}
+
+
+@api.put("/office/whatsapp/auto")
+async def wa_auto_gravar(b: WaAutoIn, ctx=Depends(crm_ctx)):
+    """Resposta automática do WhatsApp: fora do horário, boas-vindas e respostas por palavra; o escritório escolhe os textos e o que enviar."""
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    if b.inicio >= b.fim:
+        raise HTTPException(status_code=422, detail={"codigo": "WA-11", "texto": "O fim do horário precisa ser depois do início."})
+    if b.link_extra and not re.match(r"^https://", b.link_extra):
+        raise HTTPException(status_code=422, detail={"codigo": "WA-12", "texto": "O link precisa começar com https://"})
+    if b.boas_vindas_ativo and len(b.msg_boas_vindas.strip()) < 5:
+        raise HTTPException(status_code=422, detail={"codigo": "WA-13", "texto": "Escreva a mensagem de boas-vindas."})
+    c = b.model_dump()
+    c["dias"] = sorted(set(x for x in b.dias if 0 <= x <= 6))
+    validos = {x["kind"] for x in await _pdoc_opcoes(ctx)}
+    c["docs_kinds"] = [k for k in dict.fromkeys(b.docs_kinds) if k in validos]  # só documentos que existem para este perfil
+    c["palavras"] = [p for p in c["palavras"] if p["palavra"].strip() and p["resposta"].strip()]
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa_auto": c}})
+    return await wa_auto_ler(ctx)
+
+
+async def _wa_auto(oid: str, fone: str, txt: str, cv: dict) -> Optional[str]:
+    """Responde sozinho: palavra-chave (a qualquer hora, 1 vez por hora por palavra), fora do horário (1 vez a cada X horas) ou boas-vindas no primeiro contato."""
+    o = await db.offices.find_one({"office_id": oid}, {"_id": 0}) or {}
+    c = {**WA_AUTO_PADRAO, **(o.get("wa_auto") or {})}
+    if not c.get("ativo") or not _wa_creds(o):
+        return None
+    agora, t = datetime.now(TZ), now_utc()
+    auto = cv.get("auto") or {}
+    def passou(k, horas):
+        x = auto.get(k)
+        return not x or (t - _aware(x)) >= timedelta(hours=horas)
+    low = txt.lower()
+    tipo, texto = None, None
+    for p in c.get("palavras") or []:
+        chave = "p_" + re.sub(r"[^a-z0-9]", "_", p["palavra"].strip().lower())[:40]  # nome de campo seguro no banco
+        if re.search(r"(?<!\w)" + re.escape(p["palavra"].strip().lower()) + r"(?!\w)", low) and passou(chave, 1):  # palavra inteira
+            tipo, texto = chave, p["resposta"]
+            break
+    if not tipo and not _wa_no_horario(c, agora) and passou("fora", int(c.get("intervalo_h") or 12)):
+        tipo, texto = "fora", c["msg_fora"]
+    if not tipo and c.get("boas_vindas_ativo") and not auto and (await db.office_wa_msgs.count_documents({"office_id": oid, "phone": fone})) <= 1:
+        tipo, texto = "boas", c["msg_boas_vindas"]
+    if not tipo:
+        return None
+    link_docs = ""
+    if c.get("enviar_docs") and cv.get("client_id") and c.get("docs_kinds") and ("{link_documentos}" in texto or tipo == "fora"):
+        ctx0 = {"office_id": oid, "office": o}
+        itens = _pdoc.itens(list(dict.fromkeys(c["docs_kinds"])), _assist.so_dig(o.get("cnpj") or ""), await _pdoc_opcoes(ctx0))
+        if itens:
+            tok = _pdoc.novo_token()
+            await db.doc_pedidos.insert_one({"pedido_id": f"pd_{uuid.uuid4().hex[:10]}", "token": tok, "office_id": oid, "client_id": cv["client_id"], "itens": itens,
+                                             "por": "auto", "em": t, "expira_em": t + timedelta(days=_pdoc.DIAS), "cancelado_em": None})
+            base = PUBLIC_BASE["url"] or _zap.webhook_alvo() or os.environ.get("PUBLIC_APP_URL", "")
+            link_docs = f"{base.rstrip('/')}/api/pedido/{tok}" if base else ""
+    nome = (cv.get("nome") or "").split(" ")[0] or "tudo bem"
+    out = (texto.replace("{nome}", nome).replace("{escritorio}", o.get("name") or "escritório").replace("{horario}", _wa_horario_txt(c))
+           .replace("{link_documentos}", link_docs or "").replace("{link}", c.get("link_extra") or ""))
+    if tipo == "fora":
+        if c.get("enviar_horario") and "{horario}" not in texto:
+            out += f"\n\nNosso horário: {_wa_horario_txt(c)}."
+        if link_docs and "{link_documentos}" not in texto:
+            out += f"\n\nSe precisar enviar documentos, use este link: {link_docs}"
+        if c.get("link_extra") and "{link}" not in texto:
+            out += f"\n\n{c['link_extra']}"
+    if not await _wa_mandar(oid, fone, out.strip(), cv.get("client_id"), "auto"):
+        return None  # falhou: tenta de novo na próxima mensagem
+    await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {f"auto.{tipo}": t}})
+    return out
 
 
 @api.get("/office/whatsapp/conversas")

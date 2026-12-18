@@ -32,7 +32,12 @@ def _base() -> str:
     b = _env("ZAP_API_URL").rstrip("/")
     if b and not b.startswith(("http://", "https://")):  # endereço salvo sem o protocolo
         b = "https://" + b
-    return b if b.endswith("/api/zap") else f"{b}/api/zap"
+    # dez/2026: o servidor publica as rotas em /zap (ex.: https://www.aposenteiapp.com.br/zap); um endereço salvo com /api/zap também vale
+    for suf in ("/api/zap", "/zap"):
+        if b.endswith(suf):
+            b = b[: -len(suf)]
+            break
+    return f"{b}/zap"
 
 
 def nome_instancia(office_id: str) -> str:

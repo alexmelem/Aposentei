@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="2.542" timestamp="2026-12-18T16:54:34.376496+00:00" hostname="agent-env-a93e9415-a055-45ac-bd5c-7591034523ec"><testcase classname="tests.test_wa_auto_logica" name="test_wa_auto_logica" time="0.703"><failure message="AssertionError: padrao_docs_kinds_gera_link&#10;assert False">E   AssertionError: padrao_docs_kinds_gera_link
+    assert False</failure></testcase></testsuite></testsuites>
