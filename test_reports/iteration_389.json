@@ -1,0 +1,56 @@
+{
+  "summary": "Tested Conta Digital (Asaas BaaS) and regression of the iteration 388 fixes. No real Asaas account, charge or transfer was created: in-process tests replace server._baas with a fake, and HTTP tests only used routes that are rejected before any Asaas call or that only write to the database. Backend: 27 of 29 pass. In-process: 18 of 19 (CD-03/04/06/07/08/09/11/12/13/14/15/16, the 2% split to the master wallet and the boleto line + PDF all work). HTTP: 9 of 10 (owner and member GET with no account, 401 for no session, member POST 403 CD-03, webhook 401 with a missing or wrong token, payment status updated and a repeat delivery returns duplicate, APPROVED/REJECTED account events update baas_contas). Two failures: (1) GET /office/conta-digital?atualizar=true returns 500 (TypeError) when the account doc still has enc=None, which is the CRIANDO lock while an opening is in progress or left behind after a crash; (2) the webhook returns 500 when the body is not valid JSON. Frontend at 390x844: everything requested works. Onboarding: PF/PJ conditional fields, masks, CEP lookup, cd-abrir disabled until the terms are accepted, client-side errors. Seeded PENDING account: Pendente badge, hidden balance, pending docs and cd-verificar, Asaas error shown without a crash, Cobrar blocked. Seeded APPROVED account: Cobrar validation, Transferir fields per type, preview errors CD-13/14/15, confirm modal opens and cancels (never confirmed), statement badge colours. Member: no Transferir tab, no balance, statement shows only charges. cd-aviso-bcb always visible. Iteration 388 regression passes. Main problem: Conta Digital can only be reached from the desktop side menu (width >= 1024); phones and tablets have no link to /conta-digital.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/office/conta-digital?atualizar=true", "issue": "Returns 500 (TypeError: 'NoneType' object is not subscriptable) when the baas_contas doc has enc=None. baas_abrir inserts this {status:'CRIANDO', enc:None} lock before calling Asaas. _baas_key(c) runs outside the try at server.py:31911, so the whole screen shows a load error. If the process dies between the insert and the update, the lock is never removed: the screen shows the error for good and POST answers 409 CD-05, with no way to recover.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/baas/webhooks", "issue": "A request with a valid token and a body that is not JSON, or is JSON but not an object, returns 500 because await req.json() / p.get are not guarded. Return 400 instead."},
+      {"endpoint": "POST /api/baas/webhooks", "issue": "The event id is saved in baas_eventos before the event is processed. If the update fails, Asaas retries the same event, gets duplicate:true, and the event is lost. Out-of-order events can also overwrite a newer status (e.g. PAYMENT_CREATED after RECEIVED)."},
+      {"endpoint": "POST /api/office/conta-digital", "issue": "For PJ the CNPJ is checked only for length 14, not for its check digits (the CPF is checked with _cpf_dv_ok)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Abertura", "issue": "When required fields (name, e-mail, number, CPF, phone, CEP) are empty, the request goes out and the backend's Pydantic 422 (detail is a list) is shown as the generic 'Não foi possível concluir agora. Tente de novo.' The only client-side checks are income and birth date.", "testID": "cd-abrir-erro", "priority": "MEDIUM"},
+      {"component": "Abertura", "issue": "Switching PF/PJ keeps the cd-doc value, so a formatted CNPJ stays in the CPF field (and the reverse).", "testID": "cd-doc", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Navigation to Conta Digital on mobile", "issue": "The only entry point is MenuLateral (menu-conta-digital). It renders only when width >= 1024 (app/(tabs)/_layout.tsx:10). No other screen links to /conta-digital (checked with grep and on screen at 390px), so phone users cannot reach the feature.", "affected_testIDs": ["menu-conta-digital"]}
+    ],
+    "design_issues": [
+      {"screen": "conta-digital (Conta tab)", "issues": ["cd-verificar opens only the onboardingUrl of the first pending document. If Asaas returns several documents with different URLs, the others cannot be reached."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_baas_conta_digital_inproc.py",
+    "/app/backend/tests/test_baas_http.py",
+    "/app/backend/tests/ui_setup_baas.py",
+    "/app/test_reports/pytest/pytest_baas.xml"
+  ],
+  "action_items": [
+    "baas_ver: when the account doc has no enc (status CRIANDO), return the saved status without calling Asaas (e.g. if not c.get('enc'): return out). Also wrap _baas_key in the try. Add recovery for stale CRIANDO locks, e.g. delete or overwrite a lock older than a few minutes in baas_abrir.",
+    "Add a Conta Digital entry point that works under 1024px, e.g. a card in Escritório or Conta (profile). Today it is only reachable from the desktop side menu.",
+    "Abertura: add client-side checks for name (>=3), e-mail, CPF/CNPJ length and check digits, phone, CEP, street and number before the POST. Make erroTexto/api turn FastAPI 422 list details into a readable message.",
+    "Webhook: wrap req.json() in a try and return 400 when the body is not a JSON object.",
+    "Optional: validate the CNPJ check digits; reset cd-doc when PF/PJ changes; offer a link for each pending document."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 32.4k lines; put the BaaS module in its own file (e.g. baas.py) like cobranca.py.",
+    "Unique indexes for baas_contas.office_id, baas_eventos.event_id and baas_previas.codigo exist (cobranca.py:291-294), so the duplicate-open lock and the one-time preview codes are safe.",
+    "Transfers ask for a second confirmation with a single-use code that expires in 5 minutes and is tied to office_id and user_id. A code used by a different user returns 410.",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) in package.json."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_baas_conta_digital_inproc.py (new)",
+    "/app/backend/tests/test_baas_http.py (new)",
+    "/app/backend/tests/ui_setup_baas.py (new)"
+  ],
+  "success_rate": {"backend": "93% (27/29)", "frontend": "95% (all requested flows work; the gap is no mobile entry point)"},
+  "seed_data_creation": "TEST owner office via ui_setup_baas.py setup (reuses ui_setup_iter387_modelos.py) plus a member with role advogado. Fake baas_contas (key encrypted with _fin_aes, AAD baas:<office_id>) and 5 baas_transacoes rows; webhook test docs; 2 cumprimentos; office_cases case_TEST_cs1. All removed by id or office_id. Collections now: baas_contas, baas_eventos, baas_previas and baas_transacoes all empty; there is no app_settings 'baas' doc. /tmp/iter387.json was overwritten by a fresh setup; the earlier office of_e85789022659 from a previous run was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PRODUCTION ASAAS KEY: never POST /api/office/conta-digital with valid data over HTTP, never confirm tr-confirmar, never press cb-gerar with valid data. To set up: cd /app/backend/tests && python ui_setup_baas.py setup, then 'seed APPROVED|PENDING', 'unseed' and 'clean'. Tokens are in /tmp/baas_ui.json (token, member_token). On the web, set localStorage inss_facil_token=JSON.stringify(token). Run the in-process tests with -n 0; they replace S._baas with a fake. test_baas_http.py needs /tmp/baas_ui.json. The webhook token is read from backend/.env inside the test and never printed.",
+  "rca_of_issue": "500 on GET ?atualizar=true: baas_abrir inserts {status:'CRIANDO', enc:None} as a per-office lock. baas_ver treats any doc as an open account and calls _baas_key(c) outside its try, so it hits enc[:12] on None. To reproduce: insert that doc for an office and call baas_ver(True, ctx); test_ver_atualizar_while_opening_no_500 does this. Fix: skip the refresh when enc is missing and handle stale locks."
+}

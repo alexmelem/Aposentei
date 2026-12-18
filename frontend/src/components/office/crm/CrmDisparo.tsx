@@ -37,7 +37,7 @@ export function CrmDisparo() {
     setBusy(true); setMsg(null);
     try {
       const r = await api<any>("/office/crm/disparos", { method: "POST", body: JSON.stringify({ texto, etapas: ets }) });
-      setMsg({ ok: true, t: `Disparo iniciado para ${r.total} pessoa(s). Você pode sair desta tela; o envio continua.` });
+      setMsg({ ok: true, t: `Disparo iniciado para ${r.total} pessoa(s)${r.sem_conta ? ` (${r.sem_conta} sem conta em aberto ficaram de fora)` : ""}. Você pode sair desta tela; o envio continua.` });
       setTexto(""); setEts([]); setConfirmar(false); loadLista();
     } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(false); }
   };
@@ -75,10 +75,11 @@ export function CrmDisparo() {
       </View>
       <View style={cs.card}>
         <PassoTitulo n={2}>Mensagem</PassoTitulo>
-        {modelos?.respostas?.length ? <ModelosChips testID="disp-modelo" modelos={modelos.respostas} onUsar={(m) => setTexto(preencherModelo(m.texto, modelos.espaco))} /> : null}
+        {modelos?.respostas?.length ? <ModelosChips testID="disp-modelo" modelos={modelos.respostas} onUsar={(m) => setTexto(preencherModelo(m.texto, modelos.espaco, null, null, m.categoria === "cobrancas"))} /> : null}
         <TextInput testID="disp-texto" style={[cs.input, { minHeight: 110, textAlignVertical: "top", paddingTop: 12 }]} multiline maxLength={2000} value={texto} onChangeText={setTexto}
           placeholder="Ex.: Olá, {nome}! Passando para lembrar que…" placeholderTextColor={colors.muted} />
         <Text style={cs.p}>Use {"{nome}"} para o primeiro nome de cada pessoa. Troque o que estiver entre colchetes, como [data] e [valor], antes de enviar.</Text>
+        {/\{(valor|data)\}/.test(texto) ? <Text testID="disp-conta-aviso" style={[cs.p, { color: colors.brandPrimary }]}>{"{valor}"} e {"{data}"} saem da próxima conta em aberto de cada pessoa no Financeiro. Quem não tem conta em aberto fica de fora.</Text> : null}
       </View>
       <View style={[cs.card, cs.row, { alignItems: "flex-start", backgroundColor: "#FFF4D6", borderColor: colors.accent }]}>
         <MaterialCommunityIcons name="shield-alert-outline" size={22} color={colors.warning} />

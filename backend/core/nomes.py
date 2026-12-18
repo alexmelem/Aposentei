@@ -54,6 +54,7 @@ NOMES = {
         "peca-judicial-recurso": ("Peça judicial — a partir do recurso administrativo", "Transforma o recurso em peça judicial com a mesma base fática."),
         "acao-justica": ("Petição inicial — com base no CNIS e na carta", "Monta a inicial com a prova documental já organizada."),
         "requerimento-pagamento": ("Meses não pagos — pedido e cálculo do retroativo", "Calcula o retroativo e prepara o pedido dos meses não pagos."),
+        "cumprimento-sentenca": ("Cumprimento de sentença — valor atualizado e memória de cálculo", "Lê a sentença e os documentos do processo e calcula o valor atualizado pelo Manual de Cálculos da Justiça Federal e pelo CPC."),
         "preparacao-pericia": ("Preparação do cliente para a perícia — roteiro e documentos", "Entrega o roteiro da perícia e a lista de documentos por doença."),
         "acompanhamento-caso": ("Acompanhamento dos casos — prazos, exigências e andamento", "Reúne prazos, exigências do INSS e andamento em uma tela."),
         "relatorio-pendencias": ("Relatório de pendências — o que falta para o caso andar", "Lista o que está travando cada caso da carteira."),

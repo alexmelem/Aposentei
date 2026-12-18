@@ -8,7 +8,8 @@ import { Folha } from "./Folha";
 import { cs } from "./estilo";
 
 export type Modelo = { categoria: string; titulo: string; texto: string };
-type D = { respostas: Modelo[]; padrao: Modelo[]; espaco: string; pode_editar: boolean };
+export type Conta = { valor: string; data: string; descricao: string; atrasada: boolean };
+type D = { respostas: Modelo[]; padrao: Modelo[]; espaco: string; pode_editar: boolean; conta?: Conta | null };
 
 export const CATS: { key: string; label: string; icone: string }[] = [
   { key: "documentos", label: "Documentos", icone: "file-document-outline" },
@@ -18,18 +19,21 @@ export const CATS: { key: string; label: string; icone: string }[] = [
 ];
 const MARCAS: Record<string, string> = { data: "[data]", valor: "[valor]", link: "[link]", documento: "[documento]" };
 
-/** Preenche {espaco} e, se `nome` vier, {nome}; {data}, {valor}, {link} e {documento} ficam marcados entre colchetes para completar. */
-export function preencherModelo(t: string, espaco: string, nome?: string | null) {
-  let x = t.replace(/\{espaco\}/g, espaco).replace(/\{(data|valor|link|documento)\}/g, (_, k) => MARCAS[k]);
+/** Preenche {espaco} e, se `nome` vier, {nome}. Em cobranças, {valor} e {data} vêm da próxima conta em aberto (`conta`); no disparo
+ * (`porPessoa`) ficam para o envio de cada pessoa. O que sobrar fica marcado entre colchetes para completar. */
+export function preencherModelo(t: string, espaco: string, nome?: string | null, conta?: Conta | null, porPessoa = false) {
+  let x = t.replace(/\{espaco\}/g, espaco);
+  if (conta) x = (conta.atrasada ? x.replace(/\bvence em \{data\}/g, "venceu em {data}") : x).replace(/\{valor\}/g, conta.valor).replace(/\{data\}/g, conta.data);
+  x = x.replace(/\{(data|valor|link|documento)\}/g, (m, k) => (porPessoa && (k === "data" || k === "valor") ? m : MARCAS[k]));
   if (nome === undefined || nome === null) return x;  // disparo: {nome} continua para ser trocado em cada envio
   const primeiro = nome.trim().split(/\s+/)[0] || "";
   x = primeiro ? x.replace(/\{nome\}/g, primeiro) : x.replace(/,?\s*\{nome\}\s*,?/g, " ").replace(/\s+([,.!?])/g, "$1").replace(/\s{2,}/g, " ").trim();
   return x.charAt(0).toUpperCase() + x.slice(1);
 }
 
-export function useModelos() {
+export function useModelos(clientId?: string | null) {
   const [d, setD] = useState<D | null>(null);
-  const load = useCallback(() => api<D>("/office/crm/respostas").then(setD).catch(() => setD(null)), []);
+  const load = useCallback(() => api<D>(`/office/crm/respostas${clientId ? `?client_id=${encodeURIComponent(clientId)}` : ""}`).then(setD).catch(() => setD(null)), [clientId]);
   useEffect(() => { load(); }, [load]);
   return { d, load };
 }
@@ -67,8 +71,8 @@ export function ModelosChips({ modelos, onUsar, testID, extra }: { modelos: Mode
 }
 
 /** Modelos de mensagem do WhatsApp (documentos, prazos, cobranças), editáveis pelo dono do espaço. */
-export function CrmRespostas({ nome, onUsar }: { nome: string; onUsar: (t: string) => void }) {
-  const { d, load } = useModelos();
+export function CrmRespostas({ nome, clientId, onUsar }: { nome: string; clientId?: string | null; onUsar: (t: string) => void }) {
+  const { d, load } = useModelos(clientId);
   const [editar, setEditar] = useState(false);
   const [rs, setRs] = useState<Modelo[]>([]);
   const [busy, setBusy] = useState(false);
@@ -86,13 +90,14 @@ export function CrmRespostas({ nome, onUsar }: { nome: string; onUsar: (t: strin
   const mudar = (i: number, p: Partial<Modelo>) => setRs(rs.map((x, j) => (j === i ? { ...x, ...p } : x)));
   return (
     <>
-      <ModelosChips testID="wa-resposta" modelos={d.respostas} onUsar={(m) => onUsar(preencherModelo(m.texto, d.espaco, nome))}
+      <ModelosChips testID="wa-resposta" modelos={d.respostas} onUsar={(m) => onUsar(preencherModelo(m.texto, d.espaco, nome, m.categoria === "cobrancas" ? d.conta : null))}
         extra={d.pode_editar ? (
           <Pressable testID="wa-respostas-editar" onPress={() => { setRs(d.respostas.map((r) => ({ ...r }))); setErr(null); setEditar(true); }} style={[cs.chip, { minHeight: 44 }]} accessibilityLabel="Editar modelos de mensagem">
             <MaterialCommunityIcons name="pencil-outline" size={18} color={colors.onSurface} />
           </Pressable>
         ) : null} />
-      <Folha visivel={editar} titulo="Modelos de mensagem" sub="{nome} e {espaco} saem preenchidos. {data}, {valor}, {link} e {documento} ficam marcados para você completar antes de enviar." onFechar={() => setEditar(false)} testID="wa-respostas-form">
+      {d.conta ? <Text testID="wa-conta-aberta" style={[cs.p, { fontSize: 13 }]}>Cobranças usam a conta em aberto: {d.conta.valor}, {d.conta.atrasada ? "vencida em" : "vence em"} {d.conta.data}.</Text> : null}
+      <Folha visivel={editar} titulo="Modelos de mensagem" sub="{nome} e {espaco} saem preenchidos. Nas cobranças, {valor} e {data} vêm da próxima conta em aberto do cliente no Financeiro. O que faltar fica marcado para você completar." onFechar={() => setEditar(false)} testID="wa-respostas-form">
         {rs.map((r, i) => (
           <View key={i} style={cs.card}>
             <View style={cs.row}>

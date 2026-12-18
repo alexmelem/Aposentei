@@ -288,6 +288,10 @@ INDEXES = {
     "invoice_lines": [("key", True), ([("office_id", ASCENDING), ("ciclo", ASCENDING)], False)],
     "billing_orders": [("order_id", True), ("asaas_payment_id", False)],
     "subscriptions": [("office_id", True)],
+    "baas_contas": [("office_id", True), ("asaas_id", False)],
+    "baas_eventos": [("event_id", True)],
+    "baas_transacoes": [("asaas_id", False), ([("office_id", ASCENDING), ("em", ASCENDING)], False)],
+    "baas_previas": [("codigo", True)],
     "teste_gratis": [("office_id", True)],
     "cobranca_avisos": [("key", True)],
     "folha_competencias": [([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("competencia", ASCENDING)], True)],
@@ -383,6 +387,8 @@ CREDITOS_EMPRESA = {  # v6, Tabela 15 (a folha de pagamento é adicional mensal 
 def custo(servico: str, reaproveita: bool = False, perfil: str = "escritorio", funcoes: int = 0) -> int:
     if servico == "crm-ia":  # CRM personalizado montado pela IA
         return 2
+    if servico == "cumprimento-sentenca":  # dez/2026: leitura de cada documento do processo pela IA (o cálculo do motor é livre)
+        return 1
     if servico == "ia-conversa":  # dez/2026: conversa com a IA do escritório (antes era adicional): 1 crédito por pergunta
         return 1
     if servico in ("integra-contador", "nfse"):  # pacotes de requisições (Serpro: integra_contador.REQ_POR_CREDITO; ACBr: nfse_acbr.USOS_POR_CREDITO)

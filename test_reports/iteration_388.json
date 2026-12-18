@@ -1,0 +1,50 @@
+{
+  "summary": "Iter388: tested 3 new features. BACKEND 34/34 pass. Cumprimento de sentença: CRUD, CS-01 403 for contabil and empresa offices, previdenciário renda, cível valor with art. 523, fazenda, planilha, CS-04..CS-08 validation, PDF 409 before and 200 after calcular, one real AI reading of a generated sentence (402 without credits, consumo.creditos=1, dados and documentos_necessarios came back right). Robô WhatsApp: GET/PUT, WB-01, invalid area/etapa blanked, 9-option limit, /robo reset; passo() state machine unit tests; the _wa_bot glue with a fake sender (escalation creates the lead + task + fila, then the bot stays quiet). Cobrança preenchida: conta = oldest overdue (paid, removed and 'pagar' records ignored), null for an unknown or other-office client; in-process disparo shows sem_conta=1/total=1 with a per-person valor, and 422 sem_conta_aberta. Over HTTP the test office has no WhatsApp, so the API returns 409 whatsapp_nao_conectado. FRONTEND (390x844): the catalog card routes to /cumprimento-sentenca. New → manual renda fields → Calcular: total R$ 121.776,92 matches the API, the table shows 12 rows and 46 after Ver tudo, and the saved list updates. The robô card can be edited, an option added and saved; it persists after reload. The fila badge and Devolver ao robô work (the badge clears). wa-conta-aberta shows, and the Cobranças chips fill R$ 789,90 / 15/12/2026 with no [valor] marker. No red screens or page errors. The issues found are UX/validation bugs (see action_items).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_wa_mandar / webhook echo", "issue": "Possible race: the bot's message is saved in office_wa_msgs only after _wa_envio_bruto returns. If the provider's fromMe echo webhook arrives first (or with a different msg_id), the de_mim branch sets bot.humano_em and fila=False, so the bot goes silent after its first reply. Could not be verified without a real number."},
+      {"endpoint": "core/wabot.passo", "issue": "If the owner edits the menu while a conversation is inside a submenu and that option is no longer a menu, pai['filhos'] is empty: every answer is invalid and the conversation escalates after 3 tries (only '0' recovers)."},
+      {"endpoint": "POST /api/office/cumprimentos/{id}/calcular", "issue": "reajuste='nenhum' is silently changed to 'inss' for previdenciário, but the UI still offers 'Sem reajuste' (no effect)."},
+      {"endpoint": "GET /api/office/crm/disparos/previa", "issue": "The preview count ignores the {valor}/{data} exclusion. The button says 'Enviar para N pessoa(s)' but people without an open account are dropped only on send."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "cumprimento-sentenca.tsx error banner", "issue": "cs-erro is drawn at the top of the ScrollView (bbox y=-1553 when Calcular is tapped at the bottom), so the user sees no feedback after a failed calculation. Scroll to top, or show the error next to cs-calcular.", "testID": "cs-erro", "priority": "HIGH"},
+      {"component": "cumprimento-sentenca.tsx num()", "issue": "num() removes every '.', so a value typed with a dot as the decimal separator ('1412.50') becomes 141250 (100x) without any warning.", "testID": "cs-rmi / cs-valor", "priority": "MEDIUM"},
+      {"component": "cumprimento-sentenca.tsx date check", "issue": "The client-side check is only a regex, so '32/13/2020' is sent to the backend and comes back as a generic 'Confira os dados digitados.' instead of the specific DD/MM/AAAA message for the field.", "testID": "cs-dib", "priority": "LOW"},
+      {"component": "cumprimento-sentenca.tsx voltar", "issue": "cs-voltar does not clear err: the stale calculation error still shows on the saved-list view.", "testID": "cs-voltar", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Serviços > client > Cálculo de cumprimento", "issue": "The catalog pushes /cumprimento-sentenca?office=..&caso=<case_id> after the user picks a client, but the screen ignores the params. POST /office/cumprimentos is sent with {} and the calculation is not linked to the client or case (case_id=None verified), although the backend supports client_id/case_id.", "affected_testIDs": ["office-servico-cumprimento-sentenca", "cs-novo"]}
+    ],
+    "design_issues": [
+      {"screen": "CRM > Canais", "issues": ["The robô switch can be turned on ('Robô de atendimento · ligado') while WhatsApp is disconnected, with no warning that nothing will be answered.", "The 'Lembrete de pagamento' chip on an overdue account produces 'vence em 15/12/2026' (a past date). Consider using the 'Pagamento em atraso' wording or the atrasada flag."]},
+      {"screen": "Serviços catalog", "issues": ["The 'Cálculo de cumprimento de sentença' card has no cost label, while other AI services show '⚡ 1 crédito'. Document reading costs 1 credit."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter388_cumprimento_robo_cobranca.py", "/app/backend/tests/test_iter388_wabot_unit.py", "/app/test_reports/pytest/iter388.xml"],
+  "action_items": [
+    "cumprimento-sentenca.tsx: show cs-erro near cs-calcular (or scroll to top on error), and clear err in cs-voltar.",
+    "cumprimento-sentenca.tsx num(): handle '1412.50' (treat a single dot followed by 1-2 digits as the decimal separator) or reject it with a message.",
+    "cumprimento-sentenca.tsx iso(): check day 1-31 and month 1-12 so the specific date message shows.",
+    "cumprimento-sentenca.tsx: read useLocalSearchParams caso/office and send case_id (and client_id) in POST /office/cumprimentos.",
+    "Hide 'Sem reajuste' for tipo previdenciario (the backend forces inss).",
+    "_wa_mandar: save the outgoing bot message before or atomically with the send, or ignore de_mim echoes whose text matches the last bot message, so the echo does not mute the bot (verify with a real provider).",
+    "wabot.passo: if the stored submenu no longer has filhos, fall back to the root menu.",
+    "Disparo preview: pass the text so the count excludes people without an open account when {valor}/{data} are used."
+  ],
+  "critical_code_review_comments": [
+    "server.py is >32k lines (far above the 700-line guideline); the new cumprimento and robô endpoints should live in routers/ modules.",
+    "cump_id and case ids share the 'cs_' prefix, which is confusing in logs and route params.",
+    "_conta_aberta ignores eid (empresa ativa) filtering, unlike other gestao_lanc queries. Fine for law offices but check for multi-company setups."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter388_cumprimento_robo_cobranca.py", "/app/backend/tests/test_iter388_wabot_unit.py"],
+  "success_rate": {"backend": "100% (34/34)", "frontend": "~85% (all flows work; 4 UX/validation bugs + 1 integration gap)"},
+  "seed_data_creation": "Used the iter387 and iter375 setup scripts plus TEST gestao_lanc / credit_grant / conversation fila. All cleaned: setup scripts' clean, plus every leftover doc with the test office_id (cumprimentos, credit_grants, consumos, ai_custos, case_events, logs) and the in-process of_TEST_bot_* / oc_TEST_* / lc_TEST_* records.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python /app/backend/tests/ui_setup_iter387_modelos.py setup (/tmp/iter387.json); set localStorage inss_facil_token=JSON.stringify(token); open /escritorio; JS-click office-tab-CRM > crm-ver > crm-aba-canais. To open Cumprimento from Serviços (office-tab-Serviços), pick a client first (office-cliente-<id>), then office-servico-cumprimento-sentenca. Run the unit tests with -n 0 (they import server and share a single event loop). Only 1 real AI reading was done (credit grant inserted). After tests, delete every doc with the test office_id (clean scripts leave cumprimentos, credit_grants and consumos)."
+}

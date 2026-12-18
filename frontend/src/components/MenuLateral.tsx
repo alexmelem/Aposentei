@@ -21,6 +21,7 @@ export function MenuLateral({ state, navigation, prof, cliente, perfil }: { stat
     // profissional: mesma ordem do escritório (Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais)
     ...ABAS.filter(([id]) => (prof && !cliente ? id === "index" : !(cliente && id === "meu-caso"))).map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),
     ...(cliente ? [] : geraisDo(perfil).map(([aba, rotulo, icone]) => ({ id: `@${aba}`, rotulo, icone, testID: `menu-geral-${aba.replace("|", "-")}` }))),
+    ...(cliente ? [] : [{ id: "/conta-digital", rotulo: "Conta Digital", icone: "bank-outline", testID: "menu-conta-digital" }]),
     { id: "profile", rotulo: "Conta", icone: "account-outline", testID: "menu-profile" },
     ...(cliente ? [] : [{ id: "/adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "menu-adicionais", destaque: true }]),
   ];

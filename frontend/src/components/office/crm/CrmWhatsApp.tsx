@@ -8,6 +8,7 @@ import { msgErro } from "@/src/utils/erro";
 import { Folha, Opcoes } from "./Folha";
 import { cs } from "./estilo";
 import { WaAutoResposta } from "./WaAutoResposta";
+import { WaRobo } from "./WaRobo";
 import { CrmRespostas } from "./CrmRespostas";
 
 const fone = (p: string) => (p.length >= 12 ? `+${p.slice(0, 2)} (${p.slice(2, 4)}) ${p.slice(4, -4)}-${p.slice(-4)}` : p);
@@ -147,6 +148,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
             <Text style={cs.nome} numberOfLines={1}>{c.nome || fone(c.phone)}</Text>
             {c.nao_lidas ? <View style={[cs.count, cs.countOn]}><Text style={cs.countT}>{c.nao_lidas}</Text></View> : null}
           </View>
+          {c.fila ? <Text testID={`wa-fila-${c.phone}`} style={[cs.p, { color: colors.warning, fontWeight: "700" }]}>Aguardando a equipe{c.bot?.caminho?.length ? ` · ${c.bot.caminho.join(" > ")}` : ""}</Text> : null}
           <Text style={cs.p} numberOfLines={1}>{c.ultima}</Text>
           <Text style={cs.p}>{c.cliente_nome ? `Cadastro: ${c.cliente_nome}` : "Sem cadastro"} · {c.ultima_em ? new Date(c.ultima_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""}</Text>
         </Pressable>
@@ -175,7 +177,13 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
         ))}
       </ScrollView>
       {!conectado ? <Text style={cs.p}>Conecte o WhatsApp para enviar as respostas.</Text> : null}
-      <CrmRespostas nome={conv?.conversa?.cliente_nome || conv?.conversa?.nome || ""} onUsar={setTexto} />
+      {conv?.conversa?.bot?.humano_em ? <View style={[cs.row, { flexWrap: "wrap" }]}>
+        <Text style={[cs.p, { flex: 1, minWidth: 180 }]}>O robô está calado nesta conversa enquanto a equipe atende.</Text>
+        <Pressable testID="wa-robo-voltar" onPress={async () => { try { await api(`/office/whatsapp/conversas/${aberta}/robo`, { method: "POST" }); loadConv(aberta!); loadLista(); } catch {} }} style={cs.mover}>
+          <Text style={cs.moverT}>Devolver ao robô</Text>
+        </Pressable>
+      </View> : null}
+      <CrmRespostas nome={conv?.conversa?.cliente_nome || conv?.conversa?.nome || ""} clientId={conv?.conversa?.client_id} onUsar={setTexto} />
       {/\[(data|valor|link|documento)\]/.test(texto) ? <Text testID="wa-marca-aviso" style={[cs.p, { color: colors.warning, fontWeight: "700" }]}>Complete o que está entre colchetes, como [data] ou [valor], antes de enviar.</Text> : null}
       <View style={cs.row}>
         <TextInput testID="wa-texto" multiline style={[cs.input, { flex: 1 }]} value={texto} onChangeText={setTexto} placeholder="Escreva a resposta" placeholderTextColor={colors.muted} onSubmitEditing={enviar} />
@@ -201,6 +209,7 @@ export function CrmWhatsApp({ wide }: { wide: boolean }) {
           {st.pode_configurar ? <Pressable testID="wa-desligar" onPress={desligar} style={cs.mover}><Text style={[cs.moverT, { color: colors.error }]}>Desconectar</Text></Pressable> : null}
         </View>
       )}
+      <WaRobo conectado={!!conectado} />
       <WaAutoResposta />
       {err ? <Text style={cs.err}>{err}</Text> : null}
       {wide ? <View style={{ flexDirection: "row", gap: spacing.md, alignItems: "flex-start" }}>{caixa}{chat || <View style={[cs.card, cs.vazio, { flex: 1 }]}><Text style={cs.p}>Escolha uma conversa.</Text></View>}</View>

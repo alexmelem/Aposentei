@@ -18,6 +18,7 @@ export function msgErro(e: any, padrao = "Não foi possível concluir agora. Ten
   if (m === "ai_failed") return "A IA não conseguiu responder agora. Tente de novo em instantes.";
   if (m === "disparo_em_andamento") return "Já há um disparo em andamento. Espere terminar ou pare o envio.";
   if (m === "sem_destinatarios") return "Ninguém nas etapas escolhidas tem WhatsApp válido.";
+  if (m === "sem_conta_aberta") return "Ninguém nas etapas escolhidas tem conta a receber em aberto no Financeiro.";
   if (m === "disparo_grande") return "Máximo de 300 pessoas por disparo. Escolha menos etapas.";
   if (m === "conversa_vazia") return "Esta conversa ainda não tem mensagens.";
   if (m === "so_proprietario") return "Só o proprietário pode fazer isso.";

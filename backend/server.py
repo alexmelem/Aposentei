@@ -12257,7 +12257,8 @@ FERRAMENTA_SLUG = {"calculo": {"escritorio": "simulacao-aposentadoria", "contabi
                    "simulacao": {"escritorio": "simulacao-aposentadoria", "contabil": "simulacao-aposentadoria-trabalhador"},
                    "vinculos": {"escritorio": "correcao-vinculos"},
                    "pericia": {"escritorio": "preparacao-pericia", "contabil": "preparacao-pericia-trabalhador"},
-                   "mapa_revisao": {"escritorio": "analise-revisao", "contabil": "revisao-beneficio-trabalhador"}}
+                   "mapa_revisao": {"escritorio": "analise-revisao", "contabil": "revisao-beneficio-trabalhador"},
+                   "cumprimento": {"escritorio": "cumprimento-sentenca"}}
 
 
 async def _cobrar_ferramenta(ctx: dict, ferramenta: str, chave: str) -> dict:
@@ -19626,11 +19627,11 @@ async def office_uso(ctx=Depends(office_ctx)):
         k = str(k or "Outros")
         if k.startswith("extra:"):  # crédito avulso: mostra o serviço que usou (nota/declaração acima da franquia quando não é serviço)
             k = k[6:]
-            if not (k.startswith("leitura:") or k in nomes or k == "ia-conversa"):
+            if not (k.startswith("leitura:") or k in nomes or k in ("ia-conversa", "cumprimento-sentenca")):
                 return "Nota ou declaração acima da franquia"
         if k.startswith("leitura:"):
             return "Leitura de documento por IA"
-        return "Conversa com a IA" if k == "ia-conversa" else nomes.get(k) or k.replace("-", " ").capitalize()
+        return "Conversa com a IA" if k == "ia-conversa" else "Cumprimento de sentença (leitura com IA)" if k == "cumprimento-sentenca" else nomes.get(k) or k.replace("-", " ").capitalize()
     agrup: dict = {}
     for r in por:
         a = agrup.setdefault(rot(r["_id"]), {"servico": rot(r["_id"]), "vezes": 0, "creditos": 0})
@@ -19663,7 +19664,7 @@ async def creditos_extrato(ctx=Depends(office_ctx)):
         k = str(k or "")
         if k.startswith("leitura:"):
             return "Leitura de documento por IA"
-        return "Conversa com a IA" if k == "ia-conversa" else nomes.get(k) or ("Nota ou declaração acima da franquia" if not k or k in ("nota", "declaracao") else k.replace("-", " ").capitalize())
+        return "Conversa com a IA" if k == "ia-conversa" else "Cumprimento de sentença (leitura com IA)" if k == "cumprimento-sentenca" else nomes.get(k) or ("Nota ou declaração acima da franquia" if not k or k in ("nota", "declaracao") else k.replace("-", " ").capitalize())
     grants = await db.credit_grants.find({"office_id": oid, "tipo": "pacote"}, {"_id": 0}).sort("paid_at", DESCENDING).to_list(200)
     usos = await db.credit_usos_extra.find({"office_id": oid, "grant_id": {"$in": [g["grant_id"] for g in grants]}}, {"_id": 0}).sort("em", DESCENDING).to_list(5000)
     pacotes = []
@@ -30456,7 +30457,8 @@ def _wa_fone(p: str) -> str:
     return d if d.startswith("55") or len(d) > 11 else ("55" + d if len(d) >= 10 else d)
 
 
-import core.zap as _zap  # noqa: E402  dez/2026: WhatsApp por QR code no servidor próprio (substitui a Z-API)
+import core.zap as _zap
+import core.wabot as _bot  # noqa: E402  dez/2026: WhatsApp por QR code no servidor próprio (substitui a Z-API)
 
 
 def _wa_creds(o: dict) -> Optional[str]:
@@ -30569,9 +30571,18 @@ async def wa_entrada(oid: str, segredo: str, req: Request):
     if cv.get("client_id"):
         await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cv["client_id"], "tipo": "whatsapp",
                                                  "texto": f"{'Equipe' if de_mim else 'Mensagem recebida'}: {txt}", "por": None, "em": em})
-    if not de_mim:
-        with suppress(Exception):
-            await _wa_auto(oid, fone, txt, cv)
+    eco_robo = de_mim and (cv.get("bot") or {}).get("enviando_em") and now_utc() - _aware(cv["bot"]["enviando_em"]) < timedelta(seconds=60)
+    if de_mim and not eco_robo:  # a equipe respondeu pelo celular: o robô sai da conversa
+        await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"bot.humano_em": now_utc(), "fila": False}})
+    elif not de_mim:
+        try:
+            feito = await _wa_bot(oid, fone, txt, cv)
+        except Exception as e:
+            logger.warning("robo whatsapp %s: %s", oid, e)
+            feito = False
+        if not feito:
+            with suppress(Exception):
+                await _wa_auto(oid, fone, txt, cv)
     return {"ok": True}
 
 
@@ -30694,6 +30705,127 @@ async def _wa_auto(oid: str, fone: str, txt: str, cv: dict) -> Optional[str]:
     return out
 
 
+# ---------------------------------------------------------------- robô de atendimento com menu fixo (dez/2026)
+class WaBotFilhoIn(BaseModel):
+    titulo: str = Field(min_length=2, max_length=60)
+    acao: str = Field("atendente", pattern=r"^(responder|atendente)$")
+    resposta: str = Field("", max_length=1000)
+    area: str = Field("", max_length=60)
+    etapa: str = Field("", max_length=40)
+
+
+class WaBotOpIn(WaBotFilhoIn):
+    acao: str = Field("atendente", pattern=r"^(responder|menu|atendente)$")
+    filhos: List[WaBotFilhoIn] = Field(default_factory=list, max_length=9)
+
+
+class WaBotIn(BaseModel):
+    ativo: bool = False
+    saudacao: str = Field(min_length=5, max_length=1000)
+    opcoes: List[WaBotOpIn] = Field(min_length=1, max_length=9)
+    msg_atendente: str = Field(min_length=5, max_length=1000)
+    msg_invalida: str = Field(min_length=5, max_length=500)
+    pausa_h: int = Field(12, ge=1, le=72)
+    reinicio_h: int = Field(6, ge=1, le=72)
+
+
+def _bot_cfg(o: dict) -> dict:
+    return {**_bot.padrao(o.get("kind")), **(o.get("wa_bot") or {})}
+
+
+@api.get("/office/whatsapp/bot")
+async def wa_bot_ler(ctx=Depends(crm_ctx)):
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    m = _crm_m({"office": o})
+    capt = [k for k in m["etapas"] if m["funil_da"][k] == "captacao"]
+    return {**_bot_cfg(o), "pode": ctx["role"] == "proprietario" or bool(ctx.get("isento")), "areas": m["areas"],
+            "etapas": [{"key": k, "label": m["etapas"][k]} for k in capt], "variaveis": ["{nome}", "{escritorio}", "{horario}"]}
+
+
+@api.put("/office/whatsapp/bot")
+async def wa_bot_gravar(b: WaBotIn, ctx=Depends(crm_ctx)):
+    """Menu do robô: perguntas e respostas fixas que filtram o contato e o passam para a equipe já no CRM."""
+    if ctx["role"] != "proprietario" and not ctx.get("isento"):
+        raise HTTPException(status_code=403, detail="so_proprietario")
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    m = _crm_m({"office": o})
+    c = b.model_dump()
+    for op in c["opcoes"]:
+        if op["acao"] == "menu" and not op["filhos"]:
+            raise HTTPException(status_code=422, detail={"codigo": "WB-01", "texto": f"A opção “{op['titulo']}” abre um submenu: inclua ao menos uma escolha nele."})
+        if op["acao"] != "menu":
+            op["filhos"] = []
+        for x in [op, *op["filhos"]]:
+            x["area"] = x["area"] if x["area"] in m["areas"] else ""
+            x["etapa"] = x["etapa"] if x["etapa"] in m["etapas"] and m["funil_da"][x["etapa"]] == "captacao" else ""
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"wa_bot": c}})
+    return await wa_bot_ler(ctx)
+
+
+@api.post("/office/whatsapp/conversas/{phone}/robo")
+async def wa_bot_reativar(phone: str, ctx=Depends(crm_ctx)):
+    """Devolve a conversa ao robô (a próxima mensagem do contato recebe o menu de novo)."""
+    await _wa_conversa(ctx, phone)
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"bot": {}, "fila": False}})
+    return {"ok": True}
+
+
+async def _bot_atendente(o: dict, fone: str, cv: dict, op: dict, caminho: list):
+    """Passa para a equipe: cadastra o contato no CRM (se ainda não é cliente) na etapa e área da opção e abre a tarefa de retorno."""
+    oid = o["office_id"]
+    m = _crm_m({"office": o})
+    cid = cv.get("client_id")
+    trilha = " > ".join(caminho) or "menu do robô"
+    agora = now_utc()
+    if not cid:
+        capt = [k for k in m["etapas"] if m["funil_da"][k] == "captacao"]
+        etapa = op.get("etapa") if op.get("etapa") in capt else (capt[0] if capt else next(iter(m["etapas"])))
+        area = op.get("area") if op.get("area") in m["areas"] else ""
+        cid = f"oc_{uuid.uuid4().hex[:12]}"
+        await db.office_clients.insert_one({"office_id": oid, "client_id": cid, "name": (cv.get("nome") or f"WhatsApp {fone[-4:]}")[:120], "cpf": "", "whatsapp": fone,
+                                            "email": "", "area": area, "processo": "", "honorarios": None, "etapa": etapa, "status": "", "responsavel": None,
+                                            "situation": f"Chegou pelo robô do WhatsApp: {trilha}", "contact": fone, "analysis": None, "created_by": "robo_whatsapp",
+                                            "created_at": agora, "crm_atualizado_em": agora, "origem": "robo_whatsapp"})
+        await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"client_id": cid, "vinculada_em": agora}})
+        nota = f"{m['termos']['pessoa']} cadastrado pelo robô do WhatsApp na etapa {m['etapas'][etapa]}{f' ({area})' if area else ''}. Escolhas: {trilha}."
+    else:
+        nota = f"Robô do WhatsApp passou a conversa para a equipe. Escolhas: {trilha}."
+    await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "sistema", "texto": nota, "por": None, "em": agora})
+    c = await db.office_clients.find_one({"office_id": oid, "client_id": cid}, {"_id": 0, "name": 1, "responsavel": 1}) or {}
+    await db.office_crm_tarefas.insert_one({"office_id": oid, "tarefa_id": f"tf_{uuid.uuid4().hex[:12]}", "titulo": f"Responder no WhatsApp: {c.get('name') or fone} ({trilha})"[:160],
+                                            "categoria": "outro" if "outro" in m["categorias"] else next(iter(m["categorias"])), "client_id": cid, "processo": "",
+                                            "responsavel": c.get("responsavel"), "prazo": agora + timedelta(hours=2), "lembrete_email": False, "feito": False,
+                                            "avisado_em": None, "created_by": "robo_whatsapp", "created_at": agora})
+
+
+async def _wa_bot(oid: str, fone: str, txt: str, cv: dict) -> bool:
+    """Robô com menu fixo. True quando respondeu (a resposta automática comum não entra). Fica calado enquanto a equipe atende."""
+    o = await db.offices.find_one({"office_id": oid}, {"_id": 0}) or {}
+    c = _bot_cfg(o)
+    if not c.get("ativo") or not _wa_creds(o):
+        return False
+    st, t = cv.get("bot") or {}, now_utc()
+    if st.get("humano_em") and t - _aware(st["humano_em"]) < timedelta(hours=int(c.get("pausa_h") or 12)):
+        return False  # a equipe está com a conversa
+    no = st.get("no") if st.get("em") and t - _aware(st["em"]) < timedelta(hours=int(c.get("reinicio_h") or 6)) else None
+    r = _bot.passo(c, no, txt, int(st.get("invalidas") or 0))
+    auto = {**WA_AUTO_PADRAO, **(o.get("wa_auto") or {})}
+    nome = (cv.get("nome") or "").split(" ")[0] or "tudo bem"
+    out = r["texto"].replace("{nome}", nome).replace("{escritorio}", o.get("name") or "escritório").replace("{horario}", _wa_horario_txt(auto))
+    await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"bot.enviando_em": t}})  # o eco desta mensagem não conta como resposta da equipe
+    if not await _wa_mandar(oid, fone, out.strip(), cv.get("client_id"), "robo"):
+        return False
+    novo = {"no": r["no"], "invalidas": r["invalidas"], "em": t, "caminho": r["caminho"] or st.get("caminho") or []}
+    if r["atendente"] is not None:
+        novo = {"humano_em": t, "caminho": r["caminho"]}
+        await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"bot": novo, "fila": True, "fila_em": t}})
+        cv2 = await db.office_wa_conversas.find_one({"office_id": oid, "phone": fone}, {"_id": 0}) or cv
+        await _bot_atendente(o, fone, cv2, r["atendente"], r["caminho"])
+        return True
+    await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"bot": novo}})
+    return True
+
+
 @api.get("/office/whatsapp/conversas")
 async def wa_conversas(ctx=Depends(crm_ctx)):
     rows = await db.office_wa_conversas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("ultima_em", DESCENDING).to_list(300)
@@ -30774,7 +30906,8 @@ async def wa_enviar(phone: str, body: WaEnviarIn, ctx=Depends(crm_ctx)):
         if cv.get("client_id"):
             await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cv["client_id"], "tipo": "whatsapp",
                                                                     "texto": f"Equipe: {body.texto.strip()}", "por": ctx["user_id"], "em": now_utc()}))
-    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"ultima": body.texto.strip(), "ultima_em": now_utc()}})
+    await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"ultima": body.texto.strip(), "ultima_em": now_utc(),
+                                                                                              "bot.humano_em": now_utc(), "fila": False}})  # a equipe assumiu: o robô se cala
     return {"ok": True}
 
 
@@ -30886,8 +31019,23 @@ class CrmRespostasIn(BaseModel):
     respostas: list[CrmRespostaIn] = Field(max_length=40)
 
 
+def _brl(v: float) -> str:
+    return "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+async def _conta_aberta(oid: str, cid: str) -> Optional[dict]:
+    """Próxima conta a receber em aberto do cliente: a vencida mais antiga ou, sem atraso, a de vencimento mais próximo."""
+    r = await db.gestao_lanc.find_one({"office_id": oid, "client_id": cid, "tipo": "receber", "pago_em": None, "removido_em": None},
+                                      {"_id": 0, "valor": 1, "vencimento": 1, "descricao": 1}, sort=[("vencimento", 1)])
+    if not r:
+        return None
+    v = r["vencimento"]
+    return {"valor": _brl(float(r["valor"])), "data": f"{v[8:10]}/{v[5:7]}/{v[0:4]}", "descricao": r.get("descricao") or "",
+            "atrasada": v < datetime.now(TZ).date().isoformat()}
+
+
 @api.get("/office/crm/respostas")
-async def crm_respostas(ctx=Depends(crm_ctx)):
+async def crm_respostas(client_id: Optional[str] = None, ctx=Depends(crm_ctx)):
     o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "crm_respostas": 1, "name": 1, "kind": 1}) or {}
     padrao = _resp_padrao(o.get("kind"))
     rs = o.get("crm_respostas")
@@ -30895,7 +31043,10 @@ async def crm_respostas(ctx=Depends(crm_ctx)):
         rs = padrao
     cat = {p["titulo"]: p["categoria"] for p in padrao}  # respostas salvas antes das categorias ganham a do modelo de mesmo nome
     rs = [{**r, "categoria": r.get("categoria") or cat.get(r["titulo"], "geral")} for r in rs]
-    return {"respostas": rs, "padrao": padrao, "espaco": o.get("name") or "", "pode_editar": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
+    conta = None
+    if client_id and await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 1}):
+        conta = await _conta_aberta(ctx["office_id"], client_id)
+    return {"respostas": rs, "padrao": padrao, "espaco": o.get("name") or "", "conta": conta, "pode_editar": ctx["role"] == "proprietario" or bool(ctx.get("isento"))}
 
 
 @api.put("/office/crm/respostas")
@@ -31057,15 +31208,25 @@ async def disp_criar(body: DisparoIn, ctx=Depends(crm_ctx)):
     if await db.office_crm_disparos.find_one({"office_id": ctx["office_id"], "status": "enviando"}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="disparo_em_andamento")
     dest, sem = await _disp_destinos(ctx, body.etapas)
-    if not dest:
-        raise HTTPException(status_code=422, detail="sem_destinatarios")
+    sem_conta = 0
+    if "{valor}" in body.texto or "{data}" in body.texto:  # cobrança: cada pessoa recebe o valor e o vencimento da própria conta em aberto
+        com = []
+        for x in dest:
+            c = await _conta_aberta(ctx["office_id"], x["client_id"])
+            if c:
+                com.append({**x, "valor": c["valor"], "venc": c["data"]})
+            else:
+                sem_conta += 1
+        dest = com
+        if not dest:
+            raise HTTPException(status_code=422, detail="sem_conta_aberta")
     if len(dest) > 300:
         raise HTTPException(status_code=422, detail="disparo_grande")
     did = f"dp_{uuid.uuid4().hex[:12]}"
     await db.office_crm_disparos.insert_one({"disparo_id": did, "office_id": ctx["office_id"], "texto": body.texto.strip(), "etapas": body.etapas,
                                              "etapas_nomes": [m["etapas"][e] for e in body.etapas], "destinos": dest, "total": len(dest), "enviados": 0,
                                              "falhas": 0, "status": "enviando", "proximo_em": now_utc(), "por": ctx["user_id"], "criado_em": now_utc()})
-    return {"disparo_id": did, "total": len(dest), "sem_whatsapp": sem}
+    return {"disparo_id": did, "total": len(dest), "sem_whatsapp": sem, "sem_conta": sem_conta}
 
 
 def _disp_out(d: dict) -> dict:
@@ -31129,6 +31290,7 @@ async def _disp_passo() -> None:
         x = d["destinos"][i]
         primeiro = (x["nome"] or "").strip().split(" ")[0]
         texto = d["texto"].replace("{nome}", primeiro) if primeiro else re.sub(r"\s+([,.!?])", r"\1", re.sub(r",?\s*\{nome\}\s*,?", " ", d["texto"])).strip()
+        texto = texto.replace("{valor}", x.get("valor") or "").replace("{data}", x.get("venc") or "")
         o = await db.offices.find_one({"office_id": d["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1})
         if not o or not _wa_creds(o):
             await db.office_crm_disparos.update_one({"disparo_id": d["disparo_id"]}, {"$set": {"status": "pausado", "motivo": "whatsapp_desconectado"}})
@@ -31386,6 +31548,603 @@ async def admin_suporte_etapa(pedido_id: str, body: EtapaSuporteIn, admin=Depend
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="Pedido não encontrado")
     return _pedido_out(await db.support_pedidos.find_one({"pedido_id": pedido_id}, {"_id": 0}))
+
+
+# ---------------------------------------------------------------- cumprimento de sentença (dez/2026)
+import core.cumprimento as _cump  # noqa: E402
+
+CUMP_PROMPT = """Você é calculista judicial (Justiça Federal e Estadual). Leia o documento do processo e responda SÓ com JSON válido, sem texto fora dele:
+{"tipo_documento": "sentença|acórdão|certidão de trânsito|carta de concessão|HISCRE/extrato de pagamentos|cálculo do INSS|planilha de benefícios|citação|outro",
+ "resumo": "o que o documento decide ou mostra, em até 3 frases",
+ "dados": {"tipo_acao": "previdenciario|fazenda|civel|null", "processo": "", "autor": "", "reu": "", "beneficio": "", "dib": "AAAA-MM-DD|null", "dip": "AAAA-MM-DD|null",
+   "rmi": número|null, "renda_minima": true|false|null, "citacao": "AAAA-MM-DD|null", "sentenca": "AAAA-MM-DD|null", "transito": "AAAA-MM-DD|null",
+   "honorarios_pct": número|null, "honorarios_base": "sumula111|total|nenhum|null", "valor_condenacao": número|null, "data_base_valor": "AAAA-MM-DD|null",
+   "indice_fixado": "", "juros_fixados": "", "multa_523": true|false|null, "observacoes": ""},
+ "parcelas": [{"competencia": "MM/AAAA", "devido": número, "pago": número}],
+ "documentos_necessarios": [{"documento": "", "motivo": "por que é preciso para o cálculo", "essencial": true|false}]}
+Regras: datas em AAAA-MM-DD; valores em número com ponto decimal; null quando o documento não diz.
+"parcelas" só se o documento trouxer a tabela mês a mês de valores devidos/pagos (senão []).
+tipo_acao: previdenciario = contra o INSS; fazenda = outro ente público (União, Estado, Município, autarquia), art. 534 do CPC; civel = devedor particular, art. 523 do CPC.
+"documentos_necessarios": liste, um por item, os documentos do processo que AINDA faltam para calcular o cumprimento com segurança (por exemplo: acórdão que alterou a sentença,
+certidão de trânsito em julgado, comprovante da data da citação, carta de concessão com a RMI, HISCRE com o que já foi pago, cálculo do réu, contrato de honorários),
+considerando os dados já conhecidos que vêm junto. Não repita documento já enviado."""
+
+
+class CumpParam(BaseModel):
+    tipo: str = Field("previdenciario", pattern=r"^(previdenciario|fazenda|civel)$")
+    modo: str = Field("renda", pattern=r"^(renda|planilha|valor)$")
+    rmi: Optional[float] = Field(None, ge=0, le=10_000_000)
+    dib: Optional[date] = None
+    fim: Optional[date] = None
+    reajuste: str = Field("inss", pattern=r"^(inss|sm|nenhum)$")
+    decimo: bool = True
+    parcelas: List[dict] = Field(default_factory=list, max_length=800)
+    valor: Optional[float] = Field(None, ge=0, le=1_000_000_000)
+    data_base: Optional[date] = None
+    citacao: Optional[date] = None
+    sentenca: Optional[date] = None
+    transito: Optional[date] = None
+    data_calculo: Optional[date] = None
+    honorarios_pct: float = Field(10, ge=0, le=30)
+    honorarios_base: str = Field("sumula111", pattern=r"^(sumula111|total|nenhum)$")
+    multa_523: bool = True
+    honorarios_523: bool = True
+    indice_civel: str = Field("inpc", pattern=r"^(inpc|ipca|ipcae)$")
+    juros_civel_pct: float = Field(1.0, ge=0, le=2)
+    processo: str = Field("", max_length=40)
+    autor: str = Field("", max_length=160)
+
+
+class CumpNovoIn(BaseModel):
+    titulo: str = Field("", max_length=120)
+    client_id: Optional[str] = None
+    case_id: Optional[str] = None
+
+
+def _cump_ctx(ctx: dict):
+    _no_apoio(ctx)
+    if (ctx.get("office") or {}).get("kind") not in (None, "escritorio"):
+        raise HTTPException(status_code=403, detail={"codigo": "CS-01", "texto": "O cálculo de cumprimento de sentença é um serviço do perfil Advocacia."})
+
+
+async def _cump_get(cid: str, ctx: dict) -> dict:
+    d = await db.cumprimentos.find_one({"office_id": ctx["office_id"], "cump_id": cid, "removido_em": None}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="not_found")
+    return d
+
+
+def _cump_out(d: dict) -> dict:
+    return {**{k: d.get(k) for k in ("cump_id", "titulo", "client_id", "case_id", "dados", "documentos_necessarios", "parametros", "resultado", "parcelas_lidas")},
+            "documentos": [{k: x.get(k) for k in ("doc_id", "nome", "tipo_documento", "resumo", "em")} for x in d.get("documentos") or []],
+            "criado_em": _aware(d["criado_em"]).isoformat()}
+
+
+@api.post("/office/cumprimentos")
+async def cump_novo(b: CumpNovoIn, ctx=Depends(office_ctx)):
+    _cump_ctx(ctx)
+    if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    if b.case_id:
+        await _case_of(b.case_id, ctx)
+    cid = f"cs_{uuid.uuid4().hex[:12]}"
+    d = {"cump_id": cid, "office_id": ctx["office_id"], "titulo": b.titulo.strip() or "Cumprimento de sentença", "client_id": b.client_id, "case_id": b.case_id,
+         "dados": {}, "documentos": [], "documentos_necessarios": [], "parametros": None, "resultado": None, "parcelas_lidas": [],
+         "por": ctx["user_id"], "criado_em": now_utc(), "removido_em": None}
+    await db.cumprimentos.insert_one(dict(d))
+    return _cump_out(d)
+
+
+@api.get("/office/cumprimentos")
+async def cump_lista(client_id: Optional[str] = None, ctx=Depends(office_ctx)):
+    _cump_ctx(ctx)
+    q = {"office_id": ctx["office_id"], "removido_em": None, **({"client_id": client_id} if client_id else {})}
+    return [{"cump_id": d["cump_id"], "titulo": d["titulo"], "documentos": len(d.get("documentos") or []), "total": ((d.get("resultado") or {}).get("total_geral")),
+             "criado_em": _aware(d["criado_em"]).isoformat()} async for d in db.cumprimentos.find(q, {"_id": 0}).sort("criado_em", DESCENDING).limit(50)]
+
+
+@api.get("/office/cumprimentos/{cid}")
+async def cump_ver(cid: str, ctx=Depends(office_ctx)):
+    _cump_ctx(ctx)
+    return _cump_out(await _cump_get(cid, ctx))
+
+
+@api.delete("/office/cumprimentos/{cid}")
+async def cump_apagar(cid: str, ctx=Depends(office_ctx)):
+    _cump_ctx(ctx)
+    await _cump_get(cid, ctx)
+    await db.cumprimentos.update_one({"office_id": ctx["office_id"], "cump_id": cid}, {"$set": {"removido_em": now_utc()}})
+    return {"ok": True}
+
+
+async def _cump_ler(content: bytes, mime: str, contexto: str) -> dict:
+    """Lê o documento com a IA: PDF com texto vai inteiro; PDF de imagens e fotos vão por página."""
+    text = ""
+    pdf = mime == "application/pdf" or content[:4] == b"%PDF"
+    if pdf:
+        with suppress(Exception):
+            from pypdf import PdfReader
+            text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages)
+    prompt = CUMP_PROMPT + "\n\nDados já conhecidos do processo (de documentos anteriores): " + contexto
+    try:
+        if pdf and len(text.strip()) >= 200 and not _texto_ruim(text, await run_in_threadpool(_pdf_n_paginas, content)):
+            return _json_de(await _llm_send(prompt, text[:120000], doc=True, finalidade="Cumprimento de sentença"))
+        if pdf:
+            pags = await run_in_threadpool(_pdf_paginas_jpeg, content, 30)
+            res = await asyncio.gather(*[_analyze_image_ai(p, "image/jpeg", prompt) for p in pags], return_exceptions=True)
+            partes = [_json_de(r) for r in res if isinstance(r, str)]
+            if not partes:
+                raise RuntimeError("sem leitura")
+            out = {"tipo_documento": partes[0].get("tipo_documento"), "resumo": " ".join(str(x.get("resumo") or "") for x in partes)[:1200], "dados": {}, "parcelas": [], "documentos_necessarios": []}
+            for x in partes:
+                out["dados"].update({k: v for k, v in (x.get("dados") or {}).items() if v not in (None, "", [])})
+                out["parcelas"] += x.get("parcelas") or []
+                out["documentos_necessarios"] += x.get("documentos_necessarios") or []
+            return out
+        return _json_de(await _analyze_image_ai(content, mime, prompt))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("cumprimento leitura: %s", e)
+        raise HTTPException(status_code=502, detail={"codigo": "CS-02", "texto": "A leitura do documento falhou agora. Tente de novo em alguns minutos."})
+
+
+@api.post("/office/cumprimentos/{cid}/documentos")
+async def cump_documento(cid: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Lê a sentença (ou outro documento do processo) com a IA: tira os dados do cálculo e diz quais documentos ainda faltam. Gasta crédito (uso de IA)."""
+    _cump_ctx(ctx)
+    d = await _cump_get(cid, ctx)
+    content = await file.read()
+    if not content or len(content) > 30 * 1024 * 1024:
+        raise HTTPException(status_code=422, detail={"codigo": "CS-03", "texto": "Envie um PDF ou foto de até 30 MB."})
+    mime = file.content_type or "application/pdf"
+    h = _hashlib.sha256(content[:400000]).hexdigest()[:24]
+    consumo = await _cobrar_ferramenta(ctx, "cumprimento", f"{ctx['office_id']}:{cid}:{h}")
+    ja = ", ".join(x.get("tipo_documento") or x.get("nome") or "" for x in d.get("documentos") or [])
+    r = await _cump_ler(content, mime, json.dumps({**(d.get("dados") or {}), "documentos_ja_enviados": ja}, ensure_ascii=False, default=str)[:4000])
+    dados = {**(d.get("dados") or {}), **{k: v for k, v in (r.get("dados") or {}).items() if v not in (None, "", [])}}
+    parc = [p for p in (r.get("parcelas") or []) if isinstance(p, dict) and re.match(r"^(0[1-9]|1[0-3])/\d{4}$", str(p.get("competencia") or ""))]
+    nec = [x for x in (r.get("documentos_necessarios") or []) if isinstance(x, dict) and x.get("documento")][:15]
+    doc = {"doc_id": f"cd_{uuid.uuid4().hex[:10]}", "nome": (file.filename or "documento")[:120], "tipo_documento": str(r.get("tipo_documento") or "")[:60],
+           "resumo": str(r.get("resumo") or "")[:1500], "hash": h, "em": now_utc().isoformat()}
+    upd = {"dados": dados, "documentos_necessarios": nec}
+    if parc:
+        upd["parcelas_lidas"] = [{"competencia": p["competencia"], "devido": float(p.get("devido") or 0), "pago": float(p.get("pago") or 0)} for p in parc][:800]
+    await db.cumprimentos.update_one({"office_id": ctx["office_id"], "cump_id": cid}, {"$set": upd, "$push": {"documentos": doc}})
+    return {**_cump_out(await _cump_get(cid, ctx)), "consumo": consumo}
+
+
+async def _cump_series() -> dict:
+    return {"inpc": await _serie_bcb("inpc_mensal", 188), "igpdi": await _serie_bcb("igpdi_mensal", 190), "ipcae": await _serie_bcb("ipcae_mensal", 10764),
+            "ipca": await _serie_bcb("ipca_mensal", 433), "selic": await _serie_bcb("selic_mensal_sgs", 4390)}
+
+
+def _cump_parcelas(p: CumpParam, inpc: dict) -> list:
+    if p.modo == "planilha":
+        out = [{"competencia": str(x.get("competencia")), "devido": float(x.get("devido") or 0), "pago": float(x.get("pago") or 0)} for x in p.parcelas
+               if re.match(r"^(0[1-9]|1[0-3])/\d{4}$", str(x.get("competencia") or ""))]
+        if not out:
+            raise HTTPException(status_code=422, detail={"codigo": "CS-04", "texto": "Inclua ao menos uma parcela (competência MM/AAAA e valor devido)."})
+        return out
+    if p.modo == "valor":
+        if not p.valor or not p.data_base:
+            raise HTTPException(status_code=422, detail={"codigo": "CS-05", "texto": "Informe o valor da condenação e a data-base dele."})
+        b = _cump.mais((p.data_base.year, p.data_base.month), -1)  # vence na data-base: a correção começa no mês dela
+        return [{"competencia": _cump.ct(b), "devido": p.valor, "pago": 0}]
+    if not p.rmi or not p.dib or not p.fim or p.fim < p.dib:
+        raise HTTPException(status_code=422, detail={"codigo": "CS-06", "texto": "Informe a renda mensal, o início (DIB) e o fim dos atrasados (DIP), com o fim depois do início."})
+    if (p.fim.year - p.dib.year) > 40:
+        raise HTTPException(status_code=422, detail={"codigo": "CS-07", "texto": "Período de atrasados longo demais. Confira as datas."})
+    pagos = {str(x.get("competencia")): float(x.get("pago") or 0) for x in p.parcelas if x.get("competencia")}
+    return _cump.gerar_parcelas(p.rmi, p.dib, p.fim, p.reajuste, p.decimo, _sal.sm, inpc, pagos)
+
+
+@api.post("/office/cumprimentos/{cid}/calcular")
+async def cump_calcular(cid: str, p: CumpParam, ctx=Depends(office_ctx)):
+    """Motor do app (uso livre): atualiza as parcelas pelo Manual de Cálculos da JF e aplica honorários, multa e honorários do art. 523 do CPC."""
+    _cump_ctx(ctx)
+    await _cump_get(cid, ctx)
+    dc = p.data_calculo or datetime.now(TZ).date()
+    if dc > datetime.now(TZ).date() + timedelta(days=31):
+        raise HTTPException(status_code=422, detail={"codigo": "CS-08", "texto": "A data do cálculo não pode passar de um mês à frente."})
+    if p.tipo == "previdenciario" and p.modo == "renda" and p.reajuste == "nenhum":
+        p.reajuste = "inss"
+    s = await _cump_series()
+    parcelas = _cump_parcelas(p, s["inpc"])
+    e = {**p.model_dump(mode="json"), "parcelas": parcelas, "data_calculo": dc.isoformat(),
+         "citacao": p.citacao.isoformat() if p.citacao else None, "sentenca": p.sentenca.isoformat() if p.sentenca else None}
+    res = _cump.calcular(e, s)
+    res["data_calculo"] = dc.isoformat()
+    par = p.model_dump(mode="json")
+    if p.modo != "planilha":
+        par["parcelas"] = [x for x in p.parcelas if x.get("pago")][:800]
+    await db.cumprimentos.update_one({"office_id": ctx["office_id"], "cump_id": cid}, {"$set": {"parametros": par, "resultado": res, "calculado_em": now_utc()}})
+    return res
+
+
+def _cump_rel(d: dict) -> dict:
+    r, p, b = d["resultado"], d["parametros"] or {}, _brl
+    tipo = {"previdenciario": "Previdenciário (INSS) — Justiça Federal", "fazenda": "Fazenda Pública (art. 534 do CPC)", "civel": "Cível — devedor particular (art. 523 do CPC)"}[p.get("tipo") or "previdenciario"]
+    dt = lambda x: f"{x[8:10]}/{x[5:7]}/{x[0:4]}" if x else "—"  # noqa: E731
+    params = [{"rotulo": "Tipo de execução", "valor": tipo}, {"rotulo": "Processo", "valor": p.get("processo") or (d.get("dados") or {}).get("processo") or "—"},
+              {"rotulo": "Exequente", "valor": p.get("autor") or (d.get("dados") or {}).get("autor") or "—"},
+              {"rotulo": "Citação", "valor": dt(p.get("citacao"))}, {"rotulo": "Sentença", "valor": dt(p.get("sentenca"))}, {"rotulo": "Trânsito em julgado", "valor": dt(p.get("transito"))},
+              {"rotulo": "Data do cálculo", "valor": dt(r.get("data_calculo"))}]
+    if p.get("modo") == "renda":
+        params += [{"rotulo": "Renda mensal inicial", "valor": b(float(p.get("rmi") or 0))}, {"rotulo": "Período dos atrasados", "valor": f"{dt(p.get('dib'))} a {dt(p.get('fim'))}"}]
+    t = r["totais"]
+    linhas = [[x["competencia"], b(x["devido"]), b(x["pago"]), b(x["diferenca"]), f"{x['indice']} {x['fator']:.6f}".replace(".", ","), b(x["corrigido"]),
+               f"{x['juros_pct']:.2f}% {b(x['juros'])}".replace(".", ",", 1), f"{x['selic_pct']:.2f}% {b(x['selic'])}".replace(".", ",", 1), b(x["total"])] for x in r["linhas"]]
+    linhas.append(["TOTAL", "", "", b(t["diferenca"]), "", b(t["corrigido"]), b(t["juros"]), b(t["selic"]), b(t["total"])])
+    resumo = [{"rotulo": "Principal atualizado", "valor": b(t["total"]), "nota": f"{len(r['linhas'])} parcelas"},
+              {"rotulo": "Honorários", "valor": b(r["honorarios"]), "nota": f"{p.get('honorarios_pct') or 0:g}% sobre {b(r['honorarios_base_valor'])}"}]
+    if r.get("multa_523") or r.get("honorarios_523"):
+        resumo.append({"rotulo": "Art. 523, § 1º", "valor": b(r["multa_523"] + r["honorarios_523"]), "nota": "multa 10% + honorários 10%"})
+    resumo.append({"rotulo": "Total da execução", "valor": b(r["total_geral"]), "nota": f"em {dt(r.get('data_calculo'))}"})
+    comp = [{"rotulo": "Diferenças (devido − pago)", "valor": b(t["diferenca"])}, {"rotulo": "Correção monetária", "valor": b(t["corrigido"] - t["diferenca"])},
+            {"rotulo": "Juros de mora", "valor": b(t["juros"])}, {"rotulo": "Selic (EC 113/2021)", "valor": b(t["selic"])}, {"rotulo": "Principal atualizado", "valor": b(t["total"])},
+            {"rotulo": "Honorários de sucumbência", "valor": b(r["honorarios"])}, {"rotulo": "Multa do art. 523, § 1º", "valor": b(r["multa_523"])},
+            {"rotulo": "Honorários do art. 523, § 1º", "valor": b(r["honorarios_523"])}, {"rotulo": "TOTAL DA EXECUÇÃO", "valor": b(r["total_geral"])}]
+    av = [f"Índices sem dado oficial (contados como zero): {', '.join(r['faltam_indices'])}."] if r.get("faltam_indices") else []
+    return {"titulo": "Memória de cálculo — cumprimento de sentença", "resumo": resumo, "empresarial": True,
+            "blocos": [{"titulo": "Parâmetros do cálculo", "itens": params}, {"titulo": "Composição do valor", "itens": comp}],
+            "secoes": [{"titulo": "Critérios aplicados", "paragrafos": r["criterios"]}] + ([{"titulo": "Documentos lidos", "paragrafos": [f"{x.get('tipo_documento') or x.get('nome')}: {x.get('resumo') or ''}" for x in d.get("documentos") or []]}] if d.get("documentos") else []),
+            "avisos_curtos": av,
+            "tabela": {"titulo": "Demonstrativo mês a mês", "colunas": ["Comp.", "Devido", "Pago", "Diferença", "Índice/fator", "Corrigido", "Juros", "Selic", "Total"], "linhas": linhas},
+            "base_legal": ["Manual de Cálculos da Justiça Federal (Res. CJF 784/2022)", "CPC, arts. 509, 523, 524 e 534", "EC 113/2021, art. 3º", "Lei 11.960/2009", "Lei 14.905/2024", "Súmula 111/STJ"],
+            "aviso": "Memória de cálculo elaborada pelo motor do app com índices oficiais do Banco Central, a partir dos parâmetros conferidos pelo advogado. Revise antes de juntar ao processo."}
+
+
+@api.get("/office/cumprimentos/{cid}/pdf")
+async def cump_pdf(cid: str, ctx=Depends(office_ctx)):
+    _cump_ctx(ctx)
+    d = await _cump_get(cid, ctx)
+    if not d.get("resultado"):
+        raise HTTPException(status_code=409, detail={"codigo": "CS-09", "texto": "Calcule antes de gerar a memória em PDF."})
+    pdf = await run_in_threadpool(lambda: _pdf_modelo(_cump_rel(d), cliente=(d.get("parametros") or {}).get("autor") or "", doc_id=f"#{cid[-8:].upper()}",
+                                                      descricao="Valor atualizado da condenação, mês a mês", faixa="Memória de cálculo"))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="cumprimento_{cid}.pdf"'})
+
+
+# ---------------------------------------------------------------- Conta Digital (Asaas BaaS, dez/2026)
+# Subconta Asaas do escritório/empresa aberta pela conta-pai da plataforma (ASAAS_API_KEY). A chave da subconta fica só no backend, cifrada.
+BAAS_EVENTOS = ["ACCOUNT_STATUS_BANK_ACCOUNT_INFO_APPROVED", "ACCOUNT_STATUS_BANK_ACCOUNT_INFO_REJECTED", "ACCOUNT_STATUS_COMMERCIAL_INFO_APPROVED",
+                "ACCOUNT_STATUS_COMMERCIAL_INFO_REJECTED", "ACCOUNT_STATUS_DOCUMENT_APPROVED", "ACCOUNT_STATUS_DOCUMENT_REJECTED",
+                "ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED", "ACCOUNT_STATUS_GENERAL_APPROVAL_REJECTED", "PAYMENT_CREATED", "PAYMENT_RECEIVED",
+                "PAYMENT_CONFIRMED", "PAYMENT_OVERDUE", "PAYMENT_REFUNDED", "TRANSFER_DONE", "TRANSFER_FAILED", "TRANSFER_CANCELLED"]
+BAAS_TAXA_PADRAO = 2.0
+BAAS_AVISO = "Serviços financeiros e conta de pagamento fornecidos por Asaas Gestão Financeira Instituição de Pagamento S.A."
+
+
+def _so_digitos(x: Optional[str]) -> str:
+    return re.sub(r"\D", "", x or "")
+
+
+async def _baas(method: str, path: str, key: str, body: Optional[dict] = None, params: Optional[dict] = None) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=30) as hc:
+            r = await hc.request(method, _asaas_base() + path, json=body, params=params,
+                                 headers={"access_token": key, "Content-Type": "application/json", "User-Agent": "aposentei-baas/1.0"})
+    except httpx.HTTPError as e:
+        logger.warning("baas %s %s: %s", method, path, e)
+        raise HTTPException(status_code=502, detail={"codigo": "CD-00", "texto": "O Asaas não respondeu agora. Tente de novo em instantes."})
+    try:
+        d = r.json() if r.text else {}
+    except ValueError:
+        d = {}
+    if r.status_code >= 400:
+        erros = "; ".join(str(x.get("description") or "") for x in (d.get("errors") or []) if isinstance(x, dict)) or f"erro {r.status_code}"
+        logger.warning("baas %s %s -> %s %s", method, path, r.status_code, erros[:300])
+        raise HTTPException(status_code=422 if r.status_code < 500 else 502, detail={"codigo": "CD-01", "texto": f"O Asaas recusou: {erros[:400]}"})
+    return d
+
+
+def _baas_master() -> str:
+    k = os.environ.get("ASAAS_API_KEY") or ""
+    if not k:
+        raise HTTPException(status_code=503, detail={"codigo": "CD-02", "texto": "A Conta Digital ainda não está disponível. Fale com o suporte."})
+    return k
+
+
+async def _baas_taxa() -> float:
+    g = await db.app_settings.find_one({"key": "baas"}, {"_id": 0}) or {}
+    return float(g.get("taxa_pct", BAAS_TAXA_PADRAO))
+
+
+async def _baas_wallet_mestre() -> Optional[str]:
+    g = await db.app_settings.find_one({"key": "baas"}, {"_id": 0}) or {}
+    if g.get("wallet_mestre"):
+        return g["wallet_mestre"]
+    w = ((await _baas("GET", "/wallets", _baas_master())).get("data") or [{}])[0].get("id")
+    if w:
+        await db.app_settings.update_one({"key": "baas"}, {"$set": {"wallet_mestre": w}}, upsert=True)
+    return w
+
+
+async def _baas_conta(oid: str) -> Optional[dict]:
+    return await db.baas_contas.find_one({"office_id": oid}, {"_id": 0})
+
+
+def _baas_key(c: dict) -> str:
+    enc = c["enc"]
+    return _fin_aes().decrypt(enc[:12], enc[12:], ("baas:" + c["office_id"]).encode()).decode()
+
+
+def _baas_pode_ver(ctx: dict):
+    _no_apoio(ctx)
+
+
+def _baas_dono(ctx: dict):
+    if ctx["role"] != "proprietario":
+        raise HTTPException(status_code=403, detail={"codigo": "CD-03", "texto": "Só o dono do espaço pode fazer isto na Conta Digital."})
+
+
+def _cnpj_dv_ok(d: str) -> bool:
+    if len(d) != 14 or len(set(d)) == 1:
+        return False
+    def dv(base, pesos):
+        r = sum(int(x) * p for x, p in zip(base, pesos)) % 11
+        return "0" if r < 2 else str(11 - r)
+    p1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    return d[12] == dv(d[:12], p1) and d[13] == dv(d[:13], [6] + p1)
+
+
+class BaasAbrirIn(BaseModel):
+    personType: str = Field(pattern=r"^(PF|PJ)$")
+    name: str = Field(min_length=3, max_length=120)
+    email: str = Field(min_length=5, max_length=120, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    cpfCnpj: str = Field(min_length=11, max_length=18)
+    mobilePhone: str = Field(min_length=10, max_length=16)
+    incomeValue: float = Field(gt=0, le=1_000_000_000)
+    address: str = Field(min_length=2, max_length=120)
+    addressNumber: str = Field(min_length=1, max_length=12)
+    complement: str = Field("", max_length=60)
+    province: str = Field(min_length=2, max_length=80)
+    postalCode: str = Field(min_length=8, max_length=9)
+    birthDate: Optional[date] = None
+    companyType: Optional[str] = Field(None, pattern=r"^(MEI|LIMITED|INDIVIDUAL|ASSOCIATION)$")
+    aceite: bool = False
+
+
+@api.get("/office/conta-digital")
+async def baas_ver(atualizar: bool = False, ctx=Depends(office_ctx)):
+    """Situação da Conta Digital: aprovação, pendências de documentos e saldo (o saldo só para o dono)."""
+    _baas_pode_ver(ctx)
+    c = await _baas_conta(ctx["office_id"])
+    base = {"aviso": BAAS_AVISO, "taxa_pct": await _baas_taxa(), "dono": ctx["role"] == "proprietario"}
+    if not c:
+        return {**base, "aberta": False}
+    out = {**base, "aberta": True, "nome": c.get("nome"), "tipo": c.get("tipo"), "wallet_id": c.get("wallet_id"), "status": c.get("status") or "PENDING",
+           "detalhe": c.get("detalhe") or {}, "documentos": c.get("documentos") or [], "pix_chave": c.get("pix_chave"), "saldo": None}
+    if not c.get("enc"):  # abertura em andamento (trava); se ficou presa por mais de 5 min, libera para tentar de novo
+        if c.get("status") == "CRIANDO" and now_utc() - _aware(c["criado_em"]) > timedelta(minutes=5):
+            await db.baas_contas.delete_one({"office_id": ctx["office_id"], "status": "CRIANDO", "enc": None})
+            return {**base, "aberta": False}
+        return {**out, "status": "CRIANDO", "erro": "A abertura da conta está em andamento. Atualize em alguns instantes."}
+    if not atualizar:
+        return out
+    try:
+        k = _baas_key(c)
+        st = await _baas("GET", "/myAccount/status", k)
+        docs = await _baas("GET", "/myAccount/documents", k)
+        pend = [{"id": x.get("id"), "titulo": x.get("title") or x.get("type"), "descricao": x.get("description") or "", "status": x.get("status"),
+                 "url": x.get("onboardingUrl")} for x in (docs.get("data") or []) if x.get("status") not in ("APPROVED",)]
+        det = {k2: st.get(k2) for k2 in ("commercialInfo", "bankAccountInfo", "documentation", "general")}
+        upd = {"status": st.get("general") or "PENDING", "detalhe": det, "documentos": pend, "atualizado_em": now_utc()}
+        await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": upd})
+        out.update({"status": upd["status"], "detalhe": det, "documentos": pend})
+        if ctx["role"] == "proprietario":
+            out["saldo"] = float((await _baas("GET", "/finance/balance", k)).get("balance") or 0)
+    except HTTPException as e:
+        out["erro"] = (e.detail or {}).get("texto") if isinstance(e.detail, dict) else str(e.detail)
+    return out
+
+
+@api.post("/office/conta-digital")
+async def baas_abrir(b: BaasAbrirIn, req: Request, ctx=Depends(office_ctx)):
+    """Abre a subconta Asaas do espaço (PF ou PJ) e já liga o webhook dela neste backend."""
+    _baas_dono(ctx)
+    if not b.aceite:
+        raise HTTPException(status_code=422, detail={"codigo": "CD-04", "texto": "Aceite os termos da conta de pagamento do Asaas para continuar."})
+    if await _baas_conta(ctx["office_id"]):
+        raise HTTPException(status_code=409, detail={"codigo": "CD-05", "texto": "Este espaço já tem Conta Digital."})
+    doc = _so_digitos(b.cpfCnpj)
+    if b.personType == "PF" and (len(doc) != 11 or not _cpf_dv_ok(doc)):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-06", "texto": "CPF inválido."})
+    if b.personType == "PJ" and (len(doc) != 14 or not _cnpj_dv_ok(doc)):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-06", "texto": "CNPJ inválido."})
+    if b.personType == "PF" and not b.birthDate:
+        raise HTTPException(status_code=422, detail={"codigo": "CD-07", "texto": "Informe a data de nascimento."})
+    if b.personType == "PJ" and not b.companyType:
+        raise HTTPException(status_code=422, detail={"codigo": "CD-08", "texto": "Escolha o tipo de empresa."})
+    # trava: um pedido por vez por espaço
+    await db.baas_contas.delete_one({"office_id": ctx["office_id"], "status": "CRIANDO", "enc": None, "criado_em": {"$lt": now_utc() - timedelta(minutes=5)}})
+    try:
+        await db.baas_contas.insert_one({"office_id": ctx["office_id"], "status": "CRIANDO", "criado_em": now_utc(), "enc": None})
+    except Exception:
+        raise HTTPException(status_code=409, detail={"codigo": "CD-05", "texto": "Este espaço já tem Conta Digital."})
+    payload = {"name": b.name.strip(), "email": b.email.strip().lower(), "cpfCnpj": doc, "mobilePhone": _so_digitos(b.mobilePhone), "incomeValue": b.incomeValue,
+               "address": b.address.strip(), "addressNumber": b.addressNumber.strip(), "province": b.province.strip(), "postalCode": _so_digitos(b.postalCode),
+               **({"complement": b.complement.strip()} if b.complement.strip() else {}),
+               **({"birthDate": b.birthDate.isoformat()} if b.personType == "PF" else {"companyType": b.companyType}),
+               "webhooks": [{"name": "Aposentei Conta Digital", "url": f"{_public_base(req)}/api/baas/webhooks", "email": b.email.strip().lower(), "enabled": True,
+                             "interrupted": False, "apiVersion": 3, "authToken": os.environ.get("ASAAS_WEBHOOK_TOKEN") or "", "sendType": "SEQUENTIALLY", "events": BAAS_EVENTOS}]}
+    try:
+        r = await _baas("POST", "/accounts", _baas_master(), payload)
+    except HTTPException:
+        await db.baas_contas.delete_one({"office_id": ctx["office_id"], "status": "CRIANDO"})
+        raise
+    nonce = pysecrets.token_bytes(12)
+    enc = nonce + _fin_aes().encrypt(nonce, (r.get("apiKey") or "").encode(), ("baas:" + ctx["office_id"]).encode())
+    await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": {
+        "asaas_id": r.get("id"), "wallet_id": r.get("walletId"), "enc": enc, "tipo": b.personType, "nome": b.name.strip(), "doc_fim": doc[-4:],
+        "status": "PENDING", "por": ctx["user_id"], "aberta_em": now_utc()}})
+    return await baas_ver(True, ctx)
+
+
+@api.post("/office/conta-digital/pix-chave")
+async def baas_pix_chave(ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    c = await _baas_conta(ctx["office_id"])
+    if not c or not c.get("enc"):
+        raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital primeiro."})
+    if c.get("status") != "APPROVED":
+        raise HTTPException(status_code=409, detail={"codigo": "CD-10", "texto": "A chave Pix sai depois que o Asaas aprovar a conta."})
+    r = await _baas("POST", "/pix/addressKeys", _baas_key(c), {"type": "EVP"})
+    await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": {"pix_chave": r.get("key")}})
+    return {"chave": r.get("key"), "status": r.get("status")}
+
+
+class BaasCobrancaIn(BaseModel):
+    nome: str = Field(min_length=3, max_length=120)
+    cpfCnpj: str = Field(min_length=11, max_length=18)
+    email: str = Field("", max_length=120)
+    forma: str = Field(pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+    valor: float = Field(ge=5, le=1_000_000)
+    vencimento: date
+    descricao: str = Field("", max_length=300)
+    client_id: Optional[str] = None
+
+
+async def _baas_aprovada(ctx: dict) -> dict:
+    c = await _baas_conta(ctx["office_id"])
+    if not c or not c.get("enc"):
+        raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital primeiro."})
+    if c.get("status") != "APPROVED":
+        raise HTTPException(status_code=409, detail={"codigo": "CD-11", "texto": "A conta ainda está em análise no Asaas. Conclua a verificação para cobrar e transferir."})
+    return c
+
+
+@api.post("/office/conta-digital/cobrancas")
+async def baas_cobrar(b: BaasCobrancaIn, ctx=Depends(office_ctx)):
+    """Cobrança na subconta (Pix, boleto ou link de cartão) com a taxa da plataforma pelo split."""
+    _baas_pode_ver(ctx)
+    c = await _baas_aprovada(ctx)
+    if b.vencimento < datetime.now(TZ).date():
+        raise HTTPException(status_code=422, detail={"codigo": "CD-12", "texto": "O vencimento não pode ser no passado."})
+    doc = _so_digitos(b.cpfCnpj)
+    if len(doc) not in (11, 14):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-06", "texto": "CPF ou CNPJ do pagador inválido."})
+    k = _baas_key(c)
+    achou = await _baas("GET", "/customers", k, params={"cpfCnpj": doc})
+    cus = ((achou.get("data") or [{}])[0]).get("id") or (await _baas("POST", "/customers", k, {"name": b.nome.strip(), "cpfCnpj": doc, **({"email": b.email.strip()} if b.email.strip() else {})}))["id"]
+    taxa, wm = await _baas_taxa(), await _baas_wallet_mestre()
+    corpo = {"customer": cus, "billingType": b.forma, "value": round(b.valor, 2), "dueDate": b.vencimento.isoformat(), "description": b.descricao.strip() or None,
+             **({"split": [{"walletId": wm, "percentualValue": taxa}]} if taxa > 0 and wm else {})}
+    pg = await _baas("POST", "/payments", k, corpo)
+    extra = {}
+    if b.forma == "PIX":
+        with suppress(HTTPException):
+            q = await _baas("GET", f"/payments/{pg['id']}/pixQrCode", k)
+            extra["pix"] = {"imagem": q.get("encodedImage"), "copia_cola": q.get("payload"), "expira": q.get("expirationDate")}
+    if b.forma == "BOLETO":
+        with suppress(HTTPException):
+            extra["boleto"] = {"linha": (await _baas("GET", f"/payments/{pg['id']}/identificationField", k)).get("identificationField"), "pdf": pg.get("bankSlipUrl")}
+    await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "COBRANCA", "asaas_id": pg["id"], "forma": b.forma, "valor": round(b.valor, 2),
+                                         "status": pg.get("status"), "descricao": b.descricao.strip(), "contraparte": b.nome.strip(), "vencimento": b.vencimento.isoformat(),
+                                         "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, "client_id": b.client_id, "por": ctx["user_id"], "em": now_utc()})
+    return {"id": pg["id"], "status": pg.get("status"), "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, **extra}
+
+
+class BaasTransfIn(BaseModel):
+    tipo: str = Field(pattern=r"^(PIX|TED|ASAAS_WALLET)$")
+    valor: float = Field(gt=0, le=1_000_000)
+    pixChave: str = Field("", max_length=120)
+    pixTipo: str = Field("", pattern=r"^(|CPF|CNPJ|EMAIL|PHONE|EVP)$")
+    walletId: str = Field("", max_length=60)
+    banco: str = Field("", max_length=5)
+    agencia: str = Field("", max_length=8)
+    conta: str = Field("", max_length=20)
+    digito: str = Field("", max_length=3)
+    titular: str = Field("", max_length=120)
+    cpfCnpj: str = Field("", max_length=18)
+    tipoConta: str = Field("CONTA_CORRENTE", pattern=r"^(CONTA_CORRENTE|CONTA_POUPANCA)$")
+    descricao: str = Field("", max_length=140)
+
+
+def _baas_transf_corpo(b: BaasTransfIn) -> tuple:
+    if b.tipo == "PIX":
+        if not b.pixChave.strip() or not b.pixTipo:
+            raise HTTPException(status_code=422, detail={"codigo": "CD-13", "texto": "Informe o tipo e a chave Pix."})
+        ch = _so_digitos(b.pixChave) if b.pixTipo in ("CPF", "CNPJ", "PHONE") else b.pixChave.strip()
+        return {"value": round(b.valor, 2), "operationType": "PIX", "pixAddressKey": ch, "pixAddressKeyType": b.pixTipo}, f"Pix para a chave {ch}"
+    if b.tipo == "ASAAS_WALLET":
+        if not re.match(r"^[0-9a-fA-F-]{20,60}$", b.walletId.strip()):
+            raise HTTPException(status_code=422, detail={"codigo": "CD-14", "texto": "Informe o Wallet ID da conta de destino."})
+        return {"value": round(b.valor, 2), "walletId": b.walletId.strip()}, f"Conta Asaas {b.walletId.strip()[:8]}…"
+    if not (b.banco and b.agencia and b.conta and b.titular and len(_so_digitos(b.cpfCnpj)) in (11, 14)):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-15", "texto": "Para TED, preencha banco, agência, conta, titular e CPF/CNPJ."})
+    return {"value": round(b.valor, 2), "operationType": "TED", "bankAccount": {"bank": {"code": _so_digitos(b.banco)}, "accountName": b.titular.strip()[:60],
+            "ownerName": b.titular.strip(), "cpfCnpj": _so_digitos(b.cpfCnpj), "agency": _so_digitos(b.agencia), "account": _so_digitos(b.conta),
+            "accountDigit": _so_digitos(b.digito), "bankAccountType": b.tipoConta}}, f"TED para {b.titular.strip()} (banco {b.banco}, ag. {b.agencia}, conta {b.conta}-{b.digito})"
+
+
+@api.post("/office/conta-digital/transferencias/previa")
+async def baas_transf_previa(b: BaasTransfIn, ctx=Depends(office_ctx)):
+    """1º passo: confere os dados e devolve o resumo + um código de confirmação de 5 minutos. Nada sai da conta ainda."""
+    _baas_dono(ctx)
+    await _baas_aprovada(ctx)
+    corpo, destino = _baas_transf_corpo(b)
+    cod = pysecrets.token_urlsafe(16)
+    await db.baas_previas.insert_one({"codigo": cod, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "corpo": corpo, "destino": destino,
+                                      "tipo": b.tipo, "descricao": b.descricao.strip(), "expira": now_utc() + timedelta(minutes=5), "usada": False})
+    return {"codigo": cod, "resumo": f"{_brl(b.valor)} · {destino}", "valor": round(b.valor, 2), "destino": destino}
+
+
+class BaasConfirmaIn(BaseModel):
+    codigo: str = Field(min_length=10, max_length=60)
+
+
+@api.post("/office/conta-digital/transferencias")
+async def baas_transferir(b: BaasConfirmaIn, ctx=Depends(office_ctx)):
+    """2º passo (só o dono): confirma a prévia e envia a transferência. Cada código vale uma vez."""
+    _baas_dono(ctx)
+    c = await _baas_aprovada(ctx)
+    p = await db.baas_previas.find_one_and_update({"codigo": b.codigo, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "usada": False, "expira": {"$gt": now_utc()}},
+                                                  {"$set": {"usada": True, "usada_em": now_utc()}})
+    if not p:
+        raise HTTPException(status_code=410, detail={"codigo": "CD-16", "texto": "A confirmação expirou ou já foi usada. Revise os dados e confirme de novo."})
+    t = await _baas("POST", "/transfers", _baas_key(c), p["corpo"])
+    await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": p["tipo"], "valor": p["corpo"]["value"],
+                                         "status": t.get("status"), "descricao": p.get("descricao") or "", "contraparte": p["destino"], "por": ctx["user_id"], "em": now_utc()})
+    return {"id": t.get("id"), "status": t.get("status"), "valor": p["corpo"]["value"], "destino": p["destino"]}
+
+
+@api.get("/office/conta-digital/extrato")
+async def baas_extrato(ctx=Depends(office_ctx)):
+    _baas_pode_ver(ctx)
+    q = {"office_id": ctx["office_id"]} if ctx["role"] == "proprietario" else {"office_id": ctx["office_id"], "tipo": "COBRANCA"}
+    rows = await db.baas_transacoes.find(q, {"_id": 0, "office_id": 0}).sort("em", DESCENDING).limit(200).to_list(200)
+    return [{**r, "em": _aware(r["em"]).isoformat()} for r in rows]
+
+
+@api.post("/baas/webhooks")
+async def baas_webhook(req: Request):
+    """Eventos das subcontas (aprovação, cobranças, transferências): token conferido e cada evento processado uma vez."""
+    tok = os.environ.get("ASAAS_WEBHOOK_TOKEN") or ""
+    if not tok or not _hmac.compare_digest(req.headers.get("asaas-access-token") or "", tok):
+        raise HTTPException(status_code=401, detail="token")
+    try:
+        p = await req.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="json")
+    eid, ev = p.get("id"), str(p.get("event") or "")
+    if eid and await db.baas_eventos.find_one({"event_id": eid}, {"_id": 1}):
+        return {"received": True, "duplicate": True}
+    pay, tr, acc = p.get("payment") or {}, p.get("transfer") or {}, p.get("accountStatus") or {}
+    if pay.get("id"):
+        await db.baas_transacoes.update_one({"asaas_id": pay["id"]}, {"$set": {"status": pay.get("status"), "atualizado_em": now_utc()}})
+    elif tr.get("id"):
+        await db.baas_transacoes.update_one({"asaas_id": tr["id"]}, {"$set": {"status": tr.get("status"), "atualizado_em": now_utc()}})
+    if ev.startswith("ACCOUNT_STATUS_") and acc.get("id"):
+        upd = {"atualizado_em": now_utc()}
+        if ev.startswith("ACCOUNT_STATUS_GENERAL_APPROVAL_"):
+            upd["status"] = "APPROVED" if ev.endswith("_APPROVED") else "REJECTED"
+        await db.baas_contas.update_one({"asaas_id": acc["id"]}, {"$set": upd})
+    if eid:  # registrado só depois de processar: se algo falhar, o Asaas reenvia e o evento é tratado de novo
+        with suppress(Exception):
+            await db.baas_eventos.insert_one({"event_id": eid, "evento": ev, "em": now_utc()})
+    return {"received": True}
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)
