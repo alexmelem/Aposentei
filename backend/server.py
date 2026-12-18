@@ -27252,11 +27252,26 @@ async def caso_periodos_regra(caso_id: str, b: RegraEscolhaIn, user=Depends(get_
     return await caso_periodos(caso_id, user)
 
 
+def _data_real(v: str) -> str:
+    if v:
+        try:
+            date.fromisoformat(v)
+        except ValueError:
+            raise ValueError("data inexistente")
+    return v
+
+
 class DependentePensaoIn(BaseModel):
+    did: str = Field(default_factory=lambda: uuid.uuid4().hex[:10], pattern=r"^[a-z0-9]{4,20}$")  # chave estável para marcar os documentos da pessoa
     nome: str = Field("", max_length=120)
     parentesco: str = Field("conjuge", pattern=r"^(conjuge|filho|filho_invalido|pais|irmao)$")
     nascimento: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
     uniao_anos: float = Field(0, ge=0, le=90)  # só cônjuge ou companheiro
+
+    @field_validator("nascimento")
+    @classmethod
+    def _nasc_ok(cls, v):
+        return _data_real(v)
 
 
 class PensaoIn(BaseModel):
@@ -27268,6 +27283,11 @@ class PensaoIn(BaseModel):
     acidente_trabalho: bool = False
     dependentes: List[DependentePensaoIn] = Field(default_factory=list, max_length=12)
 
+    @field_validator("obito")
+    @classmethod
+    def _obito_ok(cls, v):
+        return _data_real(v)
+
 
 @api.put("/casos/{caso_id}/periodos/pensao")
 async def caso_periodos_pensao(caso_id: str, b: PensaoIn, user=Depends(get_user)):
@@ -27278,7 +27298,62 @@ async def caso_periodos_pensao(caso_id: str, b: PensaoIn, user=Depends(get_user)
             raise HTTPException(status_code=422, detail={"codigo": "PM-01", "texto": "A data do óbito não pode ser futura."})
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"pensao": b.model_dump(), "updated_at": now_utc()},
                                                                                     "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    await _pensao_agenda(dc, b.model_dump(), user)
     return await caso_periodos(caso_id, user)
+
+
+async def _pensao_agenda(dc: dict, pn: dict, user: dict):
+    """Fim dos 90 dias do óbito (e dos 180 dias, com filho menor de 16) entra no calendário do escritório; o escritório recebe e-mail 7 e 2 dias antes.
+    Só mexe quando a data muda: o lembrete apagado no calendário não volta sozinho."""
+    if not dc.get("office_id"):
+        return
+    hoje = datetime.now(TZ).date()
+    ob = date.fromisoformat(pn["obito"]) if pn.get("ativo") and pn.get("obito") else None
+    menor16 = bool(ob) and any((x.get("parentesco") in ("filho", "filho_invalido", "irmao")) and x.get("nascimento") and
+                               (ob - date.fromisoformat(x["nascimento"])).days < 16 * 365.25 for x in pn.get("dependentes") or [])
+    cs_ = await db.office_cases.find_one({"case_id": dc["caso_id"], "office_id": dc["office_id"]}, {"_id": 0, "client_id": 1, "title": 1}) or {}
+    cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": cs_.get("client_id")}, {"_id": 0, "name": 1}) if cs_.get("client_id") else None
+    nome = (cl or {}).get("name") or cs_.get("title") or "cliente"
+    for dias, ok in ((90, bool(ob)), (180, menor16)):
+        ref = f"pensao{dias}:{dc['caso_id']}"
+        data = (ob + timedelta(days=dias)).isoformat() if ok else ""
+        if not data or data < hoje.isoformat():  # removido pelo sistema (sem removido_por): volta se a pensão voltar
+            await db.office_agenda.update_many({"office_id": dc["office_id"], "ref": ref, "removido_em": None}, {"$set": {"removido_em": now_utc()}})
+            continue
+        await db.office_agenda.update_many({"office_id": dc["office_id"], "ref": ref, "removido_em": None, "data": {"$ne": data}}, {"$set": {"removido_em": now_utc()}})  # data corrigida: sai a antiga
+        if await db.office_agenda.find_one({"office_id": dc["office_id"], "ref": ref, "data": data, "removido_em": None}, {"_id": 1}):
+            continue  # já está no calendário
+        if await db.office_agenda.find_one({"office_id": dc["office_id"], "ref": ref, "data": data, "removido_por": {"$nin": [None]}}, {"_id": 1}):
+            continue  # o usuário apagou este lembrete: não volta sozinho
+        ev = {"titulo": f"Fim dos {dias} dias da pensão · {nome}"[:120], "data": data, "hora": "09:00", "tipo": "prazo",
+              "obs": (f"Óbito em {ob.strftime('%d/%m/%Y')}. Pedido feito até esta data paga a pensão desde o óbito" + (" para filhos menores de 16 anos" if dias == 180 else "")
+                      + "; depois, só a partir do pedido (Lei 8.213/1991, art. 74). Criado pela Pensão por morte.")}
+        await db.office_agenda.update_one({"office_id": dc["office_id"], "ref": ref, "removido_em": None},
+                                          {"$set": {**ev, "client_id": cs_.get("client_id"), "duracao_min": 30, "responsavel": user["user_id"], "avisos_pensao": []},
+                                           "$setOnInsert": {"ag_id": f"ag_{uuid.uuid4().hex[:10]}", "status": "marcado", "por": user["user_id"], "criado_em": now_utc(), "local": None, "tipo_outro": None, "pessoa_nome": None}}, upsert=True)
+
+
+async def _pensao_aviso_prazo():
+    """E-mail ao responsável do escritório 7 e 2 dias antes do fim do prazo da pensão (uma vez em cada data)."""
+    hoje = datetime.now(TZ).date()
+    for faltam in (7, 2):
+        alvo = (hoje + timedelta(days=faltam)).isoformat()
+        async for a in db.office_agenda.find({"ref": {"$regex": "^pensao(90|180):"}, "data": alvo, "status": "marcado", "removido_em": None, "avisos_pensao": {"$ne": faltam}}, {"_id": 0}).limit(300):
+            u = await db.users.find_one({"user_id": a.get("responsavel")}, {"_id": 0, "email": 1, "name": 1}) or {}
+            if u.get("email"):
+                try:
+                    eid = await send_email(to=u["email"], subject=f"Prazo da pensão em {faltam} dias: {a['titulo']}",
+                                     html=f"<p>Olá{(', ' + _esc(u.get('name') or '')) if u.get('name') else ''}.</p><p><b>{_esc(a['titulo'])}</b> termina em "
+                                          f"<b>{'/'.join(reversed(a['data'].split('-')))}</b> (faltam {faltam} dias).</p><p>{_esc(a.get('obs') or '')}</p>"
+                                          "<p>Abra o app &gt; Tempo de contribuição &gt; Pensão por morte para conferir os documentos e fazer o pedido no Meu INSS.</p>")
+                except Exception as e:
+                    logger.warning("aviso prazo pensão falhou %s: %s", a.get("ag_id"), e)
+                    continue
+                if not eid:
+                    continue  # não saiu: tenta de novo na próxima volta
+                with suppress(Exception):
+                    await _notify(a["responsavel"], "Prazo da pensão chegando", f"{a['titulo']}: faltam {faltam} dias.", "info")
+            await db.office_agenda.update_one({"ag_id": a["ag_id"]}, {"$addToSet": {"avisos_pensao": faltam}})
 
 
 class IncapacidadeIn(BaseModel):
@@ -27632,8 +27707,8 @@ async def pensao_obito_ler(caso_id: str, doc_id: str, req: Request, user=Depends
         pn["aposentado"] = True; feito.append("instituidor aposentado (informe o valor da aposentadoria)")
     deps = list(pn.get("dependentes") or [])
     nomes = {(x.get("nome") or "").strip().lower() for x in deps}
-    novos = ([{"nome": str(lt["conjuge"])[:120], "parentesco": "conjuge", "nascimento": "", "uniao_anos": 0}] if lt.get("conjuge") else []) + \
-            [{"nome": str(f.get("nome"))[:120], "parentesco": "filho", "nascimento": "", "uniao_anos": 0} for f in (lt.get("filhos") or []) if isinstance(f, dict) and f.get("nome")]
+    novos = ([{"did": uuid.uuid4().hex[:10], "nome": str(lt["conjuge"])[:120], "parentesco": "conjuge", "nascimento": "", "uniao_anos": 0}] if lt.get("conjuge") else []) + \
+            [{"did": uuid.uuid4().hex[:10], "nome": str(f.get("nome"))[:120], "parentesco": "filho", "nascimento": "", "uniao_anos": 0} for f in (lt.get("filhos") or []) if isinstance(f, dict) and f.get("nome")]
     add = [x for x in novos if x["nome"].strip().lower() not in nomes][: max(0, 12 - len(deps))]
     if add:
         deps += add; feito.append(f"{len(add)} dependente(s) citado(s): complete o nascimento de cada um")
@@ -27645,6 +27720,7 @@ async def pensao_obito_ler(caso_id: str, doc_id: str, req: Request, user=Depends
     if lt.get("sexo") in ("F", "M") and not per.get("sexo"):
         sets["sexo"] = lt["sexo"]; feito.append("sexo do instituidor")
     await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": sets, "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    await _pensao_agenda(dc, pn, user)
     resumo = ("Certidão lida: " + "; ".join(feito) + ".") if feito else "Certidão lida: os dados já estavam preenchidos, nada mudou."
     col = db.office_client_docs if d.get("ofc") else db.documents
     await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_obito": lt, "leitura_obito_resumo": resumo[:600]}})
@@ -27671,15 +27747,19 @@ async def pensao_pedido(caso_id: str, user=Depends(get_user)):
     dc = await _caso_dono(caso_id, user)
     per = await _per_carregar(dc)
     pn = per.get("pensao") or {}
-    tem = {d["kind"] for d in await _pensao_docs(dc, list({v[0] for v in _PEN_DOC.values()}))}
-    item = lambda k: {"id": k, "kind": _PEN_DOC[k][0], "nome": _PEN_DOC[k][1], "como": _PEN_DOC[k][2], "ok": _PEN_DOC[k][0] in tem}
+    docs = await _pensao_docs(dc, list({v[0] for v in _PEN_DOC.values()}))
+    tem = {d["kind"] for d in docs}
+    marcados = {a for d in docs for a in d.get("pensao_alvos") or []}  # documento marcado para a pessoa certa
+    item = lambda k, quem="inst": {"id": k, "kind": _PEN_DOC[k][0], "nome": _PEN_DOC[k][1], "como": _PEN_DOC[k][2], "alvo": f"{quem}:{k}",
+                                   "ok": f"{quem}:{k}" in marcados or (k == "certidao_obito" and "certidao_obito" in tem)}
     ob = date.fromisoformat(pn["obito"]) if pn.get("obito") else None
     direito = _pensao_direito(pn.get("dependentes") or [], ob) if ob else [[x, ""] for x in pn.get("dependentes") or []]
     grupos = [{"titulo": f"Instituidor{(': ' + pn['nome']) if pn.get('nome') else ''}", "itens": [item("certidao_obito"), item("inst_doc"), item("inst_cnis")]}]
-    for x, motivo in direito:
+    for n_, (x, motivo) in enumerate(direito):
         par = x.get("parentesco") or "conjuge"
+        quem = _pensao_quem(x, n_)
         ks = ["dep_doc", "residencia"] + {"conjuge": ["casamento", "uniao"], "filho": ["nascimento"], "filho_invalido": ["nascimento", "laudo"], "pais": ["dependencia"], "irmao": ["nascimento", "dependencia"]}[par]
-        grupos.append({"titulo": f"{x.get('nome') or 'Dependente'} · {dict(PARENTESCO_PEN)[par]}", "aviso": motivo, "itens": [item(k) for k in ks]})
+        grupos.append({"titulo": f"{x.get('nome') or 'Dependente'} · {dict(PARENTESCO_PEN)[par]}", "aviso": motivo, "pessoa": quem, "parentesco": par, "itens": [item(k, quem) for k in ks]})
     prazo = ""
     if ob:
         lim90 = (ob + timedelta(days=90)).strftime("%d/%m/%Y")
@@ -27695,7 +27775,76 @@ async def pensao_pedido(caso_id: str, user=Depends(get_user)):
         {"t": "Acompanhe o pedido", "d": "Guarde o número do protocolo. Veja em “Consultar pedidos” e responda a qualquer exigência em até 30 dias."},
     ]
     falta = sum(1 for g in grupos for i in g["itens"] if not i["ok"])
-    return {"ativo": bool(pn.get("ativo")), "prazo": prazo, "passos": passos, "grupos": grupos, "faltam": falta}
+    lembrete = bool(dc.get("office_id")) and bool(await db.office_agenda.find_one({"office_id": dc["office_id"], "ref": f"pensao90:{caso_id}", "removido_em": None}, {"_id": 1}))
+    return {"ativo": bool(pn.get("ativo")), "prazo": prazo, "lembrete": lembrete, "passos": passos, "grupos": grupos, "faltam": falta}
+
+
+def _pensao_quem(x: dict, n: int) -> str:
+    """Chave estável do dependente para marcar os documentos dele (o nome; sem nome, a posição)."""
+    if x.get("did"):
+        return f"dep-{x['did']}"
+    return "dep-" + (re.sub(r"[^a-z0-9]+", "-", (x.get("nome") or "").strip().lower()).strip("-")[:40] or str(n))
+
+
+class PensaoMarcaIn(BaseModel):
+    doc_id: str = Field(..., max_length=80)
+    alvo: str = Field(..., pattern=r"^(inst|dep-[a-z0-9-]{1,40}):[a-z_]{2,20}$")
+
+
+@api.post("/casos/{caso_id}/pensao/pedido/marcar")
+async def pensao_pedido_marcar(caso_id: str, b: PensaoMarcaIn, user=Depends(get_user)):
+    """Marca o documento enviado na lista do pedido para a pessoa certa (instituidor ou um dependente)."""
+    dc = await _caso_dono(caso_id, user)
+    d = next((x for x in await _pensao_docs(dc, list({v[0] for v in _PEN_DOC.values()})) if x["doc_id"] == b.doc_id), None)
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "PD-01", "texto": "Documento não encontrado neste caso."})
+    await (db.office_client_docs if d.get("ofc") else db.documents).update_one({"doc_id": b.doc_id}, {"$addToSet": {"pensao_alvos": b.alvo}})
+    return {"ok": True}
+
+
+NASC_PROMPT = ("Você lê uma certidão de nascimento brasileira (ou termo de guarda). Responda SOMENTE JSON: "
+               '{"nome":"","nascimento":"dd/mm/aaaa","pai":"","mae":""}. Deixe vazio o que não estiver legível. Não invente.')
+
+
+class PensaoNascIn(BaseModel):
+    pessoa: str = Field(..., pattern=r"^dep-[a-z0-9-]{1,40}$")
+
+
+@api.post("/casos/{caso_id}/pensao/nascimento/{doc_id}/ler")
+async def pensao_nascimento_ler(caso_id: str, doc_id: str, b: PensaoNascIn, req: Request, user=Depends(get_user)):
+    """Lê a certidão de nascimento (1 crédito de leitura; o mesmo arquivo não cobra de novo) e preenche o nascimento do dependente, se estiver vazio."""
+    dc = await _caso_dono(caso_id, user)
+    d = next((x for x in await _pensao_docs(dc, ["certidoes_familia"]) if x["doc_id"] == doc_id), None)
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "PN-01", "texto": "Certidão não encontrada neste caso."})
+    per = await _per_carregar(dc)
+    pn = per.get("pensao") or {}
+    deps = list(pn.get("dependentes") or [])
+    i = next((k for k, x in enumerate(deps) if _pensao_quem(x, k) == b.pessoa), None)
+    if i is None:
+        raise HTTPException(status_code=404, detail={"codigo": "PN-02", "texto": "Dependente não encontrado. Confira a lista de dependentes."})
+    lt = d.get("leitura_nasc")
+    if not lt:
+        cota = {"office_id": ((ctx := await office_ctx(req, user)).get("cobra_office_id") or ctx["office_id"])} if d.get("ofc") else {"user_id": user["user_id"]}
+        await _motor_limite_leitura(cota)
+        lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, NASC_PROMPT, "leitura_nasc") or {}
+        if not _iso_br(lt.get("nascimento") or ""):
+            raise HTTPException(status_code=422, detail={"codigo": "PN-03", "texto": "Não foi possível ler a data de nascimento. Envie uma foto mais nítida ou o PDF."})
+        await _cobrar_leitura_ia(cota, "pensao-nascimento", [(doc_id.encode(), "")])
+        await (db.office_client_docs if d.get("ofc") else db.documents).update_one({"doc_id": doc_id}, {"$set": {"leitura_nasc": lt}})
+    nb, x, feito = _iso_br(lt.get("nascimento") or ""), dict(deps[i]), []
+    if nb and not x.get("nascimento"):
+        x["nascimento"] = nb; feito.append(f"nascimento {lt['nascimento']}")
+    elif nb and x.get("nascimento") != nb:
+        feito.append(f"a certidão diz {lt['nascimento']}, diferente do informado (mantido o que foi digitado)")
+    if lt.get("nome") and not x.get("nome"):
+        x["nome"] = str(lt["nome"])[:120]; feito.append(f"nome {x['nome']}")
+    deps[i] = x
+    pn = {**pn, "dependentes": deps}
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"pensao": pn, "updated_at": now_utc()}})
+    await (db.office_client_docs if d.get("ofc") else db.documents).update_one({"doc_id": doc_id}, {"$addToSet": {"pensao_alvos": f"{b.pessoa}:nascimento"}})
+    await _pensao_agenda(dc, pn, user)
+    return {"resumo": ("Certidão de nascimento lida: " + "; ".join(feito) + ".") if feito else "Certidão lida: o nascimento já estava preenchido.", "periodos": await caso_periodos(caso_id, user)}
 
 
 PARENTESCO_PEN = [("conjuge", "Cônjuge ou companheiro(a)"), ("filho", "Filho(a)"), ("filho_invalido", "Filho(a) inválido ou com deficiência"), ("pais", "Pai ou mãe"), ("irmao", "Irmão(ã)")]
@@ -30395,6 +30544,8 @@ async def _crm_lembretes_loop():
             await _djen_aviso_3dias()
         with suppress(Exception):
             await _pericia_aviso_2dias()
+        with suppress(Exception):
+            await _pensao_aviso_prazo()
         with suppress(Exception):
             await _obrig_lembrar()
         with suppress(Exception):

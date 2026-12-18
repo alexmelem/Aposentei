@@ -975,3 +975,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 
 ## Dez/2026 — iter377
 - Pensão: leitura da certidão de óbito (POST /api/casos/{id}/pensao/obito/{doc_id}/ler, 1 crédito, preenche só o vazio); pedido no Meu INSS com passos, prazo 90/180 dias e documentos por dependente (GET /pensao/pedido); carta por e-mail (POST /pensao/enviar, link do PDF 30 dias, marca do escritório) e WhatsApp (POST /pensao/whatsapp). Componente PensaoExtras.tsx. Novos espaços na pasta do cliente: certidao_obito, certidoes_familia, uniao_estavel, dependencia.
+
+## Dez/2026 — iter378
+- Pensão: lembrete no Calendário do fim dos 90 dias (e 180 com filho menor de 16) — _pensao_agenda; e-mail ao responsável 7 e 2 dias antes (_pensao_aviso_prazo no loop). Lembrete apagado pelo usuário não volta na mesma data.
+- Documentos por pessoa: dependentes com id estável (did), itens do pedido com alvo inst:/dep-<did>:, POST /pensao/pedido/marcar.
+- Certidão de nascimento: POST /pensao/nascimento/{doc}/ler {pessoa} preenche o nascimento (1 crédito, cache).

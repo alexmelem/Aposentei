@@ -7,8 +7,8 @@ import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
 import { DocLampada } from "@/src/components/DocLampada";
 
 type Arq = { doc_id: string; arquivo: string; lido: boolean; resumo: string };
-type Item = { id: string; kind: string; nome: string; como: string; ok: boolean };
-type Pedido = { prazo: string; passos: { t: string; d: string }[]; grupos: { titulo: string; aviso?: string; itens: Item[] }[]; faltam: number };
+type Item = { id: string; kind: string; nome: string; como: string; ok: boolean; alvo: string };
+type Pedido = { prazo: string; lembrete?: boolean; passos: { t: string; d: string }[]; grupos: { titulo: string; aviso?: string; pessoa?: string; itens: Item[] }[]; faltam: number };
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return String(e?.message || "Não foi possível concluir."); } };
 
 /** Pensão por morte: ler a certidão de óbito, passo a passo do pedido no Meu INSS com os documentos de cada dependente, e carta ao dependente. */
@@ -20,7 +20,7 @@ export function PensaoExtras({ casoId, versao, onAplicado }: { casoId: string; v
   const [lendo, setLendo] = useState("");
   const [aviso, setAviso] = useState("");
   const [erro, setErro] = useState("");
-  const [onde, setOnde] = useState<"obito" | "carta">("obito");
+  const [onde, setOnde] = useState<"obito" | "pedido" | "carta">("obito");
   const [email, setEmail] = useState("");
   const [env, setEnv] = useState("");
   const carregar = useCallback(() => {
@@ -32,6 +32,20 @@ export function PensaoExtras({ casoId, versao, onAplicado }: { casoId: string; v
     setLendo(id); setErro(""); setAviso("");
     try { const r = await api<{ resumo: string; periodos: any }>(`${base}/obito/${encodeURIComponent(id)}/ler`, { method: "POST" }); setAviso(r.resumo); onAplicado(r.periodos); }
     catch (e) { setOnde("obito"); setErro(erroTxt(e)); } finally { setLendo(""); carregar(); }
+  };
+  const [lendoNasc, setLendoNasc] = useState("");
+  const [avisoPed, setAvisoPed] = useState({ t: "", quem: "" });
+  const docPessoa = async (docId: string | undefined, it: Item, pessoa?: string) => {  // marca para a pessoa certa; certidão de nascimento já é lida
+    setAvisoPed({ t: "", quem: "" }); setErro("");
+    if (!docId) { carregar(); return; }
+    try {
+      await api(`${base}/pedido/marcar`, { method: "POST", body: JSON.stringify({ doc_id: docId, alvo: it.alvo }) });
+      if (it.id === "nascimento" && pessoa) {
+        setLendoNasc(it.alvo);
+        const r = await api<{ resumo: string; periodos: any }>(`${base}/nascimento/${encodeURIComponent(docId)}/ler`, { method: "POST", body: JSON.stringify({ pessoa }) });
+        setAvisoPed({ t: r.resumo, quem: pessoa }); onAplicado(r.periodos);
+      }
+    } catch (e) { setOnde("pedido"); setErro(erroTxt(e)); } finally { setLendoNasc(""); carregar(); }
   };
   const enviar = async () => {
     const antes = env; setEnv("..."); setErro("");
@@ -76,24 +90,27 @@ export function PensaoExtras({ casoId, versao, onAplicado }: { casoId: string; v
       </Pressable>
       {verPed && ped ? (
         <View style={s.slot} testID="pen-pedido">
-          {ped.prazo ? <Text style={[s.p, s.prazo]} testID="pen-pedido-prazo">⏱ {ped.prazo}</Text> : <Text style={s.p}>Informe a data do óbito para ver o prazo do pedido.</Text>}
+          {ped.prazo ? <Text style={[s.p, s.prazo]} testID="pen-pedido-prazo">⏱ {ped.prazo}{ped.lembrete ? " O fim do prazo está no Calendário e o escritório recebe e-mail 7 e 2 dias antes." : ""}</Text> : <Text style={s.p}>Informe a data do óbito para ver o prazo do pedido.</Text>}
           {ped.passos.map((p, i) => (
             <View key={p.t} style={s.passo} testID={`pen-passo-${i}`}>
               <Text style={s.num}>{i + 1}</Text>
               <View style={{ flex: 1 }}><Text style={[s.p, { color: colors.onSurface, fontWeight: "800" }]}>{p.t}</Text><Text style={s.p}>{p.d}</Text></View>
             </View>
           ))}
+          {erro && onde === "pedido" ? <Text style={s.erro} testID="pen-erro">{erro}</Text> : null}
           {ped.grupos.map((g, gi) => (
             <View key={g.titulo + gi} style={s.grupo} testID={`pen-grupo-${gi}`}>
               <Text style={s.lab}>{g.titulo}</Text>
               {g.aviso ? <Text style={[s.p, { color: colors.error }]}>{g.aviso}</Text> : null}
+              {avisoPed.t && avisoPed.quem === g.pessoa ? <Text style={s.ok} testID="pen-pedido-aviso">{avisoPed.t}</Text> : null}
               {g.itens.map((it) => (
                 <View key={it.id} style={{ gap: 4 }} testID={`pen-doc-${gi}-${it.id}`}>
                   <View style={s.docLin}>
                     <MaterialCommunityIcons name={it.ok ? "check-circle" : "circle-outline"} size={18} color={it.ok ? colors.success : colors.warning} />
                     <View style={{ flex: 1 }}><Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{it.nome}</Text><Text style={s.p}>{it.como}</Text></View>
                   </View>
-                  {!it.ok ? <EnviarDoc kind={it.kind} caso={casoId} onSent={() => carregar()} testID={`pen-doc-enviar-${gi}-${it.id}`} /> : null}
+                  {!it.ok && it.id === "nascimento" ? <Text style={s.p}>Ao enviar, a certidão é lida e o nascimento entra sozinho (1 crédito de leitura).</Text> : null}
+                  {lendoNasc === it.alvo ? <ActivityIndicator color={colors.brandPrimary} /> : !it.ok ? <EnviarDoc kind={it.kind} caso={casoId} onSent={(r) => docPessoa(r?.doc_id, it, g.pessoa)} testID={`pen-doc-enviar-${gi}-${it.id}`} /> : null}
                 </View>
               ))}
             </View>

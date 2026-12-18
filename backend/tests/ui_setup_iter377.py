@@ -30,6 +30,7 @@ else:
     d = json.load(open(ST))
     db.casos_periodos.delete_many({"caso_id": d["caso"]})
     db.casos_salarios.delete_many({"caso_id": d["caso"]})
+    db.office_agenda.delete_many({"ref": {"$in": [f"pensao90:{d['caso']}", f"pensao180:{d['caso']}"]}})  # iter378: prazos da pensão no calendário
     db.office_cases.delete_one({"case_id": d["caso"]})
     n = db.office_client_docs.delete_many({"client_id": d["cli"]}).deleted_count
     db.office_clients.delete_one({"client_id": d["cli"], "name": {"$regex": "^TEST_i377ui"}})

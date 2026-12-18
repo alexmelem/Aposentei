@@ -1,0 +1,40 @@
+{
+  "summary": "Retest of the iter378 pensão fixes, backend and frontend at 390x844. Backend: 24/25 pass. Passing: re-saving with the same date keeps one reminder; a new date recreates it; the 180-day reminder is removed when no filho is under 16. A reminder removed by the system (ativo false or óbito cleared) comes back for the same date. A date the user deleted stays gone. Impossible dates return 422 (obito 2026-02-31, dependent nascimento 2015-02-30 and 2015-13-01). The did is stable across re-saves and a bad did returns 422. Person keys are dep-<did>, and marcar only marks that person. Reading the nascimento certidão with the AI filled 2019-03-15, created the 180-day reminder, used no credit the second time, gave the 'diferente' warning and returned PN-03 for a blank image. Reading the óbito certidão creates the 90-day reminder. _pensao_aviso_prazo() was called directly with TEST rows at hoje+7 and hoje+2: exactly 2 real emails went to delivered@resend.dev with non-empty email_ids and the subjects 'Prazo da pensão em 7/2 dias'. avisos_pensao became [7] and [2] and 2 notifications were created. A second run sent nothing. Rows already warned, deleted, or at hoje+5 were skipped. One new bug, confirmed by test: if the óbito is corrected to a date whose reminder the user deleted, _pensao_agenda hits 'continue' and the old reminder stays active with the wrong date. Frontend at 390px works end to end: the prazo text mentions the Calendário and the 7/2-day email. Uploading an RG in pen-doc-enviar-1-dep_doc marked only Ana (faltam went from 9 to 8; Pedro still pending). The nascimento item shows the credit text. Uploading a certidão to Pedro showed a spinner, then pen-pedido-aviso 'Certidão de nascimento lida: nascimento 15/03/2019.', and Pedro's line in per-pensao showed 15/03/2019 (faltam 7). No console errors. No deprecated Expo packages in the files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_pensao_agenda (PUT /api/casos/{id}/periodos/pensao, obito/nascimento ler)", "issue": "When the new prazo date was deleted by the user (removido_por set), the function hits 'continue' at server.py:27325 and does not remove the currently active row with the OLD date. Repro: óbito OB-1 gives an active row at OB+89. The user had earlier deleted the OB+90 reminder. Correcting the óbito to OB leaves the OB+89 reminder active, so the calendar shows the wrong deadline and the 7/2-day emails go out for the wrong date.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_pensao_aviso_prazo", "issue": "avisos_pensao is set even when send_email returns None (HTTP 4xx or 5xx from the email provider) or the responsável has no email, so a failed send is never retried (server.py:27342-27353)."},
+      {"endpoint": "DependentePensaoIn.did", "issue": "Dependents saved before the did change have no did. On the next PUT, default_factory gives them a new random did, so documents already marked with the old name-slug key (pensao_alvos 'dep-<slug>:...') are orphaned and show as missing again. A one-off migration, or matching on the slug as a fallback in pensao_pedido, would fix this."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PensaoExtras prazo text", "issue": "The text 'O fim do prazo já está no Calendário e o escritório recebe e-mail 7 e 2 dias antes.' is always appended. It is wrong for cases outside an office (no office_id means _pensao_agenda does nothing), when the user deleted the reminder, and when the 90-day date has already passed (no reminder is created). The backend should return a flag (e.g. agenda: {90: bool, 180: bool}) and the text should depend on it. Reference: frontend/src/components/PensaoExtras.tsx:93", "testID": "pen-pedido-prazo", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Tempo > Pensão > Pedido no Meu INSS", "issues": ["pen-pedido-aviso (the nascimento read result) is shown above all the groups, right after the 6 passos. A user who uploads in the last dependent's group (about 1000px lower) does not see the result without scrolling up. Show the aviso inside the group or item that was uploaded, or scroll to it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter378_pensao_prazo_docs_nasc.py", "/app/backend/tests/test_iter378_pensao_aviso.py", "/app/test_reports/pytest/pytest_iter378.xml"],
+  "action_items": [
+    "In _pensao_agenda, before the 'removido_por' continue (server.py:27325), mark any active row for this ref whose data != the new date as removed (removido_em, no removido_por). Then rerun test_apagado_pelo_usuario_continua_fora.",
+    "Make the 'já está no Calendário' sentence depend on whether a reminder actually exists (return a flag from GET /pensao/pedido); hide it for non-office cases.",
+    "Optional: do not add to avisos_pensao when send_email returns None, so a failed send is retried.",
+    "Optional: migrate legacy dependents without a did, or fall back to the slug key, so earlier marks are kept."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 30950 lines; the pensão block should be moved into its own module.",
+    "PeriodosContribuicao.tsx type Dep has no 'did' field. It works because the objects pass through unchanged, but add did?: string to the type."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter378_pensao_prazo_docs_nasc.py (dep-<did> keys, did stability, dependent nascimento 422, reactivation and design tests)", "/app/backend/tests/test_iter378_pensao_aviso.py (new: direct _pensao_aviso_prazo test)", "/app/backend/tests/ui_setup_iter377.py (clean now also deletes the case's pensao90/180 office_agenda rows)"],
+  "success_rate": {"backend": "96% (24/25)", "frontend": "100% (all requested UI checks passed)"},
+  "seed_data_creation": "Only TEST_ data, deleted by id afterwards: TEST_i378 client and cases, office_client_docs, agenda rows by ref, a TEST_u378av user with its notifications, TEST_of378av agenda rows, and the TEST_i377ui UI case with its docs and 2 agenda rows. No leftovers found.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0. test_iter378_pensao_aviso.py imports server and runs _pensao_aviso_prazo on a single event loop; it skips if real pensão reminders exist at hoje+7 or hoje+2, so it never emails real users. UI: run python ui_setup_iter377.py setup, then PUT pensao with an obito and deps, open /periodos?caso=<id> with localStorage inss_facil_token. Groups are gi 0 = inst and gi 1..n = deps. Upload with expect_file_chooser on pen-doc-enviar-<gi>-<item>-foto.",
+  "rca_of_issue": "Stale reminder: _pensao_agenda only replaces the active row through the upsert at the end. Both early 'continue' branches skip it, and the removido_por branch is reached when the active row has a DIFFERENT date. Fix: in that branch, update_many({ref, removido_em: None, data: {$ne: data}}) -> removido_em now."
+}
