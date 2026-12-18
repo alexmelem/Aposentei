@@ -1,0 +1,42 @@
+{
+  "summary": "Iter383. Tested 3 features. (1) CNIS button and collapsed CNIS notice on /espaco-servico/[slug]. (2) Monthly group PDF for the Empresa profile, backend and UI. (3) Visual pass at 390px and 1280px. Backend: 8/8 pytest pass. The PDF sums are correct for sede + TEST_ filial (notes 1.000,25; received 3.000,00; paid 425,50; open receivable 50,00; open payable 700,00; balance 2.574,50), and cancelled notes are left out. Permissions work: contabil 403 EG-01, apoio 403 EG-02, no auth 401, invalid ticket or wrong aud 401 EG-07, ?mes param works. Frontend: leitura-cnis shows 'Usar 1 crédito · análise com IA', or 'Usar o serviço · análise com IA' with an unlimited subscription. espaco-servico-cnis-aviso is collapsed ('Orientação'), opens and closes on tap, is 44px tall, and has the correct text. Non-CNIS services (guia-orientacao-defesa 'Usar 3 créditos', conferencia-retencao, mapa-auto-infracao) do not show the notice. On Empresa Início, empresa-visao-grupo opens the summary and empresa-grupo-pdf calls window.open with /api/office-grupo/pdf/{ticket}, which returns 200 application/pdf (84KB). Visuals: cards, doc cards and the lamp boxes have a border and light shadow. The h2 'Documentos que este serviço pede' has a bottom divider. The catalog shows 'Uso livre' (6 found at 390px), and 'Sem crédito' appears 0 times. No page errors and nothing broken or overlapping. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office-grupo/pdf/{ticket}", "issue": "The PDF uses the INSS footer from the generic template: 'A concessão do benefício compete ao INSS' and 'Sem vínculo com o INSS... Fontes oficiais: gov.br/inss'. This does not fit a company group financial report."},
+      {"endpoint": "GET /api/office-grupo/pdf/{ticket}", "issue": "Financial entries whose eid belongs to a removed filial are silently left out of every row and of the 'Total do grupo'. Consider a line such as 'Empresas removidas', or document this."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EmpresasGrupo.pdf()", "issue": "It calls window.open(u, '_blank') only after awaiting the POST. Safari/iOS popup blockers block this, and in headless Chromium no new tab was captured until window.open was stubbed. The existing util src/utils/abrirRelatorio.ts already opens the tab before the await to avoid this. Reference: /app/frontend/src/components/office/EmpresasGrupo.tsx:21-27", "testID": "empresa-grupo-pdf", "priority": "MEDIUM"},
+      {"component": "espaco-servico CNIS notice", "issue": "The notice also shows on 0-credit, engine-based services. Example: contabil guia-contribuicao-atraso shows '0 crédito(s) por uso' and catalog 'Uso livre', yet the notice says 'O crédito paga a análise com IA'. Contabil planejamento-empresario is the same. Reference: /app/frontend/app/espaco-servico/[slug].tsx:107", "testID": "espaco-servico-cnis-aviso", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/espaco-servico/[slug]", "issues": ["The CNIS notice button is labelled with the generic 'Orientação'. A specific label such as 'Sobre o crédito' would show the user what it explains."]},
+      {"screen": "Serviços catalog (contabil, 1280px)", "issues": ["The 'Planejamento Previdenciário' and 'Pedido de Benefício do Funcionário' cards have no cost label. The backend returns 0 credits for simulacao-aposentadoria-trabalhador and requerimento-beneficio-trabalhador, so these should read 'Uso livre'."]},
+      {"screen": "Empresa Início > Visão do grupo (390px)", "issues": ["The table header 'Empresa (12/2026)' wraps onto 2 lines and company names are truncated ('TEST_i375 em…'). This is acceptable, but the month could move into the title."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter383_grupo_pdf.py", "/app/test_reports/pytest/iter383.xml"],
+  "action_items": [
+    "MEDIUM: EmpresasGrupo.tsx pdf(): use abrirRelatorio('/office/empresas/relatorio-link'), which opens the tab before the await, instead of window.open after the await. This avoids popup blocking and duplicated code.",
+    "LOW: show espaco-servico-cnis-aviso only when the service actually charges (pg.creditos > 0 or ilimitado), and avoid 'análise com IA' wording on engine-based services that cost 0.",
+    "LOW: add 'Uso livre' labels to contabil catalog cards whose cost is 0 (Planejamento Previdenciário and Pedido de Benefício do Funcionário).",
+    "LOW: use a group-appropriate footer in the group PDF (no INSS benefit disclaimer)."
+  ],
+  "critical_code_review_comments": [
+    "empresas_grupo_relatorio_pdf: an unauthenticated ticket endpoint with a 5-minute JWT and its own audience 'grupo_pdf'. Cross-audience tickets are rejected (tested).",
+    "The ticket stores only the office_id. A report opened after a filial is removed reflects the current list of companies, not the list at the time the link was made. This is fine.",
+    "server.py is 31k lines, well over the 700-line guideline. Ongoing tech debt."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter383_grupo_pdf.py (new)"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "~92% (all requested flows work; 1 medium popup-blocker risk, minor wording/label issues)"},
+  "seed_data_creation": "Used ui_setup_iter375.py setup and clean. Created: TEST_ filials, gestao_lanc, nfse_notas (nf_TEST_*), a TEST_ apoio user and invite, and a temporary subscription (plano TEST_i383) on the contabil TEST office. All of it was removed by id or by clean. Verified 0 leftovers.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter375.py setup, then pytest -n 0 tests/test_iter383_grupo_pdf.py, then clean. pypdf text wraps cells, so the test normalises whitespace. nfse_notas has a unique index on (office_id, referencia), so planted notes need a unique referencia. For the web group PDF, stub window.open to capture the URL. CNIS services with a 'Usar' button in contabil: leitura-cnis (1 credit). Most CNIS services are engine/tool-based (espaco-servico-na-ferramenta).",
+  "rca_of_issue": ""
+}

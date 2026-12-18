@@ -24448,6 +24448,59 @@ async def empresas_grupo_resumo(ctx=Depends(office_ctx)):
     return {"mes": ini.strftime("%m/%Y"), "itens": itens, "total_notas": sum(x["notas"] for x in itens), "total_faturado": round(sum(x["faturado"] for x in itens), 2)}
 
 
+@api.post("/office/empresas/relatorio-link")
+async def empresas_grupo_relatorio_link(mes: Optional[str] = None, ctx=Depends(office_ctx)):
+    """Link de 5 minutos para o PDF mensal do grupo (faturamento, contas e notas somados de todas as empresas)."""
+    _so_empresa_grupo(ctx)
+    ano, m = _mes_de(mes) if mes else (datetime.now(TZ).year, datetime.now(TZ).month)
+    t = jwt.encode({"o": ctx["office_id"], "m": f"{ano:04d}-{m:02d}", "aud": "grupo_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/office-grupo/pdf/{t}"}
+
+
+@api.get("/office-grupo/pdf/{ticket}")
+async def empresas_grupo_relatorio_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="grupo_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "EG-07", "texto": "Link vencido. Gere o relatório de novo."})
+    oid, mes = t["o"], t["m"]
+    off = await db.offices.find_one({"office_id": oid}, {"_id": 0}) or {}
+    emps = await _empresas_lista({"office": off, "office_id": oid})
+    ano, mm = int(mes[:4]), int(mes[5:7])
+    ini = datetime(ano, mm, 1, tzinfo=TZ)
+    fim = datetime(ano + (mm == 12), mm % 12 + 1, 1, tzinfo=TZ)
+    notas = await db.nfse_notas.aggregate([{"$match": {"office_id": oid, "criado_em": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}, "status": {"$nin": ["cancelada", "erro", "rejeitada"]}}},
+                                           {"$group": {"_id": "$cnpj", "n": {"$sum": 1}, "v": {"$sum": {"$ifNull": ["$valor", 0]}}}}]).to_list(100)
+    por_nf = {re.sub(r"\D", "", r["_id"] or ""): r for r in notas}
+    lancs = await db.gestao_lanc.find({"office_id": oid, "removido_em": None, "$or": [{"pago_em": {"$regex": f"^{mes}"}}, {"pago_em": None, "vencimento": {"$regex": f"^{mes}"}}]},
+                                      {"_id": 0, "eid": 1, "tipo": 1, "valor": 1, "pago_em": 1}).to_list(50000)
+    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    fmt = lambda c: f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}" if len(c) == 14 else (c or "—")
+    linhas, tot = [], dict(n=0, fat=0.0, rec=0.0, pag=0.0, arec=0.0, apag=0.0)
+    for e in emps:
+        c = re.sub(r"\D", "", e.get("cnpj") or "")
+        meus = [x for x in lancs if (x.get("eid") or "principal") == e["eid"]]
+        soma = lambda tipo, pago: sum(float(x.get("valor") or 0) for x in meus if x.get("tipo") == tipo and bool(x.get("pago_em")) == pago)
+        v = dict(n=int((por_nf.get(c) or {}).get("n", 0)) if c else 0, fat=float((por_nf.get(c) or {}).get("v", 0)) if c else 0.0,
+                 rec=soma("receber", True), pag=soma("pagar", True), arec=soma("receber", False), apag=soma("pagar", False))
+        for k in tot:
+            tot[k] += v[k]
+        linhas.append([f"{e['nome']} ({ {'matriz': 'Sede', 'filial': 'Filial', 'grupo': 'Grupo'}.get(e.get('tipo'), 'Sede') })", fmt(c), str(v["n"]), brl(v["fat"]), brl(v["rec"]), brl(v["pag"]), brl(v["arec"]), brl(v["apag"])])
+    linhas.append(["Total do grupo", "", str(tot["n"]), brl(tot["fat"]), brl(tot["rec"]), brl(tot["pag"]), brl(tot["arec"]), brl(tot["apag"])])
+    saldo = tot["rec"] - tot["pag"]
+    rel = {"titulo": "Relatório mensal do grupo", "empresarial": True, "subtitulo": f"{off.get('name') or ''} · {mes[5:7]}/{mes[:4]}",
+           "resumo": [{"rotulo": "Empresas no grupo", "valor": str(len(emps))}, {"rotulo": "Notas emitidas", "valor": str(tot["n"])},
+                      {"rotulo": "Faturado em notas", "valor": brl(tot["fat"])}, {"rotulo": "Recebido no mês", "valor": brl(tot["rec"])},
+                      {"rotulo": "Pago no mês", "valor": brl(tot["pag"])}, {"rotulo": "Saldo do mês (recebido − pago)", "valor": brl(saldo)},
+                      {"rotulo": "A receber em aberto (vence no mês)", "valor": brl(tot["arec"])}, {"rotulo": "A pagar em aberto (vence no mês)", "valor": brl(tot["apag"])}],
+           "ficha": [("Grupo", off.get("name") or "—"), ("Mês", f"{mes[5:7]}/{mes[:4]}"), ("Empresas", str(len(emps)))],
+           "tabela": {"titulo": "Por empresa", "colunas": ["Empresa", "CNPJ", "Notas", "Faturado", "Recebido", "Pago", "A receber", "A pagar"], "linhas": linhas},
+           "aviso": "Resumo gerencial do grupo gerado pelo Aposentei!. Notas pelo CNPJ emitente; contas pelo Financeiro de cada empresa (pagas no mês e em aberto com vencimento no mês)."
+                     + "".join(f" {e['nome']} está sem CNPJ: as notas dela não entram no faturamento." for e in emps if not e.get("cnpj"))}
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Grupo", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="relatorio-grupo-{mes}.pdf"'})
+
+
 @api.get("/office/integracoes/catalogo")
 async def integracoes_catalogo(ctx=Depends(office_ctx)):
     """Todos os serviços das integrações (Integra Contador, ACBr, Infosimples e eMensageria), um por cartão, com descrição curta e o custo."""

@@ -993,3 +993,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Aviso 20% de créditos por e-mail (_aviso_creditos_once no loop horário; 1x/mês; lembretes_enviados cred20:*).
 - Lâmpadas de crédito: glossário "Crédito" e "Leitura de documento"; CNIS PDF do Meu INSS lido pelo motor não cobra (_LEU_MOTOR, também no cache).
 - Rótulo "Sem crédito" → "Uso livre".
+
+## Dez/2026 — iter383
+- Botão de serviços com CNIS: "Usar N crédito · análise com IA" + lâmpada recolhida "O que o crédito paga?" (só quando cobra).
+- Relatório mensal do grupo (PDF): POST /api/office/empresas/relatorio-link → GET /api/office-grupo/pdf/{ticket} (notas, faturado, recebido, pago, a receber, a pagar por empresa + total). Botão em EmpresasGrupo (abrirRelatorio).
+- Visual: cartões/tabelas/lâmpadas com borda e leve sombra; cabeçalhos de seção com divisória.

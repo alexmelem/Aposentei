@@ -34,7 +34,7 @@ export function DocLampada({ kind, nome, testID }: { kind: string; nome?: string
 const s = StyleSheet.create({
   btn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, alignSelf: "flex-start" },
   btnT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
-  box: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  box: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3, borderLeftColor: colors.warning, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   p: { fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
   cred: { borderLeftWidth: 3, borderLeftColor: colors.warning, paddingLeft: spacing.xs },
   row: { flexDirection: "row", gap: spacing.xs, alignItems: "flex-start" },

@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 
 type Emp = { eid: string; nome: string; cnpj: string; tipo: string; principal?: boolean; notas?: number; faturado?: number };
 const TIPO: Record<string, string> = { matriz: "Sede", filial: "Filial", grupo: "Grupo econômico" };
@@ -17,6 +18,11 @@ export function EmpresasGrupo({ onTrocar }: { onTrocar?: () => void }) {
   const [verGrupo, setVerGrupo] = useState(false);
   const [erro, setErro] = useState("");
   const [conf, setConf] = useState("");  // remover pede um segundo toque
+  const [gerando, setGerando] = useState(false);
+  const pdf = async () => {  // relatório mensal do grupo: faturamento, contas e notas de todas as empresas
+    setGerando(true); setErro("");
+    setErro(await abrirRelatorio("/office/empresas/relatorio-link")); setGerando(false);
+  };
   const carregar = useCallback(() => {
     api<any>("/office/empresas").then(setD).catch(() => setD(null));
     api<any>("/office/empresas/resumo").then(setRes).catch(() => setRes(null));
@@ -73,6 +79,9 @@ export function EmpresasGrupo({ onTrocar }: { onTrocar?: () => void }) {
             </View>
           ))}
           <View style={[s.lin, { backgroundColor: colors.surfaceSecondary }]}><Text style={[s.sub, { flex: 1 }]}>Total do grupo</Text><Text style={s.sub}>{res.total_notas}</Text><Text style={[s.sub, s.v]}>{brl(res.total_faturado)}</Text><View style={s.rm} /></View>
+          <Pressable onPress={pdf} disabled={gerando} style={[s.prim, { margin: spacing.sm }]} testID="empresa-grupo-pdf" accessibilityRole="button">
+            {gerando ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.primT}>📄 Relatório mensal do grupo (PDF)</Text>}
+          </Pressable>
         </View>
       )) : null}
       {erro ? <Text style={[s.p, { color: colors.error }]} testID="empresa-erro">{erro}</Text> : null}
@@ -81,7 +90,7 @@ export function EmpresasGrupo({ onTrocar }: { onTrocar?: () => void }) {
 }
 
 const s = StyleSheet.create({
-  card: { maxWidth: 1100, width: "100%", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  card: { maxWidth: 1100, width: "100%", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   topo: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: 13, color: colors.muted, lineHeight: 18 },
@@ -96,7 +105,7 @@ const s = StyleSheet.create({
   in: { minHeight: 44, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.md, color: colors.onSurface, backgroundColor: colors.surface },
   prim: { minHeight: 44, justifyContent: "center", alignItems: "center", borderRadius: radius.md, backgroundColor: colors.brandPrimary },
   primT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onBrandPrimary },
-  tab: { borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
+  tab: { borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, overflow: "hidden", backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   lin: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44, paddingHorizontal: spacing.sm },
   v: { minWidth: 96, textAlign: "right", fontVariant: ["tabular-nums"] },
   rm: { width: 44, minHeight: 44, marginLeft: spacing.sm, alignItems: "center", justifyContent: "center" },

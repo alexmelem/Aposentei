@@ -162,7 +162,7 @@ const s = StyleSheet.create({
   sub: { fontSize: fontSize.sm, color: colors.muted, marginTop: 2 },
   secao: { marginTop: spacing.sm, paddingBottom: 4, borderBottomWidth: 2, borderBottomColor: colors.brandPrimary, fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase", letterSpacing: 0.5 },
   sub2: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
-  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   kpis: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   atalhos: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   atalho: { flexGrow: 1, flexBasis: 120, minHeight: 64, alignItems: "center", justifyContent: "center", gap: 4, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },

@@ -629,8 +629,8 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     nota = " ".join(x for x in ([r["aviso"]] if r.get("aviso") else []) + ([f"Base normativa: {'; '.join(r['base_legal'])}."] if r.get("base_legal") else []))
     nota = nota or "Estudo técnico-administrativo elaborado exclusivamente com base nos documentos apresentados, sem caráter de parecer jurídico nem substituição de advogado."
     story += [Spacer(1, 12), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 0.6, LINHA)], rowHeights=[6]),
-              Paragraph(f"<b>Nota legal e informativa:</b> {_e(nota)} A concessão do benefício compete ao INSS.", ST["nota"]),
-              Spacer(1, 4), _p("Plataforma privada de apoio administrativo • Sem vínculo com o INSS • Fontes oficiais: gov.br/inss", "s")]
+              Paragraph(f"<b>Nota legal e informativa:</b> {_e(nota)}" + ("" if r.get("empresarial") else " A concessão do benefício compete ao INSS."), ST["nota"]),
+              Spacer(1, 4), _p("Plataforma privada de apoio administrativo" + ("" if r.get("empresarial") else " • Sem vínculo com o INSS • Fontes oficiais: gov.br/inss"), "s")]
     ap = nome_marca == "Aposentei!"
     rodape = " • ".join(x for x in ("APOSENTEI! Inteligência Previdenciária & Legal Design" if ap else nome_marca, "{pag}", r.get("titulo") or faixa or "Relatório", cliente) if x)
     topo = {"logo": logo_png, "marca": "APOSENTEI! • LEGAL DESIGN & INTELIGÊNCIA PREVIDENCIÁRIA" if ap else nome_marca.upper(), "extra": extra,

@@ -132,7 +132,7 @@ const s = StyleSheet.create({
   sub: { fontSize: fontSize.sm, color: colors.muted, marginTop: -spacing.sm },
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.xs },
-  card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   cardH: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   label: { fontSize: fontSize.sm, color: colors.muted },
   saldo: { fontSize: 30, fontWeight: "800", color: colors.onSurface },

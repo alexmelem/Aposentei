@@ -69,6 +69,7 @@ export default function EspacoServico() {
     } finally { setBusy(false); }
   };
   const ex: Ex[] = feito || pg?.exigencias || [];
+  const temCnis = ex.some((d) => d.kind === "cnis");  // o crédito paga a análise com IA; a leitura do CNIS em PDF é de uso livre
   return (
     <View style={s.root}>
       <ScreenHeader title={feito ? "Serviço liberado" : "Usar serviço"} />
@@ -100,13 +101,14 @@ export default function EspacoServico() {
             {!feito ? <Pressable testID="espaco-servico-outro" onPress={() => setOutro(true)} style={s.link}><Text style={s.linkT}>{pg.ilimitado || pg.isento ? "Usar para outro caso (novo uso)" : "Usar para outro caso (novo crédito)"}</Text></Pressable> : null}
           </>) : (
             <Pressable testID="espaco-servico-usar" disabled={busy} onPress={usar} style={[s.btn, busy && { opacity: 0.6 }]} accessibilityRole="button">
-              <Text style={s.btnT}>{pg.isento || pg.ilimitado ? "Usar o serviço" : pg.teste_gratis ? "Usar grátis (teste)" : `Usar ${pg.creditos} crédito(s)`}</Text>
+              <Text style={s.btnT}>{pg.isento || pg.ilimitado ? (temCnis ? "Usar o serviço · análise com IA" : "Usar o serviço") : pg.teste_gratis ? "Usar grátis (teste)" : `Usar ${pg.creditos} crédito${pg.creditos > 1 ? "s" : ""}${temCnis ? " · análise com IA" : ""}`}</Text>
             </Pressable>
           )}
+          {temCnis && !pg.isento && pg.creditos > 0 ? <Dica t="O crédito paga a análise com IA (conferência dos vínculos, pendências e relatório). A leitura do CNIS em PDF baixado do Meu INSS é feita pelo motor do app e é de uso livre. Foto ou escaneado é lido por IA: 1 crédito de leitura por arquivo (o mesmo arquivo não cobra de novo)." rotulo="O que o crédito paga?" testID="espaco-servico-cnis-aviso" /> : null}
           {err ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-erro">{err}</Text> : null}
           {compraNoApp() && (err?.startsWith("Saldo") || err?.startsWith("Uso dos") || err?.startsWith("Os créditos") || pg?.bloqueado) ? <Pressable testID="espaco-servico-planos" onPress={() => router.push((err?.startsWith("Os créditos") ? "/escritorio" : "/planos") as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : err?.startsWith("Os créditos") ? "Comprar usos adicionais" : "Pagar a assinatura"}</Text></Pressable> : null}
           {ex.length ? (<>
-            <Text style={s.h2}>Documentos que este serviço pede</Text>
+            <Text style={s.h2} accessibilityRole="header">Documentos que este serviço pede</Text>
             {ex.map((d) => (
               <View key={d.kind} style={s.doc} testID={`espaco-exig-${d.kind}`}>
                 <MaterialCommunityIcons name="file-document-outline" size={24} color={colors.brandPrimary} />
@@ -161,15 +163,15 @@ export default function EspacoServico() {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 1800, alignSelf: "center" },
-  card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
+  card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 4, borderLeftColor: colors.brandPrimary, gap: spacing.xs, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   h1: { fontSize: 24, lineHeight: 30, fontWeight: "800", color: colors.onSurface },
-  h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
+  h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, paddingTop: spacing.sm, paddingBottom: spacing.xs, borderBottomWidth: 2, borderBottomColor: colors.divider },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   small: { fontSize: fontSize.sm, color: colors.muted },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   ok: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   okT: { fontSize: fontSize.base, fontWeight: "700", color: colors.success },
-  doc: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  doc: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 64, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   btn: { minHeight: 56, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },
   btnT: { fontSize: fontSize.base, fontWeight: "700", color: colors.onBrandPrimary },
   chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },

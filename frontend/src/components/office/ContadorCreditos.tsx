@@ -70,7 +70,7 @@ export function ContadorCreditos() {
 }
 
 const s = StyleSheet.create({
-  card: { maxWidth: 760, width: "100%", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  card: { maxWidth: 760, width: "100%", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   topo: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   h: { flex: 1, fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   comprar: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, borderRadius: 22, borderWidth: 1, borderColor: colors.brandPrimary },
@@ -85,7 +85,7 @@ const s = StyleSheet.create({
   sub: { fontSize: 13, fontWeight: "800", color: colors.onSurface },
   abrir: { minHeight: 44, justifyContent: "center" },
   abrirT: { fontSize: 13, fontWeight: "800", color: colors.brandPrimary },
-  tab: { borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
+  tab: { borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, overflow: "hidden", boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   lin: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 40, paddingHorizontal: spacing.sm, paddingVertical: 4 },
   c: { minWidth: 32, textAlign: "right", fontWeight: "800", color: colors.brandPrimary },
 });

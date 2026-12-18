@@ -37,7 +37,7 @@ export const cs = StyleSheet.create({
   count: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceTertiary },
   countOn: { backgroundColor: colors.accent },
   countT: { fontSize: 13, fontWeight: "800", color: colors.onSurface },
-  card: { gap: spacing.sm, padding: spacing.md + 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  card: { gap: spacing.sm, padding: spacing.md + 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   nome: { flex: 1, fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   tag: { paddingHorizontal: spacing.xs, paddingVertical: 4, borderRadius: 6, backgroundColor: colors.surfaceTertiary },

@@ -5,10 +5,10 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { termosTexto } from "@/src/utils/glossario";
 
 /** Orientação de apoio recolhida: só aparece quando a pessoa toca na lâmpada. Com `termos`, explica também os nomes técnicos (RMI, DIB, DII...). */
-export function Dica({ t = "", termos, testID }: { t?: string; termos?: string[]; testID?: string }) {
+export function Dica({ t = "", termos, testID, rotulo }: { t?: string; termos?: string[]; testID?: string; rotulo?: string }) {
   const [on, setOn] = useState(false);
   const gl = termos?.length ? termosTexto(termos) : "";
-  const rot = !t && termos?.length ? `O que é ${termos.slice(0, 3).join(", ")}${termos.length > 3 ? "..." : ""}?` : "Orientação";
+  const rot = rotulo ? rotulo : !t && termos?.length ? `O que é ${termos.slice(0, 3).join(", ")}${termos.length > 3 ? "..." : ""}?` : "Orientação";
   return (
     <View style={{ gap: 4, flexShrink: 1, maxWidth: "100%" }}>
       <Pressable onPress={() => setOn(!on)} style={s.btn} accessibilityRole="button" accessibilityLabel={rot} accessibilityState={{ expanded: on }} testID={testID}>
@@ -24,6 +24,6 @@ export function Dica({ t = "", termos, testID }: { t?: string; termos?: string[]
 const s = StyleSheet.create({
   btn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, alignSelf: "flex-start" },
   btnT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
-  t: { fontSize: fontSize.sm, lineHeight: 20, color: colors.onSurface, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary },
+  t: { fontSize: fontSize.sm, lineHeight: 20, color: colors.onSurface, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   gl: { borderLeftWidth: 3, borderLeftColor: colors.warning },
 });
