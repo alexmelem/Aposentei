@@ -19555,7 +19555,31 @@ async def office_uso(ctx=Depends(office_ctx)):
     pl = sub.get("plano") if sub.get("ilimitado") else None
     usados = await _cob.creditos_usados_mes(db, ctx.get("cobra_office_id") or ctx["office_id"])
     ia = sub.get("ia") or {}
-    return {"plano": pl, "limite": _cob.LIMITE_MES.get(pl or "", 0), "usados": usados, "extras": int(sub.get("usos_extras") or 0),
+    oid = ctx.get("cobra_office_id") or ctx["office_id"]
+    nomes = {it["slug"]: it["nome"] for it in _cob.CATALOGO["escritorio"] + _cob.CATALOGO["empresa"]}
+    custo_ = {"$cond": [{"$eq": ["$status", "debitado"]}, {"$ifNull": ["$creditos", 1]}, {"$ifNull": ["$custo_normal", 1]}]}
+    por = await db.consumos.aggregate([{"$match": {"office_id": oid, "status": {"$in": ["ilimitado", "ilimitado_extra", "debitado"]}, "at": {"$gte": _cob.inicio_mes()}}},
+                                       {"$group": {"_id": "$servico", "n": {"$sum": 1}, "c": {"$sum": custo_}}}, {"$sort": {"c": -1}}]).to_list(30)
+    por += [{"_id": f"extra:{r['_id']}", "n": r["n"], "c": r["n"]} for r in await db.credit_usos_extra.aggregate([
+        {"$match": {"office_id": oid, "em": {"$gte": _cob.inicio_mes()}}}, {"$group": {"_id": "$motivo", "n": {"$sum": 1}}}]).to_list(20)]
+    extra_debit = (await db.consumos.aggregate([{"$match": {"office_id": oid, "status": {"$in": ["ilimitado_extra", "debitado"]}, "at": {"$gte": _cob.inicio_mes()}}},
+                                                 {"$group": {"_id": None, "t": {"$sum": custo_}}}]).to_list(1) or [{"t": 0}])[0]["t"]
+    rot = lambda k: ("Leitura de documento por IA" if str(k).startswith("leitura:") else ("Nota ou declaração acima da franquia" if str(k).startswith("extra:") else None)
+                     or nomes.get(k) or str(k or "Outros").replace("-", " ").capitalize())
+    agrup: dict = {}
+    for r in por:
+        a = agrup.setdefault(rot(r["_id"]), {"servico": rot(r["_id"]), "vezes": 0, "creditos": 0})
+        a["vezes"] += r["n"]; a["creditos"] += r["c"]
+    custos = [{"servico": "Leitura de documento por IA (CNIS escaneado, PPP, laudos, certidões)", "creditos": "1 por arquivo (o mesmo arquivo não cobra de novo)"},
+              {"servico": "Relatórios, pareceres e cálculos com IA", "creditos": "conforme o serviço (aparece no botão antes de usar)"},
+              {"servico": "Integra Contador: consultas", "creditos": "1 a cada 20"}, {"servico": "Integra Contador: emissões (DAS, guias)", "creditos": "1 a cada 15"},
+              {"servico": "Integra Contador: declarações", "creditos": "1 a cada 12"}, {"servico": "Nota fiscal emitida (ACBr)", "creditos": "1 por nota acima da franquia"},
+              {"servico": "FGTS (Infosimples)", "creditos": "1 por consulta"}, {"servico": "Assinatura digital (Autentique)", "creditos": "1 por documento"},
+              {"servico": "CNIS em PDF do Meu INSS, cálculos de tempo e média", "creditos": "sem crédito"}]
+    lim_, ext_, pac_ = _cob.LIMITE_MES.get(pl or "", 0), int(sub.get("usos_extras") or 0), await _pacote_saldo(oid)
+    pac_us = await db.credit_usos_extra.count_documents({"office_id": oid, "em": {"$gte": _cob.inicio_mes()}})
+    return {"plano": pl, "limite": lim_, "usados": usados, "extras": ext_, "pacote": pac_, "pacote_usados": pac_us,
+            "usados_total": int(usados + extra_debit + pac_us), "restam": int(max(0, lim_ - usados) + ext_ + pac_), "por_servico": sorted(agrup.values(), key=lambda x: -x["creditos"])[:8], "custos": custos,
             "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
             "ia": {"ativa": bool(ia.get("ativa")), "restante": ia.get("restante"), "franquia": ia.get("franquia"), "preco": _cob.TAXAS["ia"][1]},
             "folha": {"ativa": bool((sub.get("folha") or {}).get("ativa")), "preco": _cob.TAXAS["folha"][1], "disponivel": ctx["office"]["kind"] in _cob.FOLHA_KINDS}}
@@ -24256,6 +24280,99 @@ class AcbrExecIn(BaseModel):
     confirmar: bool = False
 
 
+class EmpresaGrupoIn(BaseModel):
+    nome: str = Field(..., min_length=2, max_length=120)
+    cnpj: str = Field("", max_length=20)
+    tipo: str = Field("filial", pattern=r"^(matriz|filial|grupo)$")  # grupo = outra empresa do mesmo grupo econômico
+
+
+def _so_empresa_grupo(ctx):
+    if ctx["office"].get("kind") != "empresa":
+        raise HTTPException(status_code=403, detail={"codigo": "EG-01", "texto": "Disponível no perfil Empresa."})
+    if ctx.get("role") == "apoio":
+        raise HTTPException(status_code=403, detail={"codigo": "EG-02", "texto": "Seu acesso não permite gerenciar as empresas."})
+
+
+async def _empresas_lista(ctx) -> list:
+    """Empresa principal (o próprio espaço) + filiais e empresas do grupo cadastradas."""
+    off = ctx["office"]
+    prin = {"eid": "principal", "nome": off.get("name") or "Empresa principal", "cnpj": off.get("cnpj") or "", "tipo": "matriz", "principal": True}
+    outras = await db.office_empresas.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).sort("criado_em", 1).to_list(50)
+    return [prin, *outras]
+
+
+@api.get("/office/empresas")
+async def empresas_grupo(ctx=Depends(office_ctx)):
+    """Perfil Empresa: a empresa ativa (todo o controle é dela) e as outras do grupo (sede e filiais ou grupo econômico), para troca rápida."""
+    _so_empresa_grupo(ctx)
+    lst = await _empresas_lista(ctx)
+    ativa = (await db.office_prefs.find_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"]}, {"_id": 0, "empresa_ativa": 1}) or {}).get("empresa_ativa") or "principal"
+    if ativa not in {e["eid"] for e in lst}:
+        ativa = "principal"
+    return {"ativa": ativa, "empresas": lst}
+
+
+@api.post("/office/empresas")
+async def empresas_grupo_incluir(b: EmpresaGrupoIn, ctx=Depends(office_ctx)):
+    _so_empresa_grupo(ctx)
+    cnpj = re.sub(r"\D", "", b.cnpj)
+    def _cnpj_ok(c: str) -> bool:
+        if len(c) != 14 or len(set(c)) == 1:
+            return False
+        for n in (12, 13):
+            pes = ([5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] if n == 12 else [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])
+            r = sum(int(c[i]) * pes[i] for i in range(n)) % 11
+            if int(c[n]) != (0 if r < 2 else 11 - r):
+                return False
+        return True
+    if cnpj and not _cnpj_ok(cnpj):
+        raise HTTPException(status_code=422, detail={"codigo": "EG-03", "texto": "CNPJ inválido. Confira os 14 números."})
+    lst = await _empresas_lista(ctx)
+    if len(lst) >= 30:
+        raise HTTPException(status_code=422, detail={"codigo": "EG-04", "texto": "Limite de 30 empresas no grupo."})
+    if cnpj and any(re.sub(r"\D", "", e.get("cnpj") or "") == cnpj for e in lst):
+        raise HTTPException(status_code=409, detail={"codigo": "EG-05", "texto": "Esta empresa já está no grupo."})
+    doc = {"eid": f"em_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "nome": b.nome.strip(), "cnpj": cnpj, "tipo": b.tipo, "criado_em": now_utc(), "removido_em": None}
+    await db.office_empresas.insert_one(dict(doc))
+    return await empresas_grupo(ctx)
+
+
+@api.delete("/office/empresas/{eid}")
+async def empresas_grupo_remover(eid: str, ctx=Depends(office_ctx)):
+    _so_empresa_grupo(ctx)
+    r = await db.office_empresas.update_one({"office_id": ctx["office_id"], "eid": eid, "removido_em": None}, {"$set": {"removido_em": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail={"codigo": "EG-06", "texto": "Empresa não encontrada."})
+    await db.office_prefs.update_many({"office_id": ctx["office_id"], "empresa_ativa": eid}, {"$set": {"empresa_ativa": "principal", "em": now_utc()}})
+    return await empresas_grupo(ctx)
+
+
+class EmpresaAtivaIn(BaseModel):
+    eid: str = Field(..., max_length=20)
+
+
+@api.put("/office/empresas/ativa")
+async def empresas_grupo_ativa(b: EmpresaAtivaIn, ctx=Depends(office_ctx)):
+    _so_empresa_grupo(ctx)
+    if b.eid not in {e["eid"] for e in await _empresas_lista(ctx)}:
+        raise HTTPException(status_code=404, detail={"codigo": "EG-06", "texto": "Empresa não encontrada."})
+    await db.office_prefs.update_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"]}, {"$set": {"empresa_ativa": b.eid, "em": now_utc()}}, upsert=True)
+    return await empresas_grupo(ctx)
+
+
+@api.get("/office/empresas/resumo")
+async def empresas_grupo_resumo(ctx=Depends(office_ctx)):
+    """Visão somada do grupo no mês: notas de serviço emitidas e valor por empresa (pelo CNPJ emitente), com o total."""
+    _so_empresa_grupo(ctx)
+    ini = _cob.inicio_mes()
+    rows = await db.nfse_notas.aggregate([{"$match": {"office_id": ctx["office_id"], "criado_em": {"$gte": ini}, "status": {"$nin": ["cancelada", "erro", "rejeitada"]}}},
+                                          {"$group": {"_id": "$cnpj", "n": {"$sum": 1}, "v": {"$sum": {"$ifNull": ["$valor", 0]}}}}]).to_list(100)
+    por = {re.sub(r"\D", "", r["_id"] or ""): r for r in rows}
+    itens = [{**e, "notas": (por.get(re.sub(r"\D", "", e.get("cnpj") or "")) or {}).get("n", 0), "faturado": round(float((por.get(re.sub(r"\D", "", e.get("cnpj") or "")) or {}).get("v", 0)), 2)}
+             for e in await _empresas_lista(ctx)]
+    return {"mes": ini.strftime("%m/%Y"), "itens": itens, "total_notas": sum(x["notas"] for x in itens), "total_faturado": round(sum(x["faturado"] for x in itens), 2)}
+
+
 @api.get("/office/integracoes/catalogo")
 async def integracoes_catalogo(ctx=Depends(office_ctx)):
     """Todos os serviços das integrações (Integra Contador, ACBr, Infosimples e eMensageria), um por cartão, com descrição curta e o custo."""
@@ -24563,11 +24680,26 @@ class LancIn(BaseModel):
     pago: bool = False
 
 
+async def _eid_ativa(ctx: dict) -> str:
+    """Perfil Empresa: a empresa ativa do usuário (sede, filial ou empresa do grupo); os lançamentos do Financeiro são dela."""
+    if (ctx.get("office") or {}).get("kind") != "empresa":
+        return "principal"
+    p = await db.office_prefs.find_one({"office_id": ctx["office_id"], "user_id": ctx.get("user_id")}, {"_id": 0, "empresa_ativa": 1}) or {}
+    e = p.get("empresa_ativa") or "principal"
+    if e != "principal" and not await db.office_empresas.find_one({"office_id": ctx["office_id"], "eid": e, "removido_em": None}, {"_id": 1}):
+        return "principal"  # empresa removida: volta para a sede
+    return e
+
+
+def _eid_q(eid: str) -> dict:
+    return {"eid": {"$in": [None, "principal"]}} if eid == "principal" else {"eid": eid}
+
+
 async def _gest_lanc(ctx: dict, b: LancIn, origem: str = "manual", extra: Optional[dict] = None) -> str:
     if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
     lid = f"lc_{uuid.uuid4().hex[:12]}"
-    await db.gestao_lanc.insert_one({"lanc_id": lid, "office_id": ctx["office_id"], **b.model_dump(exclude={"pago", "vencimento"}), "vencimento": b.vencimento.isoformat(),
+    await db.gestao_lanc.insert_one({"lanc_id": lid, "office_id": ctx["office_id"], "eid": await _eid_ativa(ctx), **b.model_dump(exclude={"pago", "vencimento"}), "vencimento": b.vencimento.isoformat(),
                                      "pago_em": datetime.now(TZ).date().isoformat() if b.pago else None, "origem": origem, "por": ctx.get("user_id"), "criado_em": now_utc(),
                                      "removido_em": None, "avisos": [], **(extra or {})})
     return lid
@@ -24580,7 +24712,7 @@ async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, c
     ano, m = _mes_de(mes) if mes else (datetime.now(TZ).year, datetime.now(TZ).month)
     ini, fim = f"{ano}-{m:02d}-01", f"{ano}-{m:02d}-31"
     hoje = datetime.now(TZ).date().isoformat()
-    q = {"office_id": ctx["office_id"], "removido_em": None, **({"client_id": client_id} if client_id else {})}
+    q = {"office_id": ctx["office_id"], "removido_em": None, **_eid_q(await _eid_ativa(ctx)), **({"client_id": client_id} if client_id else {})}
     rows = await db.gestao_lanc.find({**q, "$or": [{"vencimento": {"$gte": ini, "$lte": fim}}, {"pago_em": {"$gte": ini, "$lte": fim}}, {"pago_em": None, "vencimento": {"$lt": ini}}]}, {"_id": 0}).sort("vencimento", 1).to_list(2000)
     clis = {c["client_id"]: c["name"] async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": [r["client_id"] for r in rows if r.get("client_id")]}}), {"_id": 0, "client_id": 1, "name": 1})}
     out = [{**{k: r.get(k) for k in ("lanc_id", "tipo", "descricao", "valor", "vencimento", "pago_em", "categoria", "client_id", "origem")}, "cliente_nome": clis.get(r.get("client_id")) or "",
@@ -24841,7 +24973,7 @@ async def gest_visao(ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     h = datetime.now(TZ).date()
     ini = h.replace(day=1).isoformat()
-    rows = await db.gestao_lanc.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "lanc_id": 1, "tipo": 1, "descricao": 1, "valor": 1, "vencimento": 1, "pago_em": 1, "criado_em": 1, "origem": 1}).to_list(20000)
+    rows = await db.gestao_lanc.find({"office_id": ctx["office_id"], "removido_em": None, **_eid_q(await _eid_ativa(ctx))}, {"_id": 0, "lanc_id": 1, "tipo": 1, "descricao": 1, "valor": 1, "vencimento": 1, "pago_em": 1, "criado_em": 1, "origem": 1}).to_list(20000)
     sinal = lambda r: r["valor"] if r["tipo"] == "receber" else -r["valor"]
     pagos = [r for r in rows if r.get("pago_em")]
     saldo = round(sum(sinal(r) for r in pagos), 2)

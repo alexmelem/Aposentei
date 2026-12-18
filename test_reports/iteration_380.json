@@ -1,0 +1,50 @@
+{
+  "summary": "Tested per-profile menus, Administrador area, removal of duplicate peças, the new home pages and the Empresa group (EmpresasGrupo plus /api/office/empresas*). Backend: 8/8 new pytest tests pass. They cover the EG-01 gate for contabil and advocacia, the 401, EG-03, EG-04 (limit 30), EG-05 and EG-06 errors, the ativa switch with persistence, delete falling back to principal, and the resumo sums per CNPJ against a planted nfse note. Frontend at 390px and 1280px: all requested flows work. Advocacia menu: Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, Administrador, Conta, Adicionais. Administrador subtabs: CRM, Financeiro, Equipe, Publicações. Contabilidade menu has no Tempo or Média, shows Fiscal once and has Administrador with no Publicações subtab. Empresa keeps the full list. MenuLateral on /(tabs) matches each profile, and menu-geral-CRM opens /escritorio?aba=CRM. Serviços previdenciários shows 26 cards: 'Petição Inicial' and 'Peça Judicial a partir do Recurso' are gone, and 'Peça judicial previdenciária' and 'Recurso judicial' each appear once. The home page atalhos all go to the right tab: Fiscal-integra and Fiscal-nfse select the matching fiscal service. The 6-month chart, the 4 sections and the KPIs render. Empresa group flow works end to end: include filial or grupo, duplicate and bad-CNPJ errors are shown, the chip switches the active company and it persists after reload, the group view shows the per-company table with a total, and removing the active company falls back to the Sede. contador-creditos is still visible in Serviços. Main gap: the 'empresa ativa' setting is only cosmetic. Nothing else in the app reads it.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/office/empresas/ativa", "issue": "empresa_ativa is saved in office_prefs but no other endpoint reads it: fiscal/NFS-e emission, EmpresaVisao, Gestão and resumo fiscal. The user asked for 'controle sempre da empresa que administra', but switching the active company changes only the label. Verified: after switching to TEST_Filial, 'Visão Geral' still shows the Sede name and data."},
+      {"endpoint": "POST /api/office/empresas", "issue": "The CNPJ is only checked for 14 digits; the check digits are not validated. '00000000000000' would be accepted."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EmpresasGrupo form", "issue": "empresa-salvar calls setNovo(null) before the API returns. When EG-03 or EG-05 comes back, the form is already closed and the typed name and CNPJ are lost, so the user has to reopen the form and type everything again.", "testID": "empresa-salvar", "priority": "LOW"},
+      {"component": "EmpresasGrupo remover", "issue": "The X button removes the company immediately with no confirmation, and it sits next to the value column, so it is easy to tap by accident.", "testID": "empresa-remover-<eid>", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Empresa ativa -> rest of app", "issue": "The active company does not scope EmpresaVisao, Fiscal or Financeiro. All of them keep using the main office (see the backend minor issue).", "affected_testIDs": ["empresa-chip-<eid>", "empresa-ativa"]}
+    ],
+    "design_issues": [
+      {"screen": "Home chart (office-grafico)", "issues": ["The Clientes bar and the '■ Clientes' legend use colors.brandTertiary, which is very light on a white background (contrast close to 1.2:1). The legend and bars are nearly invisible at 1280 and 390."]},
+      {"screen": "Escritório bottom bar 390px", "issues": ["The 'Administrador' label is cut to 'Administr…'. Consider a shorter label ('Admin') on mobile, as is already done for Tempo and Média."]},
+      {"screen": "Empresa home 1280", "issues": ["The EmpresasGrupo card is full width, but the EmpresaVisao below it is a narrow centered column (about 576px), so the two do not line up.", "In the resumo table at 390px, company names are cut to about 15 characters ('TEST_Filial Campi…').", "The CNPJ is shown raw (11222333000181) instead of formatted as 11.222.333/0001-81.", "The 'Incluir' and 'Visão somada' buttons wrap onto 2 rows at 390px and leave a large vertical gap."]},
+      {"screen": "Contabilidade home", "issues": ["The section title says 'RESUMO DO ESCRITÓRIO' and the KPIs say 'Casos em andamento' and 'Análises feitas', which are legal-office wording. Contabilidade should use its own labels (e.g. 'Resumo da contabilidade', 'Empresas clientes')."]},
+      {"screen": "Fiscal via home atalho", "issues": ["Gerar DAS and Emitir nota select the right service card, but the form for that service is below 8 cards. The user has to scroll, and the screen gives no hint that the click worked. Consider scrolling to the form automatically."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter380_empresas_grupo.py", "/app/test_reports/pytest/pytest_iter380.xml"],
+  "action_items": [
+    "Make 'empresa ativa' actually scope the app, or relabel it: use its CNPJ as the emitente in Fiscal/NFS-e/NF-e and in EmpresaVisao/Financeiro. At minimum, show the active company in the Fiscal header.",
+    "EmpresasGrupo: keep the form open until the POST succeeds, and add a confirmation before removing a company.",
+    "Raise the contrast of the chart's Clientes bar and legend (brandTertiary) in PainelInicio.",
+    "On mobile, shorten the 'Administrador' bottom-bar label to 'Admin'.",
+    "Use contabilidade wording on the contabil home (section title and KPIs).",
+    "Optional: the advocacia Financeiro subtab (Administrador > Financeiro) still shows FiscalResumo, NfeGuiada and AcbrConsole, which are already in the Fiscal tab. Fiscal content is repeated there.",
+    "Optional: MenuLateral picks the menu from user.perfil_inicial, but escritorio.tsx uses office.kind. A 'membro' invited to a contabil office gets the advocacia left menu, including Tempo and Média."
+  ],
+  "critical_code_review_comments": [
+    "server.py empresas_grupo_ativa only writes office_prefs.empresa_ativa. Nothing else reads it (grep 'empresa_ativa' finds only 2 lines).",
+    "escritorio.tsx:205 builds the Administrador area as one area with 4 subtabs. Publicações is correctly filtered to kind escritorio with role advogado or proprietario. Apoio loses Gestão. Correct.",
+    "catalogoUnificado.ts: acao-justica now has perfis [] and peca-judicial-recurso is contabil only. These are the intended removals.",
+    "escritorio.tsx is still 426 lines but has very long single lines (JSX over 400 characters), which makes it hard to maintain."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter380_empresas_grupo.py (new)", "/app/backend/tests/ui_setup_iter375.py (clean now also removes office_empresas and office_prefs)"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of requested flows work; the active-company scoping gap and several design issues are listed above"},
+  "seed_data_creation": "Used ui_setup_iter375.py setup to create the TEST_ contabil and empresa owners and their offices. Created office_empresas rows TEST_* and planted one nfse_notas row nf_TEST_* (deleted). All of it is cleaned: office_empresas and office_prefs were deleted by office_id, and setup clean was run. Nothing was changed on test_owner_desat.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: localStorage inss_facil_token = JSON.stringify(session_token). The advocacia token comes from POST /api/auth/login (test_owner_desat). Contábil and empresa use ui_setup_iter375.py setup/clean, with tokens in /tmp/iter375.json. Run pytest with -n 0. The MenuLateral only renders on / (tabs) at width >= 1024.",
+  "rca_of_issue": ""
+}

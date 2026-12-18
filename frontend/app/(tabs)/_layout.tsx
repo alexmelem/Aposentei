@@ -14,7 +14,7 @@ export default function TabsLayout() {
   return (
     <Tabs
       // computador: menu da esquerda com as áreas do app e as funções gerais (CRM, Calendário, Serviços, Clientes, Calculadoras)
-      tabBar={lado ? (p: any) => <MenuLateral {...p} prof={prof} cliente={cliente} /> : undefined}
+      tabBar={lado ? (p: any) => <MenuLateral {...p} prof={prof} cliente={cliente} perfil={(user as any)?.perfil_inicial} /> : undefined}
       screenOptions={{
         headerShown: false,
         tabBarPosition: lado ? "left" : "bottom",

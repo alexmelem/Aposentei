@@ -22,9 +22,9 @@ export const ATALHOS: Atalho[] = [
   { slug: "requerimento-beneficio-trabalhador", nome: "Pedido de Benefício do Funcionário", resumo: "Requerimento pronto para o funcionário.", familia: "beneficios_e_planejamento", perfis: ["contabil"] },
   { slug: "planejamento-empresario", nome: "Planejamento do Sócio", resumo: "Pró-labore e contribuição ideais para a aposentadoria do sócio.", familia: "beneficios_e_planejamento", perfis: ["escritorio", "contabil", "empresa"] },
   { slug: "guia-contribuicao-atraso", nome: "Contribuições em Atraso", resumo: "Guia calculada para não perder tempo de contribuição.", familia: "beneficios_e_planejamento", perfis: ["escritorio", "contabil"] },
-  { slug: "acao-justica", nome: "Petição Inicial", resumo: "Ação com base no CNIS e na carta de concessão.", familia: "pecas_judiciais", perfis: ["escritorio"] },
+  { slug: "acao-justica", nome: "Petição Inicial", resumo: "Ação com base no CNIS e na carta de concessão.", familia: "pecas_judiciais", perfis: [] },  // repetida: fica a "Peça judicial previdenciária"
   { slug: "peticao-revisao", nome: "Petição de Revisão", resumo: "Pedido judicial para aumentar o benefício.", familia: "pecas_judiciais", perfis: ["escritorio"] },
-  { slug: "peca-judicial-recurso", nome: "Peça Judicial a partir do Recurso", resumo: "Aproveita o recurso administrativo para a peça.", familia: "pecas_judiciais", perfis: ["escritorio", "contabil"] },
+  { slug: "peca-judicial-recurso", nome: "Peça Judicial a partir do Recurso", resumo: "Aproveita o recurso administrativo para a peça.", familia: "pecas_judiciais", perfis: ["contabil"] },  // no previdenciário fica o "Recurso judicial"
   { slug: "folha-pagamento", nome: "Folha de Pagamento", resumo: "Cadastro, cálculo e documentos da folha.", familia: "folha_e_fiscalizacao", perfis: ["contabil", "empresa"] },
   { slug: "conferencia-evento-folha", nome: "Conferência do eSocial", resumo: "Eventos da folha enviados e divergências.", familia: "folha_e_fiscalizacao", perfis: ["contabil", "empresa"] },
   { slug: "conferencia-retencao", nome: "Retenção de 11% sobre Serviços", resumo: "Conferência da retenção sobre serviços tomados.", familia: "folha_e_fiscalizacao", perfis: ["contabil", "empresa"] },

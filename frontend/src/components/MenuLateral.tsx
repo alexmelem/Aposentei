@@ -7,12 +7,17 @@ const GERAIS: [string, string, string][] = [["Clientes", "Clientes", "account-se
   ["Tempo", "Tempo de contribuição", "timer-sand"], ["Vínculos", "Média e rendimentos", "cash-multiple"], ["Fiscal", "Fiscal", "file-document-outline"], ["Agenda", "Calendário", "calendar-month-outline"], ["CRM", "CRM", "view-column-outline"], ["Gestão", "Financeiro", "finance"], ["Equipe", "Equipe", "account-group-outline"]];
 
 /** Menu da esquerda no computador: áreas do app + funções gerais, todos os perfis. */
-export function MenuLateral({ state, navigation, prof, cliente }: { state: any; navigation: any; prof: boolean; cliente?: boolean }) {
+// menu por perfil (como no escritório): advocacia e contabilidade juntam CRM, Financeiro e Equipe em Administrador; contabilidade não tem Tempo nem Média
+const geraisDo = (perfil?: string) => perfil === "empresa" ? GERAIS : [
+  ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !(perfil === "contabil" && (a === "Tempo" || a === "Vínculos"))),
+  ["CRM", "Administrador", "shield-account-outline"] as [string, string, string]];
+
+export function MenuLateral({ state, navigation, prof, cliente, perfil }: { state: any; navigation: any; prof: boolean; cliente?: boolean; perfil?: string }) {
   const ativa = state.routes[state.index]?.name;
   const areas = [
     // profissional: mesma ordem do escritório (Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais)
     ...ABAS.filter(([id]) => (prof && !cliente ? id === "index" : !(cliente && id === "meu-caso"))).map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),
-    ...(cliente ? [] : GERAIS.map(([aba, rotulo, icone]) => ({ id: `@${aba}`, rotulo, icone, testID: `menu-geral-${aba.replace("|", "-")}` }))),
+    ...(cliente ? [] : geraisDo(perfil).map(([aba, rotulo, icone]) => ({ id: `@${aba}`, rotulo, icone, testID: `menu-geral-${aba.replace("|", "-")}` }))),
     { id: "profile", rotulo: "Conta", icone: "account-outline", testID: "menu-profile" },
     ...(cliente ? [] : [{ id: "/adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "menu-adicionais", destaque: true }]),
   ];

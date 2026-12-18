@@ -39,7 +39,7 @@ else:
     d = json.load(open(ST))
     for k, v in d.items():
         oid = v["office_id"]
-        for c in ("office_cases", "office_clients", "office_members", "acesso_espaco_log", "subscriptions", "ic_vinculados"):
+        for c in ("office_cases", "office_clients", "office_members", "acesso_espaco_log", "subscriptions", "ic_vinculados", "office_empresas", "office_prefs"):
             db[c].delete_many({"office_id": oid})
         db.offices.delete_one({"office_id": oid, "name": {"$regex": "^TEST_i375"}})
         db.users.delete_one({"user_id": v["user_id"]})

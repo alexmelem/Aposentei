@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, spacing } from "@/src/theme";
@@ -7,6 +7,7 @@ import { atalhosDoPerfil, FAMILIAS_EXTRAS, type Atalho, type PerfilEspaco } from
 import { cs } from "./crm/estilo";
 import { CatalogoIntegracoes } from "./CatalogoIntegracoes";
 import { definirAlvo } from "@/src/utils/servicoAlvo";
+import { api } from "@/src/utils/api";
 
 const PERFIL: Record<string, PerfilAposentei> = { escritorio: "escritorio_advogado", contabil: "contador", empresa: "empresa" };
 // tipo de cada família de serviços (todos os perfis têm acesso a todos)
@@ -41,6 +42,29 @@ const PROPRIOS: ItemServico[] = [
   { slug: "int-agenda", nome: "Calendário e prazos", resumo: "Compromissos, perícias, audiências e prazos, com aviso ao cliente.", at: null, tipo: "adm", aba: "Agenda" },
   { slug: "caso-por-codigo", nome: "Abrir caso de cliente por código", resumo: "Recebe o caso que o cliente compartilhou pelo app.", at: null, rota: "/office-transferencia", tipo: "adm" },
 ];
+// cartão da trilha → serviço equivalente do catálogo de créditos
+const EQUIV: Record<string, string> = {
+  "ler-cnis-ppp": "leitura-cnis-ppp", "tempo-especial-e-ppp": "leitura-cnis-ppp", "leitura-cnis-e-vinculos": "leitura-cnis",
+  "restituicao-contribuicao-acima-do-teto": "restituicao-teto", "isencao-ir-e-restituicao-doenca-grave": "isencao-ir-doenca-grave",
+  "regras-transicao-e-vantajosidade": "simulacao-aposentadoria", "revisao-e-valores-nao-recebidos": "analise-revisao",
+  "conferencia-correcao-e-entrega": "conferencia-pagamento", "recurso-pericia-e-parecer": "recurso-indeferimento",
+  "declaracoes-e-documentos-caso": "procuracao", "acompanhamento-andamento-e-pedidos": "acompanhamento-caso",
+  "peca-administrativa-previdenciaria": "peca-judicial-recurso", "recurso-administrativo-previdenciario": "peca-judicial-recurso",
+  "peca-judicial-previdenciaria": "peca-judicial-recurso", "recurso-judicial-previdenciario": "peca-judicial-recurso", "parecer-exigencia-mob": "recurso-indeferimento",
+  "peca-administrativa-fiscal": "peca-judicial-recurso", "peca-judicial-fiscal": "peca-judicial-recurso",
+};
+// cartões cujo custo depende do uso: texto curto no lugar do número
+const CUSTO_TXT: Record<string, string> = {
+  "analise-documental": "⚡ 1 por arquivo lido", "assinatura-digital": "⚡ 1 por documento", "int-integra": "⚡ 1 a cada 20 consultas",
+  "consulta-situacao-fiscal": "⚡ 1 a cada 20 consultas", "consulta-debitos-e-parcelamentos": "⚡ 1 a cada 20 consultas", "consulta-declaracoes-e-obrigacoes": "⚡ 1 a cada 20 consultas",
+  "consulta-documentos-fiscais": "⚡ 1 a cada 20 consultas", "emissao-consulta-comprovantes-guias": "⚡ 1 a cada 15 emissões", "emissao-fiscal-e-guias": "⚡ 1 a cada 15 emissões",
+  "int-nfe": "⚡ 1 por nota acima da franquia", "int-nfse": "⚡ 1 por nota acima da franquia", "int-acbr": "⚡ só emissões", "int-fgts": "⚡ 1 por consulta",
+  "int-esocial": "Conferência sem crédito", "int-resumo-fiscal": "Sem crédito", "int-asaas": "Sem crédito", "guia-empresa": "Sem crédito",
+  "crm-clientes-e-casos": "Sem crédito", "rotina-administrativa-e-gestao": "Sem crédito", "atualizacao-periodica-dados-bases": "Sem crédito",
+  "conferencia-lancamentos-movimentacoes": "Sem crédito", "acompanhamento-protocolos-e-retornos": "Sem crédito",
+};
+const custoRot = (v: number | string | undefined, slug: string) => CUSTO_TXT[slug] ?? (v === undefined ? "" : v ? `⚡ ${v} crédito${Number(v) > 1 ? "s" : ""}` : "Sem crédito");
+
 export const perfilDoKind = (kind: string): PerfilAposentei => PERFIL[kind] || "escritorio_advogado";
 
 /** Catálogo de serviços igual em toda parte (aba Serviços do escritório e página inicial): Previdenciários, Contábeis e Administrativos, busca e carrossel por família. */
@@ -51,6 +75,14 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
   const [busca, setBusca] = useState("");
   const [tipo, setTipo] = useState<string>(tipoInicial && TIPOS.some((t) => t.id === tipoInicial) ? tipoInicial : "prev");
   const servicos = useMemo(() => listarServicosParaPerfil(perfil, busca), [perfil, busca]);
+  const [cred, setCred] = useState<Record<string, number | string>>({});  // créditos de cada serviço, mostrados no cartão
+  useEffect(() => {
+    api<{ itens: { slug: string; creditos: number }[] }>(`/catalogo?perfil=${kind === "empresa" ? "empresa" : "escritorio"}`)
+      .then((r) => {
+        const base: Record<string, number> = Object.fromEntries(r.itens.map((i) => [i.slug, i.creditos]));
+        setCred({ ...base, ...Object.fromEntries(Object.entries(EQUIV).filter(([, b]) => base[b] !== undefined).map(([a, b]) => [a, base[b]])) });
+      }).catch(() => {});
+  }, [kind]);
   const atalhos = useMemo(() => atalhosDoPerfil((["escritorio", "contabil", "empresa"].includes(kind) ? kind : "escritorio") as PerfilEspaco, busca), [kind, busca]);
   const t = busca.trim().toLowerCase();
   const familias = [
@@ -91,7 +123,10 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
                   style={({ pressed }) => [{ width: 260, minHeight: 150, padding: spacing.md, borderRadius: 12, borderWidth: 1.5, borderColor: destaque === sv.slug ? colors.brandPrimary : colors.border, backgroundColor: colors.surfaceSecondary, gap: 4 }, pressed && { opacity: 0.8 }]}>
                   <Text style={{ color: colors.onSurface, fontWeight: "800" }} numberOfLines={2}>{sv.nome}</Text>
                   <Text style={cs.p} numberOfLines={5}>{sv.resumo}</Text>
-                  <Text style={{ marginTop: "auto", color: colors.brandPrimary, fontWeight: "800" }}>Abrir ›</Text>
+                  <View style={{ marginTop: "auto", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs }}>
+                    {custoRot(cred[sv.slug], sv.slug) ? <Text style={{ flexShrink: 1, fontSize: 13, fontWeight: "800", color: custoRot(cred[sv.slug], sv.slug).startsWith("⚡") ? colors.onSurface : colors.success }} testID={`${p}-cred-${sv.slug}`}>{custoRot(cred[sv.slug], sv.slug)}</Text> : <View />}
+                    <Text style={{ color: colors.brandPrimary, fontWeight: "800" }}>Abrir ›</Text>
+                  </View>
                 </Pressable>
               ))}
             </ScrollView>

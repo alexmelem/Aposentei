@@ -20,7 +20,14 @@ function Secao({ t }: { t: string }) {
 }
 
 /** Início do escritório em seções: resumo geral (com relatório do panorama), pendências de hoje e amanhã e atualizações recentes. */
-export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda }: Props) {
+// atalhos do perfil na página inicial: [rótulo, ícone, aba, serviço fiscal]
+const ATALHOS: Record<string, [string, string, string, string?][]> = {
+  escritorio: [["Novo atendimento", "account-plus-outline", "Clientes"], ["Serviços", "toolbox-outline", "Serviços"], ["Tempo de contribuição", "timer-sand", "Tempo"], ["Calendário", "calendar-month-outline", "Agenda"], ["Administrador", "shield-account-outline", "CRM"]],
+  contabil: [["Nova empresa cliente", "domain-plus", "Clientes"], ["Gerar DAS", "barcode", "Fiscal", "integra"], ["Emitir nota", "file-document-edit-outline", "Fiscal", "nfse"], ["Calendário", "calendar-month-outline", "Agenda"], ["Administrador", "shield-account-outline", "CRM"]],
+};
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda, kind = "escritorio", onIr }: Props & { kind?: string; onIr?: (aba: string, fiscal?: string) => void }) {
   const [pend, setPend] = useState<{ hoje: Pend[]; amanha: Pend[]; semana?: Pend[] } | null>(null);
   const [erro, setErro] = useState("");
   const [gerando, setGerando] = useState(false);
@@ -29,7 +36,7 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
   const versoes = cases.reduce((t, c) => t + (Number(c.versions) || 0), 0);
   const kpis = [
     { k: "clientes", rot: "Clientes", n: clients.length, icon: "account-group-outline", onPress: onVerClientes },
-    { k: "casos", rot: "Casos em andamento", n: abertos, icon: "folder-account-outline", onPress: onVerClientes },
+    { k: "casos", rot: kind === "contabil" ? "Demandas em andamento" : "Casos em andamento", n: abertos, icon: "folder-account-outline", onPress: onVerClientes },
     { k: "analises", rot: "Análises feitas", n: versoes, icon: "check-decagram-outline", onPress: onVerClientes },
     { k: "pendencias", rot: "Pendências hoje", n: pend?.hoje.length ?? 0, icon: "calendar-alert", onPress: onVerAgenda },
   ];
@@ -38,6 +45,10 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
     ...clients.map((c) => ({ id: `p-${c.client_id}`, icon: "account-plus-outline", t: `Cliente cadastrado · ${c.name}`, s: c.contact || "sem contato", at: c.created_at })),
   ].sort((a, b) => String(b.at || "").localeCompare(String(a.at || ""))).slice(0, 5);
   const primeiro = (nome || "").trim().split(/\s+/)[0];
+  const hoje = new Date();
+  const meses = Array.from({ length: 6 }, (_, i) => { const d = new Date(hoje.getFullYear(), hoje.getMonth() - 5 + i, 1); return { k: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, rot: MESES[d.getMonth()] }; });
+  const porMes = meses.map((m) => ({ ...m, casos: cases.filter((c) => String(c.created_at || "").startsWith(m.k)).length, clientes: clients.filter((c) => String(c.created_at || "").startsWith(m.k)).length }));
+  const maxMes = Math.max(1, ...porMes.map((m) => Math.max(m.casos, m.clientes)));
   const relatorio = async () => {
     setGerando(true); setErro("");
     try {
@@ -66,6 +77,16 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
         <Text style={s.ola} testID="office-ola">Olá{primeiro ? `, ${primeiro}` : ""}</Text>
         <Text style={s.sub}>{escritorio || "Gestão previdenciária"}</Text>
       </View>
+      {onIr && ATALHOS[kind] ? (
+        <View style={s.atalhos} testID="office-atalhos">
+          {ATALHOS[kind].map(([rot, ic, aba, f]) => (
+            <Pressable key={rot} onPress={() => onIr(aba, f)} style={({ pressed }) => [s.atalho, pressed && { opacity: 0.8 }]} testID={`office-atalho-${aba}${f ? `-${f}` : ""}`} accessibilityRole="button">
+              <MaterialCommunityIcons name={ic as any} size={22} color={colors.brandPrimary} />
+              <Text style={s.atalhoT} numberOfLines={2}>{rot}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       <Secao t="Pendências de hoje e amanhã" />
       <View style={s.card} testID="office-pendencias">
         {!pend ? <ActivityIndicator color={colors.brandPrimary} /> : (
@@ -83,9 +104,9 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
             </View>
             <Text style={[s.urg, { color: x.urgencia === "alta" ? colors.error : x.urgencia === "media" ? colors.warning : colors.success }]}>{x.urgencia === "alta" ? "Urgente" : x.urgencia === "media" ? "Atenção" : "No prazo"}</Text>
           </Pressable>
-        )) : <Text style={s.iS}>Nenhum prazo, perícia ou audiência nos próximos 7 dias.</Text>}
+        )) : <Text style={s.iS}>{kind === "contabil" ? "Nenhum prazo ou vencimento nos próximos 7 dias." : "Nenhum prazo, perícia ou audiência nos próximos 7 dias."}</Text>}
       </View>
-      <Secao t="Resumo do escritório" />
+      <Secao t={kind === "contabil" ? "Resumo da contabilidade" : "Resumo do escritório"} />
       <View style={s.kpis}>
         {kpis.map((x) => (
           <Pressable key={x.k} testID={`office-kpi-${x.k}`} onPress={x.onPress} style={({ pressed }) => [s.kpi, pressed && { opacity: 0.8 }]} accessibilityRole="button" accessibilityLabel={`${x.rot}: ${x.n}`}>
@@ -94,6 +115,24 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
             <Text style={s.kN}>{x.n}</Text>
           </Pressable>
         ))}
+      </View>
+      <View style={s.card} testID="office-grafico">
+        <Text style={s.sub2}>Últimos 6 meses: novos clientes e {kind === "contabil" ? "demandas" : "casos"}</Text>
+        <View style={s.graf}>
+          {porMes.map((m) => (
+            <View key={m.k} style={s.gCol} testID={`office-grafico-${m.k}`} accessibilityLabel={`${m.rot}: ${m.clientes} clientes, ${m.casos} casos`}>
+              <View style={s.gBarras}>
+                <View style={[s.gBar, { height: `${(m.clientes / maxMes) * 100}%`, backgroundColor: colors.warning }]} />
+                <View style={[s.gBar, { height: `${(m.casos / maxMes) * 100}%`, backgroundColor: colors.brandPrimary }]} />
+              </View>
+              <Text style={s.iS}>{m.rot}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={{ flexDirection: "row", gap: spacing.md }}>
+          <Text style={s.iS}><Text style={{ color: colors.warning }}>■</Text> Clientes</Text>
+          <Text style={s.iS}><Text style={{ color: colors.brandPrimary }}>■</Text> {kind === "contabil" ? "Demandas" : "Casos"}</Text>
+        </View>
       </View>
       {podeRelatorio ? (
         <Pressable onPress={relatorio} disabled={gerando} style={s.relat} testID="office-panorama-relatorio" accessibilityRole="button">
@@ -125,6 +164,13 @@ const s = StyleSheet.create({
   sub2: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   kpis: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  atalhos: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  atalho: { flexGrow: 1, flexBasis: 120, minHeight: 64, alignItems: "center", justifyContent: "center", gap: 4, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
+  atalhoT: { fontSize: 13, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  graf: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, height: 120 },
+  gCol: { flex: 1, alignItems: "center", gap: 4, height: "100%" },
+  gBarras: { flex: 1, width: "100%", flexDirection: "row", alignItems: "flex-end", justifyContent: "center", gap: 3 },
+  gBar: { width: 12, minHeight: 2, borderTopLeftRadius: 3, borderTopRightRadius: 3 },
   kpi: { flexGrow: 1, flexBasis: 140, minWidth: 0, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: 2 },
   kRot: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "600" },
   kN: { fontSize: 22, fontWeight: "800", color: colors.brandPrimary },

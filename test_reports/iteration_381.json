@@ -1,0 +1,43 @@
+{
+  "summary": "Retest of the iter380 fixes. Backend: 12/13 pass (new test_iter381_empresa_ativa_fin.py 5/6, and test_iter380_empresas_grupo.py 8/8). FIX 1 works: a lançamento gets the eid of the active company. GET /gestao/visao and /gestao/financeiro filter by that company, and principal includes old rows that have no eid. In the UI at 390px, a Sede lançamento disappears after switching the chip to the Filial. A Filial lançamento shows only in the Filial, and switching back shows only the Sede's. The Financeiro tab is also scoped. FIX 2 works: EG-03 and EG-05 keep the form open with the typed name and CNPJ, and the form closes on success. FIX 3 works: the first tap shows 'Confirmar', the second removes the company, and the trash icon is 24px from the value column. FIX 4 works: the Clientes bar is rgb(138,90,0). FIX 5 works: advocacia and contábil mobile bars show 'Admin'. The contábil home shows 'RESUMO DA CONTABILIDADE' and 'Demandas em andamento'. The CNPJ shows as 11.222.333/0001-81. The backend rejects 11222333000182 and 11111111111111 with EG-03. Advocacia Administrador > Financeiro has no fiscal-resumo, nfe-guiada or acbr-console. Menus are unchanged: advocacia has Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, Admin, Conta, Adicionais, with subtabs CRM, Financeiro, Equipe, Publicações. Contábil has no Tempo or Média. The advocacia atalhos still render. NEW BUG (HIGH): removing the active company does not reset office_prefs.empresa_ativa. The API and UI then say Sede, but the Financeiro stays scoped to the deleted company, and new lançamentos are saved under its eid. Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "DELETE /api/office/empresas/{eid} + _eid_ativa (server.py:24340, 24682)", "issue": "Reproduced: set filial em_X as active, then DELETE it. The response says ativa='principal', but office_prefs.empresa_ativa is still em_X. _eid_ativa reads prefs without checking that the company still exists, so /gestao/visao and /gestao/financeiro show the deleted filial's rows while the UI says Sede. A new POST /gestao/lancamentos was saved with eid=em_X, so it is orphaned and invisible once prefs change. Other members who had em_X active have the same problem.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "bank reconciliation / PATCH /api/office/gestao/lancamentos (server.py:24740, 24765, 24822)", "issue": "Not scoped by eid. The 'abertos' match list and PATCH filter only by office_id, so an extrato imported while the Filial is active can match and settle the Sede's lançamentos."},
+      {"endpoint": "GET /api/office/gestao/visao", "issue": "'nome' is the office name. In the UI, the Visão Geral subtitle says 'TEST_i375 empresa · Dezembro' while the Filial is active and its numbers are shown. It should use the active company's name."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Remove the active company, then go to the Visão or Financeiro", "issue": "Caused by the backend bug above: the chip and 'Empresa ativa' show the Sede, but the numbers are the removed company's.", "affected_testIDs": ["empresa-remover-<eid>", "empresa-visao", "visao-ultimas"]}
+    ],
+    "design_issues": [
+      {"screen": "EmpresasGrupo group table (390px)", "issues": ["The header row has no 44px s.rm spacer, so 'Faturado' is right-aligned at x=344 while the values end at x=276.", "In the 'Confirmar' state, rm grows to 84px and shifts that row's Notas and Faturado columns 40px left of the other rows. Use a fixed 84px for every row, or overlay the confirm text."]},
+      {"screen": "Contábil home", "issues": ["The chart title 'Últimos 6 meses: novos clientes e casos' and the legend 'Casos' still use advocacia wording (KPI says 'Demandas').", "'Prazos dos próximos 7 dias' empty text mentions 'perícia ou audiência'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter381_empresa_ativa_fin.py", "/app/backend/tests/test_iter380_empresas_grupo.py", "/app/test_reports/pytest/pytest_iter381.xml"],
+  "action_items": [
+    "HIGH: in empresas_grupo_remover, run db.office_prefs.update_many({office_id, empresa_ativa: eid}, {$set: {empresa_ativa: 'principal'}}). Also make _eid_ativa check that the eid exists in office_empresas with removido_em None, or else return 'principal'. Rerun tests/test_iter381_empresa_ativa_fin.py::TestEscopo::test_remover_filial_volta_principal.",
+    "Decide what happens to a removed company's lançamentos (warn in the confirm, or move them to the Sede).",
+    "Scope bank reconciliation and the lançamento PATCH by _eid_q(_eid_ativa).",
+    "gest_visao: return the active company's name in 'nome'.",
+    "EmpresasGrupo: add the <View style={s.rm}/> spacer to the header row, and keep the column width the same in the Confirmar state.",
+    "Contábil wording: chart title and legend 'casos' -> 'demandas', and the 'perícia ou audiência' text."
+  ],
+  "critical_code_review_comments": [
+    "_eid_ativa trusts office_prefs without checking that the company exists (root cause of the HIGH bug).",
+    "Only the Financeiro list and visão are scoped. Conciliação, extrato match and PATCH are office-wide."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter381_empresa_ativa_fin.py (new)"],
+  "success_rate": {"backend": "92% (12/13)", "frontend": "95% (all requested fixes verified; 1 integration bug comes from the backend)"},
+  "seed_data_creation": "Used ui_setup_iter375.py setup/clean. All TEST_ empresas, lançamentos (by lanc_id) and prefs were removed. No TEST_i375 users or offices are left. test_owner_desat was only logged into.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter375.py setup, then pytest -n 0 tests/test_iter381_empresa_ativa_fin.py tests/test_iter380_empresas_grupo.py, then ... clean. Note that clean does NOT delete gestao_lanc, so delete lançamentos by lanc_id. The empresa profile has no Admin tab (its Financeiro is office-tab-Gestão). Advocacia and contábil use Admin > office-sub-Gestão. Section titles render uppercase (textTransform), so compare text case-insensitively.",
+  "rca_of_issue": "empresas_grupo() computes 'ativa' with a fallback to principal for the response only, and empresas_grupo_remover never updates office_prefs. _eid_ativa (used by _gest_lanc, gest_fin, gest_visao) returns the raw prefs value. Repro: POST a filial, PUT /ativa to it, DELETE it, then POST a lançamento: the db row has eid = the deleted eid."
+}

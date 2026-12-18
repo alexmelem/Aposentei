@@ -980,3 +980,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Pensão: lembrete no Calendário do fim dos 90 dias (e 180 com filho menor de 16) — _pensao_agenda; e-mail ao responsável 7 e 2 dias antes (_pensao_aviso_prazo no loop). Lembrete apagado pelo usuário não volta na mesma data.
 - Documentos por pessoa: dependentes com id estável (did), itens do pedido com alvo inst:/dep-<did>:, POST /pensao/pedido/marcar.
 - Certidão de nascimento: POST /pensao/nascimento/{doc}/ler {pessoa} preenche o nascimento (1 crédito, cache).
+
+## Dez/2026 — iter379–381
+- Contador de créditos (ContadorCreditos.tsx) em Serviços e Fiscal; /office/uso devolve usados_total, restam, por_servico, custos; selo de crédito em cada cartão de serviço.
+- Menu por perfil: advocacia e contabilidade com "Administrador" (CRM, Financeiro, Equipe, Publicações); contabilidade sem Tempo/Média; empresa igual. Peças repetidas (acao-justica, peca-judicial-recurso) fora do previdenciário.
+- Início: atalhos por perfil, gráfico de 6 meses. Empresa: EmpresasGrupo (sede/filiais/grupo, empresa ativa, visão somada) — /api/office/empresas*, Financeiro filtrado pela empresa ativa (gestao_lanc.eid).

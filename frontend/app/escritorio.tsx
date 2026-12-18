@@ -14,6 +14,8 @@ import { Segmentado } from "@/src/components/ui/Abas";
 import { BarraInferior } from "@/src/components/BarraInferior";
 import { TourEscritorio } from "@/src/components/office/TourEscritorio";
 import { CreditosPill } from "@/src/components/office/CreditosPill";
+import { ContadorCreditos } from "@/src/components/office/ContadorCreditos";
+import { EmpresasGrupo } from "@/src/components/office/EmpresasGrupo";
 import { CasosCliente } from "@/src/components/office/CasosCliente";
 import { FinanceiroAsaas } from "@/src/components/office/FinanceiroAsaas";
 import { CrmAutomacoes } from "@/src/components/office/crm/CrmAutomacoes";
@@ -63,12 +65,19 @@ type Aba = (typeof TABS)[number];
 const AREAS_TODOS: [string, string, Aba[]][] = [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]],
   ["Tempo de contribuição", "calculator-variant-outline", ["Tempo"]], ["Média e rendimentos", "cash-multiple", ["Vínculos"]], ["Fiscal", "file-document-outline", ["Fiscal"]],
   ["Calendário", "calendar-month-outline", ["Agenda"]], ["Publicações", "newspaper-variant-outline", ["Publicacoes"]], ["CRM", "view-column-outline", ["CRM"]], ["Financeiro", "finance", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]];
-const AREAS: Record<string, [string, string, Aba[]][]> = { escritorio: AREAS_TODOS, contabil: AREAS_TODOS, empresa: AREAS_TODOS };
+// dez/2026: menu por perfil. Advocacia: Administrador reúne CRM, Financeiro, Equipe e Publicações; Contabilidade: sem Tempo e Média; Empresa: mantém todas.
+const AREA_ADMIN: [string, string, Aba[]] = ["Administrador", "shield-account-outline", ["CRM", "Gestão", "Equipe", "Publicacoes"]];
+const BASE_ADV = AREAS_TODOS.filter(([n]) => !["Publicações", "CRM", "Financeiro", "Equipe", "Conta"].includes(n));
+const AREAS: Record<string, [string, string, Aba[]][]> = {
+  escritorio: [...BASE_ADV, AREA_ADMIN, AREAS_TODOS[AREAS_TODOS.length - 1]],
+  contabil: [...BASE_ADV.filter(([n]) => n !== "Tempo de contribuição" && n !== "Média e rendimentos"), AREA_ADMIN, AREAS_TODOS[AREAS_TODOS.length - 1]],
+  empresa: AREAS_TODOS,
+};
 const FISCAL_SERVICOS: [string, string, string, string][] = [["resumo", "Resumo fiscal", "chart-box-outline", "Notas emitidas, impostos do mês e pendências"], ["nfe", "Emitir NF-e", "file-document-edit-outline", "Nota de produto e cupom (NFC-e), com preencher igual à última"],
   ["nfse", "Notas e guias (NFS-e, DAS)", "receipt-text-outline", "Nota de serviço, cancelamento, DAS do Simples e guias"], ["esocial", "eSocial", "account-hard-hat-outline", "Eventos de folha, admissões, afastamentos e retornos"],
   ["fgts", "FGTS Digital", "bank-outline", "Guias do FGTS, conferência e prazos"], ["integra", "Integra Contador", "cloud-sync-outline", "Situação fiscal, DAS, parcelamentos, declarações e caixa postal da Receita"],
   ["acbr", "Consultas ACBr", "magnify", "CNPJ, CEP, situação de notas na SEFAZ e certificados"], ["fontes", "Fontes oficiais", "book-open-outline", "Leis, instruções e manuais usados nos cálculos"]];
-const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Financeiro" };
+const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Financeiro", Equipe: "Equipe", Publicacoes: "Publicações" };
 // perfis prontos: o que cada pessoa adicionada pode fazer
 const ROLE_DESC: Record<string, string> = { advogado: "Casos, serviços, peças e pareceres (com OAB)", apoio: "Cadastra clientes, documentos e prazos; não apaga nem vê análises", compliance: "Consulta, auditoria e relatórios, sem editar", contabil: "Fiscal, folha, notas e financeiro" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
@@ -104,7 +113,8 @@ export default function Escritorio() {
     catch { setMsg({ ok: false, t: "Não foi possível cadastrar agora." }); return null; }
   };  // caso aberto a partir de Casos
   const [fiscalSel, setFiscalSel] = useState<string | null>(null);  // Fiscal: um serviço por vez
-  const [alvoK, setAlvoK] = useState(0);  // tour com serviço-alvo: reabre a tela da integração já nesse serviço
+  const [alvoK, setAlvoK] = useState(0);
+  const [empK, setEmpK] = useState(0);  // troca da empresa ativa: recarrega a visão e o financeiro dela  // tour com serviço-alvo: reabre a tela da integração já nesse serviço
   const [tourDestaque, setTourDestaque] = useState<string | null>(null);  // passo do tour fora das áreas (Adicionais)  // Acesso rápido: últimas 5 funções usadas
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);
@@ -198,7 +208,7 @@ export default function Escritorio() {
   const lado = width >= 1024;
 
   const irArea = (nome: string) => { setFichaCli(null); setTab(areas.find(([n]) => n === nome)![2][0]); };
-  const barra = <BarraInferior lateral={lado} areas={[...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: !lado && nome === "Tempo de contribuição" ? "Tempo" : !lado && nome === "Média e rendimentos" ? "Média" : nome, icone, testID: `office-tab-${ts[0]}` })),
+  const barra = <BarraInferior lateral={lado} areas={[...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: !lado && nome === "Tempo de contribuição" ? "Tempo" : !lado && nome === "Média e rendimentos" ? "Média" : !lado && nome === "Administrador" ? "Admin" : nome, icone, testID: `office-tab-${ts[0]}` })),
     { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais", destaque: true }]} ativa={tourDestaque || atual?.[0]}
     aoTrocar={(nome) => { if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
   // sem espaço ainda (tela de criar o escritório): o computador mantém o menu da esquerda do app
@@ -310,16 +320,18 @@ export default function Escritorio() {
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
           {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} casoInicial={casoSel} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }}
             onAbrirCasos={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} /> : null}
+          {tab === "Serviços" && cur && d.role !== "apoio" ? <ContadorCreditos /> : null}
           {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => rolagem.current?.scrollTo({ y: Math.max(trilhaY.current - spacing.md, 0), animated: true })} key={`ct-${tipoParam || ""}-${cliNovo || ""}-${cliAtivo || ""}`} tipoInicial={tipoParam} clienteNovo={cliNovo || cliAtivo} clienteNovoNome={cliNovo ? cliNovoNome : clients.find((c) => c.client_id === cliAtivo)?.name} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{(d.role === "advogado" || d.role === "proprietario") && d.office?.kind === "escritorio" ? <DjenCalendario /> : null}</> : null}
-          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
-          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
+          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresasGrupo onTrocar={() => setEmpK((k) => k + 1)} /> : null}
+          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
+          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
             onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
             <FinanceiroAsaas owner={owner} />
-            {d.office?.kind === "escritorio" ? <><FiscalResumo /><NfeGuiada /><AcbrConsole /><FontesTema tema="fiscal" testID="fin-fontes" /></> : null}
-            <GestaoCard key={`${cur}-${gestIni?.k || 0}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
+            {/* os painéis fiscais ficam só na aba Fiscal (não repetir no Financeiro) */}
+            <GestaoCard key={`${cur}-${gestIni?.k || 0}-${empK}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
           </> : null}
           {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
             {/* uma tela por serviço: o usuário escolhe o serviço fiscal e a tela foca nele */}
@@ -335,6 +347,7 @@ export default function Escritorio() {
                   </Pressable>); })}
               </View>
             </View>
+            {!fiscalSel ? <ContadorCreditos /> : null}
             {!fiscalSel ? <View style={styles.card}><CatalogoIntegracoes idPrefixo="fiscal-intcat" onAbrir={(f) => setFiscalSel(f)} /></View> : null}
             {fiscalSel === "resumo" ? <FiscalResumo /> : null}
             {fiscalSel === "nfe" ? <NfeGuiada /> : null}

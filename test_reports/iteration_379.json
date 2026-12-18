@@ -1,0 +1,43 @@
+{
+  "summary": "Credit counter (Escritório > Serviços and Fiscal). Backend: 7 of 9 tests pass. GET /office/uso returns pacote 7, pacote_usados, por_servico (leitura:* rows grouped as 'Leitura de documento por IA', sorted, at most 8 rows) and custos (9 rows). It returns 401 without auth. The 2 failures are consistency bugs in the 'usados' counter. Frontend at 390px and 1920px: ContadorCreditos shows 0/7/7 on clean data and 5/7/12 with planted data, which matches the formula. The progress bar, 'Comprar mais' (goes to /adicionais), the collapsible details (empty-state text, por_servico list, custos table) and the pill ('0 usados · 7 restam', 44px tall, goes to /adicionais) all work. The card also shows on Fiscal when no fiscal service is selected, and is hidden for the apoio role. Credit chips are readable (13px, bold) but appear on only 9 of 53 service cards.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/office/uso (usados)", "issue": "Offices with no plan but with a pacote (this test account) spend credits through cobranca.consumir() -> debitar(). debitar() takes any credit_grant, including tipo 'pacote', and writes a consumos row with status 'debitado'. It does not write credit_usos_extra. So pacote goes down (7->6), but usados and pacote_usados stay 0 and the service is not in por_servico. The counter shows '0 usados · 6 restam' and the total shrinks. Fix: count consumos with status 'debitado' (sum of creditos) in the counter and in por_servico. Reproduced by test_debitado_entra_no_contador.", "priority": "HIGH"},
+      {"endpoint": "GET /api/office/uso (usados)", "issue": "On a plan, use past the monthly limit is stored as status 'ilimitado_extra' and decrements usos_extras. creditos_usados_mes only counts 'ilimitado', so usados ignores it. The front also subtracts it from 'restam' through extras. The result: total = usados + restam drops each time an extra is used, and the sum of por_servico (which does include ilimitado_extra) is larger than usados. Fix: add an 'ilimitado_extra' sum to the usados sent to the front, but do not change creditos_usados_mes, which is used for limit checks. Reproduced by test_ilimitado_extra_entra_em_usados.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/office/uso (por_servico)", "issue": "Pacote spends recorded in credit_usos_extra (_pacote_debitar: notes/declarations above the franchise) count in pacote_usados but are missing from por_servico, so the breakdown does not add up to 'usados'. Group credit_usos_extra by 'motivo' and add those rows."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Credit chip on service cards (CatalogoServicos.tsx:101)", "issue": "The chip shows only when the card slug is in /api/catalogo, so only 9 of 53 cards have one (Previdenciários 8/28, Contábeis 1/15, Administrativos 0/10). Several slugs do not match the catalog: card 'ler-cnis-ppp' vs catalog 'leitura-cnis-ppp'; 'isencao-ir-e-restituicao-doenca-grave' vs 'isencao-ir-doenca-grave'; 'restituicao-contribuicao-acima-do-teto' vs 'restituicao-teto'. Trilha slugs (leitura-cnis-e-vinculos, tempo-especial-e-ppp, recurso-pericia-e-parecer, bpc-loas...), PROPRIOS (peca-*, recurso-*, analise-documental, assinatura-digital = 1 per document) and int-* cards have no chip. Users still cannot see the cost on most cards. Add a slug alias map, and/or a static creditos field for PROPRIOS and integrations.", "affected_testIDs": ["office-cred-<slug>"]}
+    ],
+    "design_issues": [
+      {"screen": "ContadorCreditos details", "issues": ["The por_servico table has no column headers: '1×' and '3' are ambiguous. Add a small header (Serviço · vezes · créditos) or the suffix 'créditos'.", "Custos values wrap to 4 lines at 390px ('1 por arquivo (o mesmo arquivo não cobra de novo)'). Consider a short value with a muted note on the next line.", "At 1920px the custos rows stretch about 1400px, with the label far from its value. Consider a maxWidth on the card."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter379_office_uso_contador.py", "/app/test_reports/pytest/pytest_iter379.xml"],
+  "action_items": [
+    "HIGH: in office_uso, count consumos with status 'debitado' (no-plan credit/pacote spend) in usados and por_servico. Otherwise the test account with pacote 7 shows 0 used after spending.",
+    "HIGH: in office_uso, add 'ilimitado_extra' usage to the returned usados (keep creditos_usados_mes unchanged for limit checks) so that total stays stable.",
+    "Add credit_usos_extra (grouped by motivo) to por_servico.",
+    "Credit chips: map the card slugs to the catalog slugs (ler-cnis-ppp, isencao-ir-*, restituicao-*), and show a cost for PROPRIOS and int-* cards (e.g. assinatura-digital '⚡ 1 por documento').",
+    "Minor: add column headers to the por_servico table in ContadorCreditos."
+  ],
+  "critical_code_review_comments": [
+    "The usados/restam formula is duplicated in CreditosPill.tsx and ContadorCreditos.tsx, and both call /office/uso on focus. Compute usados_total/restam/total once on the backend, or in a shared hook.",
+    "office_uso computes `oid` after it has already used `ctx.get('cobra_office_id') or ctx['office_id']` twice. Reuse oid.",
+    "ContadorCreditos returns null on API error with no error state. Acceptable for a widget, but the counter silently disappears.",
+    "No deprecated Expo packages (expo-av, expo-barcode-scanner, expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter379_office_uso_contador.py"],
+  "success_rate": {"backend": "78% (7/9)", "frontend": "90% (counter, pill, navigation, Fiscal and apoio work; chip coverage is incomplete)"},
+  "seed_data_creation": "Temporary TEST_ consumos and credit_usos_extra rows in the office of test_owner_desat, deleted by _id afterwards. /office/uso is back to usados 0, pacote 7, por_servico []. The apoio fixture was created with ui_setup_iter336_apoio.py setup and removed with clean. No purchases were made.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Web login: localStorage inss_facil_token = JSON.stringify(session_token from POST /api/auth/login), then open /escritorio?aba=Servi%C3%A7os or ?aba=Fiscal. Run pytest with -n 0. To simulate usage, plant consumos (status ilimitado/ilimitado_extra/debitado, custo_normal) and credit_usos_extra rows for the office of test_owner_desat, then delete them by _id. Service cards use testID office-servico-<slug> and chips office-cred-<slug>; switch type with office-tipo-prev/cont/adm.",
+  "rca_of_issue": "Counter undercount: office_uso builds usados from _cob.creditos_usados_mes, which only matches status 'ilimitado', plus credit_usos_extra. Spends with status 'debitado' (cobranca.py:486-490, debitar takes pacote grants) and 'ilimitado_extra' (cobranca.py:449-454, server.py:20596-20600) are left out, while their balances (pacote, usos_extras) still go down. Chip gap: CatalogoServicos looks up cred[sv.slug] from /api/catalogo, which has 28 slugs. Most card slugs come from the trilha/PROPRIOS lists and use different names."
+}
