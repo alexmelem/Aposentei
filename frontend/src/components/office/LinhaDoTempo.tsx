@@ -5,12 +5,13 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { cs } from "./crm/estilo";
+import { ResumoAFazer } from "./ResumoAFazer";
 
 const FILTROS = [["", "Tudo"], ["documento", "Documentos"], ["servico", "Serviços"], ["peca", "Peças"], ["relatorio", "Relatórios"], ["prazo", "Prazos"], ["carta", "Mensagens"], ["publicacao", "Publicações"]] as const;
 const quando = (iso: string) => { const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso); return isNaN(d.getTime()) ? iso : d.toLocaleDateString("pt-BR") + (iso.length > 10 ? ` ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""); };
 
 /** Acompanhamento: linha do tempo com os últimos atos do cliente escolhido. */
-export function LinhaDoTempo({ cid, onEscolher }: { cid: string | null; onEscolher: () => void }) {
+export function LinhaDoTempo({ cid, onEscolher, onIr }: { cid: string | null; onEscolher: () => void; onIr?: (aba: string, caso?: string | null) => void }) {
   const [d, setD] = useState<{ cliente: string; itens: any[] } | null>(null);
   const [erro, setErro] = useState("");
   const [f, setF] = useState("");
@@ -27,7 +28,8 @@ export function LinhaDoTempo({ cid, onEscolher }: { cid: string | null; onEscolh
     </View>
   );
   const itens = (d?.itens || []).filter((x) => !f || x.tipo === f || (f === "servico" && x.tipo === "andamento"));
-  return (
+  return (<>
+    {onIr ? <ResumoAFazer cid={cid} onIr={onIr} /> : null}
     <View style={[cs.card, { gap: spacing.sm }]} testID="acomp-linha">
       <Text style={cs.nome}>Acompanhamento · {d?.cliente || "…"}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
@@ -57,5 +59,5 @@ export function LinhaDoTempo({ cid, onEscolher }: { cid: string | null; onEscolh
         </View>
       )}
     </View>
-  );
+  </>);
 }

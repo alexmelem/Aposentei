@@ -1006,3 +1006,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Rascunho dos formulários (MotorServico): GET/PUT /api/office/cases/{case_id}/rascunhos/{slug} (form_rascunhos).
 - DJEN por nome para contabil/empresa: POST /api/office/djen/nomes (uf "NM"); core/djen.coletar_nome (nomeParte).
 - Tour do escritório v2 (chave tour_escritorio:v2) e "Estou começando" atualizados ao menu novo.
+- Resumo "O que falta fazer" no Acompanhamento: GET /api/office/clients/{cid}/a-fazer (prazos atrasados/7 dias, publicações sem prazo, serviços parados, documentos ilegíveis/sem leitura, CNIS com pendência, caso sem serviço, cadastro incompleto) — ResumoAFazer.tsx.

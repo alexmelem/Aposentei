@@ -22948,6 +22948,64 @@ async def cliente_linha_do_tempo(cid: str, ctx=Depends(office_ctx)):
     return {"cliente": cli.get("name") or "", "itens": ev[:150]}
 
 
+@api.get("/office/clients/{cid}/a-fazer")
+async def cliente_a_fazer(cid: str, ctx=Depends(office_ctx)):
+    """Resumo do que falta fazer para o cliente: prazos, serviços parados, documentos, CNIS, publicações e cadastro (do mais urgente ao menos)."""
+    cli = await _cliente_do_escritorio(cid, ctx)
+    oid, hoje = ctx["office_id"], datetime.now(TZ).date()
+    kind = ctx["office"]["kind"]
+    perfil = kind if kind in ("contabil", "empresa") else "escritorio"
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "processo": 1, "status": 1}).to_list(100)
+    abertos = [c for c in casos if c.get("status") not in ("encerrado", "arquivado")]
+    ids, tit = [c["case_id"] for c in casos], {c["case_id"]: c.get("title") or "Caso" for c in casos}
+    it: list = []
+    add = lambda nivel, icone, texto, aba, case_id=None: it.append({"nivel": nivel, "icone": icone, "texto": texto, "aba": aba, "case_id": case_id})
+    async for g in db.office_agenda.find({"office_id": oid, "client_id": cid, "removido_em": None, "status": "marcado", "data": {"$lte": (hoje + timedelta(days=7)).isoformat()}}, {"_id": 0, "titulo": 1, "data": 1, "hora": 1}).sort("data", 1).limit(20):
+        atras = g["data"] < hoje.isoformat()
+        add("urgente" if atras or g["data"] == hoje.isoformat() else "atencao", "calendar-alert", f"{'Prazo atrasado' if atras else 'Prazo em ' + _br(g['data'])}: {g.get('titulo') or 'compromisso'}{' às ' + g['hora'] if g.get('hora') else ''}", "Agenda")
+    procs = [c["processo"] for c in casos if c.get("processo")]
+    if procs:
+        n = await db.djen_publicacoes.count_documents({"office_id": oid, "processo": {"$in": procs}, "prazo_criado": False})
+        if n:
+            add("urgente", "newspaper-variant-outline", f"{n} publicação(ões) do diário sem prazo criado", "Publicacoes")
+    if ids:
+        async for t in db.casos_trilhas.find({"chave": f"o:{oid}", "caso_id": {"$in": ids}, "concluido": {"$ne": True}}, {"_id": 0, "caso_id": 1, "codigo": 1, "etapa_atual": 1, "updated_at": 1}).limit(20):
+            nome = _cat_item(perfil, t["codigo"]).get("nome") or t["codigo"]
+            parado = isinstance(t.get("updated_at"), datetime) and (now_utc() - _aware(t["updated_at"])).days >= 7
+            add("atencao" if parado else "info", "progress-clock", f"Continuar “{nome}” (etapa {({'inicio': 'início', 'meio': 'meio', 'fim': 'fim'}).get(t.get('etapa_atual') or 'inicio', 'início')}){' · parado há mais de 7 dias' if parado else ''} · {tit.get(t['caso_id'])}", "Serviços", t["caso_id"])
+        ileg = await db.documents.count_documents({"case_id": {"$in": ids}, "deleted_at": None, "problema": "ilegivel"})
+        sem_leitura = await db.documents.count_documents({"case_id": {"$in": ids}, "deleted_at": None, "analysis": None, "problema": {"$ne": "ilegivel"}})
+        if ileg:
+            add("atencao", "file-alert-outline", f"{ileg} documento(s) ilegível(is): pedir de novo ao cliente", "Clientes")
+        if sem_leitura:
+            add("info", "file-search-outline", f"{sem_leitura} documento(s) enviado(s) ainda sem leitura", "Clientes")
+        feitos = set(await db.motor_resultados.distinct("case_id", {"office_id": oid, "case_id": {"$in": ids}})) | set(await db.casos_trilhas.distinct("caso_id", {"chave": f"o:{oid}", "caso_id": {"$in": ids}})) | set(await db.pecas.distinct("case_id", {"office_id": oid, "case_id": {"$in": ids}}))
+        for c in abertos:
+            if c["case_id"] not in feitos:
+                add("info", "toolbox-outline", f"Escolher o serviço do caso “{c.get('title') or 'Caso'}”", "Serviços", c["case_id"])
+    if ileg_f := await db.office_client_docs.count_documents(_repo(ctx).f({"client_id": cid, "deleted_at": None, "problema": "ilegivel"})):
+        add("atencao", "file-alert-outline", f"{ileg_f} documento(s) da ficha ilegível(is): pedir de novo", "Clientes")
+    cn = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "leitura": 1}) or {}
+    if perfil == "escritorio":
+        if not cn.get("leitura"):
+            add("info", "file-upload-outline", "Enviar e ler o CNIS do cliente", "Clientes")
+        else:
+            with suppress(Exception):
+                _, _, an = await _ficha_analise(cid, ctx)
+                pend = [v for v in an["vinculos"] if v["status"] != "ok"]
+                if pend:
+                    add("erro" if any(v["status"] == "erro" for v in pend) else "atencao", "alert-circle-outline", f"{len(pend)} vínculo(s) do CNIS com pendência para regularizar", "Clientes")
+    if not abertos:
+        add("info", "folder-plus-outline", "Abrir um caso para o cliente", "Clientes")
+    cad = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "contact": 1, "cpf": 1, "cnpj": 1, "email": 1, "phone": 1}) or {}
+    falta = [r for ks, r in ((("contact", "email", "phone"), "contato"), (("cpf", "cnpj"), "CPF/CNPJ")) if not any(str(cad.get(k) or "").strip() for k in ks)]
+    if falta:
+        add("info", "account-edit-outline", f"Completar o cadastro: {', '.join(falta)}", "Clientes")
+    ordem = {"urgente": 0, "erro": 1, "atencao": 2, "info": 3}
+    it.sort(key=lambda x: ordem.get(x["nivel"], 9))
+    return {"cliente": cli.get("name") or "", "itens": it, "urgentes": sum(1 for x in it if x["nivel"] in ("urgente", "erro"))}
+
+
 @api.get("/office/clients/{cid}/relatorios")
 async def cliente_relatorios(cid: str, ctx=Depends(office_ctx)):
     """Relatórios do cliente: resultados dos serviços (PDF), peças e relatórios simplificados de todos os casos dele."""
