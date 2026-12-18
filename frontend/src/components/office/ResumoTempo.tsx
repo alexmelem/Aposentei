@@ -20,7 +20,7 @@ export function ResumoTempo({ casoId, versao = 0, onAbrirMedia }: { casoId: stri
     <View style={s.card} testID="tempo-resumo">
       <EtapasCalculo tempoOk={!!p.tempo_ok} mediaOk={!!p.media_ok} atual="tempo" onIr={onAbrirMedia} />
       <View style={s.row}><MaterialCommunityIcons name="star-circle-outline" size={22} color={colors.brandPrimary} /><Text style={s.h}>{p.pensao?.ativo ? "Pensão por morte (instituidor)" : "Regra indicada"}</Text></View>
-      <Dica termos={["RMI", "DER", "DIB"]} testID="tempo-resumo-gl" />
+      <Dica t="Tempo de contribuição e média são calculados pelo motor do app: não gastam crédito." termos={["RMI", "DER", "DIB"]} testID="tempo-resumo-gl" />
       <Text style={s.v} testID="tempo-regra">{p.melhor ? p.melhor.regra : "Nenhuma regra cumprida ainda"}</Text>
       <Text style={s.p}>{p.melhor ? `Quando pedir: ${p.quando}` : "Veja abaixo o que falta em cada regra."}</Text>
       {temSal ? (

@@ -331,7 +331,7 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
       <Pressable testID={`${testID}-calcular`} onPress={calcular} disabled={!!busy} style={[s.btnG, busy && { opacity: 0.6 }]} accessibilityRole="button">
         <LinearGradient colors={[colors.gradientStart, colors.gradientEnd]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={s.btnGIn}>
           {busy === "calc" ? <ActivityIndicator color={colors.onBrandPrimary} /> : (<>
-            <Text style={s.btnT}>{base === "/office/motores" ? (esq.usa_ia === false ? "Gerar resultado (sem custo de IA na assinatura)" : "Gerar resultado (consome o crédito)") : "Ver resultado"}</Text>
+            <Text style={s.btnT}>{base === "/office/motores" ? (esq.usa_ia === false ? "Gerar resultado (uso livre)" : "Gerar resultado (consome o crédito)") : "Ver resultado"}</Text>
             <MaterialCommunityIcons name="arrow-right" size={22} color={colors.onBrandPrimary} />
           </>)}
         </LinearGradient>

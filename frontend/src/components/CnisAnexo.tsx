@@ -48,7 +48,7 @@ export function CnisAnexo({ casoId, alvo, onAplicado, aplicarSalarios }: {
   return (
     <View style={s.card} testID={tid}>
       <Text style={s.h}>Anexar o CNIS e preencher</Text>
-      <Dica termos={["CNIS", "NIT"]} testID={`${tid}-gl`} />
+      <Dica termos={["CNIS", "NIT", "Leitura de documento"]} testID={`${tid}-gl`} />
       <Text style={s.p}>Envie o extrato do CNIS (PDF do Meu INSS ou foto). O app lê e mostra o que encontrou para você conferir antes de gravar.</Text>
       <EnviarDoc kind="cnis" caso={casoId} onSent={(r) => { if (!r || r.lido) previa(); }} testID={`${tid}-anexar`} />
       <Pressable onPress={previa} style={s.bt2} testID={`${tid}-previa`} accessibilityRole="button">

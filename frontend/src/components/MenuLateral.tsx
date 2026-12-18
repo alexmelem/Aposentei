@@ -7,9 +7,9 @@ const GERAIS: [string, string, string][] = [["Clientes", "Clientes", "account-se
   ["Tempo", "Tempo de contribuição", "timer-sand"], ["Vínculos", "Média e rendimentos", "cash-multiple"], ["Fiscal", "Fiscal", "file-document-outline"], ["Agenda", "Calendário", "calendar-month-outline"], ["CRM", "CRM", "view-column-outline"], ["Gestão", "Financeiro", "finance"], ["Equipe", "Equipe", "account-group-outline"]];
 
 /** Menu da esquerda no computador: áreas do app + funções gerais, todos os perfis. */
-// menu por perfil (como no escritório): advocacia e contabilidade juntam CRM, Financeiro e Equipe em Administrador; contabilidade não tem Tempo nem Média
-const geraisDo = (perfil?: string) => perfil === "empresa" ? GERAIS : [
-  ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !(perfil === "contabil" && (a === "Tempo" || a === "Vínculos"))),
+// menu por perfil (como no escritório): advocacia e contabilidade juntam CRM, Financeiro e Equipe em Administrador; contabilidade e empresa não têm Tempo nem Média
+const geraisDo = (perfil?: string) => [
+  ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !((perfil === "contabil" || perfil === "empresa") && (a === "Tempo" || a === "Vínculos"))),
   ["CRM", "Administrador", "shield-account-outline"] as [string, string, string]];
 
 export function MenuLateral({ state, navigation, prof, cliente, perfil }: { state: any; navigation: any; prof: boolean; cliente?: boolean; perfil?: string }) {

@@ -14,6 +14,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
 import { DocLampada } from "@/src/components/DocLampada";
+import { Dica } from "@/src/components/ui/Dica";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
 import { MotorServico } from "@/src/components/servico/MotorServico";
 import { PropostasLista } from "@/src/components/servico/PropostasLista";
@@ -78,6 +79,7 @@ export default function EspacoServico() {
             <Text style={s.h1}>{pg.nome}</Text>
             {pg.descricao ? <Text style={s.lead} testID="espaco-servico-descricao">{pg.descricao}</Text> : null}
             <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? (pg.limite_mes && pg.usos_mes >= pg.limite_mes ? (pg.usos_extras ? `Créditos do mês usados: este serviço sai dos ${pg.usos_extras} créditos adicionais.` : "Os créditos de IA do mês acabaram. Compre um pacote de créditos adicionais no painel.") : `Incluído na sua assinatura · usa ${pg.creditos} crédito(s) · ${pg.usos_mes} de ${pg.limite_mes} usados no mês.`) : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
+            <Dica termos={["Crédito", "Leitura de documento"]} testID="espaco-servico-gl" />
           </View>
           {!ehPeca && casos.length && pg.trava?.pode ? (<View style={{ gap: spacing.xs }} testID="espaco-caso">
             <Text style={s.h2}>Cliente / caso</Text>

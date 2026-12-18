@@ -46,7 +46,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 1
             }
@@ -143,7 +143,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -160,7 +160,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -177,7 +177,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 3
             }
@@ -200,7 +200,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 4
             },
@@ -217,7 +217,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 4
             },
@@ -234,7 +234,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 4
             },
@@ -251,7 +251,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 4
             },
@@ -308,7 +308,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -325,7 +325,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             }
@@ -357,7 +357,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 1
             }
@@ -488,7 +488,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -505,7 +505,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -522,7 +522,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -539,7 +539,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             }
@@ -562,7 +562,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 4
             },
@@ -596,7 +596,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 4
             },
@@ -704,7 +704,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 5
             },
@@ -721,7 +721,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 5
             }
@@ -744,7 +744,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -761,7 +761,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -778,7 +778,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -795,7 +795,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -812,7 +812,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -829,7 +829,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -846,7 +846,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             }
@@ -878,7 +878,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 1
             }
@@ -901,7 +901,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 2
             },
@@ -941,7 +941,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -958,7 +958,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 3
             },
@@ -975,7 +975,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -1026,7 +1026,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -1060,7 +1060,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -1077,7 +1077,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -1111,7 +1111,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             }
@@ -1168,7 +1168,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 4
             },
@@ -1202,7 +1202,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 4
             },
@@ -1259,7 +1259,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1276,7 +1276,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1293,7 +1293,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1310,7 +1310,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1327,7 +1327,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1344,7 +1344,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1361,7 +1361,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             }
@@ -1393,7 +1393,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 1
             }
@@ -1416,7 +1416,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 2
             },
@@ -1456,7 +1456,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             },
@@ -1507,7 +1507,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 3
             }
@@ -1547,7 +1547,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 4
             }
@@ -1570,7 +1570,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 6
             },
@@ -1587,7 +1587,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             },
@@ -1604,7 +1604,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": true,
               "etapa": 6
             },
@@ -1621,7 +1621,7 @@ export const CATALOGO = {
               "preco_centavos": null,
               "preco_mensal_centavos": null,
               "preco_anual_centavos": null,
-              "rotulo_plano": "Incluido na assinatura - sem credito",
+              "rotulo_plano": "Incluído na assinatura - uso livre",
               "destaque": false,
               "etapa": 6
             }

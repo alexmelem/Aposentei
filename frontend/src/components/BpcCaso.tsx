@@ -78,7 +78,7 @@ export function BpcCaso({ casoId }: { casoId: string }) {
     <View style={{ gap: spacing.md }} testID="bpc-caso">
       <View style={[s.card, { borderColor: av.requisitos.some((q) => q.status === "falta") ? colors.error : colors.success }]} testID="bpc-resultado">
         <Text style={s.h}>{av.situacao}</Text>
-        <Dica termos={["BPC", "DER", "DIB"]} testID="bpc-gl" />
+        <Dica termos={["BPC", "DER", "DIB", "Crédito"]} testID="bpc-gl" />
         {av.requisitos.map((q) => (
           <View key={q.id} style={s.req} testID={`bpc-req-${q.id}`}>
             <Text style={[s.pill, { color: COR[q.status], borderColor: COR[q.status] }]}>{TXT[q.status]}</Text>

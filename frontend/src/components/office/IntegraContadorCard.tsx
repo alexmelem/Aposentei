@@ -28,7 +28,7 @@ export function IntegraContadorCard({ owner }: { owner: boolean }) {
   return (
     <View style={s.card} testID="ic-card">
       <Text style={s.h}>Integra Contador (Serpro)</Text>
-      <Dica termos={["DAS", "PGDAS-D", "DCTFWeb", "DARF"]} testID="ic-gl" />
+      <Dica termos={["DAS", "PGDAS-D", "DCTFWeb", "DARF", "Crédito"]} testID="ic-gl" />
       <Text style={[s.small, { color: d.ativo ? colors.success : colors.warning, fontWeight: "700" }]} testID="ic-status">{d.ativo ? (d.pronto ? "Ativo" : "Ativo, faltam requisitos") : "Preparado, ainda não ativo"}</Text>
       <Text style={s.small}>{d.aviso}</Text>
       <View style={s.consumo} testID="ic-servicos-lista">

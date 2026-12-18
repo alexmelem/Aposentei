@@ -81,7 +81,7 @@ export function LeituraDocs({ onLido, testID }: { onLido: (p: Prefill) => void; 
     <View style={s.box} testID={testID}>
       <Text style={s.t}>1. Como informar o seu tempo?</Text>
       <View style={s.row} accessibilityRole="radiogroup">
-        {([["docs", "Anexar documentos", "O app lê e preenche sozinho · 1 crédito de IA"], ["manual", "Preencher os vínculos", "Você digita cada trabalho · sem custo"]] as const).map(([m, t, d]) => (
+        {([["docs", "Anexar documentos", "O app lê e preenche sozinho · 1 crédito de IA"], ["manual", "Preencher os vínculos", "Você digita cada trabalho · uso livre"]] as const).map(([m, t, d]) => (
           <Pressable key={m} testID={`${testID}-modo-${m}`} onPress={() => setModo(m)} style={[s.item, { flex: 1 }, modo === m && { borderColor: colors.brandPrimary, borderWidth: 2 }]} accessibilityRole="radio" accessibilityState={{ selected: modo === m }}>
             <Text style={s.b}>{modo === m ? "● " : "○ "}{t}</Text>
             <Text style={s.small}>{d}</Text>

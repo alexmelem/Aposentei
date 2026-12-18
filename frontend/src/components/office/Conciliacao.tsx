@@ -14,10 +14,11 @@ const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso
 /** Conciliação bancária: importa o extrato (OFX ou CSV) e marca sozinho as contas pagas e recebidas; o que tiver dúvida fica para escolher. */
 export function Conciliacao({ onMudou }: { onMudou: () => void }) {
   const [pend, setPend] = useState<any[]>([]);
+  const [empresa, setEmpresa] = useState<string | null>(null);
   const [res, setRes] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(() => api<any>("/office/gestao/extrato").then((r) => setPend(r.pendentes)).catch(() => {}), []);
+  const load = useCallback(() => api<any>("/office/gestao/extrato").then((r) => { setPend(r.pendentes); setEmpresa(r.empresa || null); }).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
 
   const importar = async () => {
@@ -47,6 +48,7 @@ export function Conciliacao({ onMudou }: { onMudou: () => void }) {
         <Text style={[cs.nome, { flex: 1 }]}>Conciliação bancária</Text>
       </View>
       <Text style={cs.p}>Importe o extrato do banco (OFX, o mais aceito pelos bancos, ou CSV). Quando o valor bate com uma única conta em aberto de vencimento próximo, ela é marcada como paga ou recebida na data do extrato. Importar de novo não repete nada.</Text>
+      {empresa ? <Text style={[cs.p, { fontWeight: "700" }]} testID="conciliacao-empresa">Extrato da empresa ativa: {empresa}. Só as contas dela são baixadas.</Text> : null}
       <BotaoAcao testID="conciliacao-importar" icon="paperclip" title="Importar extrato do banco" loading={busy === "imp"} onPress={importar} />
       {err ? <Text style={cs.err} testID="conciliacao-erro">{err}</Text> : null}
       {res ? <Text style={[cs.p, { fontWeight: "700", textAlign: "center" }]} testID="conciliacao-resumo">

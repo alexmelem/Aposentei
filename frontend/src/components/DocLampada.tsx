@@ -18,6 +18,9 @@ export function DocLampada({ kind, nome, testID }: { kind: string; nome?: string
       {aberto ? (
         <View style={s.box} testID={`${id}-conteudo`}>
           <Text style={s.p}>{g.oQue}</Text>
+          <Text style={[s.p, s.cred]} testID={`${id}-credito`}>{kind === "cnis"
+            ? "Crédito: o CNIS em PDF baixado do Meu INSS é lido pelo motor do app: uso livre, não gasta crédito. Foto ou escaneado é lido por IA: 1 crédito por arquivo (o mesmo arquivo não cobra de novo)."
+            : "Crédito: enviar e guardar não gasta. Se o app ler o documento para preencher sozinho, a leitura usa IA: 1 crédito por arquivo, só quando dá certo (o mesmo arquivo não cobra de novo)."}</Text>
           {g.passos.map((p, i) => (
             <View key={i} style={s.row}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View><Text style={[s.p, { flex: 1 }]}>{p}</Text></View>
           ))}
@@ -33,6 +36,7 @@ const s = StyleSheet.create({
   btnT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   box: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   p: { fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
+  cred: { borderLeftWidth: 3, borderLeftColor: colors.warning, paddingLeft: spacing.xs },
   row: { flexDirection: "row", gap: spacing.xs, alignItems: "flex-start" },
   num: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.brandTertiary, alignItems: "center", justifyContent: "center" },
   numT: { fontSize: 12, fontWeight: "800", color: colors.brandPrimary },

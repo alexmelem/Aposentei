@@ -40,7 +40,8 @@ export function NfseCard() {
     try {
       const x = await api<any>("/office/nfse/estado"); setE(x);
       const pronto = x.emitentes.find((m: any) => m.certificado_ok);
-      if (pronto && !cnpj) setCnpj(pronto.cnpj);
+      if (pronto && !x.emitentes.some((m: any) => m.cnpj === cnpj)) setCnpj(pronto.cnpj);  // troca de empresa ativa: o CNPJ anterior sai
+      if (x.empresa_ativa?.cnpj) setEmit((v: any) => (v.cnpj ? v : { ...v, cnpj: x.empresa_ativa.cnpj, nome_razao_social: v.nome_razao_social || x.empresa_ativa.nome }));
       setNotas((await api<any>(`/office/nfse/notas${atualizar ? "?atualizar=true" : ""}`)).notas);
     } catch (ex) { setErr(msgErro(ex)); }
   }, [cnpj]);
@@ -72,6 +73,7 @@ export function NfseCard() {
 
       <View style={cs.card} testID="nf-emitentes">
         <Text style={cs.label}>Empresa que emite</Text>
+        {e.empresa_ativa ? <Text style={[cs.p, { fontWeight: "700" }]} testID="nf-empresa-ativa">Empresa ativa: {e.empresa_ativa.nome}{e.empresa_ativa.cnpj ? ` · CNPJ ${e.empresa_ativa.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")}` : ""}. Notas e histórico abaixo são só dela.</Text> : null}
         {e.emitentes.map((m: any) => (
           <View key={m.cnpj} style={[cs.row, { flexWrap: "wrap" }]}>
             <Text style={[cs.t, { flex: 1 }]}>{m.nome} · {m.cnpj}</Text>

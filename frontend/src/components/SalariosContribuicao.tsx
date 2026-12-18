@@ -153,7 +153,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       ) : null}
       <View style={[s.totais, !largo && { flexDirection: "column" }]} testID="sal-totais">
         <View style={[s.totMain, largo && { flex: 1.2 }]} testID="sal-c-media">
-          <View style={s.rowDica}><Text style={s.totT}>{d.correcao ? "Média corrigida até a DIB" : "Média apurada"}</Text><Dica termos={["Média", "DIB", "Teto"]} testID="sal-media-gl" /></View>
+          <View style={s.rowDica}><Text style={s.totT}>{d.correcao ? "Média corrigida até a DIB" : "Média apurada"}</Text><Dica t="A média é calculada pelo motor do app: não gasta crédito. Só a leitura de documento por IA (foto ou escaneado) gasta 1 crédito por arquivo." termos={["Média", "DIB", "Teto"]} testID="sal-media-gl" /></View>
           <Text style={s.totV}>{r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(mediaFinal)}</Text>
           <Text style={s.p}>{`100%: ${brl(d.correcao ? d.correcao.media_100 : r.media_100)} · 80% maiores: ${brl(d.correcao ? d.correcao.media_80 : r.media_80)}`}</Text>
           {d.correcao ? <Text style={s.p}>Sem correção: {brl(r.media)}{d.correcao.completa ? "" : ` · faltam índices de ${d.correcao.meses_sem_indice.slice(0, 3).join(", ")}`}</Text> : <Text style={s.p}>Informe a DIB para corrigir</Text>}

@@ -11,7 +11,7 @@ type Serv = { destaque?: boolean; slug: string; nome: string; descricao?: string
 type Tom = "zero" | "leve" | "alto" | "off";
 const tomDe = (x: Serv): Tom => (!x.pode ? "off" : x.funcao === "emissao-nfse" || x.funcao === "integra-contador" || !x.creditos ? "zero" : x.creditos <= 2 ? "leve" : "alto");
 const TOM: Record<Tom, { fundo: string; texto: string; borda: string; rotulo: (x: Serv) => string }> = {
-  zero: { fundo: colors.brandTertiary, texto: colors.brandPrimary, borda: "transparent", rotulo: (x) => (x.funcao === "emissao-nfse" ? "Franquia de notas" : x.funcao === "integra-contador" ? "Franquia de declarações" : "Sem consumir crédito") },
+  zero: { fundo: colors.brandTertiary, texto: colors.brandPrimary, borda: "transparent", rotulo: (x) => (x.funcao === "emissao-nfse" ? "Franquia de notas" : x.funcao === "integra-contador" ? "Franquia de declarações" : "Uso livre") },
   leve: { fundo: colors.surfaceSecondary, texto: colors.onSurface, borda: colors.border, rotulo: (x) => `${x.creditos} crédito${(x.creditos ?? 0) > 1 ? "s" : ""}` },
   alto: { fundo: colors.warningContainer, texto: colors.onSurface, borda: colors.warning, rotulo: (x) => `${x.creditos} créditos` },
   off: { fundo: colors.surfaceTertiary, texto: colors.error, borda: colors.error, rotulo: (x) => ((x as any).travado ? "Travado" : "Indisponível") },

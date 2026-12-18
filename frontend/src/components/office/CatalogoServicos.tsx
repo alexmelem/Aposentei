@@ -59,11 +59,11 @@ const CUSTO_TXT: Record<string, string> = {
   "consulta-situacao-fiscal": "⚡ 1 a cada 20 consultas", "consulta-debitos-e-parcelamentos": "⚡ 1 a cada 20 consultas", "consulta-declaracoes-e-obrigacoes": "⚡ 1 a cada 20 consultas",
   "consulta-documentos-fiscais": "⚡ 1 a cada 20 consultas", "emissao-consulta-comprovantes-guias": "⚡ 1 a cada 15 emissões", "emissao-fiscal-e-guias": "⚡ 1 a cada 15 emissões",
   "int-nfe": "⚡ 1 por nota acima da franquia", "int-nfse": "⚡ 1 por nota acima da franquia", "int-acbr": "⚡ só emissões", "int-fgts": "⚡ 1 por consulta",
-  "int-esocial": "Conferência sem crédito", "int-resumo-fiscal": "Sem crédito", "int-asaas": "Sem crédito", "guia-empresa": "Sem crédito",
-  "crm-clientes-e-casos": "Sem crédito", "rotina-administrativa-e-gestao": "Sem crédito", "atualizacao-periodica-dados-bases": "Sem crédito",
-  "conferencia-lancamentos-movimentacoes": "Sem crédito", "acompanhamento-protocolos-e-retornos": "Sem crédito",
+  "int-esocial": "Conferência · uso livre", "int-resumo-fiscal": "Uso livre", "int-asaas": "Uso livre", "guia-empresa": "Uso livre",
+  "crm-clientes-e-casos": "Uso livre", "rotina-administrativa-e-gestao": "Uso livre", "atualizacao-periodica-dados-bases": "Uso livre",
+  "conferencia-lancamentos-movimentacoes": "Uso livre", "acompanhamento-protocolos-e-retornos": "Uso livre",
 };
-const custoRot = (v: number | string | undefined, slug: string) => CUSTO_TXT[slug] ?? (v === undefined ? "" : v ? `⚡ ${v} crédito${Number(v) > 1 ? "s" : ""}` : "Sem crédito");
+const custoRot = (v: number | string | undefined, slug: string) => CUSTO_TXT[slug] ?? (v === undefined ? "" : v ? `⚡ ${v} crédito${Number(v) > 1 ? "s" : ""}` : "Uso livre");
 
 export const perfilDoKind = (kind: string): PerfilAposentei => PERFIL[kind] || "escritorio_advogado";
 

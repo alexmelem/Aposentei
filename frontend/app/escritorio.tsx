@@ -65,14 +65,14 @@ type Aba = (typeof TABS)[number];
 const AREAS_TODOS: [string, string, Aba[]][] = [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]],
   ["Tempo de contribuição", "calculator-variant-outline", ["Tempo"]], ["Média e rendimentos", "cash-multiple", ["Vínculos"]], ["Fiscal", "file-document-outline", ["Fiscal"]],
   ["Calendário", "calendar-month-outline", ["Agenda"]], ["Publicações", "newspaper-variant-outline", ["Publicacoes"]], ["CRM", "view-column-outline", ["CRM"]], ["Financeiro", "finance", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]];
-// dez/2026: menu por perfil. Advocacia: Administrador reúne CRM, Financeiro, Equipe e Publicações; Contabilidade: sem Tempo e Média; Empresa: mantém todas.
+// dez/2026: menu por perfil. Advocacia: Administrador reúne CRM, Financeiro, Equipe e Publicações; Contabilidade e Empresa: sem Tempo e Média.
 const AREA_ADMIN: [string, string, Aba[]] = ["Administrador", "shield-account-outline", ["CRM", "Gestão", "Equipe", "Publicacoes"]];
 const BASE_ADV = AREAS_TODOS.filter(([n]) => !["Publicações", "CRM", "Financeiro", "Equipe", "Conta"].includes(n));
 const AREAS: Record<string, [string, string, Aba[]][]> = {
   escritorio: [...BASE_ADV, AREA_ADMIN, AREAS_TODOS[AREAS_TODOS.length - 1]],
   contabil: [...BASE_ADV.filter(([n]) => n !== "Tempo de contribuição" && n !== "Média e rendimentos"), AREA_ADMIN, AREAS_TODOS[AREAS_TODOS.length - 1]],
-  empresa: AREAS_TODOS,
 };
+AREAS.empresa = AREAS.contabil;  // dez/2026: o menu da Empresa é igual ao da Contabilidade
 const FISCAL_SERVICOS: [string, string, string, string][] = [["resumo", "Resumo fiscal", "chart-box-outline", "Notas emitidas, impostos do mês e pendências"], ["nfe", "Emitir NF-e", "file-document-edit-outline", "Nota de produto e cupom (NFC-e), com preencher igual à última"],
   ["nfse", "Notas e guias (NFS-e, DAS)", "receipt-text-outline", "Nota de serviço, cancelamento, DAS do Simples e guias"], ["esocial", "eSocial", "account-hard-hat-outline", "Eventos de folha, admissões, afastamentos e retornos"],
   ["fgts", "FGTS Digital", "bank-outline", "Guias do FGTS, conferência e prazos"], ["integra", "Integra Contador", "cloud-sync-outline", "Situação fiscal, DAS, parcelamentos, declarações e caixa postal da Receita"],

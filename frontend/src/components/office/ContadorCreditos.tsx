@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { Dica } from "@/src/components/ui/Dica";
 
 type Uso = { limite: number; usados: number; extras: number; pacote?: number; pacote_usados?: number; usados_total?: number; restam?: number; por_servico?: { servico: string; vezes: number; creditos: number }[]; custos?: { servico: string; creditos: string }[] };
 
@@ -32,6 +33,7 @@ export function ContadorCreditos() {
         <View style={s.num}><Text style={s.numV} testID="contador-total">{total}</Text><Text style={s.numT}>no total</Text></View>
       </View>
       <View style={s.barra} accessibilityLabel={`${usados} de ${total} créditos usados`}><View style={[s.barraV, { width: `${pct * 100}%`, backgroundColor: cor }]} /></View>
+      <Dica termos={["Crédito", "Leitura de documento"]} testID="contador-gl" />
       <Text style={s.p}>{u.limite ? `${u.limite} do plano (renovam todo mês)` : "Sem créditos do plano"}{u.extras ? ` + ${u.extras} adicionais` : ""}{u.pacote ? ` + ${u.pacote} de pacote` : ""}.</Text>
       <Pressable onPress={() => setVer(!ver)} style={s.abrir} testID="contador-detalhes" accessibilityRole="button" accessibilityState={{ expanded: ver }}>
         <Text style={s.abrirT}>{ver ? "▾" : "▸"} Onde foram usados e quanto cada serviço gasta</Text>

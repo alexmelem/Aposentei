@@ -45,7 +45,7 @@ export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; o
       </Pressable>
       {aberto ? (
         <View style={{ gap: spacing.sm }}>
-          <Dica termos={["CNIS", "PPP", "LTCAT", "CTC", "CTPS"]} testID="autodocs-gl" />
+          <Dica termos={["CNIS", "PPP", "LTCAT", "CTC", "CTPS", "Leitura de documento"]} testID="autodocs-gl" />
           <Text style={s.p} testID="autodocs-creditos">A leitura de cada documento usa 1 crédito de leitura (o mesmo arquivo não cobra de novo). O CNIS em PDF do Meu INSS é lido pelo motor do app (sem IA); escaneado ou foto, pela IA.</Text>
           {aviso ? <Text style={s.ok} testID="autodocs-aviso">{aviso}</Text> : null}
           {erro ? <Text style={s.erro} testID="autodocs-erro">{erro}</Text> : null}

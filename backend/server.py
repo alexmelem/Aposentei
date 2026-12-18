@@ -75,6 +75,7 @@ from logo_data import LOGO_PNG
 from io import BytesIO as _io_bytes
 PUBLIC_BASE = {"url": None}  # último endereço público visto (para links em e-mails enviados em segundo plano)
 import contextvars as _cv
+_LEU_MOTOR = _cv.ContextVar("leu_motor", default=False)  # a última leitura saiu do motor do app (CNIS em PDF do Meu INSS), sem IA: não cobra crédito
 _IA_USO = _cv.ContextVar("ia_uso", default=None)  # qual IA escreveu o último texto da requisição (vai no carimbo da peça e no relatório)
 _AI_CTX = _cv.ContextVar("ai_ctx", default=None)  # rota, usuário e espaço da requisição: atribui o custo de IA ao serviço e ao cliente
 
@@ -6508,6 +6509,7 @@ async def _weekly_loop():
             await _weekly_digest_once()
             await _nudge_once()
             await _plan_reminder_once()
+            await _aviso_creditos_once()
         except Exception as e:
             logger.error("weekly digest error: %s", e)
         await asyncio.sleep(3600)
@@ -12787,8 +12789,10 @@ def _json_de(raw: str) -> dict:
 
 async def _ler_doc(d: dict, prompt: str, cache: str, sem_ia: bool = False) -> dict:
     """Lê um documento enviado (texto do PDF ou imagem) com a IA e guarda a leitura no próprio documento."""
+    _LEU_MOTOR.set(False)
     velho_txt = isinstance(d.get(cache), dict) and d[cache].get("fonte") == "texto_do_extrato" and prompt == SIM_CNIS_PROMPT and d[cache].get("v") != 8
-    if d.get(cache) and d.get(f"{cache}_v") == 2 and not velho_txt:  # extrato lido pelo texto antes das pendências (v3): lê de novo, sem IA  # v2: documento escaneado lido pela imagem de cada página (leituras antigas são refeitas uma vez)
+    if d.get(cache) and d.get(f"{cache}_v") == 2 and not velho_txt:
+        _LEU_MOTOR.set(bool(d.get(f"{cache}_motor")))  # leitura guardada do motor do app continua de uso livre
         return d[cache]
     import io
     content, mime = await run_in_threadpool(_get_object_sync, d["storage_path"])
@@ -12804,8 +12808,9 @@ async def _ler_doc(d: dict, prompt: str, cache: str, sem_ia: bool = False) -> di
             c = _cnis_txt.ler(lay) or _cnis_txt.ler(text)
             if c and c["vinculos"] and any(v["remuneracoes"] for v in c["vinculos"]):
                 out = c if prompt == _ficha.PROMPT_CNIS else _cnis_txt.para_simulacao(c)
+                _LEU_MOTOR.set(True)
                 if not d["doc_id"].startswith("ficha:"):
-                    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out, f"{cache}_v": 2}})
+                    await db.documents.update_one({"doc_id": d["doc_id"]}, {"$set": {cache: out, f"{cache}_v": 2, f"{cache}_motor": True}})
                 return out
     if sem_ia:  # quem chama não quer gastar IA (ex.: tela aberta sem leitura cobrada)
         return {}
@@ -19548,6 +19553,45 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
     return _iso_all(order)
 
 
+async def _creditos_restam(oid: str, sub: dict, usados: Optional[int] = None) -> tuple:
+    """(limite do plano, usos extras, pacote, restam) do mês."""
+    pl = sub.get("plano") if sub.get("ilimitado") else None
+    if usados is None:
+        usados = await _cob.creditos_usados_mes(db, oid)
+    lim_, ext_, pac_ = _cob.LIMITE_MES.get(pl or "", 0), int(sub.get("usos_extras") or 0), await _pacote_saldo(oid)
+    return lim_, ext_, pac_, int(max(0, lim_ - usados) + ext_ + pac_)
+
+
+async def _aviso_creditos_once():
+    """E-mail ao dono do espaço quando restam 20% (ou menos) dos créditos do mês, com o link para comprar mais. Uma vez por mês."""
+    mes = datetime.now(TZ).strftime("%Y-%m")
+    if not PUBLIC_BASE["url"]:  # sem o endereço público ainda (logo após reiniciar): espera a próxima hora para o link sair certo
+        return
+    async for sub in db.subscriptions.find({"ilimitado": True, "status": "ativa", "cancelada_em": None}, {"_id": 0}):
+        oid = sub.get("office_id")
+        lim_, ext_, pac_, restam = await _creditos_restam(oid, sub) if oid else (0, 0, 0, 0)
+        total = lim_ + ext_ + pac_
+        if total <= 0 or restam > total * 0.2:
+            continue
+        k = f"cred20:{oid}:{mes}"
+        if await db.lembretes_enviados.find_one({"_id": k}):
+            continue
+        off = await db.offices.find_one({"office_id": oid}, {"_id": 0, "name": 1, "owner_user_id": 1})
+        u = await db.users.find_one({"user_id": (off or {}).get("owner_user_id")}, {"_id": 0, "email": 1, "name": 1}) if off else None
+        if not (u and u.get("email")):
+            continue
+        try:
+            await db.lembretes_enviados.insert_one({"_id": k, "em": now_utc()})
+        except DuplicateKeyError:
+            continue
+        link = f"{PUBLIC_BASE['url']}/adicionais"
+        html = (f"<p>Olá, {_esc((u.get('name') or '').split(' ')[0])}.</p><p>Restam <b>{restam} de {total} créditos</b> deste mês no espaço <b>{_esc(off.get('name') or '')}</b> (20% ou menos).</p>"
+                f"<p>Para não parar os serviços com IA, notas e consultas, compre mais créditos:</p><p><a href='{link}'>Comprar mais créditos</a></p>"
+                "<p>Os créditos do plano voltam no início do próximo mês.</p>")
+        if not await send_email(to=u["email"], subject=f"Restam {restam} créditos neste mês", html=html):
+            await db.lembretes_enviados.delete_one({"_id": k})  # falhou: tenta de novo na próxima hora
+
+
 @api.get("/office/uso")
 async def office_uso(ctx=Depends(office_ctx)):
     """Uso com IA no mês: limite do plano, usados, usos adicionais e pacotes; e se o adicional de IA (conversa) está ativo."""
@@ -19575,11 +19619,11 @@ async def office_uso(ctx=Depends(office_ctx)):
               {"servico": "Integra Contador: consultas", "creditos": "1 a cada 20"}, {"servico": "Integra Contador: emissões (DAS, guias)", "creditos": "1 a cada 15"},
               {"servico": "Integra Contador: declarações", "creditos": "1 a cada 12"}, {"servico": "Nota fiscal emitida (ACBr)", "creditos": "1 por nota acima da franquia"},
               {"servico": "FGTS (Infosimples)", "creditos": "1 por consulta"}, {"servico": "Assinatura digital (Autentique)", "creditos": "1 por documento"},
-              {"servico": "CNIS em PDF do Meu INSS, cálculos de tempo e média", "creditos": "sem crédito"}]
-    lim_, ext_, pac_ = _cob.LIMITE_MES.get(pl or "", 0), int(sub.get("usos_extras") or 0), await _pacote_saldo(oid)
+              {"servico": "CNIS em PDF do Meu INSS, cálculos de tempo e média", "creditos": "uso livre"}]
+    lim_, ext_, pac_, restam_ = await _creditos_restam(oid, sub, usados)
     pac_us = await db.credit_usos_extra.count_documents({"office_id": oid, "em": {"$gte": _cob.inicio_mes()}})
     return {"plano": pl, "limite": lim_, "usados": usados, "extras": ext_, "pacote": pac_, "pacote_usados": pac_us,
-            "usados_total": int(usados + extra_debit + pac_us), "restam": int(max(0, lim_ - usados) + ext_ + pac_), "por_servico": sorted(agrup.values(), key=lambda x: -x["creditos"])[:8], "custos": custos,
+            "usados_total": int(usados + extra_debit + pac_us), "restam": restam_, "por_servico": sorted(agrup.values(), key=lambda x: -x["creditos"])[:8], "custos": custos,
             "preco_uso": _cob.preco_uso(pl) if pl else None, "pacotes": _cob.pacotes_uso(pl),
             "ia": {"ativa": bool(ia.get("ativa")), "restante": ia.get("restante"), "franquia": ia.get("franquia"), "preco": _cob.TAXAS["ia"][1]},
             "folha": {"ativa": bool((sub.get("folha") or {}).get("ativa")), "preco": _cob.TAXAS["folha"][1], "disponivel": ctx["office"]["kind"] in _cob.FOLHA_KINDS}}
@@ -20592,7 +20636,11 @@ def _bloco_cruzamento(leitura: Optional[dict]) -> Optional[dict]:
 
 
 async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
-    """A leitura do documento usa IA: na assinatura gasta CUSTO_LEITURA_IA crédito (o mesmo arquivo não cobra duas vezes)."""
+    """A leitura do documento usa IA: na assinatura gasta CUSTO_LEITURA_IA crédito (o mesmo arquivo não cobra duas vezes).
+    CNIS em PDF do Meu INSS lido pelo motor do app (sem IA) não gasta crédito."""
+    if _LEU_MOTOR.get():
+        _LEU_MOTOR.set(False)
+        return
     h = _hashlib.sha256(b"".join(b[:200000] for b, _ in fs)).hexdigest()[:24]
     n = _cob.CUSTO_LEITURA_IA
     if cota.get("office_id"):
@@ -23987,7 +24035,7 @@ async def _nf_metadados(ctx: dict, ibge: str) -> dict:
 async def acbr_status(ctx=Depends(office_ctx)):
     """v6, seção 22: o que falta para emitir (integração, empresa emitente, certificado e saldo de usos), com os códigos AC."""
     _nf_perfil(ctx)
-    emits = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "cnpj": 1, "nome": 1, "certificado_ok": 1, "provedor": 1, "precisa_login": 1}).to_list(50)
+    emits = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None, **await _nf_cnpj_q(ctx)}, {"_id": 0, "cnpj": 1, "nome": 1, "certificado_ok": 1, "provedor": 1, "precisa_login": 1}).to_list(50)
     if not emits:
         return {"pronto": False, "bloqueio": {"codigo": "AC-05", "texto": "Cadastre a empresa emitente para começar."}, "emitentes": []}
     if not any(e.get("certificado_ok") for e in emits):
@@ -24027,9 +24075,10 @@ class NfEmitenteIn(BaseModel):
 async def nf_estado(ctx=Depends(office_ctx)):
     _nf_perfil(ctx)
     quem = ctx.get("cobra_office_id") or ctx["office_id"]
-    emits = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).to_list(200)
+    emits = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None, **await _nf_cnpj_q(ctx)}, {"_id": 0, "office_id": 0}).to_list(200)
     pend = (await db.nfse_pacote.find_one({"office_id": quem}, {"_id": 0, "pendentes": 1}) or {}).get("pendentes", 0)
-    return {"emitentes": [_iso_all(e) for e in emits], "usos_restantes_pacote": pend, "usos_por_credito": _nf.USOS_POR_CREDITO,
+    a = await _empresa_ativa_info(ctx)
+    return {"emitentes": [_iso_all(e) for e in emits], "empresa_ativa": {k: a[k] for k in ("eid", "nome", "cnpj")} if a else None, "usos_restantes_pacote": pend, "usos_por_credito": _nf.USOS_POR_CREDITO,
             "producao": _nf.producao(), "saldo": (await _cob.saldo(db, quem))["total"], "perfil": (ctx.get("office") or {}).get("kind")}
 
 
@@ -24043,6 +24092,9 @@ async def nf_emitente(body: NfEmitenteIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=422, detail={"codigo": "NF-04", "texto": "CNPJ inválido."})
     if body.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": body.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    if (a := await _empresa_ativa_info(ctx)) and (a["cnpj"] and cnpj != a["cnpj"] or not a["cnpj"] and (not a["principal"] or cnpj in a["outros"])):
+        raise HTTPException(status_code=422, detail={"codigo": "NF-17", "texto": f"Cadastre aqui o CNPJ da empresa ativa ({a['nome']}). Para outra empresa do grupo, troque a empresa ativa no Início."
+                                                     + ("" if a["cnpj"] or a["principal"] else " Esta empresa ainda está sem CNPJ: inclua o CNPJ dela no grupo.")})
     dono = await db.nfse_emitentes.find_one({"cnpj": cnpj, "removido_em": None, "office_id": {"$ne": ctx["office_id"]}}, {"_id": 1})
     if dono:  # a conta ACBr é uma só: um CNPJ só pode estar num espaço
         raise HTTPException(status_code=409, detail={"codigo": "NF-05", "texto": "Este CNPJ já emite por outro espaço do Aposentei."})
@@ -24073,8 +24125,31 @@ class NfCertIn(BaseModel):
     prefeitura_senha: Optional[str] = Field(None, max_length=200)
 
 
+async def _empresa_ativa_info(ctx: dict) -> Optional[dict]:
+    """Perfil Empresa: {eid, nome, cnpj} da empresa ativa; None nos outros perfis."""
+    if (ctx.get("office") or {}).get("kind") != "empresa":
+        return None
+    eid = await _eid_ativa(ctx)
+    lst = await _empresas_lista(ctx)
+    a = next((e for e in lst if e["eid"] == eid), lst[0])
+    outros = [re.sub(r"\D", "", e.get("cnpj") or "") for e in lst if e["eid"] != eid and e.get("cnpj")]
+    return {"eid": a["eid"], "nome": a["nome"], "cnpj": re.sub(r"\D", "", a.get("cnpj") or ""), "principal": a["eid"] == "principal", "outros": outros}
+
+
+async def _nf_cnpj_q(ctx: dict) -> dict:
+    """Perfil Empresa: o Fiscal e as notas são só do CNPJ da empresa ativa (a sede fica com o que não é de filial ou empresa do grupo)."""
+    a = await _empresa_ativa_info(ctx)
+    if not a:
+        return {}
+    if a["cnpj"]:
+        return {"cnpj": a["cnpj"]}
+    return {"cnpj": {"$nin": a["outros"]}} if a["principal"] else {"cnpj": "__sem_cnpj__"}
+
+
 async def _nf_emit(ctx: dict, cnpj: str) -> dict:
     e = await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "cnpj": _assist.so_dig(cnpj), "removido_em": None}, {"_id": 0})
+    if e and (q := await _nf_cnpj_q(ctx)) and not await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "removido_em": None, "$and": [{"cnpj": e["cnpj"]}, q]}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "NF-16", "texto": "Este CNPJ é de outra empresa do grupo. Troque a empresa ativa no Início para emitir por ela."})
     if not e:
         raise HTTPException(status_code=404, detail={"codigo": "NF-06", "texto": "Cadastre a empresa emitente primeiro."})
     return e
@@ -24187,7 +24262,7 @@ async def nf_notas(atualizar: bool = False, ctx=Depends(office_ctx)):
     """Notas do espaço. atualizar=True consulta na ACBr as que ainda estão processando (cada consulta é um uso)."""
     _nf_perfil(ctx)
     if atualizar:
-        async for n in db.nfse_notas.find({"office_id": ctx["office_id"], "status": {"$in": ["processando", "pendente"]}, "acbr_id": {"$ne": None}}, {"_id": 0}).limit(20):
+        async for n in db.nfse_notas.find({"office_id": ctx["office_id"], "status": {"$in": ["processando", "pendente"]}, "acbr_id": {"$ne": None}, **await _nf_cnpj_q(ctx)}, {"_id": 0}).limit(20):
             with suppress(HTTPException):
                 x = await _nf_uso(ctx, "GET", f"/nfse/{n['acbr_id']}", motivo="consulta")
                 await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"status": x.get("status") or n["status"], "numero": x.get("numero"), "mensagens": _nf._msgs_doc(x),
@@ -24195,7 +24270,7 @@ async def nf_notas(atualizar: bool = False, ctx=Depends(office_ctx)):
                 if x.get("status") in ("concluido", "autorizado") and n.get("client_id") and not n.get("pasta_ok"):
                     if await _acbr_pasta(ctx, "nfse", n["acbr_id"], n["client_id"], f"NFS-e {x.get('numero') or n.get('numero_dps')}"):
                         await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"pasta_ok": True}})
-    rows = await db.nfse_notas.find({"office_id": ctx["office_id"]}, {"_id": 0}).sort("criado_em", -1).to_list(300)
+    rows = await db.nfse_notas.find({"office_id": ctx["office_id"], **await _nf_cnpj_q(ctx)}, {"_id": 0}).sort("criado_em", -1).to_list(300)
     return {"notas": [_nf_out(n) for n in rows]}
 
 
@@ -24377,7 +24452,7 @@ async def empresas_grupo_resumo(ctx=Depends(office_ctx)):
 async def integracoes_catalogo(ctx=Depends(office_ctx)):
     """Todos os serviços das integrações (Integra Contador, ACBr, Infosimples e eMensageria), um por cartão, com descrição curta e o custo."""
     tipo_txt = {"Consultar": "Consulta · 1 crédito a cada 20", "Emitir": "Emissão · 1 crédito a cada 15", "Declarar": "Declaração · 1 crédito a cada 12",
-                "Apoiar": "Apoio · sem crédito", "Monitorar": "Monitoramento · sem crédito"}
+                "Apoiar": "Apoio · uso livre", "Monitorar": "Monitoramento · uso livre"}
     acao = {"GET": "Consulta", "POST": "Envio", "PUT": "Atualização", "DELETE": "Exclusão"}
     ints = [
         {"id": "integra", "nome": "Integra Contador (Receita Federal)", "abre": "integra", "resumo": "Serviços da Receita pelo Serpro, com procuração do cliente no e-CAC.",
@@ -24385,7 +24460,7 @@ async def integracoes_catalogo(ctx=Depends(office_ctx)):
                        "custo": tipo_txt.get(v["tipo"], v["tipo"])} for k, v in _ic.SERVICOS.items()]},
         {"id": "acbr", "nome": "ACBr (notas fiscais e consultas)", "abre": "acbr", "resumo": "Emissão e consulta de NF-e, NFC-e, NFS-e, CT-e, MDF-e, CNPJ, CEP e certificados.",
          "servicos": [{"id": f"acbr-{o['id']}", "nome": o["nome"], "grupo": o.get("grupo") or "Outros", "descricao": f"{o.get('grupo') or 'ACBr'} · {acao.get(o['metodo'], o['metodo']).lower()} pela integração ACBr",
-                       "custo": "Emissão · 1 crédito de nota" if o["id"] in _ACBR_EMISSAO else "Sem crédito", "abre": "nfe" if o["id"] in _ACBR_EMISSAO and "nfe" in o["id"] else "acbr"} for o in _ACBR_OPS.values()]},
+                       "custo": "Emissão · 1 crédito de nota" if o["id"] in _ACBR_EMISSAO else "Uso livre", "abre": "nfe" if o["id"] in _ACBR_EMISSAO and "nfe" in o["id"] else "acbr"} for o in _ACBR_OPS.values()]},
         {"id": "infosimples", "nome": "Infosimples (FGTS e Caixa)", "abre": "fgts", "resumo": "Regularidade e guias do FGTS do empregador.",
          "servicos": [{"id": "info-crf", "nome": "Certificado de Regularidade do FGTS (CRF)", "grupo": "Caixa", "descricao": "Confere se a empresa está regular com o FGTS e guarda o certificado em PDF.", "custo": "1 crédito por consulta"},
                       {"id": "info-guia_rapida", "nome": "Guia rápida do FGTS", "grupo": "FGTS Digital", "descricao": "Gera a guia do FGTS do mês pelo CNPJ, sem montar a folha.", "custo": "1 crédito por consulta"},
@@ -24402,8 +24477,8 @@ async def integracoes_catalogo(ctx=Depends(office_ctx)):
              ("s2230", "Afastamento temporário", "Trabalhadores", "Doença, licença, acidente e retorno."), ("s2298", "Reintegração", "Trabalhadores", "Volta do empregado por decisão."),
              ("s2299", "Desligamento", "Trabalhadores", "Demissão e verbas rescisórias."), ("s2300", "Trabalhador sem vínculo: início", "Trabalhadores", "Estagiário, diretor, autônomo."),
              ("s2399", "Trabalhador sem vínculo: término", "Trabalhadores", "Fim da atividade sem vínculo."), ("s3000", "Exclusão de evento", "Correções", "Apaga um evento enviado por engano.")]]
-         + [{"id": "es-certificado", "nome": "Cadastrar certificado da empresa", "grupo": "Configuração", "descricao": "Certificado A1 usado para assinar os eventos.", "custo": "Sem crédito"},
-            {"id": "es-transmissor", "nome": "Cadastrar transmissor", "grupo": "Configuração", "descricao": "CNPJ ou CPF que envia os eventos ao eSocial.", "custo": "Sem crédito"}]},
+         + [{"id": "es-certificado", "nome": "Cadastrar certificado da empresa", "grupo": "Configuração", "descricao": "Certificado A1 usado para assinar os eventos.", "custo": "Uso livre"},
+            {"id": "es-transmissor", "nome": "Cadastrar transmissor", "grupo": "Configuração", "descricao": "CNPJ ou CPF que envia os eventos ao eSocial.", "custo": "Uso livre"}]},
     ]
     for it in ints:
         for s_ in it["servicos"]:
@@ -24428,7 +24503,7 @@ async def acbr_executar(b: AcbrExecIn, ctx=Depends(office_ctx)):
     if op["metodo"] != "GET" and not b.confirmar:
         raise HTTPException(status_code=409, detail={"codigo": "AC-02", "texto": "Confira os dados na tela de conferência e confirme."})
     emit = (await _nf_emit(ctx, b.cnpj))["cnpj"] if b.cnpj else None
-    meus = {e["cnpj"] async for e in db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "cnpj": 1})}
+    meus = {e["cnpj"] async for e in db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None, **await _nf_cnpj_q(ctx)}, {"_id": 0, "cnpj": 1})}
     caminho, consulta = op["caminho"], {}
     for prm in op["params"]:
         v = b.params.get(prm["nome"])
@@ -24766,22 +24841,26 @@ async def gest_extrato(file: UploadFile = File(...), ctx=Depends(office_ctx)):
     movs = _xb.ler(file.filename or "", raw)
     if not movs:
         raise HTTPException(status_code=422, detail={"codigo": "EX-02", "texto": "Não encontrei movimentos. Exporte o extrato do banco em OFX (recomendado) ou CSV com data, descrição e valor."})
-    abertos = await db.gestao_lanc.find({"office_id": ctx["office_id"], "removido_em": None, "pago_em": None}, {"_id": 0, "lanc_id": 1, "tipo": 1, "valor": 1, "vencimento": 1, "descricao": 1}).to_list(5000)
+    eid = await _eid_ativa(ctx)  # perfil Empresa: o extrato baixa só as contas da empresa ativa
+    abertos = await db.gestao_lanc.find({"office_id": ctx["office_id"], "removido_em": None, "pago_em": None, **_eid_q(eid)}, {"_id": 0, "lanc_id": 1, "tipo": 1, "valor": 1, "vencimento": 1, "descricao": 1}).to_list(5000)
+    if eid != "principal":  # o mesmo movimento no banco de outra empresa do grupo é outro movimento
+        for m in movs:
+            m["chave"] = _hashlib.sha256(f"{eid}:{m['chave']}".encode()).hexdigest()[:24]
     with suppress(Exception):
         await db.gestao_extrato.create_index([("office_id", ASCENDING), ("chave", ASCENDING)], unique=True, name="extrato_unico")
     out = {"lidos": len(movs), "conciliados": [], "duvidas": [], "sem_par": [], "repetidos": 0}
     usados: set = set()
     for m in movs:
         try:  # índice único (office_id, chave): duas importações ao mesmo tempo não duplicam
-            await db.gestao_extrato.insert_one({"office_id": ctx["office_id"], "chave": m["chave"], "status": "lendo"})
+            await db.gestao_extrato.insert_one({"office_id": ctx["office_id"], "chave": m["chave"], "eid": eid, "status": "lendo"})
         except DuplicateKeyError:
             out["repetidos"] += 1
             continue
         cand = [c for c in _xb.candidatos(m, abertos) if c["lanc_id"] not in usados]
-        doc = {"office_id": ctx["office_id"], "chave": m["chave"], "data": m["data"].isoformat(), "valor": m["valor"], "descricao": m["descricao"], "em": now_utc(), "por": ctx["user_id"]}
+        doc = {"office_id": ctx["office_id"], "chave": m["chave"], "eid": eid, "data": m["data"].isoformat(), "valor": m["valor"], "descricao": m["descricao"], "em": now_utc(), "por": ctx["user_id"]}
         if len(cand) == 1:
             usados.add(cand[0]["lanc_id"])
-            await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": cand[0]["lanc_id"], "pago_em": None}, {"$set": {"pago_em": doc["data"], "conciliado": m["chave"]}})
+            await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": cand[0]["lanc_id"], "pago_em": None, **_eid_q(eid)}, {"$set": {"pago_em": doc["data"], "conciliado": m["chave"]}})
             doc.update(status="conciliado", lanc_id=cand[0]["lanc_id"], candidatos=[{"lanc_id": cand[0]["lanc_id"], "descricao": cand[0]["descricao"], "vencimento": cand[0]["vencimento"]}])
             out["conciliados"].append(doc)
         elif cand:
@@ -24799,8 +24878,9 @@ async def gest_extrato(file: UploadFile = File(...), ctx=Depends(office_ctx)):
 @api.get("/office/gestao/extrato")
 async def gest_extrato_pend(ctx=Depends(office_ctx)):
     _no_apoio(ctx)
-    itens = await db.gestao_extrato.find({"office_id": ctx["office_id"], "status": {"$in": ["duvida", "sem_par"]}}, {"_id": 0}).sort("data", -1).to_list(300)
-    return {"pendentes": [_mov_out(x) for x in itens]}
+    itens = await db.gestao_extrato.find({"office_id": ctx["office_id"], "status": {"$in": ["duvida", "sem_par"]}, **_eid_q(await _eid_ativa(ctx))}, {"_id": 0}).sort("data", -1).to_list(300)
+    a = await _empresa_ativa_info(ctx)
+    return {"pendentes": [_mov_out(x) for x in itens], "empresa": a["nome"] if a else None}
 
 
 class ExtConfIn(BaseModel):
@@ -24812,10 +24892,11 @@ class ExtConfIn(BaseModel):
 @api.post("/office/gestao/extrato/resolver")
 async def gest_extrato_resolver(b: ExtConfIn, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
-    m = await db.gestao_extrato.find_one({"office_id": ctx["office_id"], "chave": b.chave, "status": {"$in": ["duvida", "sem_par"]}}, {"_id": 0})
+    eq = _eid_q(await _eid_ativa(ctx))
+    m = await db.gestao_extrato.find_one({"office_id": ctx["office_id"], "chave": b.chave, "status": {"$in": ["duvida", "sem_par"]}, **eq}, {"_id": 0})
     if not m:
         raise HTTPException(status_code=404, detail="not_found")
-    pend = {"office_id": ctx["office_id"], "chave": b.chave, "status": {"$in": ["duvida", "sem_par"]}}
+    pend = {"office_id": ctx["office_id"], "chave": b.chave, "status": {"$in": ["duvida", "sem_par"]}, **eq}
     if b.ignorar:
         await db.gestao_extrato.update_one(pend, {"$set": {"status": "ignorado"}})
         return {"ok": True, "status": "ignorado"}
@@ -24823,7 +24904,7 @@ async def gest_extrato_resolver(b: ExtConfIn, ctx=Depends(office_ctx)):
     if not trava.modified_count:
         raise HTTPException(status_code=404, detail="not_found")
     if b.lanc_id:
-        r = await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": b.lanc_id, "removido_em": None, "pago_em": None,
+        r = await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": b.lanc_id, "removido_em": None, "pago_em": None, **eq,
                                              "tipo": "receber" if m["valor"] > 0 else "pagar", "valor": {"$gte": abs(m["valor"]) - 0.01, "$lte": abs(m["valor"]) + 0.01}},
                                             {"$set": {"pago_em": m["data"], "conciliado": b.chave}})
         if not r.matched_count:
@@ -24996,7 +25077,7 @@ async def gest_visao(ctx=Depends(office_ctx)):
             "a_pagar": {"total": round(sum(r["valor"] for r in abertos("pagar")), 2), "qtd": len(abertos("pagar")), "atrasados": sum(1 for r in abertos("pagar") if r["vencimento"] < hoje_s)},
             "ultimas": [{"lanc_id": r["lanc_id"], "tipo": r["tipo"], "descricao": r["descricao"], "valor": r["valor"], "origem": r.get("origem"), "pago": bool(r.get("pago_em")),
                          "data": r.get("pago_em") or r["vencimento"]} for r in ult],
-            "atividade": cfg.get("atividade") or "ambos", "nome": (ctx.get("office") or {}).get("name") or ""}
+            "atividade": cfg.get("atividade") or "ambos", "nome": ((await _empresa_ativa_info(ctx)) or {}).get("nome") or (ctx.get("office") or {}).get("name") or ""}
 
 
 # ---------------------------------------------------------------- Relatório do caixa (PDF mensal para o contador)

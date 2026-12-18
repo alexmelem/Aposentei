@@ -111,7 +111,7 @@ export function Vitrine() {
     ? (i.slug === "diagnostico-caso" && prof === "escritorio" ? { pathname: "/(onboarding)/quiz", params: { modo: "advogado" } } : { pathname: "/previa/[slug]", params: { slug: i.slug, perfil: prof } })
     : { pathname: "/servico/[slug]", params: { slug: i.slug } }) as any);
   const rotulo = (i: any) => GRATIS_SEM_CONTA.includes(i.slug) ? (prof ? "Grátis, sem conta" : "Gratuito") : prof ? (i.slug === teste ? "Teste grátis com conta" : i.usa_ia === false ? "Sem custo de IA" : "Usa créditos de IA")
-    : i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : i.creditos_ia === 0 ? "Na assinatura · sem crédito" : "Na assinatura · 1 crédito";
+    : i.modelo === "assinatura" ? `${brl(i.preco_mensal_centavos)}/mês` : i.creditos_ia === 0 ? "Na assinatura · uso livre" : "Na assinatura · 1 crédito";
   const sel = objs.find((o) => o.t === aberto);
 
   return (

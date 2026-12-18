@@ -1,0 +1,47 @@
+{
+  "summary": "Iter382 tested the per-company bank statement, per-company Fiscal, the 20% credits warning, reads without AI not charging, the Empresa menu and the credit lâmpadas. Backend: 12 of 14 tests pass in the new file test_iter382_extrato_fiscal_empresa.py. The bank statement is fully scoped to the active company. With a filial active, the import only marks the filial's bills as paid. A sede bill with the same value stays open. GET pendentes is scoped and returns 'empresa'. resolver with another company returns 404. Importing the same file in the sede and in the filial is not counted as a repeat, and re-importing in the same company is. Fiscal: nfse/estado returns empresa_ativa and filters emitentes. nfse/notas and acbr/status filter by the active CNPJ. POST emitentes with another CNPJ returns 422 NF-17 before any ACBr call. The contábil profile gets empresa_ativa=null. BUG: NF-16 never fires when the active company has its own emitente registered, so a note can be issued with another group company's CNPJ. The 20% warning, run with a send_email stub on an isolated TEST_ office, sends only once per month and writes cred20:{office}:{AAAA-MM}. Frontend at 390px and 1280px: the Empresa menu matches Contabilidade (no Tempo or Média, has Administrador). Início shows EmpresasGrupo and EmpresaVisao. conciliacao-empresa, nf-empresa-ativa, contador-gl, espaco-servico-gl and the lâmpada credit block ({id}-credito) all show the right text. The iter380/381 regression tests still pass (13/13).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/nfse/notas (and certificado, cancel, substitute: everything that uses _nf_emit)", "issue": "NF-16 is not raised. In _nf_emit (server.py:24148) the query {'cnpj': e['cnpj'], ..., **q} has its 'cnpj' key overwritten by q['cnpj'] from _nf_cnpj_q. The check therefore only tests whether the ACTIVE company has any emitente, not whether e['cnpj'] belongs to it. Repro: filial active, with emitentes for both the filial and the sede. POST /nfse/notas with the sede CNPJ returns 200 (prévia) instead of 409 NF-16. Same result with the sede active (no CNPJ) using the filial CNPJ.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_ler_doc / POST simulacao-beneficio (server.py:12794 cache path, 13057-13064)", "issue": "A CNIS PDF read by the app engine is cached in documents (leitura_sim, leitura_sim_v=2). On the next call the cache path returns early with _LEU_MOTOR=False, so _cobrar_leitura_ia charges 1 credit for a reading that used no AI. Fix: on a cache hit, set _LEU_MOTOR True when the cached reading came from the engine (e.g. fonte=='texto_do_extrato' or a saved motor flag)."},
+      {"endpoint": "_aviso_creditos_once (server.py:19584)", "issue": "The link is f\"{PUBLIC_BASE['url'] or ''}/adicionais\". _weekly_loop runs at startup, before any HTTP request sets PUBLIC_BASE, so after a restart the email can contain a relative href '/adicionais' (broken link). The cred20 marker is then saved and the email is not resent that month. Fall back to an env PUBLIC_URL, or skip until the base is known."},
+      {"endpoint": "_aviso_creditos_once (server.py:19567)", "issue": "The query is {ilimitado: True, cancelada_em: None} with no status=='ativa' filter, unlike _cobrar_leitura_ia. Suspended or overdue subscriptions can still get the warning."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EmpresaVisao", "issue": "The 'Visão Geral' subtitle shows the sede/office name ('TEST_i375 empresa · Dezembro') while the filial is active. The backend /gestao/visao returns nome=office.name instead of the active company's name.", "testID": "n/a", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Início Empresa 1280px", "issues": ["The EmpresasGrupo card is full width (~1074px) but the EmpresaVisao below it is centered and narrower (~576px), so the two are misaligned"]},
+      {"screen": "Fiscal > Notas", "issues": ["nf-empresa-ativa shows the CNPJ unformatted (11222333000181). EmpresasGrupo formats it as 11.222.333/0001-81."]},
+      {"screen": "Dica glossary (contador-gl / espaco-servico-gl)", "issues": ["The 'Crédito' and 'Leitura de documento' definitions run together in one paragraph with no break or bold term, which is hard to read"]},
+      {"screen": "/espaco-servico/leitura-cnis", "issues": ["The service button says 'Usar 1 crédito(s)', but the CNIS lâmpada just below says the Meu INSS PDF costs no credit. Clarify that the credit is for the analysis (AI), not for reading the PDF."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter382_extrato_fiscal_empresa.py", "/app/test_reports/pytest/iter382.xml"],
+  "action_items": [
+    "HIGH: fix _nf_emit (server.py:24148), e.g. find_one({'office_id': ..., 'removido_em': None, '$and': [{'cnpj': e['cnpj']}, q]}), so NF-16 is raised for another company's CNPJ. Re-run test_iter382 TestFiscalEmpresa (2 tests).",
+    "_ler_doc cache path: keep the 'read by engine' flag so a second simulation with a cached Meu INSS CNIS PDF does not charge 1 credit",
+    "_aviso_creditos_once: use an absolute https link (env PUBLIC_URL fallback, or skip while PUBLIC_BASE is unset) and filter status=='ativa'",
+    "/gestao/visao: return the active company's name in 'nome' for the Empresa profile",
+    "Optional: format the CNPJ in nf-empresa-ativa, and split the glossary terms into separate paragraphs"
+  ],
+  "critical_code_review_comments": [
+    "The extrato chave for a filial is sha256(eid:chave)[:24], which fits ExtConfIn max_length 40. The sede keeps the raw chave, so legacy rows stay compatible. OK.",
+    "NF-17 runs before NF-05 and before the ACBr call (_nf_uso), so the test spent nothing. OK.",
+    "Detecting reads without AI with a ContextVar works because each request runs in its own context. Only the cache hit in _ler_doc loses the flag.",
+    "server.py is 31k lines (well above the 700-line guideline)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter382_extrato_fiscal_empresa.py (new)"],
+  "success_rate": {"backend": "86% (12/14; the 2 failures are the NF-16 bug)", "frontend": "100% of the requested checks"},
+  "seed_data_creation": "ui_setup_iter375.py setup/clean. The tests created a TEST_ filial, lançamentos, gestao_extrato rows on the TEST_ office, nfse_emitentes em_TEST*, nfse_notas nf_TEST*, a temporary subscription and a cred20 marker on the TEST_ contábil office. All were removed by id or by the TEST_ office_id. send_email was stubbed and no real email was sent. No real accounts were touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter375.py setup, then pytest -n 0 tests/test_iter382_extrato_fiscal_empresa.py, then ... clean. For web login set localStorage 'inss_facil_token' to JSON.stringify(token), because storage JSON-encodes values. In the Empresa profile, Financeiro is under office-tab-CRM (Admin) > office-sub-Gestão. Publicações is hidden for non-advocacia. The iter381 test teardown removes office_prefs, so run UI checks that need an active filial after it, or set the active company again. The NF-16 tests use confirmar=false (prévia) and do not call ACBr.",
+  "rca_of_issue": "NF-16: in Python a dict literal with a later **q spread replaces the earlier 'cnpj' key, so the guard query never includes e['cnpj']. Credit on a cached CNIS: _ler_doc sets _LEU_MOTOR False and then returns the cached reading before reaching the engine branch that sets it True."
+}

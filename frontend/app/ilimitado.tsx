@@ -138,7 +138,7 @@ function IlimitadoConsumidorTela() {
                       accessibilityRole="checkbox" accessibilityState={{ checked: on }} style={s.linha}>
                       <View style={[s.chk, on && s.chkOn]}>{on ? <Text style={{ color: colors.onBrandPrimary, fontWeight: "800" }}>✓</Text> : null}</View>
                       <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>{i.nome}</Text>
-                      <Text style={s.v}>{i.creditos_ia === 0 ? "sem crédito" : "1 crédito"}</Text>
+                      <Text style={s.v}>{i.creditos_ia === 0 ? "uso livre" : "1 crédito"}</Text>
                     </Pressable>
                   );
                 })}

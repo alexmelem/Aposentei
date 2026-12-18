@@ -985,3 +985,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Contador de créditos (ContadorCreditos.tsx) em Serviços e Fiscal; /office/uso devolve usados_total, restam, por_servico, custos; selo de crédito em cada cartão de serviço.
 - Menu por perfil: advocacia e contabilidade com "Administrador" (CRM, Financeiro, Equipe, Publicações); contabilidade sem Tempo/Média; empresa igual. Peças repetidas (acao-justica, peca-judicial-recurso) fora do previdenciário.
 - Início: atalhos por perfil, gráfico de 6 meses. Empresa: EmpresasGrupo (sede/filiais/grupo, empresa ativa, visão somada) — /api/office/empresas*, Financeiro filtrado pela empresa ativa (gestao_lanc.eid).
+
+## Dez/2026 — iter382
+- Menu Empresa = Contabilidade (sem Tempo/Média, com Administrador).
+- Conciliação bancária por empresa ativa (gestao_extrato.eid; chave com eid nas filiais).
+- Fiscal por empresa ativa: _empresa_ativa_info/_nf_cnpj_q filtram emitentes, notas, acbr/status; NF-16 (CNPJ de outra empresa), NF-17 (cadastro com CNPJ diferente da ativa).
+- Aviso 20% de créditos por e-mail (_aviso_creditos_once no loop horário; 1x/mês; lembretes_enviados cred20:*).
+- Lâmpadas de crédito: glossário "Crédito" e "Leitura de documento"; CNIS PDF do Meu INSS lido pelo motor não cobra (_LEU_MOTOR, também no cache).
+- Rótulo "Sem crédito" → "Uso livre".
