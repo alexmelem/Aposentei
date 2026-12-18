@@ -8,11 +8,12 @@ import { gravarGuia } from "@/src/utils/guia";
 
 type Passo = { icone: string; t: string; d: string; acao: string; ir: any };
 const PASSOS = (kind: string): Passo[] => [
-  { icone: "account-plus-outline", t: kind === "empresa" ? "Cadastre o funcionário ou a filial" : "Cadastre o cliente", d: "Comece pela pessoa ou empresa atendida: nome e contato. Tudo o que você fizer fica guardado na ficha dela.", acao: "Abrir Clientes", ir: { pathname: "/escritorio", params: { aba: "Clientes" } } },
+  { icone: "account-plus-outline", t: kind === "empresa" ? "Cadastre o funcionário ou a filial" : "Cadastre o cliente", d: "Comece pela pessoa ou empresa atendida: nome e contato. No Início, “Escolher cliente” deixa ele ativo em todos os serviços, e tudo o que você preencher fica guardado no caso dele.", acao: "Abrir Clientes", ir: { pathname: "/escritorio", params: { aba: "Clientes" } } },
   { icone: "toolbox-outline", t: "Escolha o serviço", d: "Em Serviços, busque pela área. Os serviços do seu perfil aparecem primeiro. Escolha o cliente e o serviço.", acao: "Abrir Serviços", ir: { pathname: "/escritorio", params: { aba: "Serviços" } } },
   { icone: "file-upload-outline", t: "Siga a trilha e envie os documentos", d: "Cada etapa pede uma informação por vez. Toque na lâmpada para ver o que é cada documento e como emitir. O autopreenchimento lê os documentos por você.", acao: "Ver documentos do cliente", ir: { pathname: "/escritorio", params: { aba: "Clientes" } } },
   { icone: "file-check-outline", t: "Confira e gere o resultado", d: "Revise os dados lidos, conclua a conferência e gere o resultado, o relatório ou a peça (peças e pareceres exigem OAB).", acao: "Ver casos dos clientes", ir: { pathname: "/escritorio", params: { aba: "Clientes" } } },
-  { icone: "calendar-month-outline", t: "Acompanhe prazos e o andamento", d: "Use o CRM para o funil de atendimentos e o Calendário para prazos e compromissos.", acao: "Abrir Calendário", ir: { pathname: "/escritorio", params: { aba: "Agenda" } } },
+  { icone: "timeline-clock-outline", t: "Acompanhe o cliente", d: "Em Acompanhamento fica a linha do tempo do cliente escolhido: documentos, serviços, relatórios, prazos e mensagens. Em Relatórios, os PDFs de cada caso.", acao: "Abrir Acompanhamento", ir: { pathname: "/escritorio", params: { aba: kind === "empresa" ? "Relatorios" : "Acompanhamento" } } },
+  { icone: "calendar-month-outline", t: "Prazos, CRM e administração", d: "No Calendário ficam os prazos; no CRM, os atendimentos. Em Administrador, o fluxo de caixa e a gestão do seu escritório, a Equipe e as Publicações do diário.", acao: "Abrir Calendário", ir: { pathname: "/escritorio", params: { aba: "Agenda" } } },
   { icone: "cart-plus", t: "Créditos e serviços adicionais", d: "Quando precisar de mais usos ou de um serviço extra, compre em Adicionais.", acao: "Abrir Adicionais", ir: "/adicionais" },
 ];
 

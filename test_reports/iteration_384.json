@@ -1,0 +1,45 @@
+{
+  "summary": "Iter384 tested the new profile menus, Início buttons, Acompanhamento (timeline), Relatórios do cliente/escritório, Peças e análises, persisted client/case selection, MotorServico drafts per case, DJEN by name for contabil/empresa, and removal of Trocar perfil from pages. Backend: 18/18 pytest pass after 2 small fixes by the tester. (1) GET /office/clients/{cid}/linha-do-tempo never returned the 'Cliente cadastrado' event, because the _cliente_do_escritorio projection left out created_at. (2) POST /office/djen/nomes accepted a name made only of spaces: it stored an empty apelido and used up the plan slot, and the empty nomeParte would make the DJEN collection unfiltered. It now returns 422 DJEN-07. Frontend: menus are correct at 390 and 1280 for Advocacia (14 tabs), Contabilidade (11) and Empresa (10, no Tempo/Média). Administrador sub-tabs are 'Fluxo de caixa e gestão', 'Equipe' and 'Publicações'. Adicionais is gold rgb(233,178,60), different from the selected tab. inicio-escolher-cliente goes to Clientes. inicio-rel-escritorio opens rel-escritorio with panorama, caixa, crm and agenda, plus grupo only for empresa. Acompanhamento shows acomp-sem-cliente; after choosing a client it shows acomp-linha with 8 acomp-f-* filters, newest first, and the filter works (empty state appears). Relatórios shows rel-sem-cliente, then rel-cliente/rel-vazio. With a planted motor result it shows rel-grupo-servico, and Abrir PDF opens /api/office/motores/resultado/{rid}/pdf?token=, which returns 200 application/pdf. Peças e análises shows a card grid with no Previdenciários/Contábeis/Administrativos tabs. The chosen client is saved in office_cliente_caso and comes back after a reload. faixa-caso-lista appears when the client has 2 cases. Serviços > Abrir goes to /trilha?caso=<selected case>. MotorServico: the value typed in conferencia-retencao?caso=c1 comes back after leaving and returning, and is not carried into c2. Home (/(tabs)) and /profile have no Trocar perfil. espaco-atual appears only in Conta, and office-trocar-perfil is in the header. Apoio has no Relatórios tab or inicio-rel-escritorio, and the timeline works for apoio. DJEN UI for contabil: name only (no OAB fields); adding shows 'Nome incluído no acompanhamento.' and Retirar removes it. No real DJEN collection was triggered (djen_coletas=0). No page errors. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/clients/{cid}/linha-do-tempo", "issue": "FIXED by tester: the 'Cliente cadastrado' event was always dropped because _cliente_do_escritorio projected only client_id and name, so created_at was None and the item was filtered out."},
+      {"endpoint": "POST /api/office/djen/nomes", "issue": "FIXED by tester: Pydantic min_length=3 ran before whitespace normalisation, so '     ' was accepted. It stored apelido '', used up the plan slot, and would make the DJEN collection query nomeParte=''. It now returns 422 DJEN-07 after normalisation."},
+      {"endpoint": "PUT /api/office/cases/{case_id}/rascunhos/{slug}", "issue": "Opening a service on a case with no draft writes an empty draft ({linhas:[{}]}) even though the user typed nothing, because the autosave fires on the initial state change after the GET. These are harmless but unnecessary writes. The slug is also not checked against the catalogue."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RelatoriosCliente row", "issue": "At 390px the 'Abrir PDF' chip takes about 55% of the row, so the title and the case are cut off ('Requerimento: Aposentador…', 'TEST_Caso 1…'). The chip should not grow (flexShrink/flexGrow 0, or a fixed padding).", "testID": "rel-abrir-{id}", "priority": "medium"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Início (390px)", "issues": ["inicio-escolher-cliente (191x64) and inicio-rel-escritorio (260x64) use 19px text and stack with different widths. They look oversized next to the quick-action grid below; use full width or matching half widths."]},
+      {"screen": "Peças e análises / Serviços", "issues": ["The client is chosen twice: the faixa-cliente strip at the top and the '1. Cliente' block inside CasosTrilha both show the same client with a Trocar button.", "At 1280 the groups use different column counts (3 in one group, 4 in another)."]},
+      {"screen": "Barra inferior 390px (Advocacia, 14 tabs)", "issues": ["Labels are cut off ('Acompan…', 'Peças e a…'). This is acceptable but could use shorter labels."]},
+      {"screen": "Acompanhamento / Relatórios", "issues": ["faixa-caso-lista is shown, but the timeline and the reports always list every case of the client, so choosing a case changes nothing there. Hide the case strip on these tabs or filter by case.", "Timeline items cannot be tapped and do not link to the case or service. Optional improvement."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter384_acomp_rascunho_djen.py", "/app/backend/tests/ui_setup_iter384.py", "/app/backend/tests/ui_plant_iter384_motor.py", "/app/test_reports/pytest/pytest_iter384.xml"],
+  "action_items": [
+    "RelatoriosCliente: stop the 'Abrir PDF' chip from growing so the report title and case are readable at 390px.",
+    "Hide faixa-caso-lista on Acompanhamento and Relatórios, or filter the timeline and reports by the chosen case.",
+    "MotorServico autosave: skip the PUT until the user actually edits, using a dirty flag, so empty drafts are not created on every open. Also check the race between the restored draft and the last consulta/result (lines 87/96 call setDados(rest)): if that request finishes after the draft GET, it overwrites the newer draft.",
+    "Optional: remove the now-unused src/components/SwitchProfile.tsx.",
+    "Optional: make the Início buttons the same size as the rest of the page at 390px."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 31k lines and escritorio.tsx has very long single-line JSX. Splitting them into modules is long overdue.",
+    "The client PDFs open with the JWT in the ?token= query string (RelatoriosCliente.abrir). The rest of the app uses short-lived ticket links (abrirRelatorio). Use the same ticket approach so the long-lived token does not end up in logs or history.",
+    "djen_add_nome relies on _so_advogado to block apoio, with no explicit _no_apoio. This works, but it is inconsistent with djen_add and djen_del.",
+    "The apoio role can see 'Serviço feito' and 'Peça gerada' items in the timeline but gets 403 on the reports. Confirm this is intended."
+  ],
+  "updated_files": ["/app/backend/server.py (_cliente_do_escritorio projection now includes created_at; djen_add_nome checks the length after normalisation and returns DJEN-07)", "/app/backend/tests/test_iter384_acomp_rascunho_djen.py", "/app/backend/tests/ui_setup_iter384.py", "/app/backend/tests/ui_plant_iter384_motor.py"],
+  "success_rate": {"backend": "100% (18/18) after 2 tester fixes", "frontend": "about 95% (all requested flows work; 1 layout bug and minor design notes)"},
+  "seed_data_creation": "ui_setup_iter384.py setup creates TEST_i384 escritorio/contabil/empresa/outro offices with 1 client and 2 cases each, plus an apoio member in the contabil office (tokens in /tmp/iter384.json). ui_plant_iter384_motor.py plants motor_resultados rid TEST_i384rid. Everything was removed with `clean`.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The value must be JSON-encoded, because the storage wrapper JSON.parses it. office_ctx ignores the X-Office-Id header; the active office comes from the session, so give each test user a single office. rel-escolher and acomp-escolher open faixa-cliente-lista; they do not go to Clientes. For PDFs, stub window.open to capture the URL. Motor services in contabil with 0 credits: conferencia-retencao (inputs espaco-motor-l0-*). POST /office/motores/{slug} returns saldo_insuficiente without credits, so plant motor_resultados to test reports. Run setup → pytest -n 0 tests/test_iter384_acomp_rascunho_djen.py → clean.",
+  "rca_of_issue": "Missing timeline event: _cliente_do_escritorio(cid) projects {client_id, name}, so cli.get('created_at') is None and the ev filter (e.get('em')) removed the event. DJEN empty name: Field(min_length=3) checked the raw string; re.sub plus strip produced ''. Both are fixed and covered by tests."
+}

@@ -22827,7 +22827,7 @@ import ficha_cliente as _ficha  # noqa: E402
 
 
 async def _cliente_do_escritorio(cid: str, ctx: dict) -> dict:
-    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "client_id": 1, "name": 1})
+    c = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "client_id": 1, "name": 1, "created_at": 1})
     if not c:
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
     return c
@@ -22905,6 +22905,94 @@ async def painel_clientes(ctx=Depends(office_ctx)):
         out.append({"client_id": cl["client_id"], "nome": cl.get("name") or "", "contato": cl.get("contact") or "", "casos": cs, "documentos_faltando": docs_falta,
                     "pendencias": len(docs_falta) + sum(len(x["falta"]) + len(x["servicos"]) for x in cs) + (0 if cs else 1)})
     return {"clientes": out, "apoio": apoio}
+
+
+def _iso_t(x):
+    if isinstance(x, str):
+        return x
+    return _aware(x).isoformat() if isinstance(x, datetime) else None
+
+
+@api.get("/office/clients/{cid}/linha-do-tempo")
+async def cliente_linha_do_tempo(cid: str, ctx=Depends(office_ctx)):
+    """Acompanhamento: tudo o que aconteceu com o cliente (casos, documentos, serviços, relatórios, peças, prazos, cartas e publicações), do mais novo ao mais antigo."""
+    cli = await _cliente_do_escritorio(cid, ctx)
+    oid = ctx["office_id"]
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1, "created_at": 1, "processo": 1}).to_list(100)
+    ids, tit = [c["case_id"] for c in casos], {c["case_id"]: c.get("title") or "Caso" for c in casos}
+    ev = [{"tipo": "cliente", "icone": "account-plus-outline", "titulo": "Cliente cadastrado", "sub": cli.get("name") or "", "em": _iso_t(cli.get("created_at"))}]
+    ev += [{"tipo": "caso", "icone": "folder-plus-outline", "titulo": "Caso aberto", "sub": c.get("title") or "", "em": _iso_t(c.get("created_at")), "case_id": c["case_id"]} for c in casos]
+    async for d in db.office_client_docs.find(_repo(ctx).f({"client_id": cid, "deleted_at": None}), {"_id": 0, "kind": 1, "filename": 1, "created_at": 1}).sort("created_at", DESCENDING).limit(60):
+        ev.append({"tipo": "documento", "icone": "file-upload-outline", "titulo": f"Documento enviado · {KIND_LABEL.get(d.get('kind'), str(d.get('kind') or '').upper())}", "sub": d.get("filename") or "", "em": _iso_t(d.get("created_at"))})
+    if ids:
+        async for d in db.documents.find({"case_id": {"$in": ids}, "deleted_at": None}, {"_id": 0, "kind": 1, "filename": 1, "created_at": 1, "case_id": 1}).sort("created_at", DESCENDING).limit(60):
+            ev.append({"tipo": "documento", "icone": "file-upload-outline", "titulo": f"Documento no caso · {KIND_LABEL.get(d.get('kind'), str(d.get('kind') or 'Documento').upper())}", "sub": f"{d.get('filename') or ''} · {tit.get(d['case_id'])}", "em": _iso_t(d.get("created_at")), "case_id": d["case_id"]})
+        async for d in db.motor_resultados.find({"office_id": oid, "case_id": {"$in": ids}}, {"_id": 0, "rid": 1, "slug": 1, "case_id": 1, "em": 1, "resultado.titulo": 1}).sort("em", DESCENDING).limit(60):
+            ev.append({"tipo": "servico", "icone": "calculator-variant-outline", "titulo": f"Serviço feito · {(d.get('resultado') or {}).get('titulo') or d.get('slug')}", "sub": tit.get(d["case_id"]) or "", "em": _iso_t(d.get("em")), "case_id": d["case_id"], "slug": d.get("slug")})
+        async for d in db.pecas.find({"office_id": oid, "case_id": {"$in": ids}}, {"_id": 0, "slug": 1, "titulo": 1, "tipo": 1, "case_id": 1, "created_at": 1, "versao": 1}).sort("created_at", DESCENDING).limit(60):
+            ev.append({"tipo": "peca", "icone": "file-document-edit-outline", "titulo": f"Peça gerada · {d.get('titulo') or d.get('tipo') or d.get('slug')}", "sub": f"versão {d.get('versao') or 1} · {tit.get(d['case_id'])}", "em": _iso_t(d.get("created_at")), "case_id": d["case_id"], "slug": d.get("slug")})
+        async for d in db.relatorios_simplificados.find({"office_id": oid, "case_id": {"$in": ids}}, {"_id": 0, "slug": 1, "case_id": 1, "created_at": 1, "enviado_em": 1}).sort("created_at", DESCENDING).limit(60):
+            ev.append({"tipo": "relatorio", "icone": "file-chart-outline", "titulo": "Relatório simplificado", "sub": tit.get(d["case_id"]) or "", "em": _iso_t(d.get("created_at")), "case_id": d["case_id"]})
+        async for t in db.casos_trilhas.find({"chave": f"o:{oid}", "caso_id": {"$in": ids}}, {"_id": 0, "caso_id": 1, "codigo": 1, "etapa_atual": 1, "concluido": 1, "updated_at": 1}).limit(60):
+            ev.append({"tipo": "andamento", "icone": "progress-check", "titulo": f"{'Serviço concluído' if t.get('concluido') else 'Serviço em andamento'} · {t.get('codigo')}", "sub": f"etapa {t.get('etapa_atual') or 'início'} · {tit.get(t['caso_id'])}", "em": _iso_t(t.get("updated_at")), "case_id": t["caso_id"]})
+        procs = [c["processo"] for c in casos if c.get("processo")]
+        if procs:
+            async for p in db.djen_publicacoes.find({"office_id": oid, "processo": {"$in": procs}}, {"_id": 0, "tipo": 1, "tribunal": 1, "processo": 1, "disponibilizacao": 1}).sort("disponibilizacao", DESCENDING).limit(30):
+                ev.append({"tipo": "publicacao", "icone": "newspaper-variant-outline", "titulo": f"Publicação no diário · {p.get('tipo') or 'Comunicação'}", "sub": f"{p.get('tribunal') or ''} · processo {p.get('processo')}", "em": p.get("disponibilizacao")})
+    async for a in db.office_agenda.find({"office_id": oid, "client_id": cid, "removido_em": None}, {"_id": 0, "titulo": 1, "data": 1, "hora": 1, "status": 1, "tipo": 1}).sort("data", DESCENDING).limit(40):
+        ev.append({"tipo": "prazo", "icone": "calendar-clock", "titulo": f"{(a.get('tipo') or 'Compromisso').capitalize()} · {a.get('titulo') or ''}", "sub": f"{_br(a.get('data'))} {a.get('hora') or ''} · {a.get('status') or ''}".strip(), "em": a.get("data")})
+    for c in (await ficha_resumo(cid, ctx)).get("cartas") or []:
+        ev.append({"tipo": "carta", "icone": "email-fast-outline", "titulo": f"{c['titulo']} enviada por {c['canal']}", "sub": f"{c.get('destino') or ''} · {c.get('caso') or ''}" + (" · aberta" if c.get("aberto") else ""), "em": c.get("enviado_em")})
+    ev = [e for e in ev if e.get("em")]
+    ev.sort(key=lambda e: str(e["em"]), reverse=True)
+    return {"cliente": cli.get("name") or "", "itens": ev[:150]}
+
+
+@api.get("/office/clients/{cid}/relatorios")
+async def cliente_relatorios(cid: str, ctx=Depends(office_ctx)):
+    """Relatórios do cliente: resultados dos serviços (PDF), peças e relatórios simplificados de todos os casos dele."""
+    _no_apoio(ctx)
+    await _cliente_do_escritorio(cid, ctx)
+    oid = ctx["office_id"]
+    casos = await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(100)
+    ids, tit = [c["case_id"] for c in casos], {c["case_id"]: c.get("title") or "Caso" for c in casos}
+    out = []
+    if ids:
+        async for d in db.motor_resultados.find({"office_id": oid, "case_id": {"$in": ids}}, {"_id": 0, "rid": 1, "slug": 1, "case_id": 1, "em": 1, "resultado.titulo": 1}).sort("em", DESCENDING).limit(200):
+            out.append({"tipo": "servico", "id": d["rid"], "titulo": (d.get("resultado") or {}).get("titulo") or d.get("slug"), "slug": d.get("slug"), "case_id": d["case_id"], "caso": tit.get(d["case_id"]), "em": _iso_t(d.get("em")), "pdf": f"/office/motores/resultado/{d['rid']}/pdf"})
+        async for d in db.pecas.find({"office_id": oid, "case_id": {"$in": ids}}, {"_id": 0, "peca_id": 1, "slug": 1, "titulo": 1, "tipo": 1, "case_id": 1, "created_at": 1, "versao": 1}).sort("created_at", DESCENDING).limit(200):
+            out.append({"tipo": "peca", "id": d["peca_id"], "titulo": f"{d.get('titulo') or d.get('tipo') or d.get('slug')} (versão {d.get('versao') or 1})", "slug": d.get("slug"), "case_id": d["case_id"], "caso": tit.get(d["case_id"]), "em": _iso_t(d.get("created_at")), "pdf": f"/office/pecas/{d['peca_id']}/arquivo"})
+        async for d in db.relatorios_simplificados.find({"office_id": oid, "case_id": {"$in": ids}}, {"_id": 0, "rel_id": 1, "slug": 1, "case_id": 1, "created_at": 1}).sort("created_at", DESCENDING).limit(200):
+            out.append({"tipo": "simplificado", "id": d["rel_id"], "titulo": "Relatório simplificado", "slug": d.get("slug"), "case_id": d["case_id"], "caso": tit.get(d["case_id"]), "em": _iso_t(d.get("created_at")), "pdf": f"/office/relatorios-simplificados/{d['rel_id']}/pdf"})
+    out.sort(key=lambda x: str(x["em"] or ""), reverse=True)
+    return {"itens": out}
+
+
+class RascunhoIn(BaseModel):
+    dados: dict = Field(default_factory=dict)
+
+
+async def _caso_do_escritorio(case_id: str, ctx: dict):
+    if not await db.office_cases.find_one(_repo(ctx).f({"case_id": case_id, "deleted_at": None}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+
+
+@api.get("/office/cases/{case_id}/rascunhos/{slug}")
+async def rascunho_ler(case_id: str, slug: str, ctx=Depends(office_ctx)):
+    """O que foi digitado no formulário do serviço para este caso (volta preenchido ao abrir de novo)."""
+    await _caso_do_escritorio(case_id, ctx)
+    r = await db.form_rascunhos.find_one({"office_id": ctx["office_id"], "case_id": case_id, "slug": slug[:80]}, {"_id": 0, "dados": 1, "em": 1})
+    return {"dados": (r or {}).get("dados") or {}, "em": _iso_t((r or {}).get("em"))}
+
+
+@api.put("/office/cases/{case_id}/rascunhos/{slug}")
+async def rascunho_gravar(case_id: str, slug: str, b: RascunhoIn, ctx=Depends(office_ctx)):
+    await _caso_do_escritorio(case_id, ctx)
+    if len(json.dumps(b.dados, default=str)) > 200_000:
+        raise HTTPException(status_code=413, detail={"codigo": "RS-01", "texto": "Formulário grande demais para guardar."})
+    await db.form_rascunhos.update_one({"office_id": ctx["office_id"], "case_id": case_id, "slug": slug[:80]},
+                                       {"$set": {"dados": b.dados, "em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
+    return {"ok": True}
 
 
 @api.get("/office/clients/{cid}/resumo")
@@ -25268,8 +25356,9 @@ async def _plano_codigo(ctx: dict) -> str:
 
 def _so_advogado(ctx: dict):
     """Captação de publicações do DJEN: só no perfil advogado (escritório de advocacia, papel advogado)."""
-    if ctx["office"].get("kind") != "escritorio" or ctx["role"] not in ("advogado", "proprietario"):
-        raise HTTPException(status_code=403, detail={"texto": "A captação de publicações do diário é só do perfil advogado."})
+    k = ctx["office"].get("kind")  # dez/2026: contabilidade e empresa também acompanham, só por nome
+    if (k == "escritorio" and ctx["role"] not in ("advogado", "proprietario")) or k not in ("escritorio", "contabil", "empresa") or ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail={"texto": "Seu papel não acompanha as publicações do diário."})
 
 
 class DjenOabIn(BaseModel):
@@ -25311,11 +25400,34 @@ async def djen_add(b: DjenOabIn, ctx=Depends(office_ctx)):
     return {"ok": True, "numero": oab.numero, "uf": oab.uf}
 
 
+class DjenNomeIn(BaseModel):
+    nome: str = Field(min_length=3, max_length=120)
+
+
+@api.post("/office/djen/nomes")
+async def djen_add_nome(b: DjenNomeIn, ctx=Depends(office_ctx)):
+    """Contabilidade e empresa: acompanha o DJEN pelo nome (da empresa, do sócio ou do cliente), na mesma quantidade das OABs do plano."""
+    _so_advogado(ctx)
+    if ctx["office"].get("kind") == "escritorio":
+        raise HTTPException(status_code=422, detail={"codigo": "DJEN-06", "texto": "No escritório de advocacia o acompanhamento é pela OAB."})
+    nome = re.sub(r"\s+", " ", b.nome).strip()
+    if len(nome) < 3:
+        raise HTTPException(status_code=422, detail={"codigo": "DJEN-07", "texto": "Escreva o nome como sai no diário (pelo menos 3 letras)."})
+    chave = "N" + _hashlib.sha256(nome.lower().encode()).hexdigest()[:10]
+    if not await db.djen_oabs.find_one({"office_id": ctx["office_id"], "numero": chave, "uf": "NM", "ativa": True}, {"_id": 1}):
+        chk = _djen.pode_monitorar(await _plano_codigo(ctx), await db.djen_oabs.count_documents({"office_id": ctx["office_id"], "ativa": True}))
+        if not chk["permitido"]:
+            raise HTTPException(status_code=402, detail={"codigo": "DJEN-01", "texto": f"Seu plano acompanha {chk['limite']} nome(s). Suba de plano ou fale com o suporte para ampliar."})
+    await db.djen_oabs.update_one({"office_id": ctx["office_id"], "numero": chave, "uf": "NM"},
+                                  {"$set": {"tipo": "nome", "apelido": nome, "ativa": True, "em": now_utc()}}, upsert=True)
+    return {"ok": True, "numero": chave, "uf": "NM", "apelido": nome}
+
+
 @api.delete("/office/djen/oabs/{numero}/{uf}")
 async def djen_del(numero: str, uf: str, ctx=Depends(office_ctx)):
     _so_advogado(ctx)
     _no_apoio(ctx)
-    r = await db.djen_oabs.update_one({"office_id": ctx["office_id"], "numero": _djen.normalizar_oab(numero), "uf": uf.upper()}, {"$set": {"ativa": False}})
+    r = await db.djen_oabs.update_one({"office_id": ctx["office_id"], "numero": numero if uf.upper() == "NM" else _djen.normalizar_oab(numero), "uf": uf.upper()}, {"$set": {"ativa": False}})
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
     return {"ok": True}
@@ -25349,7 +25461,7 @@ async def _djen_coletar(office_id: str, dias: int = 3) -> dict:
     lista_novas: list = []
     async for o in db.djen_oabs.find({"office_id": office_id, "ativa": True}, {"_id": 0}):
         try:
-            pubs, m = await _djen.coletar(_djen.Oab(o["numero"], o["uf"]), de, ate)
+            pubs, m = await (_djen.coletar_nome(o["apelido"], de, ate) if o.get("tipo") == "nome" else _djen.coletar(_djen.Oab(o["numero"], o["uf"]), de, ate))
         except PermissionError as e:
             logger.warning("DJEN coleta bloqueada (%s): %s", office_id, e)  # detalhe técnico só no registro interno
             falha = "Não conseguimos buscar as publicações automaticamente. Toque em “Buscar publicações agora”."

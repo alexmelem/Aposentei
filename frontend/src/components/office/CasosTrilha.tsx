@@ -16,7 +16,7 @@ export const guardarPendente = (x: any) => { pendenteServico.item = x; };
 const tirarPendente = () => { const x = pendenteServico.item; pendenteServico.item = null; return x; };
 type Item = ItemServico;
 
-export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicial, clienteNovo, clienteNovoNome, onNovoCliente, onCasoCriado, onFaltaCliente, onAbrirAba, apoio }: { apoio?: boolean; onAbrirAba?: (aba: string, fiscal?: string) => void; onFaltaCliente?: () => void; kind: string; casos: any[]; clientes: any[]; officeId?: string | null; tipoInicial?: string; clienteNovo?: string | null; clienteNovoNome?: string; onNovoCliente: () => void; onCasoCriado?: () => void }) {
+export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicial, clienteNovo, clienteNovoNome, onNovoCliente, onCasoCriado, onFaltaCliente, onAbrirAba, apoio, soFamilias, onCliente, casoAtivo }: { soFamilias?: string[]; onCliente?: (id: string) => void; casoAtivo?: string | null; apoio?: boolean; onAbrirAba?: (aba: string, fiscal?: string) => void; onFaltaCliente?: () => void; kind: string; casos: any[]; clientes: any[]; officeId?: string | null; tipoInicial?: string; clienteNovo?: string | null; clienteNovoNome?: string; onNovoCliente: () => void; onCasoCriado?: () => void }) {
   const router = useRouter();
   const perfil = perfilDoKind(kind);
   const casos = todos.filter((c) => !["encerrado", "arquivado"].includes(c.status));
@@ -28,7 +28,7 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
   const cliente = clientes.find((c) => c.client_id === cli);
   const achados = clientes.filter((c) => { const t = buscaCli.trim().toLowerCase(); return !t || `${c.name} ${c.cpf || ""} ${c.contact || ""}`.toLowerCase().includes(t); }).slice(0, 30);
   const casoDoCliente = async (titulo: string, id = cli): Promise<string> => {  // usa o caso aberto mais recente do cliente; sem caso, abre um
-    const ab = casos.find((c) => c.client_id === id);
+    const ab = (casoAtivo && casos.find((c) => c.case_id === casoAtivo && c.client_id === id)) || casos.find((c) => c.client_id === id);  // o caso escolhido na faixa vale para todos os serviços
     if (ab) return ab.case_id;
     const r = await api<{ case_id: string }>("/office/cases", { method: "POST", ...(officeId ? { headers: { "X-Office-Id": officeId } } : {}), body: JSON.stringify({ client_id: id, title: `${titulo} — ${clientes.find((c) => c.client_id === id)?.name || (id === clienteNovo ? clienteNovoNome : "") || "cliente"}`.slice(0, 120) }) });
     onCasoCriado?.();
@@ -55,7 +55,7 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
   const tocar = (sv: Item) => { if (sv.aba) { onAbrirAba?.(sv.aba, sv.fiscal); return; } if (!cli) { setPendente(sv); setAlerta(true); onFaltaCliente?.(); return; } executar(sv); };  // sem cliente: guarda o serviço e pede o cliente
   // eslint-disable-next-line react-hooks/set-state-in-effect, react-hooks/exhaustive-deps
   useEffect(() => { const sv = clienteNovo ? tirarPendente() : null; if (sv) executar(sv, clienteNovo!); }, [clienteNovo]);
-  const escolherCli = (id: string) => { setCli(id); if (pendente) { const sv = pendente; setPendente(null); executar(sv, id); } };  // serviço já tocado: abre direto
+  const escolherCli = (id: string) => { setCli(id); onCliente?.(id); if (pendente) { const sv = pendente; setPendente(null); executar(sv, id); } };  // serviço já tocado: abre direto
   return (
     <View style={[cs.card, { gap: spacing.sm }]} testID="office-casos-trilha">
       <View style={[{ gap: spacing.sm, borderRadius: 10 }, alerta && !cli && { borderWidth: 2, borderColor: colors.error, padding: spacing.sm, backgroundColor: colors.warningContainer }]} testID="office-passo-cliente">
@@ -105,7 +105,7 @@ export function CasosTrilha({ kind, casos: todos, clientes, officeId, tipoInicia
       <Text style={cs.p}>{cliente ? "Toque no serviço: abre a próxima etapa no caso do cliente (sem caso aberto, um novo é criado)." : "Toque no serviço e depois escolha o cliente."}</Text>
       {abrindo ? <Text style={cs.p}>Abrindo o caso…</Text> : null}
       {erro ? <Text style={[cs.p, { color: colors.error, fontWeight: "700" }]}>{erro}</Text> : null}
-      <CatalogoServicos semIntegracoes={apoio} kind={kind} tipoInicial={tipoInicial} onTocar={tocar} destaque={pendente?.slug} desativado={abrindo} />
+      <CatalogoServicos soFamilias={soFamilias} semIntegracoes={apoio} kind={kind} tipoInicial={tipoInicial} onTocar={tocar} destaque={pendente?.slug} desativado={abrindo} />
     </View>
   );
 }

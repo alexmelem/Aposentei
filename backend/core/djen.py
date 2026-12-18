@@ -113,9 +113,9 @@ def certidao_url(hash_: str) -> str:
     return f"https://comunicaapi.pje.jus.br/api/v1/comunicacao/{hash_}/certidao" if hash_ else ""  # certidão: link público do CNJ (abre no navegador do usuário, no Brasil)
 
 
-async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str) -> dict:
+async def _pagina(cli, oab: Oab, de: date, ate: date, pagina: int, sufixo: str, filtro: dict | None = None) -> dict:
     params = {
-        "numeroOab": sufixo, "ufOab": oab.uf,
+        **(filtro or {"numeroOab": sufixo, "ufOab": oab.uf}),
         "dataDisponibilizacaoInicio": de.isoformat(),
         "dataDisponibilizacaoFim": ate.isoformat(),
         "pagina": pagina, "itensPorPagina": PAGINA_MAX,
@@ -169,6 +169,30 @@ async def coletar(oab: Oab, de: date, ate: date) -> tuple:
                         break
                     pagina += 1
                 dia += timedelta(days=1)
+    return list(vistos.values()), metricas
+async def coletar_nome(nome: str, de: date, ate: date) -> tuple:
+    """Contabilidade e empresa: publicações em que o nome aparece como parte (sem OAB)."""
+    vistos, metricas, ref = {}, {"requisicoes": 0, "paginas_vazias": 0, "particionado": 0}, Oab("", "NM")
+    async with httpx.AsyncClient(proxy=proxy()) as cli:
+        dia = de
+        while dia <= ate:
+            pagina = 1
+            while True:
+                j = await _pagina(cli, ref, dia, dia, pagina, "", {"nomeParte": nome})
+                metricas["requisicoes"] += 1
+                count, itens = int(j.get("count") or 0), j.get("items") or []
+                if count > COUNT_TETO:
+                    metricas["particionado"] += 1
+                    break
+                for bruto in itens:
+                    pub = _item(bruto, ref)
+                    if pub and pub.id:
+                        vistos[pub.id] = pub
+                if not itens or pagina * PAGINA_MAX >= count:
+                    metricas["paginas_vazias"] += 0 if itens else 1
+                    break
+                pagina += 1
+            dia += timedelta(days=1)
     return list(vistos.values()), metricas
 def pode_monitorar(plano: str, ativas: int, nova: bool = True) -> dict:
     limite = P.oabs_do_plano(plano)

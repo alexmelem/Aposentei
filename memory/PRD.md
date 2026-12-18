@@ -998,3 +998,11 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Botão de serviços com CNIS: "Usar N crédito · análise com IA" + lâmpada recolhida "O que o crédito paga?" (só quando cobra).
 - Relatório mensal do grupo (PDF): POST /api/office/empresas/relatorio-link → GET /api/office-grupo/pdf/{ticket} (notas, faturado, recebido, pago, a receber, a pagar por empresa + total). Botão em EmpresasGrupo (abrirRelatorio).
 - Visual: cartões/tabelas/lâmpadas com borda e leve sombra; cabeçalhos de seção com divisória.
+
+## Dez/2026 — iter384
+- Menus v2: Advocacia (Início, Clientes, Acompanhamento, Serviços, Peças e análises, Tempo, Média, Fiscal, Calendário, CRM, Relatórios, Administrador[Fluxo de caixa e gestão, Equipe, Publicações], Conta); Contabilidade (sem Tempo/Média/Peças); Empresa (sem Acompanhamento). Adicionais em dourado.
+- Início: "Escolher cliente" e "Relatórios do escritório" (RelatoriosEscritorio). Cliente/caso guardados (AsyncStorage office_cliente_caso) e usados nos serviços.
+- Acompanhamento: GET /api/office/clients/{cid}/linha-do-tempo. Relatórios: GET /api/office/clients/{cid}/relatorios.
+- Rascunho dos formulários (MotorServico): GET/PUT /api/office/cases/{case_id}/rascunhos/{slug} (form_rascunhos).
+- DJEN por nome para contabil/empresa: POST /api/office/djen/nomes (uf "NM"); core/djen.coletar_nome (nomeParte).
+- Tour do escritório v2 (chave tour_escritorio:v2) e "Estou começando" atualizados ao menu novo.

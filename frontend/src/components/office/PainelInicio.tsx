@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
+import { Esqueleto } from "@/src/components/ui/Esqueleto";
 
 type Props = { nome?: string; escritorio?: string; clients: any[]; cases: any[]; wide: boolean; podeRelatorio: boolean; onVerClientes: () => void; onVerAgenda: () => void };
 type Pend = { ag_id: string; titulo: string; data: string; hora: string; tipo: string; cliente: string; faltam?: number; urgencia?: "alta" | "media" | "baixa" };
@@ -71,6 +72,7 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
     </View>
   );
 
+  if (!pend) return <Esqueleto wide={wide} testID="inicio-carregando" />;  // a página inicial aparece inteira, não por partes
   return (
     <View style={{ gap: spacing.md }} testID="office-inicio">
       <View>

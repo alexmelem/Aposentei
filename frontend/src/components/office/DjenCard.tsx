@@ -16,7 +16,7 @@ const br = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso
 const isoDe = (b: string) => { const m = b.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
 
 /** DJEN (Diário de Justiça Eletrônico, API pública do CNJ): OABs monitoradas, publicações e prazo criado só com a confirmação do advogado. */
-export function DjenCard() {
+export function DjenCard({ porNome }: { porNome?: boolean } = {}) {  // contabilidade e empresa: acompanham só por nome
   const [d, setD] = useState<any>(null);
   const [pubs, setPubs] = useState<any[]>([]);
   const [oab, setOab] = useState({ numero: "", uf: "", apelido: "" });
@@ -44,16 +44,21 @@ export function DjenCard() {
         <MaterialCommunityIcons name="gavel" size={24} color={colors.brandPrimary} />
         <Text style={[cs.nome, { flex: 1 }]}>Publicações do DJEN</Text>
       </View>
-      <Text style={cs.p}>Monitoramos as intimações e citações das OABs do escritório. Seu plano inclui {d.limite} OAB(s); {d.ativas} em uso. {d.aviso}</Text>
+      <Text style={cs.p}>{porNome ? `Acompanhamos as publicações do diário em que o nome aparece como parte (empresa, sócio ou cliente). Seu plano inclui ${d.limite} nome(s); ${d.ativas} em uso.` : `Monitoramos as intimações e citações das OABs do escritório. Seu plano inclui ${d.limite} OAB(s); ${d.ativas} em uso.`} {d.aviso}</Text>
       {d.ultima_falha && !msg ? <Text style={[cs.p, { color: colors.error }]} testID="djen-falha">{d.ultima_falha}</Text> : null}
       {d.oabs.map((o: any) => (
         <View key={`${o.numero}${o.uf}`} style={[cs.row, { justifyContent: "space-between" }]}>
-          <Text style={cs.p}>OAB {o.numero}/{o.uf}{o.apelido ? ` · ${o.apelido}` : ""}</Text>
+          <Text style={cs.p}>{o.uf === "NM" ? `Nome: ${o.apelido}` : `OAB ${o.numero}/${o.uf}${o.apelido ? ` · ${o.apelido}` : ""}`}</Text>
           <Pressable testID={`djen-del-${o.numero}`} onPress={() => run("del", async () => { await api(`/office/djen/oabs/${o.numero}/${o.uf}`, { method: "DELETE" }); return "OAB retirada do monitoramento."; })}
             style={[cs.chip, { minHeight: 44, justifyContent: "center" }]} accessibilityRole="button"><Text style={cs.chipT}>Retirar</Text></Pressable>
         </View>
       ))}
-      {d.ativas < d.limite ? (<>
+      {d.ativas < d.limite && porNome ? (<>
+        <TextInput testID="djen-nome" value={oab.apelido} onChangeText={(v) => setOab({ ...oab, apelido: v })} placeholder="Nome como sai no diário (ex.: razão social)" placeholderTextColor={colors.muted} style={cs.input} />
+        <BotaoAcao testID="djen-nome-salvar" icon="plus-circle-outline" title="Acompanhar este nome" disabled={oab.apelido.trim().length < 3} loading={busy === "add"}
+          onPress={() => run("add", async () => { await api("/office/djen/nomes", { method: "POST", body: JSON.stringify({ nome: oab.apelido }) }); setOab({ numero: "", uf: "", apelido: "" }); return "Nome incluído no acompanhamento."; })} />
+      </>) : null}
+      {d.ativas < d.limite && !porNome ? (<>
         <View style={cs.row}>
           <TextInput testID="djen-oab-numero" value={oab.numero} onChangeText={(v) => setOab({ ...oab, numero: v })} placeholder="Número da OAB" keyboardType="number-pad" placeholderTextColor={colors.muted} style={[cs.input, { flex: 2, minWidth: 0 }]} />
           <TextInput testID="djen-oab-uf" value={oab.uf} onChangeText={(v) => setOab({ ...oab, uf: v.toUpperCase().slice(0, 2) })} placeholder="UF" autoCapitalize="characters" placeholderTextColor={colors.muted} style={[cs.input, { flex: 1, minWidth: 0 }]} />
@@ -69,7 +74,7 @@ export function DjenCard() {
             avisarDjenMudou();
             return `Busca concluída: ${r.novas} publicação(ões) nova(s).`;
           } catch (e) {
-            if (Platform.OS === "web") throw new Error("Não foi possível buscar agora. Tente de novo em alguns minutos.");
+            if (Platform.OS === "web" || porNome) throw new Error("Não foi possível buscar agora. Tente de novo em alguns minutos.");
             const { lidas, novas } = await buscarDjenAgora().catch(() => { throw e; });
             setDiario((x) => (x ? { ...x, ult: new Date().toISOString().slice(0, 10) } : x));
             avisarDjenMudou();

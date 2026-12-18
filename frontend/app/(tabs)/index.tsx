@@ -15,7 +15,6 @@ import { ClienteInicio } from "@/src/components/home/ClienteInicio";
 import { EscolhaInicio, chaveDireto, sessaoInicio } from "@/src/components/home/EscolhaInicio";
 
 /** Início dos perfis profissionais: primeiro a escolha entre "Estou começando" e "Ir ao Escritório"; depois o painel e os atalhos. */
-const PERFIL_NOME: Record<string, string> = { escritorio: "Advogados e escritórios", membro: "Advogados e escritórios", contabil: "Contadores", empresa: "Empresas" };
 
 export default function Home() {
   const insets = useSafeAreaInsets();
@@ -65,12 +64,6 @@ export default function Home() {
         <EscolhaInicio wide={wide} />
         {escolheu ? (<>
         {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
-        <Pressable testID="home-trocar-perfil" accessibilityRole="button" accessibilityLabel="Trocar de perfil" onPress={() => router.push("/perfil-inicial" as any)}
-          style={({ pressed }) => [styles.trocar, pressed && { opacity: 0.8 }]}>
-          <MaterialCommunityIcons name="account-switch" size={22} color={colors.brandPrimary} />
-          <Text style={styles.trocarT}>Perfil: {PERFIL_NOME[String(prof || pv || "escritorio")]}</Text>
-          <Text style={styles.trocarL}>Trocar perfil</Text>
-        </Pressable>
         <Vantagens perfil={String(prof || pv || "escritorio")} />
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>
@@ -86,9 +79,6 @@ export default function Home() {
 }
 
 const styles = StyleSheet.create({
-  trocar: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface, marginBottom: spacing.sm },
-  trocarT: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
-  trocarL: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textDecorationLine: "underline" },
   root: { flex: 1, backgroundColor: colors.surface },
   scroll: { gap: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center", paddingBottom: spacing.xxl },
   top: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },

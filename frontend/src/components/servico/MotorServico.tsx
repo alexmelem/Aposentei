@@ -93,12 +93,35 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
       setCq(c?.consulta_id ? c : null);
       if (c?.resultado && c?.dados) {
         const { linhas: ls, ...rest } = c.dados;
-        setDados(rest); if (ls?.length) setLinhas(ls); setRes({ ...c.resultado, rid: c.rid });
+        if (!rascTem.current) { setDados(rest); if (ls?.length) setLinhas(ls); }  // rascunho já aplicado: não volta ao formulário antigo setRes({ ...c.resultado, rid: c.rid });
         if (c.leitura) setConf(c.leitura);
       } else if (c?.leitura) aplicar(c.leitura);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, base, caseId]);
+  // dez/2026: o que foi digitado fica guardado no caso; ao abrir de novo o mesmo cliente e caso, volta preenchido
+  const rascOk = useRef(false);
+  const rascTem = useRef(false);
+  const rascUrl = !consumidor && caseId ? `/office/cases/${encodeURIComponent(caseId)}/rascunhos/${encodeURIComponent(slug)}` : "";
+  useEffect(() => {
+    rascOk.current = false; rascTem.current = false; rascUlt.current = "";
+    if (!rascUrl) return;
+    api<{ dados: { dados?: Record<string, string>; linhas?: Record<string, string>[] } }>(rascUrl).then((r) => {
+      const g = r.dados || {};
+      if (g.dados && Object.keys(g.dados).length) { rascTem.current = true; setDados((d) => ({ ...d, ...g.dados })); }  // o rascunho é o mais novo: vale sobre o último resultado
+      if (g.linhas?.length) setLinhas((ls) => (ls.length <= 1 && !Object.values(ls[0] || {}).some((x) => String(x || "").trim()) ? g.linhas! : ls));
+    }).catch(() => {}).finally(() => { rascOk.current = true; });
+  }, [rascUrl]);
+  const rascUlt = useRef("");
+  useEffect(() => {
+    if (!rascUrl || !rascOk.current) return;
+    const corpo = JSON.stringify({ dados: { dados, linhas } });
+    const vazio = !Object.values(dados).some((v) => String(v ?? "").trim()) && !linhas.some((l) => Object.values(l || {}).some((v) => String(v ?? "").trim()));
+    if (corpo === rascUlt.current || (vazio && !rascUlt.current)) return;  // não grava formulário vazio nem repete o mesmo
+    rascUlt.current = corpo;
+    const t = setTimeout(() => { api(rascUrl, { method: "PUT", body: corpo }).catch(() => {}); }, 1200);
+    return () => clearTimeout(t);
+  }, [rascUrl, dados, linhas]);
   const tirarArq = async (aid: string) => {
     if (!cq) return;
     try { setCq(await api<any>(`${consumidor ? "" : "/office"}/consultas/${cq.consulta_id}/arquivos/${aid}`, { method: "DELETE" })); } catch (e) { setErr(msgErro(e)); }

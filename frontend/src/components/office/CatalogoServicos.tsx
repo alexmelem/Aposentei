@@ -68,8 +68,8 @@ const custoRot = (v: number | string | undefined, slug: string) => CUSTO_TXT[slu
 export const perfilDoKind = (kind: string): PerfilAposentei => PERFIL[kind] || "escritorio_advogado";
 
 /** Catálogo de serviços igual em toda parte (aba Serviços do escritório e página inicial): Previdenciários, Contábeis e Administrativos, busca e carrossel por família. */
-export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativado, idPrefixo = "office", semIntegracoes }: {
-  semIntegracoes?: boolean; kind: string; tipoInicial?: string; onTocar: (sv: ItemServico) => void; destaque?: string; desativado?: boolean; idPrefixo?: string;
+export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativado, idPrefixo = "office", semIntegracoes, soFamilias }: {
+  semIntegracoes?: boolean; soFamilias?: string[]; kind: string; tipoInicial?: string; onTocar: (sv: ItemServico) => void; destaque?: string; desativado?: boolean; idPrefixo?: string;
 }) {
   const perfil = perfilDoKind(kind);
   const [busca, setBusca] = useState("");
@@ -95,32 +95,34 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
     { id: "proprios-cont", titulo: "Peças fiscais", tipo: "cont", itens: PROPRIOS.filter((x) => !x.aba && x.tipo === "cont" && (!t || x.nome.toLowerCase().includes(t))) },
     { id: "proprios-adm", titulo: "Documentos e rotina do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => !x.aba && x.tipo === "adm" && (!t || x.nome.toLowerCase().includes(t))) },
   ].filter((f) => f.itens.length && !(semIntegracoes && f.id.startsWith("integracoes")));  // apoio não usa Fiscal, Financeiro nem Publicações
-  const vis = familias.filter((f) => t || f.tipo === tipo);
+  // área "Peças e análises": só as famílias pedidas, de todos os tipos, um cartão por serviço (em grade)
+  const vis = soFamilias ? familias.filter((f) => soFamilias.includes(f.id)) : familias.filter((f) => t || f.tipo === tipo);
+  const grade = !!soFamilias;
   const p = idPrefixo;
   return (
     <View style={{ gap: spacing.sm }}>
-      <View style={{ flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" }} accessibilityRole="tablist" testID={`${p}-tipos`}>
+      {!grade ? <View style={{ flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" }} accessibilityRole="tablist" testID={`${p}-tipos`}>
         {TIPOS.map((x) => { const on = tipo === x.id; return (
           <Pressable key={x.id} onPress={() => setTipo(x.id)} testID={`${p}-tipo-${x.id}`} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on}
             style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: spacing.md, borderRadius: 24, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: on ? colors.brandPrimary : colors.surface }}>
             <MaterialCommunityIcons name={x.icone as any} size={20} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
             <Text style={{ fontWeight: "800", color: on ? colors.onBrandPrimary : colors.brandPrimary }}>{x.titulo}</Text>
           </Pressable>); })}
-      </View>
+      </View> : null}
       <TextInput value={busca} onChangeText={setBusca} placeholder="Buscar serviço" placeholderTextColor={colors.muted} testID={`${p}-servicos-busca`}
         style={{ minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: spacing.md, color: colors.onSurface, backgroundColor: colors.surface }} />
       {vis.length === 0 ? <Text style={cs.p} testID={`${p}-servicos-vazio`}>Nenhum serviço encontrado{t ? ` para “${busca}”` : ""}.</Text> : null}
-      {tipo === "cont" && !semIntegracoes && !t ? (
+      {tipo === "cont" && !semIntegracoes && !t && !grade ? (
         <CatalogoIntegracoes idPrefixo={`${p}-intcat`} onAbrir={(fiscal, nome) => desativado ? definirAlvo("") : onTocar({ slug: `int-${fiscal}`, nome, resumo: "", at: null, tipo: "cont", aba: "Fiscal", fiscal })} />
       ) : null}
       <View style={{ gap: spacing.md }} testID={`${p}-servicos-lista`}>
         {vis.map((f) => (
           <View key={f.id} style={{ gap: spacing.xs }} testID={`${p}-familia-${f.id}`}>
             <Text style={{ fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface }}>{f.titulo} · {f.itens.length}</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.xs }} testID={`${p}-carrossel-${f.id}`}>
+            <ScrollView horizontal={!grade} scrollEnabled={!grade} showsHorizontalScrollIndicator={!grade} contentContainerStyle={[{ gap: spacing.sm, paddingBottom: spacing.xs }, grade && { flexDirection: "row", flexWrap: "wrap" }]} testID={`${p}-carrossel-${f.id}`}>
               {f.itens.map((sv) => (
                 <Pressable key={sv.slug} onPress={() => onTocar(sv)} disabled={desativado} testID={`${p}-servico-${sv.slug}`} accessibilityRole="button" accessibilityLabel={sv.nome}
-                  style={({ pressed }) => [{ width: 260, minHeight: 150, padding: spacing.md, borderRadius: 12, borderWidth: 1.5, borderColor: destaque === sv.slug ? colors.brandPrimary : colors.border, backgroundColor: colors.surfaceSecondary, gap: 4 }, pressed && { opacity: 0.8 }]}>
+                  style={({ pressed }) => [{ width: grade ? undefined : 260, flexGrow: grade ? 1 : 0, flexBasis: grade ? 260 : undefined, maxWidth: grade ? 420 : undefined, minHeight: 150, padding: spacing.md, borderRadius: 12, borderWidth: 1.5, borderColor: destaque === sv.slug ? colors.brandPrimary : colors.border, backgroundColor: colors.surfaceSecondary, gap: 4 }, pressed && { opacity: 0.8 }]}>
                   <Text style={{ color: colors.onSurface, fontWeight: "800" }} numberOfLines={2}>{sv.nome}</Text>
                   <Text style={cs.p} numberOfLines={5}>{sv.resumo}</Text>
                   <View style={{ marginTop: "auto", flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.xs }}>

@@ -1,4 +1,3 @@
-import { SwitchProfile } from "@/src/components/SwitchProfile";
 import { IrDiretoEscritorio } from "@/src/components/IrDiretoEscritorio";
 import { ParceiroLink } from "@/src/components/ParceiroLink";
 import { useCallback, useState } from "react";
@@ -129,7 +128,6 @@ export default function Profile() {
         <ListRow testID="profile-privacy" title="Privacidade e dados" onPress={openPrivacy} />
         <ListRow testID="profile-ia" title="Uso de inteligência artificial" sub={(user as any)?.ia_consent_at ? "Aceito · toque para ver ou retirar" : "Aceite pendente"} onPress={() => router.push("/consentimento-ia" as any)} />
         {user?.role === "admin" ? <ListRow testID="profile-admin" title="Painel da equipe" onPress={() => router.push("/admin")} /> : null}
-        <View style={{ marginTop: spacing.md }}><SwitchProfile /></View>
       </View>
 
       <View>

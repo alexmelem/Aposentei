@@ -20,8 +20,8 @@ export function BarraInferior({ areas, ativa, aoTrocar, lateral }: { areas: Area
         const on = a.id === ativa;
         return (
           <Pressable key={a.id} testID={a.testID} onPress={() => aoTrocar(a.id)} style={[s.itemLado, on && s.itemLadoOn, a.destaque && !on && s.destaqueLado]} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} accessibilityLabel={a.rotulo}>
-            <MaterialCommunityIcons name={a.icone as any} size={22} color={a.destaque && !on ? colors.onBrandPrimary : on ? colors.brandPrimary : colors.muted} />
-            <Text style={[s.rotuloLado, on && s.on, a.destaque && !on && { color: colors.onBrandPrimary, fontWeight: "800" }]} numberOfLines={2}>{a.rotulo}</Text>
+            <MaterialCommunityIcons name={a.icone as any} size={22} color={a.destaque && !on ? colors.onAccent : on ? colors.brandPrimary : colors.muted} />
+            <Text style={[s.rotuloLado, on && s.on, a.destaque && !on && { color: colors.onAccent, fontWeight: "800" }]} numberOfLines={2}>{a.rotulo}</Text>
           </Pressable>
         );
       })}
@@ -36,8 +36,8 @@ export function BarraInferior({ areas, ativa, aoTrocar, lateral }: { areas: Area
         const on = a.id === ativa;
         return (
           <Pressable key={a.id} testID={a.testID} onPress={() => aoTrocar(a.id)} style={[areas.length > 4 ? [s.itemRol, { width: larg }] : s.item, a.destaque && !on && s.destaqueRol]} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on} accessibilityLabel={a.rotulo}>
-            <MaterialCommunityIcons name={a.icone as any} size={26} color={a.destaque && !on ? colors.onBrandPrimary : on ? colors.brandPrimary : colors.muted} />
-            <Text style={[s.rotulo, areas.length > 4 && { fontSize: 12 }, on && s.on, a.destaque && !on && { color: colors.onBrandPrimary, fontWeight: "800" }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{a.rotulo}</Text>
+            <MaterialCommunityIcons name={a.icone as any} size={26} color={a.destaque && !on ? colors.onAccent : on ? colors.brandPrimary : colors.muted} />
+            <Text style={[s.rotulo, areas.length > 4 && { fontSize: 12 }, on && s.on, a.destaque && !on && { color: colors.onAccent, fontWeight: "800" }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{a.rotulo}</Text>
             <View style={[s.traco, !on && { backgroundColor: "transparent" }]} />
           </Pressable>
         );
@@ -53,8 +53,8 @@ const s = StyleSheet.create({
   itemRol: { width: 86, alignItems: "center", justifyContent: "center", gap: 2, minHeight: 60 },
   rotulo: { fontSize: 13, fontWeight: "600", color: colors.muted },
   on: { color: colors.brandPrimary, fontWeight: "800" },
-  destaqueLado: { backgroundColor: colors.brandPrimary, marginTop: spacing.sm },
-  destaqueRol: { backgroundColor: colors.brandPrimary, borderRadius: 12 },
+  destaqueLado: { backgroundColor: colors.accent, marginTop: spacing.sm },  // Adicionais em dourado: não confunde com a aba marcada (azul)
+  destaqueRol: { backgroundColor: colors.accent, borderRadius: 12 },
   lado: { width: 210, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderRightWidth: 1, borderRightColor: colors.border },
   itemLado: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, paddingHorizontal: spacing.md, marginHorizontal: spacing.xs, borderRadius: 24 },
   itemLadoOn: { backgroundColor: colors.brandTertiary },
