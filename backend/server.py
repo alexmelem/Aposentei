@@ -651,7 +651,7 @@ async def login(body: LoginIn):
 
 
 class PerfilInicialIn(BaseModel):
-    perfil: str = Field(pattern=r"^(consumidor|cliente|escritorio|contabil|empresa)$")  # dez/2026: consumidor saiu da apresentação; cliente = acesso simples de quem é atendido por um escritório
+    perfil: str = Field(pattern=r"^(consumidor|cliente|escritorio|contabil|empresa|funcionario)$")  # dez/2026: consumidor saiu da apresentação; cliente = acesso simples de quem é atendido por um escritório
 
 
 @api.post("/me/perfil-inicial")
@@ -660,7 +660,7 @@ async def perfil_inicial(body: PerfilInicialIn, req: Request, user=Depends(get_u
     """Também troca de perfil a qualquer momento (sem sair da conta nem pedir senha): o espaço do mesmo tipo, se já existir, vira o ativo."""
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": body.perfil, "perfil_inicial_em": now_utc()}})
     espaco = None
-    if body.perfil not in ("consumidor", "cliente"):
+    if body.perfil not in ("consumidor", "cliente", "funcionario"):
         for m, o in await _vinculos_ativos(user["user_id"]):
             if o.get("kind") == body.perfil:
                 espaco = o["office_id"]
@@ -22483,7 +22483,7 @@ async def folha_lancar(eid: str, comp: str, body: FolhaLancIn, ctx=Depends(offic
         for kk, vv in v.items():
             if kk == "periculosidade":
                 lanc[k][kk] = bool(vv)
-            elif kk in ("he50", "he100", "faltas_dias", "noturno_horas", "outros_proventos", "outros_descontos", "insalubridade_pct") and vv not in (None, ""):
+            elif kk in ("he50", "he100", "faltas_dias", "noturno_horas", "outros_proventos", "outros_descontos", "insalubridade_pct", "atrasos_horas") and vv not in (None, ""):
                 try:
                     n = float(str(vv).replace(",", "."))
                 except ValueError:
@@ -33946,7 +33946,7 @@ async def portal_funcionario(user=Depends(get_user)):
             fer = {"periodo_inicio": st["periodo_inicio"], "periodo_fim": st["periodo_fim"], "limite": st["limite"], "dias_para_limite": st["dias_para_limite"],
                    "emitidas": f.get("ferias_emitidas") or [], "quitadas_ate": f.get("ferias_quitadas_ate")}
         out.append({"func_id": f["func_id"], "empresa": e["razao"], "cargo": f.get("cargo"), "admissao": f.get("admissao"), "ativo": f.get("ativo", True) and not f.get("demissao"),
-                    "contracheques": cc, "ferias": fer, "informes": sorted({int(c["competencia"][:4]) for c in cc}, reverse=True)})
+                    "contracheques": cc, "ferias": fer, "informes": sorted({int(c["competencia"][:4]) for c in cc}, reverse=True), "ppp": bool(f.get("ppp"))})
     return {"vinculos": out, "aguardando": len(pend)}
 
 
@@ -35219,6 +35219,708 @@ async def _cob_sincronizar():
             f = await _cob_fonte(a["office_id"], a["conta"])
             for pay in await _baas_listar(f["key"], "/payments", {"subscription": a["asaas_id"]}, 200, f["base"]):
                 await _baas_evento_pagamento(pay, a["conta"], a["office_id"])
+
+
+# ---------------------------------------------------------------- dez/2026: Área do Funcionário — ponto eletrônico, PPP e RPA
+# Ponto pelo celular (hora do servidor, localização e selfie), comprovante de cada batida, ajuste pedido pelo funcionário e aprovado pela empresa,
+# espelho do mês pela jornada e lançamento de extras, faltas e atrasos na folha. PPP montado pelo cadastro + dados do laudo. RPA com INSS, IRRF e ISS.
+import ponto as _pt
+
+
+class JornadaIn(BaseModel):
+    entrada: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    saida: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    intervalo: int = Field(default=60, ge=0, le=240)
+    dias: List[int] = Field(min_length=1, max_length=7)
+
+
+class PontoLocalIn(BaseModel):
+    lat: Optional[float] = Field(None, ge=-90, le=90)
+    lng: Optional[float] = Field(None, ge=-180, le=180)
+    raio_m: int = Field(default=200, ge=30, le=5000)
+    endereco: Optional[str] = Field(None, max_length=200)
+    tolerancia_min: int = Field(default=10, ge=0, le=60)
+    banco_horas: bool = False  # extras e horas negativas vão para o banco de horas em vez da folha  # a empresa estica a tolerância diária (padrão 10 min da CLT; acordo coletivo pode prever mais)
+
+
+class PontoAjusteIn(BaseModel):
+    data: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    hora: Optional[str] = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # vazio = abono do dia (atestado, folga combinada)
+    motivo: str = Field(min_length=3, max_length=300)
+
+
+class PontoDiaIn(BaseModel):
+    decisao: str = Field(pattern=r"^(justificar|desfazer)$")  # sem justificativa o dia vale como foi batido; justificado: sem extra nem desconto
+    motivo: Optional[str] = Field(None, max_length=300)
+
+
+def _pt_hora(dt: datetime) -> str:
+    return _aware(dt).astimezone(TZ).strftime("%H:%M")
+
+
+async def _pt_marcas(oid: str, fid: str, comp: str) -> tuple:
+    """Batidas do mês + ajustes aprovados (horário incluído ou dia abonado)."""
+    marcas, abonos = {}, set()
+    async for b in db.ponto_batidas.find({"office_id": oid, "func_id": fid, "data": {"$regex": f"^{comp}-"}, "anulada": {"$ne": True}}, {"_id": 0, "data": 1, "hora": 1}):
+        marcas.setdefault(b["data"], []).append(b["hora"])
+    async for a in db.ponto_ajustes.find({"office_id": oid, "func_id": fid, "data": {"$regex": f"^{comp}-"}, "status": "aprovado"}, {"_id": 0}):
+        if a.get("hora"):
+            if a["hora"] not in marcas.get(a["data"], []):  # horário já batido não conta duas vezes
+                marcas.setdefault(a["data"], []).append(a["hora"])
+        else:
+            abonos.add(a["data"])
+    return marcas, abonos
+
+
+async def _pt_ferias(oid: str, fid: str) -> set:
+    dias = set()
+    async for ev in db.folha_eventos.find({"office_id": oid, "func_id": fid, "tipo": "ferias", "valores.dias": {"$gt": 0}}, {"_id": 0, "ref": 1, "valores.dias": 1}):
+        ini = date.fromisoformat(ev["ref"])
+        dias |= {(ini + timedelta(days=i)).isoformat() for i in range(int(ev["valores"]["dias"]))}
+    return dias
+
+
+async def _pt_espelho(f: dict, comp: str) -> dict:
+    marcas, abonos = await _pt_marcas(f["office_id"], f["func_id"], comp)
+    e = await db.folha_empresas.find_one({"office_id": f["office_id"], "empresa_id": f["empresa_id"]}, {"_id": 0, "ponto.tolerancia_min": 1}) or {}
+    dec, mot = {}, {}
+    async for x in db.ponto_dias.find({"office_id": f["office_id"], "func_id": f["func_id"], "data": {"$regex": f"^{comp}-"}}, {"_id": 0, "data": 1, "decisao": 1, "motivo": 1}):
+        dec[x["data"]], mot[x["data"]] = x["decisao"], x.get("motivo")
+    esp = _pt.espelho(comp, f.get("jornada"), marcas, abonos, await _pt_ferias(f["office_id"], f["func_id"]), f.get("admissao") or "", f.get("demissao") or "",
+                      datetime.now(TZ).date(), (e.get("ponto") or {}).get("tolerancia_min", _pt.TOLERANCIA), dec)
+    for d in esp["dias"]:
+        if d["decisao"]:
+            d["motivo"] = mot.get(d["data"])
+    return esp
+
+
+def _pt_data_ok(d: str) -> date:
+    try:
+        return date.fromisoformat(d)
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"codigo": "PO-08", "texto": "Essa data não existe. Confira o dia e o mês."})
+
+
+def _pt_comp_ok(comp: str):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", comp or ""):
+        raise HTTPException(status_code=400, detail="competencia_invalida")
+
+
+# ---- lado do funcionário (Área do Funcionário: só o próprio cadastro, ligado pelo CPF + PIN)
+@api.post("/portal-funcionario/{fid}/ponto")
+async def ponto_bater(fid: str, lat: Optional[float] = Form(None), lng: Optional[float] = Form(None), precisao: Optional[float] = Form(None),
+                      selfie: Optional[UploadFile] = File(None), user=Depends(get_user)):
+    e, f = await _portal_func(user, fid)
+    if not f.get("ativo", True) or f.get("demissao"):
+        raise HTTPException(status_code=409, detail={"codigo": "PO-01", "texto": "Seu contrato com esta empresa está encerrado."})
+    cfg = e.get("ponto") or {}
+    if lat is None or lng is None or not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise HTTPException(status_code=422, detail={"codigo": "PO-12", "texto": "Ative a localização do celular para registrar o ponto."})
+    foto = await selfie.read() if selfie else b""
+    if not foto:
+        raise HTTPException(status_code=422, detail={"codigo": "PO-02", "texto": "Tire a selfie para registrar o ponto."})
+    if len(foto) > 6 * 1024 * 1024 or (foto and not (selfie.content_type or "").startswith("image/")):
+        raise HTTPException(status_code=422, detail={"codigo": "PO-03", "texto": "A selfie precisa ser uma foto de até 6 MB."})
+    agora = now_utc()
+    loc = agora.astimezone(TZ)
+    trava = await db.folha_funcionarios.update_one({"office_id": f["office_id"], "func_id": fid, "$or": [{"ponto_ult": None}, {"ponto_ult": {"$lt": agora - timedelta(minutes=1)}}]},
+                                                   {"$set": {"ponto_ult": agora}})  # atômico: dois toques seguidos não geram duas batidas
+    if not trava.modified_count:
+        raise HTTPException(status_code=429, detail={"codigo": "PO-04", "texto": "Você acabou de bater o ponto. Aguarde um minuto."})
+    dist = _pt.distancia_m(lat, lng, cfg["lat"], cfg["lng"]) if lat is not None and lng is not None and cfg.get("lat") is not None else None
+    fora = dist is not None and dist > cfg.get("raio_m", 200)
+    seq = await db.counters.find_one_and_update({"_id": f"ponto_nsr:{f['office_id']}:{f['empresa_id']}"}, {"$inc": {"n": 1}}, upsert=True, return_document=True)
+    bid = f"pb_{uuid.uuid4().hex[:12]}"
+    caminho = None
+    if foto:
+        caminho = f"ponto/{f['office_id']}/{fid}/{bid}.jpg"
+        try:
+            await run_in_threadpool(_put_object_sync, caminho, foto, selfie.content_type or "image/jpeg")
+        except Exception:  # selfie não subiu: libera a trava para tentar de novo na hora
+            await db.folha_funcionarios.update_one({"office_id": f["office_id"], "func_id": fid}, {"$set": {"ponto_ult": None}})
+            raise HTTPException(status_code=503, detail={"codigo": "PO-11", "texto": "Não consegui guardar a selfie agora. Tente de novo."})
+    n_dia = await db.ponto_batidas.count_documents({"office_id": f["office_id"], "func_id": fid, "data": loc.date().isoformat(), "anulada": {"$ne": True}})
+    doc = {"batida_id": bid, "office_id": f["office_id"], "empresa_id": f["empresa_id"], "func_id": fid, "func_nome": f.get("nome"), "cpf": f.get("cpf"),
+           "em": agora, "data": loc.date().isoformat(), "hora": loc.strftime("%H:%M"), "segundos": loc.strftime("%S"), "nsr": seq["n"],
+           "tipo": _pt.tipo_batida(n_dia), "lat": lat, "lng": lng, "precisao": precisao, "distancia_m": dist, "fora_do_local": fora,
+           "selfie": caminho, "user_id": user["user_id"]}
+    doc["codigo"] = _hashlib.sha256(f"{bid}|{doc['nsr']}|{agora.isoformat()}|{f.get('cpf')}|{lat}|{lng}".encode()).hexdigest()[:24].upper()
+    await db.ponto_batidas.insert_one(dict(doc))
+    if fora:
+        for u in await _baas_donos(f["office_id"]):
+            await _notify(u, "Ponto batido fora do local", f"{f.get('nome')} bateu o ponto às {doc['hora']} a {int(dist)} m da empresa.", "info", f"/folha/{f['empresa_id']}", "Ver ponto")
+    return {k: v for k, v in doc.items() if k not in ("em", "user_id", "selfie")} | {"em": agora.isoformat()}
+
+
+@api.get("/portal-funcionario/{fid}/ponto")
+async def ponto_meu(fid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), user=Depends(get_user)):
+    e, f = await _portal_func(user, fid)
+    _pt_comp_ok(mes)
+    bats = await db.ponto_batidas.find({"office_id": f["office_id"], "func_id": fid, "data": {"$regex": f"^{mes}-"}}, {"_id": 0, "user_id": 0, "selfie": 0, "lat": 0, "lng": 0}).sort("em", 1).to_list(2000)
+    hoje = datetime.now(TZ).date().isoformat()
+    n_hoje = await db.ponto_batidas.count_documents({"office_id": f["office_id"], "func_id": fid, "data": hoje, "anulada": {"$ne": True}})
+    banco = (await _pt_banco(f["office_id"], fid)) if (e.get("ponto") or {}).get("banco_horas") else None
+    return {"espelho": await _pt_espelho(f, mes), "batidas": [{**b, "em": _aware(b["em"]).isoformat()} for b in bats], "hoje": hoje, "proxima": _pt.tipo_batida(n_hoje), "banco": banco,
+            "local": {"configurado": (e.get("ponto") or {}).get("lat") is not None, "raio_m": (e.get("ponto") or {}).get("raio_m", 200), "endereco": (e.get("ponto") or {}).get("endereco")}}
+
+
+@api.get("/portal-funcionario/{fid}/ponto/{bid}/comprovante")
+async def ponto_comprovante(fid: str, bid: str, user=Depends(get_user)):
+    e, f = await _portal_func(user, fid)
+    b = await db.ponto_batidas.find_one({"office_id": f["office_id"], "func_id": fid, "batida_id": bid}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _pdf_resp(_pt_comprovante_pdf(e, f, b), f"comprovante-ponto-{b['nsr']}.pdf")
+
+
+def _pt_comprovante_pdf(e: dict, f: dict, b: dict) -> bytes:
+    P = lambda t: _fp.Paragraph(_esc(str(t if t is not None else "—")), _fp._ST)  # noqa: E731
+    d = b["data"]
+    linhas = [["Empregador", e.get("razao")], ["CNPJ", e.get("cnpj") or "—"], ["Local de prestação", (e.get("ponto") or {}).get("endereco") or "—"],
+              ["Trabalhador", f.get("nome")], ["CPF", f.get("cpf") or "—"], ["Data e hora da marcação", f"{d[8:]}/{d[5:7]}/{d[:4]} {b['hora']}:{b.get('segundos', '00')}"],
+              ["Tipo", b.get("tipo")], ["NSR (número sequencial)", str(b["nsr"]).zfill(9)],
+              ["Localização", f"{b['lat']:.5f}, {b['lng']:.5f}" + (f" · {int(b['distancia_m'])} m do local" if b.get("distancia_m") is not None else "") if b.get("lat") is not None else "não informada"],
+              ["Selfie", "registrada" if b.get("selfie") else "não exigida"], ["Código de verificação", b.get("codigo")]]
+    return _fp.pdf("Comprovante de registro de ponto", e, [("tabela", "Comprovante de registro de ponto do trabalhador", [[P(a), P(v)] for a, v in linhas], [170, 310]),
+                                                          ("texto", "Registro feito pelo celular do trabalhador no Aposentei!, com a hora do servidor (horário de Brasília). Guarde este comprovante.")])
+
+
+# ---- lado da empresa / contador
+@api.put("/folha/empresas/{eid}/ponto/local")
+async def ponto_local(eid: str, b: PontoLocalIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    await db.folha_empresas.update_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"$set": {"ponto": b.model_dump()}})
+    return {"ponto": b.model_dump()}
+
+
+@api.put("/folha/empresas/{eid}/funcionarios/{fid}/jornada")
+async def ponto_jornada(eid: str, fid: str, b: JornadaIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    if any(d not in range(7) for d in b.dias) or _pt.minutos_dia(b.model_dump()) <= 0:
+        raise HTTPException(status_code=422, detail={"codigo": "PO-07", "texto": "Confira a jornada: a saída deve ser depois da entrada e do intervalo."})
+    r = await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"$set": {"jornada": {**b.model_dump(), "dias": sorted(set(b.dias))}}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True, "minutos_dia": _pt.minutos_dia(b.model_dump())}
+
+
+@api.get("/folha/empresas/{eid}/ponto")
+async def ponto_empresa(eid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    """Resumo do mês por funcionário: horas, divergências a avaliar e batidas fora do local."""
+    _no_apoio(ctx)
+    _pt_comp_ok(mes)
+    e = await _folha_emp(ctx, eid)
+    out = []
+    for f in await _folha_funcs(ctx, eid, mes):
+        esp = await _pt_espelho({**f, "office_id": ctx["office_id"]}, mes)
+        fora = await db.ponto_batidas.count_documents({"office_id": ctx["office_id"], "func_id": f["func_id"], "data": {"$regex": f"^{mes}-"}, "fora_do_local": True})
+        out.append({"func_id": f["func_id"], "nome": f.get("nome"), "jornada": esp["jornada"], "minutos_dia": esp["minutos_dia"], "totais": esp["totais"], "folha": esp["folha"],
+                    "fora_do_local": fora, "portal": bool(f.get("portal_user_id")), "banco": await _pt_banco(ctx["office_id"], f["func_id"])})
+    comp = await db.folha_competencias.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": mes}, {"_id": 0, "status": 1, "ponto_lancado_em": 1})
+    return {"funcionarios": out, "divergencias": sum(x["totais"]["divergencias"] for x in out), "local": e.get("ponto") or {}, "banco_horas": bool((e.get("ponto") or {}).get("banco_horas")),
+            "folha_status": (comp or {}).get("status") or "aberta", "lancado_em": (comp or {}).get("ponto_lancado_em") and _aware(comp["ponto_lancado_em"]).isoformat()}
+
+
+@api.get("/folha/empresas/{eid}/ponto/{fid}")
+async def ponto_func_detalhe(eid: str, fid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    _pt_comp_ok(mes)
+    await _folha_emp(ctx, eid)
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="not_found")
+    bats = await db.ponto_batidas.find({"office_id": ctx["office_id"], "func_id": fid, "data": {"$regex": f"^{mes}-"}}, {"_id": 0, "user_id": 0}).sort("em", 1).to_list(2000)
+    return {"nome": f.get("nome"), "espelho": await _pt_espelho(f, mes),
+            "batidas": [{**{k: v for k, v in b.items() if k != "selfie"}, "tem_selfie": bool(b.get("selfie")), "em": _aware(b["em"]).isoformat()} for b in bats]}
+
+
+@api.get("/folha/ponto/batidas/{bid}/selfie")
+async def ponto_selfie(bid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    b = await db.ponto_batidas.find_one({"office_id": ctx["office_id"], "batida_id": bid}, {"_id": 0, "selfie": 1, "empresa_id": 1})
+    if not b or not b.get("selfie"):
+        raise HTTPException(status_code=404, detail="not_found")
+    await _folha_emp(ctx, b["empresa_id"])
+    data, ct = await run_in_threadpool(_get_object_sync, b["selfie"])
+    return Response(content=data, media_type=ct, headers={"Cache-Control": "private, max-age=300"})
+
+
+@api.post("/folha/empresas/{eid}/ponto/{fid}/dias/{data}")
+async def ponto_dia_decidir(eid: str, fid: str, data: str, b: PontoDiaIn, ctx=Depends(office_ctx)):
+    """Divergência do horário regular: vale como foi batida; a empresa pode justificar (não paga extra nem desconta) ou desfazer a justificativa."""
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    _pt_data_ok(data)
+    if b.decisao == "justificar" and len((b.motivo or "").strip()) < 3:
+        raise HTTPException(status_code=422, detail={"codigo": "PO-13", "texto": "Escreva o motivo da justificativa."})
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0, "func_id": 1})
+    if not f:
+        raise HTTPException(status_code=404, detail="not_found")
+    fc = await db.folha_competencias.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": data[:7]}, {"_id": 0, "status": 1})
+    if fc and fc.get("status") != "aberta":
+        raise HTTPException(status_code=409, detail={"codigo": "PO-10", "texto": "A folha desse mês já foi conferida ou fechada. Reabra para ajustar o ponto."})
+    q = {"office_id": ctx["office_id"], "func_id": fid, "data": data}
+    if b.decisao == "justificar":
+        ff = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0})
+        dia = next((x for x in (await _pt_espelho(ff, data[:7]))["dias"] if x["data"] == data), None)
+        if not dia or not dia["divergente"]:
+            raise HTTPException(status_code=422, detail={"codigo": "PO-15", "texto": "Esse dia está dentro do horário regular: não há o que justificar."})
+    if b.decisao == "desfazer":
+        await db.ponto_dias.update_one(q, {"$set": {"decisao": None, "motivo": None, "por": ctx["user_id"], "em": now_utc()}})
+    else:
+        await db.ponto_dias.update_one(q, {"$set": {**q, "empresa_id": eid, "decisao": "justificado", "motivo": (b.motivo or "").strip() or None,
+                                                    "por": ctx["user_id"], "em": now_utc()}}, upsert=True)
+    return {"ok": True}
+
+
+async def _pt_banco(oid: str, fid: str) -> dict:
+    """Saldo do banco de horas (minutos): créditos de extras menos horas negativas, menos o que já foi pago ou descontado na folha."""
+    mov = await db.ponto_banco.find({"office_id": oid, "func_id": fid}, {"_id": 0}).sort("comp", 1).to_list(500)
+    cred = sum(m.get("credito_min", 0) for m in mov)
+    deb = sum(m.get("debito_min", 0) for m in mov)
+    return {"credito_min": cred, "debito_min": deb, "saldo_min": cred - deb,
+            "movimentos": [{k: v for k, v in m.items() if k not in ("em", "por", "office_id")} for m in mov[-24:]]}
+
+
+class PontoBancoAcertoIn(BaseModel):
+    comp: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")  # folha aberta que recebe o pagamento ou o desconto do saldo
+
+
+@api.post("/folha/empresas/{eid}/ponto/{fid}/banco/acertar")
+async def ponto_banco_acertar(eid: str, fid: str, b: PontoBancoAcertoIn, ctx=Depends(office_ctx)):
+    """Zera o saldo do banco: positivo vira hora extra 50% paga na folha; negativo vira desconto de horas."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, b.comp)
+    if c["status"] != "aberta":
+        raise HTTPException(status_code=409, detail={"codigo": "PO-10", "texto": "Abra a folha do mês para acertar o banco de horas."})
+    if not await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    saldo = (await _pt_banco(ctx["office_id"], fid))["saldo_min"]
+    if not saldo:
+        raise HTTPException(status_code=409, detail={"codigo": "PO-14", "texto": "O banco de horas já está zerado."})
+    lanc = dict(c.get("lancamentos") or {})
+    l = dict(lanc.get(fid) or {})
+    campo = "he50" if saldo > 0 else "atrasos_horas"
+    l[campo] = round(float(l.get(campo) or 0) + abs(saldo) / 60, 2)
+    lanc[fid] = l
+    await db.ponto_banco.insert_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid, "comp": b.comp, "tipo": "acerto",
+                                     "credito_min": 0 if saldo > 0 else -saldo, "debito_min": saldo if saldo > 0 else 0, "em": now_utc(), "por": ctx["user_id"]})
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": b.comp}, {"$set": {"lancamentos": lanc, "atualizada_em": now_utc()}})
+    return {"ok": True, "pago_horas" if saldo > 0 else "descontado_horas": round(abs(saldo) / 60, 2)}
+
+
+@api.get("/folha/empresas/{eid}/ponto-relatorio.pdf")
+async def ponto_relatorio_pdf(eid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    """Relatório do mês: por funcionário, horas trabalhadas, extras (pagamento), horas negativas (desconto), faltas, justificativas e banco de horas."""
+    _no_apoio(ctx)
+    _pt_comp_ok(mes)
+    e = await _folha_emp(ctx, eid)
+    h, banco = _pt.hhmm, bool((e.get("ponto") or {}).get("banco_horas"))
+    rows = [["Funcionário", "Trabalhadas", "Extras (pagar)", "Negativas (descontar)", "Faltas", "Justif."] + (["Saldo banco"] if banco else [])]
+    just = [["Funcionário", "Dia", "Situação", "Motivo"]]
+    for f in await _folha_funcs(ctx, eid, mes):
+        esp = await _pt_espelho({**f, "office_id": ctx["office_id"]}, mes)
+        t = esp["totais"]
+        rows.append([_fp.Paragraph(_esc(f.get("nome") or ""), _fp._ST), h(t["trabalhado"]), h(t["extra50"] + t["extra100"]), h(t["atraso"]), str(t["faltas"]), str(t["justificados"])]
+                    + ([h((await _pt_banco(ctx["office_id"], f["func_id"]))["saldo_min"])] if banco else []))
+        just += [[_fp.Paragraph(_esc(f.get("nome") or ""), _fp._ST), d["data"][8:] + "/" + d["data"][5:7], d["situacao"], _fp.Paragraph(_esc(d.get("motivo") or ""), _fp._ST)]
+                 for d in esp["dias"] if d.get("decisao") == "justificado"]
+    larg = [140, 65, 65, 80, 45, 45] + ([60] if banco else [])
+    return _pdf_resp(_fp.pdf(f"Relatório de ponto {mes}", e, [
+        ("texto", f"<b>{_esc(e.get('razao') or '')}</b> · Relatório de ponto de {mes[5:]}/{mes[:4]} · tolerância {(e.get('ponto') or {}).get('tolerancia_min', 10)} min/dia"
+                  + (" · banco de horas ativo (extras e negativas vão para o saldo)" if banco else "")),
+        ("tabela", "Horas do mês por funcionário", rows, larg),
+        ("tabela", "Dias justificados pela empresa", just if len(just) > 1 else just + [["—", "", "", ""]], [140, 50, 130, 160]),
+        ("texto", "Horas extras são pagas na folha (50% em dias úteis e sábados, 100% em domingos); horas negativas são descontadas. Dias sem justificativa valem como foram batidos.")]),
+        f"relatorio-ponto-{mes}.pdf")
+
+
+@api.post("/folha/empresas/{eid}/ponto/{fid}/abonar")
+async def ponto_abonar(eid: str, fid: str, b: PontoAjusteIn, ctx=Depends(office_ctx)):
+    """A empresa inclui um horário esquecido ou abona o dia (atestado, feriado, folga combinada): já entra aprovado."""
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0, "nome": 1, "portal_user_id": 1})
+    if not f:
+        raise HTTPException(status_code=404, detail="not_found")
+    dt, hj = _pt_data_ok(b.data), datetime.now(TZ).date()
+    if not hj - timedelta(days=120) <= dt <= hj + timedelta(days=60):
+        raise HTTPException(status_code=422, detail={"codigo": "PO-09", "texto": "Ajuste ou abono só nos últimos 4 meses ou nos próximos 60 dias."})
+    fc = await db.folha_competencias.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": b.data[:7]}, {"_id": 0, "status": 1})
+    if fc and fc.get("status") != "aberta":
+        raise HTTPException(status_code=409, detail={"codigo": "PO-10", "texto": "A folha desse mês já foi conferida ou fechada. Reabra para ajustar o ponto."})
+    a = {"ajuste_id": f"pa_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid, "func_nome": f.get("nome"), "data": b.data, "hora": b.hora,
+         "motivo": b.motivo.strip(), "status": "aprovado", "criado_em": now_utc(), "por": "empresa", "decidido_por": ctx["user_id"], "decidido_em": now_utc(), "user_id": f.get("portal_user_id")}
+    await db.ponto_ajustes.insert_one(dict(a))
+    return {"ok": True, "ajuste_id": a["ajuste_id"]}
+
+
+@api.post("/folha/empresas/{eid}/ponto/{comp}/lancar")
+async def ponto_lancar_folha(eid: str, comp: str, ctx=Depends(office_ctx)):
+    """Leva horas extras (50% e 100%), faltas e atrasos do espelho para a folha aberta do mês. Rodar de novo substitui os mesmos campos."""
+    _no_apoio(ctx)
+    _pt_comp_ok(comp)
+    e = await _folha_emp(ctx, eid)
+    c = await _folha_comp(ctx, e, comp)
+    if c["status"] != "aberta":
+        raise HTTPException(status_code=409, detail="competencia_conferida" if c["status"] == "conferida" else "competencia_fechada")
+    lanc, n = dict(c.get("lancamentos") or {}), 0
+    banco = bool((e.get("ponto") or {}).get("banco_horas"))
+    for f in await _folha_funcs(ctx, eid, comp):
+        if not await db.ponto_batidas.count_documents({"office_id": ctx["office_id"], "func_id": f["func_id"], "data": {"$regex": f"^{comp}-"}}, limit=1):
+            continue  # sem ponto no app: não mexe nos lançamentos feitos à mão
+        esp = await _pt_espelho({**f, "office_id": ctx["office_id"]}, comp)
+        fo = dict(esp["folha"])
+        t = esp["totais"]
+        mq = {"office_id": ctx["office_id"], "func_id": f["func_id"], "comp": comp, "tipo": "mes"}
+        if banco:  # extras e negativas viram crédito e débito no banco; faltas seguem para a folha
+            await db.ponto_banco.update_one(mq, {"$set": {"empresa_id": eid, "credito_min": t["extra50"] + t["extra100"], "debito_min": t["atraso"], "em": now_utc(), "por": ctx["user_id"]}}, upsert=True)
+            fo.update({"he50": 0, "he100": 0, "atrasos_horas": 0})
+        else:  # banco desligado: o mês vai para a folha e sai do banco (não paga duas vezes)
+            await db.ponto_banco.update_one(mq, {"$set": {"credito_min": 0, "debito_min": 0, "em": now_utc(), "por": ctx["user_id"], "zerado": "banco_desligado"}})
+        async for a in db.ponto_banco.find({"office_id": ctx["office_id"], "func_id": f["func_id"], "comp": comp, "tipo": "acerto"}, {"_id": 0}):  # acerto do banco feito neste mês
+            fo["he50"] = round(fo["he50"] + a.get("debito_min", 0) / 60, 2)
+            fo["atrasos_horas"] = round(fo["atrasos_horas"] + a.get("credito_min", 0) / 60, 2)
+        lanc[f["func_id"]] = {**(lanc.get(f["func_id"]) or {}), **fo}
+        n += 1
+    await db.folha_competencias.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp},
+                                           {"$set": {"lancamentos": lanc, "atualizada_em": now_utc(), "ponto_lancado_em": now_utc()}})
+    return {"ok": True, "funcionarios": n, "calculo": _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), lanc, comp)}
+
+
+@api.get("/folha/empresas/{eid}/ponto/{fid}/espelho.pdf")
+async def ponto_espelho_pdf(eid: str, fid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    _pt_comp_ok(mes)
+    e = await _folha_emp(ctx, eid)
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _pdf_resp(_pt_espelho_pdf(e, f, mes, await _pt_espelho(f, mes)), f"espelho-ponto-{mes}.pdf")
+
+
+@api.get("/portal-funcionario/{fid}/ponto-espelho.pdf")
+async def ponto_espelho_pdf_meu(fid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), user=Depends(get_user)):
+    e, f = await _portal_func(user, fid)
+    _pt_comp_ok(mes)
+    return _pdf_resp(_pt_espelho_pdf(e, f, mes, await _pt_espelho(f, mes)), f"espelho-ponto-{mes}.pdf")
+
+
+def _pt_espelho_pdf(e: dict, f: dict, mes: str, esp: dict) -> bytes:
+    h = _pt.hhmm
+    j = esp["jornada"]
+    rows = [["Dia", "Batidas", "Trab.", "Extra", "Atraso", "Situação"]] + [
+        [f"{d['data'][8:]} {d['semana']}", " ".join(d["batidas"]) or "—", h(d["trabalhado"]) if d["trabalhado"] else "", h(d["extra50"] + d["extra100"]) if d["extra50"] + d["extra100"] else "",
+         h(d["atraso"]) if d["atraso"] else "", d["situacao"] + (f" ({d['decisao']})" if d.get("decisao") else " (a avaliar)" if d.get("divergente") else "")] for d in esp["dias"]]
+    t, fo = esp["totais"], esp["folha"]
+    return _fp.pdf(f"Espelho de ponto {mes}", e, [
+        ("texto", f"<b>{_esc(f.get('nome') or '')}</b> · CPF {_esc(f.get('cpf') or '—')} · {_esc(f.get('cargo') or '')} · Jornada {j['entrada']}–{j['saida']}, intervalo {j['intervalo']} min, "
+                  f"{', '.join(_pt.SEMANA[x] for x in j['dias'])} · Mês {mes[5:]}/{mes[:4]}"),
+        ("tabela", "Espelho de ponto", rows, [55, 150, 50, 50, 50, 125]),
+        ("tabela", "Totais do mês", [["Item", "Valor"], ["Horas trabalhadas", h(t["trabalhado"])], ["Horas extras 50%", f"{fo['he50']:.2f} h".replace(".", ",")],
+                                      ["Horas extras 100% (domingos)", f"{fo['he100']:.2f} h".replace(".", ",")], ["Faltas", f"{fo['faltas_dias']} dia(s)"],
+                                      ["Atrasos e saídas antecipadas", f"{fo['atrasos_horas']:.2f} h".replace(".", ",")], ["Dias com batida faltando", str(t["incompletos"])]], [300, 180]),
+        ("texto", f"Tolerância de {esp['tolerancia']} minutos por dia definida pela empresa (CLT: 10 min, art. 58, §1º; mais só com acordo ou convenção coletiva). "
+                  "Divergências justificadas não geram hora extra nem desconto. Feriados e atestados entram como dia abonado.<br/><br/>"
+                  "_______________________________________ Assinatura do trabalhador &nbsp;&nbsp;&nbsp; _______________________________________ Empregador")])
+
+
+# ---- PPP: cadastro do funcionário + dados do laudo (LTCAT/PGR)
+class PppAgenteIn(BaseModel):
+    tipo: str = Field(pattern=r"^(fisico|quimico|biologico|ergonomico|acidente)$")
+    agente: str = Field(min_length=2, max_length=120)
+    intensidade: Optional[str] = Field(None, max_length=60)
+    tecnica: Optional[str] = Field(None, max_length=80)
+    epc_eficaz: Optional[bool] = None
+    epi_eficaz: Optional[bool] = None
+    ca: Optional[str] = Field(None, max_length=40)
+
+
+class PppFuncIn(BaseModel):
+    setor: str = Field(min_length=2, max_length=120)
+    funcao: Optional[str] = Field(None, max_length=120)
+    cbo: Optional[str] = Field(None, max_length=10)
+    atividades: str = Field(min_length=5, max_length=2000)
+    nascimento: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    sexo: Optional[str] = Field(None, pattern=r"^(M|F)$")
+    nit: Optional[str] = Field(None, max_length=20)
+    periodo_inicio: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    agentes: List[PppAgenteIn] = Field(default_factory=list, max_length=20)
+
+
+class PppEmpresaIn(BaseModel):
+    cnae: Optional[str] = Field(None, max_length=12)
+    resp_nome: Optional[str] = Field(None, max_length=120)  # responsável pelos registros ambientais (engenheiro ou médico do trabalho)
+    resp_registro: Optional[str] = Field(None, max_length=40)  # CREA ou CRM
+    resp_nit: Optional[str] = Field(None, max_length=20)
+    laudo: Optional[str] = Field(None, max_length=120)  # LTCAT / PGR e data
+    repr_nome: Optional[str] = Field(None, max_length=120)  # representante legal da empresa
+    repr_nit: Optional[str] = Field(None, max_length=20)
+
+
+PPP_TIPO = {"fisico": "Físico", "quimico": "Químico", "biologico": "Biológico", "ergonomico": "Ergonômico", "acidente": "Acidentes"}
+
+
+@api.put("/folha/empresas/{eid}/ppp")
+async def ppp_empresa(eid: str, b: PppEmpresaIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    await db.folha_empresas.update_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"$set": {"ppp": b.model_dump()}})
+    return {"ppp": b.model_dump()}
+
+
+@api.put("/folha/empresas/{eid}/funcionarios/{fid}/ppp")
+async def ppp_func(eid: str, fid: str, b: PppFuncIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    r = await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"$set": {"ppp": {**b.model_dump(), "em": now_utc().isoformat()}}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+def _ppp_pdf(e: dict, f: dict) -> bytes:
+    pp, pe = f.get("ppp") or {}, e.get("ppp") or {}
+    P = lambda t: _fp.Paragraph(_esc(str(t if t not in (None, "") else "—")), _fp._ST)  # noqa: E731
+    br = lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else "—"  # noqa: E731
+    ini = pp.get("periodo_inicio") or f.get("admissao")
+    fim = f.get("demissao") or "atual"
+    per = f"{br(ini)} a {br(fim) if fim != 'atual' else 'atual'}"
+    sim = lambda v: "S" if v is True else "N" if v is False else "—"  # noqa: E731
+    ag = [["Período", "Tipo", "Agente", "Intensidade", "Técnica", "EPC", "EPI", "CA"]] + [
+        [per, PPP_TIPO.get(a["tipo"], a["tipo"]), P(a["agente"]), P(a.get("intensidade")), P(a.get("tecnica")), sim(a.get("epc_eficaz")), sim(a.get("epi_eficaz")), P(a.get("ca"))]
+        for a in pp.get("agentes") or []] if pp.get("agentes") else [["Período", "Agente"], [per, "Sem exposição a agentes nocivos registrada no laudo"]]
+    larg = [70, 50, 110, 60, 60, 30, 30, 50] if pp.get("agentes") else [100, 360]
+    return _fp.pdf("Perfil Profissiográfico Previdenciário", e, [
+        ("texto", "<b>PERFIL PROFISSIOGRÁFICO PREVIDENCIÁRIO — PPP</b>"),
+        ("tabela", "Seção I — Dados administrativos", [[P(a), P(v)] for a, v in [
+            ["Empresa", e.get("razao")], ["CNPJ", e.get("cnpj")], ["CNAE", pe.get("cnae")], ["Trabalhador", f.get("nome")], ["CPF", f.get("cpf")], ["NIT/PIS", pp.get("nit")],
+            ["Data de nascimento", br(pp.get("nascimento"))], ["Sexo", {"M": "Masculino", "F": "Feminino"}.get(pp.get("sexo"), "—")], ["Admissão", br(f.get("admissao"))],
+            ["Regime de revezamento", "—"], ["BR/PDH", "NA"]]], [170, 310]),
+        ("tabela", "Lotação e atribuição", [["Período", "Setor", "Cargo", "Função", "CBO"], [per, P(pp.get("setor")), P(f.get("cargo")), P(pp.get("funcao") or f.get("cargo")), P(pp.get("cbo"))]],
+         [100, 110, 100, 100, 60]),
+        ("tabela", "Profissiografia", [["Período", "Descrição das atividades"], [per, P(pp.get("atividades"))]], [100, 380]),
+        ("tabela", "Seção II — Registros ambientais (exposição a fatores de riscos)", ag, larg),
+        ("tabela", "Responsável pelos registros ambientais", [["Período", "Nome", "Registro (CREA/CRM)", "NIT"], [per, P(pe.get("resp_nome")), P(pe.get("resp_registro")), P(pe.get("resp_nit"))]],
+         [100, 180, 120, 80]),
+        ("texto", f"Laudo de referência: {_esc(pe.get('laudo') or '—')}"),
+        ("tabela", "Seção IV — Responsável pelas informações", [["Representante legal", "NIT"], [P(pe.get("repr_nome")), P(pe.get("repr_nit"))]], [300, 180]),
+        ("texto", "Declaramos, para todos os fins de direito, que as informações prestadas neste documento são verídicas e foram transcritas fielmente dos registros administrativos, "
+                  "das demonstrações ambientais e dos programas médicos de responsabilidade da empresa.<br/><br/>Data de emissão: " + datetime.now(TZ).strftime("%d/%m/%Y") +
+                  "<br/><br/>_______________________________________<br/>Carimbo e assinatura do representante legal"),
+        ("texto", "<i>Para períodos a partir de 01/2023, o PPP oficial também é enviado eletronicamente pelo eSocial (S-2240). Este documento serve para conferência, entrega ao trabalhador e períodos anteriores.</i>")])
+
+
+@api.get("/folha/empresas/{eid}/funcionarios/{fid}/ppp.pdf")
+async def ppp_pdf_empresa(eid: str, fid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"_id": 0})
+    if not f or not f.get("ppp"):
+        raise HTTPException(status_code=404, detail={"codigo": "PP-01", "texto": "Preencha o PPP do funcionário primeiro."})
+    return _pdf_resp(_ppp_pdf(e, f), f"ppp-{(f.get('nome') or 'funcionario').split()[0].lower()}.pdf")
+
+
+@api.get("/portal-funcionario/{fid}/ppp")
+async def ppp_pdf_meu(fid: str, user=Depends(get_user)):
+    e, f = await _portal_func(user, fid)
+    if not f.get("ppp"):
+        raise HTTPException(status_code=404, detail={"codigo": "PP-01", "texto": "A empresa ainda não preencheu o seu PPP."})
+    return _pdf_resp(_ppp_pdf(e, f), "ppp.pdf")
+
+
+# ---- RPA: recibo de pagamento a autônomo
+class RpaIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=160)
+    cpf: str = Field(min_length=11, max_length=14)
+    nit: Optional[str] = Field(None, max_length=20)
+    servico: str = Field(min_length=3, max_length=300)
+    valor: float = Field(gt=0, le=1_000_000)
+    data: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    iss_pct: float = Field(default=0, ge=0, le=5)
+    iss_retido: bool = False
+    dependentes: int = Field(default=0, ge=0, le=20)
+    municipio: Optional[str] = Field(None, max_length=80)
+    email: Optional[str] = Field(None, max_length=160)
+    pix_tipo: Optional[str] = Field(None, pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")
+    pix_chave: Optional[str] = Field(None, max_length=120)
+
+
+def _rpa_pub(r: dict) -> dict:
+    return {**{k: v for k, v in r.items() if k not in ("criado_em",)}, "criado_em": _aware(r["criado_em"]).isoformat()}
+
+
+@api.post("/folha/empresas/{eid}/rpa/calcular")
+async def rpa_calcular(eid: str, b: RpaIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    return _pt.rpa(b.valor, b.iss_pct, b.iss_retido, b.dependentes)
+
+
+@api.post("/folha/empresas/{eid}/rpa")
+async def rpa_novo(eid: str, b: RpaIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    cpf = _so_digitos(b.cpf)
+    if len(cpf) != 11:
+        raise HTTPException(status_code=422, detail={"codigo": "RP-01", "texto": "Confira o CPF do autônomo."})
+    if b.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", b.email.strip()):
+        raise HTTPException(status_code=422, detail={"codigo": "RP-02", "texto": "Confira o e-mail do autônomo."})
+    seq = await db.counters.find_one_and_update({"_id": f"rpa:{ctx['office_id']}:{eid}"}, {"$inc": {"n": 1}}, upsert=True, return_document=True)
+    r = {"rpa_id": f"rpa_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "empresa_id": eid, "numero": seq["n"], **b.model_dump(), "cpf": cpf,
+         "email": (b.email or "").strip().lower() or None, "pix_chave": (b.pix_chave or "").strip() or None, "calculo": _pt.rpa(b.valor, b.iss_pct, b.iss_retido, b.dependentes),
+         "status": "emitido", "pago_em": None, "forma": None, "por": ctx["user_id"], "criado_em": now_utc()}
+    await db.rpas.insert_one(dict(r))
+    return _rpa_pub(r)
+
+
+@api.get("/folha/empresas/{eid}/rpa")
+async def rpa_lista(eid: str, mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    q = {"office_id": ctx["office_id"], "empresa_id": eid, "status": {"$ne": "cancelado"}, **({"data": {"$regex": f"^{mes}-"}} if mes else {})}
+    rs = await db.rpas.find(q, {"_id": 0}).sort("criado_em", -1).to_list(300)
+    tot = {k: _fp.r2(sum(r["calculo"][k] for r in rs)) for k in ("bruto", "inss", "irrf", "iss", "liquido", "patronal")}
+    return {"rpas": [_rpa_pub(r) for r in rs], "totais": tot}
+
+
+@api.post("/folha/empresas/{eid}/rpa/{rid}/cancelar")
+async def rpa_cancelar(eid: str, rid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    r = await db.rpas.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "rpa_id": rid, "status": "emitido"}, {"$set": {"status": "cancelado", "cancelado_em": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=409, detail={"codigo": "RP-03", "texto": "Só dá para cancelar um RPA ainda não pago."})
+    return {"ok": True}
+
+
+def _rpa_pdf(e: dict, r: dict) -> bytes:
+    c, b = r["calculo"], _fp.brl
+    d = r["data"]
+    P = lambda t: _fp.Paragraph(_esc(str(t if t not in (None, "") else "—")), _fp._ST)  # noqa: E731
+    cpf = r["cpf"]
+    linhas = [["Valor do serviço", b(c["bruto"])], ["(−) INSS 11% (contribuinte individual)", b(c["inss"])], ["(−) IRRF", b(c["irrf"])],
+              [f"(−) ISS {str(c['iss_pct']).replace('.', ',')}%" + ("" if c["iss_retido"] else " (não retido)"), b(c["iss"] if c["iss_retido"] else 0)], ["Valor líquido recebido", b(c["liquido"])]]
+    return _fp.pdf(f"RPA nº {r['numero']}", e, [
+        ("texto", f"<b>RECIBO DE PAGAMENTO A AUTÔNOMO — RPA nº {r['numero']}</b>"),
+        ("tabela", "Contratante", [[P("Razão social"), P(e.get("razao"))], [P("CNPJ"), P(e.get("cnpj"))]], [170, 310]),
+        ("tabela", "Prestador (autônomo)", [[P(a), P(v)] for a, v in [["Nome", r["nome"]], ["CPF", f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"], ["NIT/PIS", r.get("nit")],
+                                                                     ["Município", r.get("municipio")]]], [170, 310]),
+        ("tabela", "Serviço prestado", [[P("Descrição"), P(r["servico"])], [P("Data"), P(f"{d[8:]}/{d[5:7]}/{d[:4]}")]], [170, 310]),
+        ("tabela", "Valores", [[P(a), P(v)] for a, v in linhas], [300, 180]),
+        ("texto", f"Recebi de {_esc(e.get('razao') or '')} a importância líquida de <b>{b(c['liquido'])}</b> pelos serviços acima, com os descontos legais."
+                  + (f" Pago em {r['pago_em'][8:]}/{r['pago_em'][5:7]}/{r['pago_em'][:4]}" + (" por Pix pela Conta Digital." if r.get("forma") == "PIX" else ".") if r.get("pago_em") else "")
+                  + "<br/><br/>_______________________________________<br/>Assinatura do prestador"),
+        ("texto", f"<i>Para a empresa: INSS patronal de 20% ({b(c['patronal'])}) e o INSS retido vão na DCTFWeb; o pagamento é informado no eSocial (S-1200 do contribuinte individual).</i>")])
+
+
+@api.get("/folha/empresas/{eid}/rpa/{rid}/pdf")
+async def rpa_pdf(eid: str, rid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    r = await db.rpas.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "rpa_id": rid}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _pdf_resp(_rpa_pdf(e, r), f"rpa-{r['numero']}.pdf")
+
+
+async def _rpa_pago(ctx: dict, e: dict, r: dict, forma: str, asaas_id: Optional[str] = None) -> dict:
+    hoje = datetime.now(TZ).date().isoformat()
+    await db.rpas.update_one({"rpa_id": r["rpa_id"]}, {"$set": {"status": "pago", "pago_em": hoje, "forma": forma, "asaas_id": asaas_id}})
+    r = {**r, "status": "pago", "pago_em": hoje, "forma": forma}
+    await db.gestao_lanc.insert_one({"lanc_id": f"lc_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "eid": "principal", "tipo": "pagar", "descricao": f"RPA {r['numero']}: {r['nome']}"[:200],
+                                     "valor": r["calculo"]["liquido"], "vencimento": hoje, "categoria": "autonomos", "pago_em": hoje, "origem": "rpa", "por": ctx["user_id"],
+                                     "criado_em": now_utc(), "removido_em": None, "avisos": []})
+    enviado = False
+    tok = pysecrets.token_urlsafe(24)
+    await db.rpas.update_one({"rpa_id": r["rpa_id"]}, {"$set": {"token": tok}})
+    if r.get("email"):
+        with suppress(Exception):
+            enviado = bool(await send_email(to=r["email"], subject=f"Recibo de pagamento (RPA nº {r['numero']}) — {e.get('razao')}",
+                                            html=f"<p>Olá, {_esc(r['nome'])}!</p><p>{_esc(e.get('razao') or '')} pagou <b>{_brl(r['calculo']['liquido'])}</b> líquido pelo serviço: "
+                                                 f"{_esc(r['servico'])}.</p><p>Valor bruto {_brl(r['calculo']['bruto'])} · INSS {_brl(r['calculo']['inss'])} · IRRF {_brl(r['calculo']['irrf'])}.</p>"
+                                                 f"<p><a href='{_rpa_link(tok)}'>Abrir o recibo (RPA)</a></p><p style='font-size:12px;color:#888'>Enviado pelo Aposentei!</p>"))
+    return {"ok": True, "pago_em": hoje, "recibo_enviado": enviado}
+
+
+def _rpa_link(tok: str) -> str:
+    return f"{(PUBLIC_BASE['url'] or os.environ.get('PUBLIC_APP_URL') or '').rstrip('/')}/api/rpa/recibo/{tok}"
+
+
+@api.get("/rpa/recibo/{token}")
+async def rpa_recibo_publico(token: str):
+    """Link do e-mail do autônomo (sem login)."""
+    r = len(token) >= 20 and await db.rpas.find_one({"token": token, "status": "pago"}, {"_id": 0})
+    e = r and await db.folha_empresas.find_one({"office_id": r["office_id"], "empresa_id": r["empresa_id"]}, {"_id": 0})
+    if not r or not e:
+        raise HTTPException(status_code=404, detail="not_found")
+    return _pdf_resp(_rpa_pdf(e, r), f"rpa-{r['numero']}.pdf")
+
+
+@api.post("/folha/empresas/{eid}/rpa/{rid}/baixa")
+async def rpa_baixa(eid: str, rid: str, ctx=Depends(office_ctx)):
+    """Pago por fora (dinheiro, outro banco): marca como pago, lança no Financeiro e manda o recibo."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    r = await db.rpas.find_one_and_update({"office_id": ctx["office_id"], "empresa_id": eid, "rpa_id": rid, "status": "emitido"}, {"$set": {"status": "pagando"}}, projection={"_id": 0})
+    if not r:
+        raise HTTPException(status_code=409, detail={"codigo": "RP-04", "texto": "Este RPA já foi pago ou cancelado."})
+    return await _rpa_pago(ctx, e, r, "MANUAL")
+
+
+@api.post("/folha/empresas/{eid}/rpa/{rid}/previa")
+async def rpa_previa(eid: str, rid: str, ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    await _folha_emp(ctx, eid)
+    await _baas_aprovada(ctx)
+    r = await db.rpas.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "rpa_id": rid, "status": "emitido"}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail={"codigo": "RP-04", "texto": "RPA não encontrado ou já pago."})
+    if not r.get("pix_chave") or not r.get("pix_tipo"):
+        raise HTTPException(status_code=422, detail={"codigo": "RP-05", "texto": "Cadastre a chave Pix do autônomo para pagar pela Conta Digital."})
+    destino = f"{_brl(r['calculo']['liquido'])} para {r['nome']} pela chave Pix {r['pix_chave']}"
+    cod = pysecrets.token_urlsafe(16)
+    await db.baas_previas.insert_one({"codigo": cod, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "corpo": {"rpa_id": rid}, "destino": destino, "tipo": "RPA",
+                                      "expira": now_utc() + timedelta(minutes=5), "usada": False})
+    return {"codigo": cod, "resumo": destino}
+
+
+@api.post("/folha/empresas/{eid}/rpa/{rid}/pagar")
+async def rpa_pagar(eid: str, rid: str, b: BaasConfirmaIn, ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    e = await _folha_emp(ctx, eid)
+    c = await _baas_aprovada(ctx)
+    pv = await db.baas_previas.find_one_and_update({"codigo": b.codigo, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "tipo": "RPA", "corpo.rpa_id": rid,
+                                                    "usada": False, "expira": {"$gt": now_utc()}}, {"$set": {"usada": True, "usada_em": now_utc()}})
+    if not pv:
+        raise HTTPException(status_code=410, detail={"codigo": "CD-16", "texto": "A confirmação expirou ou já foi usada. Confirme de novo."})
+    r = await db.rpas.find_one_and_update({"office_id": ctx["office_id"], "empresa_id": eid, "rpa_id": rid, "status": "emitido"}, {"$set": {"status": "pagando"}}, projection={"_id": 0})
+    if not r:
+        raise HTTPException(status_code=409, detail={"codigo": "RP-04", "texto": "Este RPA já foi pago ou cancelado."})
+    try:
+        t = await _baas("POST", "/transfers", _baas_key(c), {"value": r["calculo"]["liquido"], "operationType": "PIX", "pixAddressKey": r["pix_chave"],
+                                                              "pixAddressKeyType": r["pix_tipo"], "description": f"RPA {r['numero']}"[:100]})
+    except HTTPException:
+        await db.rpas.update_one({"rpa_id": rid}, {"$set": {"status": "emitido"}})
+        raise
+    await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": "PIX", "valor": r["calculo"]["liquido"], "status": t.get("status"),
+                                         "descricao": f"RPA {r['numero']}", "contraparte": r["nome"], "por": ctx["user_id"], "em": now_utc()})
+    return await _rpa_pago(ctx, e, r, "PIX", t.get("id"))
+
+
+@app.on_event("startup")
+async def _ponto_indices():
+    with suppress(Exception):
+        await db.ponto_batidas.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)])
+        await db.ponto_batidas.create_index("batida_id", unique=True)
+        await db.ponto_ajustes.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("status", ASCENDING)])
+        await db.ponto_dias.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)], unique=True)
+        await db.ponto_banco.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("comp", ASCENDING)])
+        await db.rpas.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("data", ASCENDING)])
+        await db.rpas.create_index("token", sparse=True)
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)

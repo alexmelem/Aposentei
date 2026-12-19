@@ -1,0 +1,49 @@
+{
+  "summary": "First test round for the Área do Funcionário: ponto eletrônico, espelho, ajustes, lançar na folha, PPP and RPA. Backend: 18/18 tests pass in pytest (tests/test_ponto_ppp_rpa_iter407.py). Covered: selfie required/optional (422 PO-02/PO-03), 429 for a second batida within 1 min, entrada/saída alternating, fora_do_local over the raio with an owner notification, comprovante/espelho/PPP PDFs, the 60-day ajuste window, approve/refuse, abono, all espelho rules (he50 2h, he100 on Sunday 4h, 30-min atraso, 5-min tolerance, batida faltando, falta, abonado, refused ajuste not counted), lançar writing he50/he100/faltas_dias/atrasos_horas (409 when the folha is closed), RPA calc (INSS capped at 932.31, IRRF, ISS retido or not), emit/list/pdf/baixa (gestao_lanc origem rpa, second baixa 409)/cancel, previa without a Conta Digital = 404 CD-09 (no real Pix), 403 for apoio on 11 routes, 404/403 for another user and another office. The e-mail for the RPA receipt to delivered@resend.dev worked (recibo_enviado true) and the public recibo link returns a PDF. Edge test: 1 of 2 failed (a date that does not exist is accepted). Frontend at 390x844 (logged in as teste@inssfacil.com; owner via JWT): Ponto tab, geolocation granted (batida within raio), geolocation denied (batida saved 'Sem localização'), selfie required (web file chooser -> selfie saved and served), 429 message, comprovante, ver dias, ajuste form, Documentos/PPP. Company side: ajustes approve/refuse, employee detail (distances and 'sem localização'), lançar, local editar/salvar, RPA form with live tiles, emitir, Pix previa shows 'Abra a Conta Digital primeiro.', baixa, PPP empresa, jornada/PPP per employee, 'Atrasos (h)' field. No red screens or page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/portal-funcionario/{fid}/ponto/ajustes", "issue": "Dates that do not exist pass validation (only regex + string compare). 2026-11-31 is saved with 200 and shows up in the company's pending list as '31/11'. Validate with date.fromisoformat."},
+      {"endpoint": "POST /api/folha/empresas/{eid}/ponto/{fid}/abonar", "issue": "No date check: an abono for 2020-01-01 returned 200. It can change espelhos of closed competências, and dates that do not exist are accepted too."},
+      {"endpoint": "POST /api/portal-funcionario/{fid}/ponto", "issue": "A batida without lat/lng (location denied) is accepted and fora_do_local=false. The company summary only counts fora_do_local, so a denied location never raises an alert, even when the empresa has a local set. Consider a 'sem_localizacao' flag/count and notification, or a config to require location."},
+      {"endpoint": "POST /api/portal-funcionario/{fid}/ponto", "issue": "The 1-minute anti-duplicate check is read-then-insert (not atomic), so a fast double tap can create 2 batidas. The frontend only sets busy after the location/selfie steps."},
+      {"endpoint": "_pt_marcas", "issue": "The hour from an approved ajuste is appended without dedup against the batidas of that day. The same hour can be counted twice, which turns the day into an odd 'batida faltando'."},
+      {"endpoint": "_rpa_pago e-mail", "issue": "The href is built from PUBLIC_BASE['url'] or '', so it is relative if no request has set it yet. The e-mail HTML has no footer naming the app (managed-email checklist)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Employee login -> /portal-funcionario", "issue": "teste@inssfacil.com (perfil_inicial='anterior') is redirected to /perfil-inicial before reaching the Área do Funcionário. None of the profile options fits a plain company employee ('Sou cliente de um escritório' is the closest). In testing I patched /api/auth/me in the browser to get through, without changing the account.", "affected_testIDs": ["portal-funcionario"]}
+    ],
+    "design_issues": [
+      {"screen": "portal-funcionario", "issues": ["The 'Contracheques' tab label is cut to 'Contrache…' at 390px wide.", "When the ajuste form is at the bottom of the screen, the success/error message (ponto-msg) is shown up in the Bater ponto card, far from the form."]},
+      {"screen": "folha/[eid] ponto-empresa", "issues": ["'Ver' (ponto-emp-func-*) is a small text link, probably under 44px of touch area.", "The ajuste rows squeeze the text column next to the Aprovar/Recusar buttons (4–5 lines of wrapping)."]},
+      {"screen": "folha/[eid]", "issues": ["The Pressable on the employee name (opens jornada/PPP) has no testID.", "The 'Cancelar' button in the RPA form has no testID."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_ponto_ppp_rpa_iter407.py", "/app/backend/tests/test_ponto_edge_iter407.py", "/app/test_reports/pytest/iter407.xml"],
+  "action_items": [
+    "Validate ajuste/abono dates as real dates (date.fromisoformat) and limit abonar to a sensible window or to open competências.",
+    "Decide how batidas without location are handled: flag/count 'sem localização' in the company summary and notify, or allow the empresa to make location required.",
+    "Make the 1-minute anti-duplicate atomic (e.g. a unique per-minute key or findOneAndUpdate on a last_batida field) and set busy at the start of bater() on the frontend.",
+    "Dedup approved ajuste hours against the existing batidas of the same day in _pt_marcas.",
+    "Employee entry: let users with a portal link (folha_funcionarios.portal_user_id) skip /perfil-inicial, or add a 'Sou funcionário' option.",
+    "Minor UI: shorten the 'Contracheques' tab label; add testIDs to the employee-name Pressable and the RPA Cancelar button; make 'Ver' a 44px target.",
+    "RPA e-mail: make sure the link is absolute https and add a footer naming the app."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 36k lines. The new section (about 600 lines) should live in its own router module (e.g. routes_ponto.py).",
+    "Selfie objects in storage (ponto/{office}/{fid}/{bid}.jpg) are never deleted, and ui_seed_ponto.py clean does not remove them.",
+    "ponto_ajuste_decidir runs update_one without office_id in the filter. It is safe today because of the previous find, but office_id should be added for defense in depth.",
+    "RPA IRRF uses folha.irrf (2026 table with the redutor): 10.000 -> 1.584,88; 3.000 -> 0."
+  ],
+  "updated_files": ["/app/backend/tests/test_ponto_ppp_rpa_iter407.py (new)", "/app/backend/tests/test_ponto_edge_iter407.py (new)"],
+  "success_rate": {"backend": "95% (19/20: 18/18 main + 1/2 edge; the failure is the date validation bug)", "frontend": "100% of the tested flows work; 1 integration UX issue (perfil-inicial gate)"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py + ui_seed_ponto.py. Cleanup done with both clean scripts. 6 'Ajuste de ponto ...' notifications created for teste@inssfacil.com during this run were deleted by user_id + title + timestamp. Selfie objects remain in object storage.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web token: localStorage inss_facil_token must be JSON.stringify(token). The employee token comes from POST /api/auth/senha/entrar {cpf:'99856982901', senha:'teste123'} -> session_token. teste@inssfacil.com has perfil_inicial='anterior', so the app redirects to /perfil-inicial: intercept **/api/auth/me in Playwright and set perfil_inicial='cliente' (owner: 'contador'). To bypass the 1-minute limit, set ponto_batidas.em back 5 min for func_id TEST_ponto_f1. The web selfie uses a file chooser (page.on('filechooser') -> set_files). Run the pytest file right after a fresh setup (the RPA gestao_lanc count assumes a clean state).",
+  "rca_of_issue": "Invalid ajuste date: PontoAjusteIn.data only checks the regex ^\\d{4}-\\d{2}-\\d{2}$, and ponto_ajuste_pedir compares strings against today/60 days, so '2026-11-31' passes. Repro: POST /api/portal-funcionario/TEST_ponto_f1/ponto/ajustes {data:'2026-11-31', hora:'08:00', motivo:'x'} -> 200. Fix: a field_validator that calls date.fromisoformat."
+}

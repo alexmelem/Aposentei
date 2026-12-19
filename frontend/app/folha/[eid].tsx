@@ -1,5 +1,8 @@
 import { FolhaPagAuto } from "@/src/components/folha/FolhaPagAuto";
 import { PortalPedidos } from "@/src/components/folha/PortalPedidos";
+import { PontoEmpresa } from "@/src/components/folha/PontoEmpresa";
+import { RpaEmpresa } from "@/src/components/folha/RpaEmpresa";
+import { FuncJornadaPpp, PppEmpresa } from "@/src/components/folha/FuncJornadaPpp";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -18,7 +21,7 @@ import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
-const CAMPOS: [string, string][] = [["he50", "HE 50% (h)"], ["he100", "HE 100% (h)"], ["faltas_dias", "Faltas (dias)"], ["noturno_horas", "Noturno (h)"], ["outros_proventos", "Outros proventos R$"], ["outros_descontos", "Outros descontos R$"]];
+const CAMPOS: [string, string][] = [["he50", "HE 50% (h)"], ["he100", "HE 100% (h)"], ["faltas_dias", "Faltas (dias)"], ["atrasos_horas", "Atrasos (h)"], ["noturno_horas", "Noturno (h)"], ["outros_proventos", "Outros proventos R$"], ["outros_descontos", "Outros descontos R$"]];
 const PROX: Record<string, [string, string]> = { aberta: ["conferida", "Marcar como conferida"], conferida: ["fechada", "Fechar a folha"], fechada: ["guias_pagas", "Marcar guias pagas"] };
 // tipo da chave Pix pelo formato digitado
 const tipoPix = (c: string) => { const t = c.trim(); if (!t) return null; if (t.includes("@")) return "EMAIL"; const d = t.replace(/\D/g, ""); if (/^[0-9a-f-]{32,36}$/i.test(t) && t.includes("-")) return "EVP"; if (d.length === 14) return "CNPJ"; if (d.length === 11 && !/^\(?\d{2}\)?\s?9/.test(t)) return "CPF"; if (d.length >= 10) return "PHONE"; return "EVP"; };
@@ -110,6 +113,9 @@ export default function FolhaEmpresa() {
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
           <PortalPedidos eid={String(eid)} />
+          <PontoEmpresa eid={String(eid)} comp={comp} abrir={abrir} onLancado={load} />
+          <RpaEmpresa eid={String(eid)} comp={comp} abrir={abrir} />
+          <PppEmpresa eid={String(eid)} empresa={d.empresa} onChange={load} />
           <View style={s.card} testID="folha-status">
             <Text style={[s.t, { color: (colors as any)[stC] }]}>Situação: {stT}</Text>
             {calc ? (
@@ -221,7 +227,8 @@ export default function FolhaEmpresa() {
                 {aberto === f.func_id ? (<>
                   <Pressable testID={`folha-func-editar-${f.func_id}`} onPress={() => setNovo({ ...f, salario: String(f.salario), dependentes: String(f.dependentes || 0), email: f.email || "", ferias_quitadas_ate: dmy(f.ferias_quitadas_ate || "") })} style={[s.chip, { alignSelf: "flex-start" }]}><Text style={s.chipT}>Editar cadastro</Text></Pressable>
                   <FuncDocs eid={eid as string} f={f} onChange={load} />
-                </>) : <Text style={s.small}>Toque no nome para férias, 13º, rescisão e editar.</Text>}
+                  <FuncJornadaPpp eid={eid as string} f={f} abrir={abrir} onChange={load} />
+                </>) : <Text style={s.small}>Toque no nome para férias, 13º, rescisão, jornada do ponto, PPP e editar.</Text>}
               </View>
             );
           })}

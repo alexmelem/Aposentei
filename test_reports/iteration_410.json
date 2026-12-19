@@ -1,0 +1,44 @@
+{
+  "summary": "Iter410 ponto changes: the employee only taps and takes a selfie, divergences count automatically, the company can justify or undo, tolerance, banco de horas and PDF report. Backend: new tests/test_ponto_iter410.py passed 13 of 14. The 3 old ponto test files were updated to the new rules and pass 34 of 34. sim_ponto_ppp_rpa.py passes (banco, rotas, PPP, RPA). One real bug was confirmed: running lançar again after a banco acerto erases the acerto's HE/desconto from the folha. Frontend at 390x844: company flows all work (local form with tolerance and banco toggle, divergências text, ponto-relatorio, divergent day cards with only Justificar, Incluir horário only on 'batida faltando', Desfazer, lançar label changes with banco, banco acertar). Employee login (perfil 'funcionario') lands on FuncionarioInicio and auto-opens /portal-funcionario. Employee ponto has no form, only the button whose label follows the next step, the 4 etapas, comprovante, the Extras (a receber) / Negativas (desconto) tiles and the banco text. A real batida via geolocation and file-chooser selfie worked, and the 1-min lock message is shown.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/folha/empresas/{eid}/ponto/{comp}/lancar after POST .../ponto/{fid}/banco/acertar", "issue": "Re-lançar replaces lancamentos[fid].he50/atrasos_horas with the espelho values (0 with banco on, espelho value with banco off). The HE paid (or the desconto) by the acerto is lost, but the ponto_banco 'acerto' movement stays, so the banco saldo is 0 and the employee is never paid. Reproduced: after the acerto he50=1.5; after re-lançar he50=0 (test_relancar_apos_acerto_preserva_pagamento).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/folha/empresas/{eid}/ponto/{comp}/lancar", "issue": "If banco_horas is turned OFF after a month was lançado with banco ON, the ponto_banco 'mes' movement for that comp stays, while lançar now also puts he50/atrasos in the folha. The same extras are counted twice (folha + banco saldo that can be acertado later). Delete or zero the 'mes' movement when lançar runs without banco."},
+      {"endpoint": "POST /api/portal-funcionario/{fid}/ponto", "issue": "lat/lng are not range-validated: lat=999 is accepted (200) and saved with a meaningless distância. Reject outside -90..90 / -180..180 (PO-12)."},
+      {"endpoint": "POST /api/folha/empresas/{eid}/ponto/{fid}/dias/{data}", "issue": "Justificar a non-divergent day (e.g. an 'ok' day) returns 200 and saves a ponto_dias record that has no effect. Return 409/422 or ignore it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PontoEmpresa lançar message", "issue": "lancar() sets 'Ponto de N funcionário(s) lançado na folha.', but run() then overwrites it with the generic 'Ponto lançado na folha.', so the count is never shown.", "testID": "ponto-emp-msg", "priority": "low"},
+      {"component": "PontoEmpresa banco toggle", "issue": "ponto-local-banco uses accessibilityRole checkbox, but aria-checked is not rendered on web (null), so its state is only visual.", "testID": "ponto-local-banco", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Área do Funcionário > Ponto (390px)", "issues": ["The 4 step tiles in ponto-etapas wrap 3+1: 'saída' sits alone on a second row. Use a 2x2 grid or flex:1 tiles so all 4 fit evenly.", "With banco de horas on, the tiles still say 'Extras (a receber)' / 'Negativas (desconto)' even though these hours go to the banco. This is confusing next to 'saldo 00:00'. Change the labels when d.banco is set.", "When the 1-min lock is active, the user still has to take the selfie before seeing 'Aguarde um minuto' (429 comes after the upload). Consider checking the lock first (e.g. from the last batida time in GET)."]},
+      {"screen": "Folha > Ponto da empresa", "issues": ["With banco on, the employee summary still says 'extras a pagar 02:00 · negativas a descontar 00:30' even though they go to the banco. The labels should reflect banco mode."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_ponto_iter410.py", "/app/backend/tests/test_ponto_ppp_rpa_iter407.py", "/app/backend/tests/test_ponto_edge_iter407.py", "/app/backend/tests/test_ponto_fixes_iter408.py", "/app/backend/tests/ui_seed_ponto_iter410.py", "/app/test_reports/pytest/pytest_iter410.xml"],
+  "action_items": [
+    "HIGH: In ponto_lancar_folha, keep the banco acerto amounts. Store the acerto in separate lancamento keys (e.g. he50_banco / atrasos_banco) that lançar never touches, or add the acerto amounts for this comp back after rebuilding fo.",
+    "When lançar runs with banco_horas OFF, delete the ponto_banco {tipo:'mes', comp} movement so the extras are not counted twice.",
+    "Validate lat (-90..90) and lng (-180..180) in POST /portal-funcionario/{fid}/ponto.",
+    "Optional: reject justificar for non-divergent days. Use banco-aware labels in the employee tiles and the company summary. Lay out ponto-etapas as a 2x2 grid. Keep the 'N funcionário(s)' lançar message."
+  ],
+  "critical_code_review_comments": [
+    "server.py PontoLocalIn: two comments are merged on the banco_horas line (the tolerância comment belongs to tolerancia_min).",
+    "PontoEmpresa 'Incluir horário' accepts free text; an invalid hora only fails at the backend (422 pattern). A client-side hh:mm mask/validation would help.",
+    "server.py is 36k lines; the ponto section should live in its own router module."
+  ],
+  "updated_files": ["/app/backend/tests/test_ponto_iter410.py (new)", "/app/backend/tests/ui_seed_ponto_iter410.py (new)", "/app/backend/tests/test_ponto_ppp_rpa_iter407.py (updated to new rules)", "/app/backend/tests/test_ponto_edge_iter407.py (updated)", "/app/backend/tests/test_ponto_fixes_iter408.py (updated)"],
+  "success_rate": {"backend": "98% (47/48 pytest + sim OK; 1 real bug)", "frontend": "100% of requested flows working (minor UX items)"},
+  "seed_data_creation": "Ran ui_setup_iter336_apoio + ui_seed_ponto setup, then planted batidas (Dec and the previous month) for TEST_ponto_f1. Everything was cleaned at the end (ponto_batidas/dias/banco/ajustes for TEST_ponto_f1 = 0, iter336 clean ok). teste@inssfacil.com perfil_inicial was restored to 'anterior'. No notifications for teste@inssfacil.com were created.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest with -n 0 (classes depend on order). Web token: localStorage inss_facil_token = JSON.stringify(token). Employee ponto in Playwright: grant geolocation + set_geolocation on the context, then expect_file_chooser on ponto-bater and set_files to a jpg. Unlock the 1-min trava by setting folha_funcionarios.ponto_ult in the past. FuncionarioInicio auto-pushes /portal-funcionario once per session. Never run a real Pix.",
+  "rca_of_issue": "Re-lançar after acerto: ponto_banco_acertar adds to lancamentos[fid].he50 (or atrasos_horas); ponto_lancar_folha then does lanc[fid] = {**old, **fo} where fo has he50/he100/atrasos_horas set from the espelho (or 0 in banco mode), overwriting the acerto. Repro: banco on -> lançar -> acertar (he50 1.5) -> lançar again -> he50 0, banco saldo 0."
+}

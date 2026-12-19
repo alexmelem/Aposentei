@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { FuncionarioInicio } from "@/src/components/FuncionarioInicio";
 import { OfficialBanner } from "@/src/components/OfficialNotice";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
@@ -44,7 +45,8 @@ export default function Home() {
   }, [nav, telaEscolha]));
 
   if (!user && (pv === null || pv === "consumidor" || pv === "anterior")) return <Redirect href={"/perfil-inicial" as any} />;  // dez/2026: o perfil consumidor saiu da apresentação
-  if (user && pi === "cliente") return <ClienteInicio />;  // cliente de escritório: acesso simples (documentos e andamento)
+  if (user && pi === "cliente") return <ClienteInicio />;
+  if (user && pi === "funcionario") return <FuncionarioInicio />;  // dez/2026: funcionário vai direto à Área do Funcionário  // cliente de escritório: acesso simples (documentos e andamento)
   if (user && !prof) return <Redirect href={"/perfil-inicial" as any} />;  // conta antiga de consumidor: escolhe um dos perfis
   return (
     <View style={styles.root} testID="home-screen">

@@ -116,13 +116,14 @@ def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
     insal = SALARIO_MINIMO * float(lan.get("insalubridade_pct") or f.get("insalubridade_pct") or 0) / 100 * trab / 30  # proporcional aos dias pagos pela empresa
     peric = sal * .30 if (lan.get("periculosidade") or f.get("periculosidade")) else 0
     faltas = sal / 30 * float(lan.get("faltas_dias") or 0)
+    atrasos = hora * float(lan.get("atrasos_horas") or 0)  # dez/2026: atrasos e saídas antecipadas vindos do ponto
     outros_p, outros_d = float(lan.get("outros_proventos") or 0), float(lan.get("outros_descontos") or 0)
     prov = [("Salário" if trab == 30 else f"Salário ({trab} dias)", sal), ("Salário-maternidade (" + str(af["maternidade"]) + " dias)", smat), ("Horas extras", he), ("DSR sobre horas extras", dsr), ("Adicional noturno", noturno),
             ("Insalubridade", insal), ("Periculosidade", peric), ("Outros proventos", outros_p)]
     fer_v = sal_cheio / 30 * fer * 4 / 3  # remuneração das férias + 1/3 do mês: base do INSS, FGTS e DCTFWeb do mês (eSocial S-1200)
     if fer_v:
         prov.append((f"Férias + 1/3 ({fer} dias, pagas no recibo)", fer_v))
-    bruto = sal + smat + he + dsr + noturno + insal + peric + outros_p - faltas + fer_v
+    bruto = sal + smat + he + dsr + noturno + insal + peric + outros_p - faltas - atrasos + fer_v
     vi = inss(bruto)
     ir = irrf(bruto, vi, int(f.get("dependentes") or 0))
     vt = min(sal * .06, float(f.get("vt_valor") or sal * .06)) if f.get("vt") and trab else 0
@@ -130,7 +131,7 @@ def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
     if fer_v:  # já pago no recibo de férias, com INSS e IRRF próprios: desconta o líquido e o mês recolhe só a diferença
         vf = inss(fer_v)
         fer_liq = fer_v - vf - irrf(fer_v, vf, int(f.get("dependentes") or 0))
-    desc = [("Faltas", faltas), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), ("Outros descontos", outros_d), ("Férias já pagas no recibo (líquido)", fer_liq)]
+    desc = [("Faltas", faltas), ("Atrasos (ponto)", atrasos), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), ("Outros descontos", outros_d), ("Férias já pagas no recibo (líquido)", fer_liq)]
     tot_d = vi + ir + vt + outros_d + fer_liq
     return {"func_id": f["func_id"], "nome": f.get("nome"), "cpf": f.get("cpf"), "cargo": f.get("cargo"),
             "proventos": [(k, r2(v)) for k, v in prov if v], "descontos": [(k, r2(v)) for k, v in desc if v],

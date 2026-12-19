@@ -1,0 +1,40 @@
+{
+  "summary": "RETEST of iter407 ponto/RPA/perfil fixes. Backend: 14/14 pytest pass (tests/test_ponto_fixes_iter408.py): PO-08 for nonexistent dates (employee ajuste 2026-11-31 and company abono 2026-02-30), PO-09 outside -120/+60 window (-121,-2000,+61,+400 -> 422; -119,+59 -> 200), PO-10 409 for abono in a conferida/fechada month and 409 when approving an ajuste in a conferida month (rejecting still works, ajuste stays pendente on 409), sem_local=true stored + counted per funcionario in GET /folha/empresas/{eid}/ponto, atomic 1-min lock (3 concurrent posts -> exactly one 200 + two 429, one row inserted), approved ajuste with an already-batida hour not counted twice in espelho, RPA baixa e-mail to delivered@resend.dev sent (recibo_enviado true, extra to/html/subject ignored, unauth 401, public PDF link works; template link absolute via PUBLIC_BASE, footer 'Enviado pelo Aposentei!'). Frontend (390x844): perfil-inicial option 'Sou funcionario de uma empresa' (testID perfil-funcionario, not perfil-op-funcionario) saves perfil_inicial='funcionario' and opens /portal-funcionario; tab label 'Holerites' fully visible; JS double-click on Continuar created only ONE batida (NSR 10), next tap shows 'Voce acabou de bater o ponto. Aguarde um minuto.'; batida without location shows 'Sem localizacao.'; ajuste 31/11/2026 shows 'Essa data nao existe...' inside Ajustes card (ponto-ajuste-msg); ponto-ajuste-cancelar and rpa-form-cancelar close forms (44px tall); company card shows '4 sem localizacao' and 'Ver batidas' chip -> toggles to 'Fechar' with per-batida 'sem localizacao'. NEW BUG: a user whose perfil_inicial is 'funcionario' is sent back to /perfil-inicial on every login (and whenever Inicio opens).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/folha/empresas/{eid}/rpa/{rid}/baixa", "issue": "Response returns only recibo_enviado boolean, no email_id (playbook expects a non-empty email_id from email routes)."},
+      {"endpoint": "middleware _remember_base (server.py:139-144)", "issue": "PUBLIC_BASE (used for absolute links in e-mails) is taken from the X-Forwarded-Host/Host header of the latest request; a request with a forged header could poison links in e-mails sent afterwards to other users. Prefer a fixed env (PUBLIC_APP_URL) or an allowlist of hosts."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Login of a funcionario (perfil_inicial='funcionario')", "issue": "app/(tabs)/index.tsx:33,48 -> prof is null for 'funcionario' (only contabil/empresa/escritorio/membro are handled) so <Redirect href='/perfil-inicial'>. After CPF+PIN login (_layout home='/(tabs)') the user lands on /perfil-inicial again every time instead of /portal-funcionario. Verified twice in the browser with perfil_inicial='funcionario' in Mongo. Fix: treat pi==='funcionario' in (tabs)/index (e.g. Redirect to /portal-funcionario or show a funcionario home) and/or use it as home in _layout.", "affected_testIDs": ["pin-acao", "perfil-funcionario"]}
+    ],
+    "design_issues": [
+      {"screen": "folha/[eid] Ponto eletronico card", "issues": ["Button 'Lancar extras, faltas e atrasos na folha' (testID ponto-lancar) wraps to 2 lines at 390px and the text nearly touches the top/bottom edge (no vertical padding); add paddingVertical 12-16 or shorten label."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_ponto_fixes_iter408.py", "/app/test_reports/pytest/pytest_iter408.xml"],
+  "action_items": [
+    "HIGH: handle perfil_inicial 'funcionario' in app/(tabs)/index.tsx (line 33/48) and _layout home so a funcionario login opens /portal-funcionario instead of bouncing to /perfil-inicial.",
+    "Low: return email_id (or similar) from RPA baixa; pin e-mail link base to an env/allowlist instead of last request Host header.",
+    "Low: give ponto-lancar button vertical padding for 2-line label on mobile.",
+    "Note: review_request testID 'perfil-op-funcionario' does not exist; actual is 'perfil-funcionario' (fine, just update docs)."
+  ],
+  "critical_code_review_comments": [
+    "PontoFuncionario.tsx:55 guard 'if (busy) return' reads React state (stale closure); a useRef flag would be more robust, though server lock + test showed only one batida.",
+    "PontoFuncionario.tsx:27 'hoje' uses device local date (toLocaleDateString) while server uses America/Sao_Paulo; users in other time zones near midnight see the wrong 'hoje' list.",
+    "server.py ponto_bater: lock (ponto_ult) is set before the selfie upload; if storage upload fails the employee is blocked for 1 minute with no batida saved.",
+    "server.py is >36k lines; ponto/PPP/RPA section should live in its own module."
+  ],
+  "updated_files": ["/app/backend/tests/test_ponto_fixes_iter408.py (new)"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "90% (all requested fixes verified; 1 new routing bug for funcionario perfil)"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py + ui_seed_ponto.py setup; temporary folha_competencias for previous month (conferida/fechada) and ponto local selfie_obrigatoria=false on TEST_ponto_emp. All cleaned with the scripts' clean. teste@inssfacil.com perfil_inicial restored to 'anterior'; 2 notifications created for it deleted by id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web token in localStorage 'inss_facil_token' must be JSON.stringify(token). Bypass 1-min lock by backdating folha_funcionarios.ponto_ult. Geolocation is denied in Playwright -> 'Continuar' (ponto-permitir-local) appears first, then batida is saved sem_local. Selfie needs selfie_obrigatoria=false via PUT /folha/empresas/{eid}/ponto/local for web tests. Retest: funcionario login landing (perfil 'funcionario').",
+  "rca_of_issue": "Funcionario bounce: _layout after login replaces to home='/(tabs)'; (tabs)/index.tsx computes prof only for contabil/empresa/escritorio/membro and redirects any other non-'cliente' perfil to /perfil-inicial, so the new 'funcionario' perfil is never accepted as a final state. Repro: set perfil_inicial='funcionario', log in at /pin with CPF 998.569.829-01 + PIN 0482 -> URL /perfil-inicial."
+}
