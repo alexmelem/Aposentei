@@ -6640,6 +6640,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _baas_lembretes()
             with suppress(Exception):
+                await _cob_avisos_whatsapp()
+            with suppress(Exception):
                 await _baas_acertos()
             with suppress(Exception):
                 await _caepi_atualizar()
@@ -32459,6 +32461,8 @@ async def _baas_evento_pagamento(pay: dict, conta: str, oid: Optional[str] = Non
     t = await db.baas_transacoes.find_one(q, {"_id": 0})
     if t and t.get("status") in PAGO_ASAAS and pay.get("status") in PAGO_ASAAS:
         st_t.pop("pago_em", None)  # já estava paga: mantém a data do primeiro aviso
+    if t and t.get("status") not in PAGO_ASAAS and pay.get("status") in PAGO_ASAAS and t.get("client_id") and not t.get("recibo_status"):
+        st_t.update({"recibo_status": "pendente", "recibo_url": pay.get("transactionReceiptUrl")})
     t = await db.baas_transacoes.find_one_and_update(q, {"$set": st_t}, projection={"_id": 0}) if t else None
     if not t and pay.get("subscription") and pay.get("status") not in ("DELETED", "REFUNDED"):
         a = await db.cob_assinaturas.find_one({"asaas_id": pay["subscription"], "conta": conta, **({"office_id": oid} if oid else {})}, {"_id": 0})
@@ -32553,7 +32557,8 @@ async def _baas_marcar_pago(t: dict, pay: dict) -> list:
     """Mesmo efeito do webhook de pagamento: marca a cobrança paga e baixa a conta a receber ligada. Devolve o que foi corrigido."""
     feito = []
     if t.get("status") not in PAGO_ASAAS:
-        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"status": pay.get("status"), "pago_em": now_utc(), "valor_liquido": pay.get("netValue"), "atualizado_em": now_utc()}})
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"status": pay.get("status"), "pago_em": now_utc(), "valor_liquido": pay.get("netValue"), "atualizado_em": now_utc(),
+                                                                                 **({"recibo_status": "pendente", "recibo_url": pay.get("transactionReceiptUrl")} if t.get("client_id") and not t.get("recibo_status") else {})}})
         feito.append("pagamento_sem_aviso")
     elif t.get("valor_liquido") is None and pay.get("netValue") is not None:
         await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"valor_liquido": pay.get("netValue")}})
@@ -33193,7 +33198,7 @@ async def cob_listar(client_id: str, ctx=Depends(office_ctx)):
     q = {"office_id": ctx["office_id"], "client_id": client_id}
     cobs = await db.baas_transacoes.find({**q, "tipo": "COBRANCA"}, {"_id": 0, "asaas_id": 1, "conta": 1, "forma": 1, "valor": 1, "status": 1, "descricao": 1, "vencimento": 1,
                                                                    "link": 1, "pdf": 1, "copia_cola": 1, "linha": 1, "pago_em": 1, "assinatura": 1, "parcelamento": 1,
-                                                                   "lembrete_status": 1}).sort("vencimento", DESCENDING).limit(120).to_list(120)
+                                                                   "lembrete_status": 1, "recibo_status": 1, "vencida_status": 1}).sort("vencimento", DESCENDING).limit(120).to_list(120)
     ass = await db.cob_assinaturas.find(q, {"_id": 0, "assin_id": 1, "conta": 1, "forma": 1, "valor": 1, "descricao": 1, "status": 1, "proximo": 1, "em": 1}).sort("em", DESCENDING).to_list(50)
     iso = lambda r: {k: (_aware(v).isoformat() if isinstance(v, datetime) else v) for k, v in r.items()}  # noqa: E731
     return {"cobrancas": [{**iso(c), "conta": c.get("conta") or "digital"} for c in cobs], "assinaturas": [iso(x) for x in ass]}
@@ -33256,6 +33261,74 @@ async def cob_webhook_propria(oid: str, req: Request):
         with suppress(Exception):
             await db.baas_eventos.insert_one({"event_id": eid, "evento": p.get("event"), "em": now_utc()})
     return {"received": True}
+
+
+async def _cob_cliente_fone(t: dict) -> tuple:
+    o = await db.offices.find_one({"office_id": t["office_id"]}, {"_id": 0}) or {}
+    cli = await db.office_clients.find_one({"office_id": t["office_id"], "client_id": t["client_id"]}, {"_id": 0, "name": 1, "whatsapp": 1, "phone": 1, "contact": 1}) or {}
+    fone = _wa_fone(cli.get("whatsapp") or cli.get("phone") or cli.get("contact") or "")
+    return o, cli, (fone if fone and _wa_creds(o) else None)
+
+
+async def _cob_avisos_whatsapp():
+    """Recibo no WhatsApp quando o pagamento confirma (8h–21h; à noite sai na manhã seguinte) e reenvio do Pix/boleto 3 dias depois do vencimento (9h–20h)."""
+    agora = datetime.now(TZ)
+    if 8 <= agora.hour < 21:
+        for _ in range(100):
+            t = await db.baas_transacoes.find_one_and_update({"tipo": "COBRANCA", "recibo_status": "pendente", "client_id": {"$ne": None}},
+                                                             {"$set": {"recibo_status": "enviando", "recibo_em": now_utc()}}, projection={"_id": 0})
+            if not t:
+                break
+            o, cli, fone = await _cob_cliente_fone(t)
+            if not fone:
+                await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"recibo_status": "sem_whatsapp"}})
+                continue
+            nome = (cli.get("name") or "").split(" ")[0]
+            pago = _aware(t["pago_em"]).astimezone(TZ).strftime("%d/%m/%Y") if isinstance(t.get("pago_em"), datetime) else agora.strftime("%d/%m/%Y")
+            txt = (f"Olá{', ' + nome if nome else ''}! Recebemos o seu pagamento. Obrigado!\n\nRecibo — {o.get('name') or 'escritório'}\n"
+                   f"{t.get('descricao') or 'Cobrança'}\nValor: {_brl(t['valor'])}\nPago em: {pago}")
+            if t.get("recibo_url") or t.get("link"):
+                txt += f"\n\nComprovante: {t.get('recibo_url') or t.get('link')}"
+            ok = await _wa_mandar(t["office_id"], fone, txt, t["client_id"], "recibo_pagamento")
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"recibo_status": "enviado" if ok else "falhou"}})
+    if not 9 <= agora.hour < 20:
+        return
+    venc = (agora.date() - timedelta(days=3)).isoformat()
+    for _ in range(100):
+        t = await db.baas_transacoes.find_one_and_update(
+            {"tipo": "COBRANCA", "status": {"$in": ["PENDING", "OVERDUE"]}, "vencimento": venc, "client_id": {"$ne": None}, "vencida_em": None},
+            {"$set": {"vencida_em": now_utc()}}, projection={"_id": 0})
+        if not t:
+            return
+        try:  # confere no Asaas antes: se o aviso de pagamento não chegou, não cobra quem já pagou
+            f = await _cob_fonte(t["office_id"], t.get("conta") or "digital")
+            p = await _baas("GET", f"/payments/{t['asaas_id']}", f["key"], base=f["base"])
+        except HTTPException:
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"vencida_status": "sem_conta"}})
+            continue
+        if p.get("status") not in ("PENDING", "OVERDUE"):
+            await _baas_evento_pagamento(p, t.get("conta") or "digital", t["office_id"])
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"vencida_status": "ja_resolvida"}})
+            continue
+        o, cli, fone = await _cob_cliente_fone(t)
+        if not fone:
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"vencida_status": "sem_whatsapp"}})
+            continue
+        cod = {}
+        with suppress(Exception):  # código atualizado (o boleto vencido ganha nova linha com juros e multa)
+            cod = await _cob_codigos(t)
+        nome = (cli.get("name") or "").split(" ")[0]
+        txt = (f"Olá{', ' + nome if nome else ''}! Aqui é do {o.get('name') or 'escritório'}. Não identificamos o pagamento de "
+               f"{t.get('descricao') or 'uma cobrança'} de {_brl(t['valor'])}, que venceu em {venc[8:10]}/{venc[5:7]}.")
+        if cod.get("copia_cola") or t.get("copia_cola"):
+            txt += f"\n\nPix copia e cola:\n{cod.get('copia_cola') or t['copia_cola']}"
+        elif cod.get("linha") or t.get("linha"):
+            txt += f"\n\nLinha digitável do boleto:\n{cod.get('linha') or t['linha']}" + (f"\nPDF: {p.get('bankSlipUrl') or t.get('pdf')}" if p.get("bankSlipUrl") or t.get("pdf") else "")
+        if p.get("invoiceUrl") or t.get("link"):
+            txt += f"\n\nPara pagar pelo link: {p.get('invoiceUrl') or t['link']}"
+        txt += "\n\nSe já pagou, desconsidere esta mensagem."
+        ok = await _wa_mandar(t["office_id"], fone, txt, t["client_id"], "cobranca_vencida")
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"vencida_status": "enviado" if ok else "falhou"}})
 
 
 async def _cob_sincronizar():

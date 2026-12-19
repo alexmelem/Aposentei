@@ -76,7 +76,7 @@ export function CobrarCliente({ clientId }: { clientId: string }) {
     <View style={cs.card} testID="cob-cliente">
       <Text style={cs.label}>Cobranças</Text>
       {!contas.length ? <Text style={cs.p} testID="cob-sem-conta">Para cobrar este cliente, abra a Conta Digital ou ligue a conta Asaas do escritório no Financeiro.</Text> : (<>
-        <Text style={cs.p}>Cada cobrança entra no Financeiro como conta a receber. O cliente recebe o lembrete no WhatsApp um dia antes do vencimento, e a conta é baixada sozinha quando ele pagar.{temTaxa ? ` Taxa da plataforma: ${String(op.taxa_pct).replace(".", ",")}% de cada cobrança paga.` : ""}</Text>
+        <Text style={cs.p}>Cada cobrança entra no Financeiro como conta a receber. O cliente recebe o lembrete no WhatsApp um dia antes do vencimento, o recibo quando pagar e, se não pagar, o Pix ou boleto de novo três dias depois. A conta é baixada sozinha quando ele pagar.{temTaxa ? ` Taxa da plataforma: ${String(op.taxa_pct).replace(".", ",")}% de cada cobrança paga.` : ""}</Text>
         {feita ? (
           <View style={{ gap: 6 }} testID="cob-feita">
             <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]}>{feita.criadas > 1 ? `${feita.criadas} cobranças criadas.` : "Cobrança criada."} Primeira: {money(feita.primeira.valor)}, vence {dt(feita.primeira.vencimento)}.</Text>
@@ -130,7 +130,7 @@ export function CobrarCliente({ clientId }: { clientId: string }) {
             <Text style={[cs.p, { flex: 1, color: colors.onSurface, fontWeight: "700" }]}>{c.descricao} · {money(c.valor)}</Text>
             <Text style={[cs.p, { color: cor, fontWeight: "700" }]}>{rot}</Text>
           </View>
-          <Text style={cs.p}>Vence {dt(c.vencimento)} · {c.forma === "PIX" ? "Pix" : c.forma === "BOLETO" ? "Boleto" : "Cartão"} · {c.conta === "propria" ? "minha conta Asaas" : "Conta Digital"}{c.lembrete_status === "enviado" ? " · lembrete enviado" : ""}</Text>
+          <Text style={cs.p}>Vence {dt(c.vencimento)} · {c.forma === "PIX" ? "Pix" : c.forma === "BOLETO" ? "Boleto" : "Cartão"} · {c.conta === "propria" ? "minha conta Asaas" : "Conta Digital"}{c.lembrete_status === "enviado" ? " · lembrete enviado" : ""}{c.vencida_status === "enviado" ? " · reenviada após o vencimento" : ""}{c.recibo_status === "enviado" ? " · recibo enviado" : ""}</Text>
           {!PAGO.includes(c.status) && c.status !== "DELETED" ? (
             <View style={[cs.row, { flexWrap: "wrap" }]}>
               {cod ? <Pressable testID={`cob-copiar-${c.asaas_id}`} onPress={() => copiar(cod, c.asaas_id)} style={cs.chip}><Text style={cs.chipT}>{copiado === c.asaas_id ? "Copiado" : c.copia_cola ? "Copiar Pix" : "Copiar linha"}</Text></Pressable> : null}
