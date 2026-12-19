@@ -1,0 +1,45 @@
+{
+  "summary": "Tested Conta Digital Acertos (BaaS) on backend and frontend. I used a FAKE baas_contas (APPROVED, enc = AES-GCM of the string 'fake' with aad baas:<oid>) on a TEST_ office from ui_setup_iter336_apoio.py. No real subaccount was created and no real transfer was made; with the fake key, the Asaas API refuses the calls (CD-01 422). Backend: 26/26 pass in tests/test_baas_acertos.py after 1 bug fix. sim_baas_acertos.py still passes. Frontend: owner Acertos tab, admin Contas Digitais card, block modal and the cd-bloqueada banner all work. Found and FIXED a 500 on saque-auto/previa (monthly saque with day > 7). 2 UX issues remain.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/conta-digital/saque-auto/previa", "issue": "FIXED by testing agent. A monthly saque (and a daily one sent with dia > 7) returned 500 IndexError. The 'quando' dict evaluated the weekly branch ['segunda'..'domingo'][dia-1] for every frequency. Monthly days 8-28 could not be set up from the UI (the UI showed 'HTTP 500').", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/conta-digital/saque-auto/previa", "issue": "FIXED: the summary said 'Toda sábado' / 'Toda domingo'. It now says 'Todo sábado' / 'Todo domingo'."},
+      {"endpoint": "POST /api/office/conta-digital/saque-auto", "issue": "Confirm uses $set {saque: {...}} and replaces the whole saque dict. This drops saque.ultimo_dia (the once-a-day lock) and ultimo_resultado. If the owner reconfigures after today's automatic saque, a second automatic saque can run the same day. Keep ultimo_dia (and ultimo_resultado) when updating."},
+      {"endpoint": "POST /api/admin/baas/conciliar", "issue": "asyncio.create_task(rodar()) keeps no reference to the task, so it can be garbage-collected mid-run. Keep a reference (set + add_done_callback)."},
+      {"endpoint": "CD-20 text", "issue": "Double punctuation: 'bloqueada pela equipe do Aposentei!. Fale com o suporte.' The banner shows it twice on the Acertos tab (cd-bloqueada and ac-msg)."},
+      {"endpoint": "GET /api/admin/baas/contas", "issue": "Calls Asaas /finance/balance for every account on each load (5 at a time). This will be slow with many accounts. Consider caching or loading on demand (saldo=false exists but the UI does not use it)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ContasDigitais block modal", "issue": "Errors are shown behind the modal. Clicking Bloquear with an empty motivo returns CD-25, but the message goes to admin-cd-msg in the card under the backdrop. The modal stays open with no visible feedback. Show the error inside the modal and/or disable Bloquear until motivo has 3 or more characters. Reference: src/components/admin/ContasDigitais.tsx:25-26,74-80", "testID": "admin-cd-bloq-confirmar", "priority": "MEDIUM"},
+      {"component": "Conta Digital (apoio role)", "issue": "Apoio users get 403 apoio_sem_conteudo and see the generic 'Não foi possível concluir agora. Tente de novo.' They should see a clear 'no access' message, as for cd-so-dono. Reference: app/conta-digital.tsx", "testID": "n/a", "priority": "LOW"},
+      {"component": "Acertos saque mensal", "issue": "If dia is outside 1-28, the backend's Pydantic 422 shows as the generic 'Confira os campos do formulário.' Validate on the client with a specific message. Reference: src/components/conta/Acertos.tsx:76", "testID": "ac-dia", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_baas_acertos.py", "/app/test_reports/pytest/pytest_iter392.xml", "/app/backend/tests/sim_baas_acertos.py"],
+  "action_items": [
+    "Show the CD-25 error inside the admin block modal (admin-cd-bloq-modal) or disable the button until motivo has 3 or more characters.",
+    "In POST /office/conta-digital/saque-auto, keep saque.ultimo_dia and ultimo_resultado (use dotted $set keys) so reconfiguring cannot trigger a second automatic saque on the same day.",
+    "Keep a reference to the background task in POST /admin/baas/conciliar.",
+    "Fix 'Aposentei!.' in the CD-20 text, and avoid showing the block message twice on the Acertos tab.",
+    "Optional: show a friendly message for apoio on /conta-digital, and validate the day of month on the client."
+  ],
+  "critical_code_review_comments": [
+    "Blocking is enforced correctly by _baas_aprovada/_baas_nao_bloqueada before any Asaas call (cobranças, transferências previa/confirm, pix-chave, conciliar, saque previa/confirm). The scheduler also skips blocked accounts for saque.",
+    "fechamentos/{mes} and pdf-link are allowed on blocked accounts (read-only). This seems intended.",
+    "server.py is about 33k lines, far over the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/server.py (baas_saque_previa: compute 'quando' lazily, which fixes the IndexError 500 and the 'Todo sábado/domingo' wording)", "/app/backend/tests/test_baas_acertos.py (new)"],
+  "success_rate": {"backend": "100% (26/26) after fix; 92% before fix", "frontend": "~90% (all flows work; admin modal error not visible)"},
+  "seed_data_creation": "Temporary only: TEST_i336 offices/users (ui_setup_iter336_apoio.py), a fake baas_contas and a planted baas_fechamentos 2026-11. All removed (baas_* by office_id, owner notifications, setup clean). baas_contas total = 0 (no real accounts exist).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `python /app/backend/tests/ui_setup_iter336_apoio.py setup` first (test_baas_acertos.py reads /tmp/iter336.json), then `pytest -n 0 tests/test_baas_acertos.py`, then `... clean`. The module fixture plants a fake APPROVED baas_contas and deletes it at teardown. Web auth: localStorage inss_facil_token = JSON.stringify(token). For admin also set aposentei_act_as = JSON.stringify('self'), or click 'Equipe de Suporte Administrativo'. ASAAS key is PRODUCTION: never create subaccounts or real transfers. The Acertos tab only shows when the account is open (baas_contas exists).",
+  "rca_of_issue": "saque-auto/previa 500: a dict literal {'diaria':..., 'semanal': f'...{lista[b.dia-1]}...', 'mensal':...}[freq] evaluates every value, so lista[dia-1] raised IndexError for dia > 7 even when freq was mensal. Reproduced in the UI (Todo mês, dia 15 -> 'HTTP 500'; backend log IndexError). Fixed with an if/else. Retested via API (mensal 15/28, diária 20, semanal 7) and UI (modal 'Todo dia 15...', confirm -> Ligado)."
+}

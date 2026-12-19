@@ -1035,3 +1035,12 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Lembrete de pagamento (dez/2026): _baas_lembretes no _reminder_loop (a partir das 9h, TZ): cobranças COBRANCA PENDING que vencem amanhã, com client_id e WhatsApp do escritório → envia Pix copia e cola / linha + PDF / link; lembrete_em atômico, lembrete_status enviado|falhou|sem_whatsapp. Transação guarda copia_cola, linha, pdf, pago_em.
 - Admin: GET /admin/baas/taxas (por mês e escritório), GET /admin/resumo (KPIs), GET /admin/escritorios?q=&teste=, GET /admin/escritorios/{oid} (ficha), POST /admin/escritorios/{oid}/creditos (cortesia avulso 12 meses com motivo), POST /admin/escritorios/{oid}/ativo (suspender: office_ctx recusa ES-01 para não-admin). Telas: aba Resumo (abertura), Clientes > Espaços (ficha), /admin/conta-digital (taxas + ajuste); menu agrupado Resumo/Atendimento/Clientes/Serviços/Financeiro/Configurações.
 - iter391 fixes: cortesia = pacote valor 0 (12 meses); suspensão usa offices.suspenso (ES-09), não 'active'; KPIs excluem espaços TEST por nome (_ids_teste), créditos vendidos = pacote pago; taxa sobre valor líquido (netValue) quando houver; lembrete só 9h–20h; confirmação + motivo próprio para suspender; papéis com nome.
+
+## Dez/2026 — Acertos da Conta Digital (Asaas BaaS)
+- Conferência diária 6h Asaas x app x Financeiro (`_baas_conciliar_conta`): marca pagamentos sem aviso, baixa conta a receber, importa cobrança feita fora do app, aponta "pago só no app" e baixa sem pagamento; confere split da plataforma (taxa_ausente/cancelada/diferente → aviso à equipe).
+- Fechamento mensal (dia 1, 7h) por /financialTransactions + PDF (`/office/conta-digital/fechamentos/{mes}`, pdf-link).
+- Saque automático Pix (diário/semanal/mensal, valor a manter, mínimo), ligado com prévia + código; 1 por dia (trava saque.ultimo_dia), 10h–17h.
+- Admin `/admin/baas/contas` (status, pendências, saldo com cache 10 min, bloqueio, divergências), bloqueio/desbloqueio com motivo (423 CD-20), `/admin/baas/conciliacoes`, conciliar todas.
+- Telas: aba "Acertos" em /conta-digital (só dono); cartão "Contas Digitais" em /admin/conta-digital.
+- Testes: tests/sim_baas_acertos.py (Asaas simulado) e tests/test_baas_acertos.py (rodar com -n 0 após ui_setup_iter336_apoio.py setup).
+- Situação: chave Asaas de PRODUÇÃO aprovada; webhook ativo; 0 subcontas abertas ainda.

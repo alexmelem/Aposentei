@@ -3,6 +3,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-nat
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { TaxaContaDigital } from "@/src/components/admin/TaxaContaDigital";
+import { ContasDigitais } from "@/src/components/admin/ContasDigitais";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 
@@ -17,8 +18,9 @@ export default function AdminContaDigital() {
   const max = Math.max(1, ...((d?.meses || []).map((m: any) => m.taxa)));
   return (
     <View style={s.root}>
-      <ScreenHeader title="Conta Digital — taxas" />
+      <ScreenHeader title="Conta Digital" />
       <ScrollView contentContainerStyle={s.scroll} testID="admin-conta-digital">
+        <ContasDigitais />
         <TaxaContaDigital />
         {!d ? (erro ? <Text style={s.p}>Não foi possível carregar as taxas.</Text> : <ActivityIndicator color={colors.brandPrimary} />) : (<>
           <View style={s.card}>

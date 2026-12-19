@@ -309,7 +309,7 @@ export default function AdminHome() {
           <AcbrCreditos />
           <IaSaldoCard />
           <Text style={styles.secao}>Assinaturas e cobrança</Text>
-          <Item testID="admin-open-conta-digital" icon="bank-outline" label="Conta Digital: taxa da plataforma e quanto foi recebido" onPress={() => router.push("/admin/conta-digital" as any)} />
+          <Item testID="admin-open-conta-digital" icon="bank-outline" label="Conta Digital: contas, saldos, bloqueio, conferência e taxas" onPress={() => router.push("/admin/conta-digital" as any)} />
           <Item testID="admin-open-canais" icon="chart-box-outline" label="Cadastros e pagamentos por canal (site, web, Android, iPhone)" onPress={() => router.push("/admin/canais" as any)} />
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />
           <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />

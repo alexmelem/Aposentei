@@ -7,11 +7,12 @@ import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { Abertura } from "@/src/components/conta/Abertura";
 import { Cobrar } from "@/src/components/conta/Cobrar";
 import { Transferir } from "@/src/components/conta/Transferir";
+import { Acertos } from "@/src/components/conta/Acertos";
 import { Selo, brl, erroTexto, ui } from "@/src/components/conta/ui";
 import { api } from "@/src/utils/api";
 import { colors, spacing } from "@/src/theme";
 
-const ABAS: [string, string][] = [["conta", "Conta"], ["cobrar", "Cobrar"], ["transferir", "Transferir"], ["extrato", "Extrato"]];
+const ABAS: [string, string][] = [["conta", "Conta"], ["cobrar", "Cobrar"], ["transferir", "Transferir"], ["extrato", "Extrato"], ["acertos", "Acertos"]];
 
 /** Conta Digital (Asaas): abertura PF/PJ, verificação (KYC), cobranças, transferências e extrato. */
 export default function ContaDigital() {
@@ -30,7 +31,7 @@ export default function ContaDigital() {
     catch (e) { setMsg(erroTexto(e)); } finally { setBusy(""); }
   };
   const aprovada = d?.status === "APPROVED";
-  const abas = ABAS.filter(([k]) => k !== "transferir" || d?.dono);
+  const abas = ABAS.filter(([k]) => (k !== "transferir" && k !== "acertos") || d?.dono);
   return (
     <View style={s.root}>
       <ScreenHeader title="Conta Digital" />
@@ -44,7 +45,8 @@ export default function ContaDigital() {
                 <Text style={[s.abaT, on && { color: colors.brandPrimary }]}>{l}</Text>
               </Pressable>); })}
           </View>
-          {aba === "conta" ? (
+          {d.bloqueada ? <Text style={ui.err} testID="cd-bloqueada">Conta Digital bloqueada pela equipe do Aposentei!{d.bloqueio_motivo ? `: ${d.bloqueio_motivo}` : ""}. Fale com o suporte.</Text> : null}
+          {aba === "acertos" ? <Acertos /> : aba === "conta" ? (
             <View style={ui.card} testID="cd-status">
               <View style={ui.lin}><Text style={[ui.h, { flex: 1 }]}>{d.nome}</Text><Selo st={d.status} /></View>
               {d.dono ? (

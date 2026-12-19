@@ -6640,6 +6640,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _baas_lembretes()
             with suppress(Exception):
+                await _baas_acertos()
+            with suppress(Exception):
                 await _caepi_atualizar()
             with suppress(Exception):
                 await _estornos_varrer()
@@ -32140,7 +32142,7 @@ async def admin_escritorio(oid: str, admin=Depends(require_admin)):
     uso = await db.consumos.aggregate([{"$match": {"office_id": oid, "status": "debitado", "at": {"$gte": now_utc() - timedelta(days=30)}}},
                                        {"$group": {"_id": "$servico", "c": {"$sum": "$creditos"}, "n": {"$sum": 1}}}, {"$sort": {"c": -1}}]).to_list(30)
     peds = await db.billing_orders.find({"office_id": oid}, {"_id": 0, "order_id": 1, "total": 1, "status": 1, "created_at": 1, "paid_at": 1}).sort("created_at", DESCENDING).limit(15).to_list(15)
-    bc = await db.baas_contas.find_one({"office_id": oid}, {"_id": 0, "status": 1, "nome": 1, "aberta_em": 1}) or None
+    bc = await db.baas_contas.find_one({"office_id": oid}, {"_id": 0, "status": 1, "nome": 1, "aberta_em": 1, "bloqueada": 1}) or None
     iso = lambda v: _aware(v).isoformat() if isinstance(v, datetime) else v  # noqa: E731
     return {"office_id": oid, "nome": o.get("name"), "perfil": KIND_NOME.get(o.get("kind"), o.get("kind")), "ativo": not o.get("suspenso"), "suspenso_motivo": o.get("suspenso_motivo"), "criado_em": iso(o.get("created_at")),
             "assinatura": {k: iso(sb.get(k)) for k in ("plano", "status", "periodicidade", "pago_ate", "marca_propria", "ciclo_inicio")} if sb else None,
@@ -32192,7 +32194,8 @@ async def baas_ver(atualizar: bool = False, ctx=Depends(office_ctx)):
     if not c:
         return {**base, "aberta": False}
     out = {**base, "aberta": True, "nome": c.get("nome"), "tipo": c.get("tipo"), "wallet_id": c.get("wallet_id"), "status": c.get("status") or "PENDING",
-           "detalhe": c.get("detalhe") or {}, "documentos": c.get("documentos") or [], "pix_chave": c.get("pix_chave"), "saldo": None}
+           "detalhe": c.get("detalhe") or {}, "documentos": c.get("documentos") or [], "pix_chave": c.get("pix_chave"), "saldo": None,
+           "bloqueada": bool(c.get("bloqueada")), "bloqueio_motivo": c.get("bloqueio_motivo") if c.get("bloqueada") else None}
     if not c.get("enc"):  # abertura em andamento (trava); se ficou presa por mais de 5 min, libera para tentar de novo
         if c.get("status") == "CRIANDO" and now_utc() - _aware(c["criado_em"]) > timedelta(minutes=5):
             await db.baas_contas.delete_one({"office_id": ctx["office_id"], "status": "CRIANDO", "enc": None})
@@ -32267,6 +32270,7 @@ async def baas_pix_chave(ctx=Depends(office_ctx)):
         raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital primeiro."})
     if c.get("status") != "APPROVED":
         raise HTTPException(status_code=409, detail={"codigo": "CD-10", "texto": "A chave Pix sai depois que o Asaas aprovar a conta."})
+    _baas_nao_bloqueada(c)
     r = await _baas("POST", "/pix/addressKeys", _baas_key(c), {"type": "EVP"})
     await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": {"pix_chave": r.get("key")}})
     return {"chave": r.get("key"), "status": r.get("status")}
@@ -32289,7 +32293,13 @@ async def _baas_aprovada(ctx: dict) -> dict:
         raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital primeiro."})
     if c.get("status") != "APPROVED":
         raise HTTPException(status_code=409, detail={"codigo": "CD-11", "texto": "A conta ainda está em análise no Asaas. Conclua a verificação para cobrar e transferir."})
+    _baas_nao_bloqueada(c)
     return c
+
+
+def _baas_nao_bloqueada(c: dict):
+    if c.get("bloqueada"):
+        raise HTTPException(status_code=423, detail={"codigo": "CD-20", "texto": "A Conta Digital deste espaço está bloqueada pela equipe do Aposentei! Fale com o suporte."})
 
 
 @api.post("/office/conta-digital/cobrancas")
@@ -32471,6 +32481,440 @@ async def baas_webhook(req: Request):
         with suppress(Exception):
             await db.baas_eventos.insert_one({"event_id": eid, "evento": ev, "em": now_utc()})
     return {"received": True}
+
+
+# ---------------------------------------------------------------- Acertos da Conta Digital (dez/2026)
+# Conferência diária Asaas x Financeiro, conferência da taxa da plataforma (split), fechamento mensal, saque automático e bloqueio pela equipe.
+_BAAS_TAREFAS: set = set()
+MES_NOME = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+
+
+@app.on_event("startup")
+async def _baas_indices():
+    with suppress(Exception):
+        await db.baas_contas.create_index("office_id", unique=True)
+        await db.baas_eventos.create_index("event_id", unique=True)
+        await db.baas_fechamentos.create_index([("office_id", ASCENDING), ("mes", ASCENDING)], unique=True)
+        await db.baas_conciliacoes.create_index([("office_id", ASCENDING), ("em", DESCENDING)])
+
+
+async def _baas_donos(oid: str) -> list:
+    return [m["user_id"] async for m in db.office_members.find({"office_id": oid, "role": "proprietario", "status": "ativo"}, {"_id": 0, "user_id": 1})]
+
+
+async def _baas_avisar_donos(oid: str, titulo: str, texto: str):
+    for u in await _baas_donos(oid):
+        await _notify(u, titulo, texto, "billing", "/conta-digital", "Abrir Conta Digital")
+
+
+async def _baas_avisar_equipe(titulo: str, linhas: list):
+    for adm in await db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}).to_list(20):
+        await _notify(adm["user_id"], titulo, " ".join(linhas)[:400], "billing", "/admin/conta-digital", "Ver Conta Digital")
+    await _notify_admin(titulo, linhas)
+
+
+async def _baas_listar(k: str, path: str, params: dict, limite: int = 2000) -> list:
+    out, off = [], 0
+    while len(out) < limite:
+        r = await _baas("GET", path, k, params={**params, "limit": 100, "offset": off})
+        out += r.get("data") or []
+        if not r.get("hasMore"):
+            break
+        off += 100
+    return out
+
+
+async def _baas_marcar_pago(t: dict, pay: dict) -> list:
+    """Mesmo efeito do webhook de pagamento: marca a cobrança paga e baixa a conta a receber ligada. Devolve o que foi corrigido."""
+    feito = []
+    if t.get("status") not in PAGO_ASAAS:
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"status": pay.get("status"), "pago_em": now_utc(), "valor_liquido": pay.get("netValue"), "atualizado_em": now_utc()}})
+        feito.append("pagamento_sem_aviso")
+    elif t.get("valor_liquido") is None and pay.get("netValue") is not None:
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"valor_liquido": pay.get("netValue")}})
+    if t.get("lanc_id"):
+        alvo = {"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": t["asaas_id"]}
+        dia = str(pay.get("paymentDate") or pay.get("clientPaymentDate") or pay.get("confirmedDate") or datetime.now(TZ).date().isoformat())[:10]
+        r = await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital", "cobranca.status": pay.get("status")}})
+        if r.modified_count:
+            feito.append("baixa_financeiro")
+    return feito
+
+
+async def _baas_conferir_taxa(t: dict, pay: dict, k: str, wm: Optional[str]) -> Optional[dict]:
+    """A parte da plataforma (split) caiu certa? Devolve a divergência ou None."""
+    pct = float(t.get("taxa_pct") or 0)
+    if pct <= 0 or not wm:
+        return None
+    if "split" not in pay:
+        pay = await _baas("GET", f"/payments/{pay['id']}", k)
+    liq = float(pay.get("netValue") or t.get("valor_liquido") or t["valor"])
+    esperado = round(liq * pct / 100, 2)
+    sp = [x for x in (pay.get("split") or []) if x.get("walletId") == wm]
+    real = round(sum(float(x.get("totalValue") or 0) for x in sp if x.get("status") not in ("CANCELLED", "REFUSED")), 2)
+    st = "ok"
+    if not sp:
+        st = "ausente"
+    elif all(x.get("status") in ("CANCELLED", "REFUSED") for x in sp):
+        st = "cancelada"
+    elif abs(real - esperado) > 0.02:
+        st = "diferente"
+    await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"taxa_esperada": esperado, "taxa_real": real, "taxa_status": st, "taxa_conferida_em": now_utc()}})
+    if st == "ok":
+        return None
+    txt = {"ausente": "a parte da plataforma não foi aplicada", "cancelada": "a parte da plataforma foi cancelada pelo Asaas",
+           "diferente": f"a parte da plataforma veio {_brl(real)}, o certo era {_brl(esperado)}"}[st]
+    return {"tipo": f"taxa_{st}", "asaas_id": t["asaas_id"], "valor": t["valor"], "esperado": esperado, "real": real, "texto": f"Cobrança de {_brl(t['valor'])} ({t.get('contraparte') or ''}): {txt}."}
+
+
+async def _baas_conciliar_conta(c: dict, dias: int = 35) -> dict:
+    """Confere o que o Asaas recebeu com o app e o Financeiro do espaço: corrige o que dá para corrigir e aponta o resto."""
+    k, oid = _baas_key(c), c["office_id"]
+    ini = (datetime.now(TZ).date() - timedelta(days=dias)).isoformat()
+    wm = await _baas_wallet_mestre()
+    pagos = await _baas_listar(k, "/payments", {"status": "RECEIVED", "paymentDate[ge]": ini})
+    pagos += await _baas_listar(k, "/payments", {"status": "CONFIRMED"})
+    pagos += await _baas_listar(k, "/payments", {"status": "RECEIVED_IN_CASH", "paymentDate[ge]": ini})
+    corr, div, vistos = [], [], set()
+    for p in pagos:
+        vistos.add(p["id"])
+        t = await db.baas_transacoes.find_one({"asaas_id": p["id"]}, {"_id": 0})
+        if t and t["office_id"] != oid:
+            continue
+        if not t:  # cobrança criada direto no Asaas, fora do app: entra no extrato para o fechamento bater
+            t = {"office_id": oid, "tipo": "COBRANCA", "asaas_id": p["id"], "forma": p.get("billingType"), "valor": float(p.get("value") or 0), "status": p.get("status"),
+                 "descricao": p.get("description") or "", "contraparte": "Cobrança feita fora do app", "vencimento": p.get("dueDate"), "link": p.get("invoiceUrl"),
+                 "taxa_pct": 0, "client_id": None, "lanc_id": None, "origem": "asaas", "em": now_utc(), "pago_em": now_utc(), "valor_liquido": p.get("netValue"), "lembrete_em": now_utc()}
+            await db.baas_transacoes.insert_one(dict(t))
+            div.append({"tipo": "fora_do_app", "asaas_id": p["id"], "valor": t["valor"], "texto": f"Cobrança de {_brl(t['valor'])} recebida no Asaas sem ter sido criada pelo app: entrou no extrato, mas não está no Financeiro."})
+            continue
+        for x in await _baas_marcar_pago(t, p):
+            corr.append({"tipo": x, "asaas_id": p["id"], "valor": t["valor"], "texto": f"Cobrança de {_brl(t['valor'])} ({t.get('contraparte') or ''}): "
+                         + ("pagamento registrado (o aviso do Asaas não tinha chegado)." if x == "pagamento_sem_aviso" else "conta a receber baixada no Financeiro.")})
+        with suppress(HTTPException):
+            d = await _baas_conferir_taxa(t, p, k, wm)
+            if d:
+                div.append(d)
+    # o app diz pago, mas o Asaas não listou como pago no período: confere uma a uma
+    async for t in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": now_utc() - timedelta(days=dias)}}, {"_id": 0}):
+        if t["asaas_id"] in vistos:
+            continue
+        with suppress(HTTPException):
+            p = await _baas("GET", f"/payments/{t['asaas_id']}", k)
+            if p.get("status") not in PAGO_ASAAS:
+                await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"status": p.get("status"), "atualizado_em": now_utc()}})
+                div.append({"tipo": "pago_so_no_app", "asaas_id": t["asaas_id"], "valor": t["valor"],
+                            "texto": f"Cobrança de {_brl(t['valor'])} ({t.get('contraparte') or ''}) estava como paga no app, mas no Asaas está {p.get('status')}. Confira a baixa no Financeiro."})
+    # conta a receber baixada pela Conta Digital cuja cobrança não está paga
+    async for lc in db.gestao_lanc.find({"office_id": oid, "baixa": "conta_digital", "pago_em": {"$gte": ini}, "removido_em": None}, {"_id": 0, "lanc_id": 1, "valor": 1, "descricao": 1, "cobranca": 1}):
+        aid = (lc.get("cobranca") or {}).get("asaas_id")
+        t = await db.baas_transacoes.find_one({"asaas_id": aid}, {"_id": 0, "status": 1}) if aid else None
+        if t and t.get("status") not in PAGO_ASAAS:
+            div.append({"tipo": "baixa_sem_pagamento", "asaas_id": aid, "valor": lc.get("valor"), "texto": f"Conta a receber \"{lc.get('descricao') or ''}\" está baixada, mas a cobrança no Asaas não está paga."})
+    res = {"office_id": oid, "em": now_utc(), "dia": datetime.now(TZ).date().isoformat(), "conferidas": len(vistos), "corrigidos": corr, "divergencias": div}
+    await db.baas_conciliacoes.insert_one(dict(res))
+    await db.baas_contas.update_one({"office_id": oid}, {"$set": {"conciliada_em": now_utc(), "divergencias": len(div)}})
+    if corr or div:
+        await _baas_avisar_donos(oid, "Conferência da Conta Digital", f"{len(corr)} acerto(s) feito(s) sozinho(s) e {len(div)} ponto(s) para conferir entre o Asaas e o Financeiro.")
+    taxa_div = [d for d in div if d["tipo"].startswith("taxa_")]
+    if taxa_div:
+        nome = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "name": 1}) or {}).get("name") or oid
+        await _baas_avisar_equipe("Taxa da Conta Digital não conferiu", [f"Espaço: {nome}"] + [d["texto"] for d in taxa_div[:10]])
+    return res
+
+
+def _mes_intervalo(mes: str) -> tuple:
+    a, m = int(mes[:4]), int(mes[5:7])
+    ini = datetime(a, m, 1, tzinfo=TZ)
+    fim = datetime(a + (m == 12), m % 12 + 1, 1, tzinfo=TZ)
+    return ini, fim
+
+
+async def _baas_fechar(c: dict, mes: str) -> dict:
+    """Fechamento do mês: entradas, taxas, tarifas do Asaas, saídas e saldo, pelos lançamentos do próprio Asaas (extrato financeiro)."""
+    k, oid = _baas_key(c), c["office_id"]
+    ini, fim = _mes_intervalo(mes)
+    movs = await _baas_listar(k, "/financialTransactions", {"startDate": ini.date().isoformat(), "finishDate": (fim - timedelta(days=1)).date().isoformat(), "order": "asc"}, 5000)
+    ent = round(sum(float(x.get("value") or 0) for x in movs if float(x.get("value") or 0) > 0), 2)
+    sai = round(-sum(float(x.get("value") or 0) for x in movs if float(x.get("value") or 0) < 0), 2)
+    tar = round(-sum(float(x.get("value") or 0) for x in movs if "FEE" in str(x.get("type") or "") and float(x.get("value") or 0) < 0), 2)
+    loc = await db.baas_transacoes.find({"office_id": oid, "$or": [{"tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
+                                                                 {"tipo": "TRANSFERENCIA", "status": "DONE", "em": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}}]}, {"_id": 0}).to_list(5000)
+    cobs = [x for x in loc if x["tipo"] == "COBRANCA"]
+    trs = [x for x in loc if x["tipo"] == "TRANSFERENCIA"]
+    taxa = round(sum(float(x.get("taxa_real") if x.get("taxa_real") is not None else round(float(x.get("valor_liquido") or x["valor"]) * float(x.get("taxa_pct") or 0) / 100, 2)) for x in cobs), 2)
+    saldo_final = float(movs[-1].get("balance")) if movs and movs[-1].get("balance") is not None else None
+    if fim > datetime.now(TZ):
+        with suppress(HTTPException):
+            saldo_final = float((await _baas("GET", "/finance/balance", k)).get("balance") or 0)
+    doc = {"office_id": oid, "mes": mes, "gerado_em": now_utc(), "fechado": fim <= datetime.now(TZ),
+           "cobrancas_pagas": len(cobs), "recebido_bruto": round(sum(float(x["valor"]) for x in cobs), 2), "recebido_liquido": round(sum(float(x.get("valor_liquido") or x["valor"]) for x in cobs), 2),
+           "taxa_plataforma": taxa, "tarifas_asaas": tar, "entradas": ent, "saidas": sai, "transferencias": len(trs), "transferido": round(sum(float(x["valor"]) for x in trs), 2),
+           "saques_automaticos": sum(1 for x in trs if x.get("automatico")), "saldo_final": saldo_final,
+           "movimentos": [{"data": x.get("date"), "descricao": (x.get("description") or x.get("type") or "")[:140], "valor": float(x.get("value") or 0), "saldo": x.get("balance")} for x in movs]}
+    await db.baas_fechamentos.update_one({"office_id": oid, "mes": mes}, {"$set": doc}, upsert=True)
+    return doc
+
+
+def _baas_fech_pdf(o: dict, f: dict) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as rlc
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    buf = io.BytesIO()
+    st = getSampleStyleSheet()
+    a, m = int(f["mes"][:4]), int(f["mes"][5:7])
+    br = lambda v: "—" if v is None else _brl(float(v))  # noqa: E731
+    el = [Paragraph(f"Fechamento da Conta Digital — {MES_NOME[m - 1]} de {a}", st["Title"]), Paragraph(_esc(o.get("name") or ""), st["Heading3"]),
+          Paragraph("Parcial: o mês ainda não terminou." if not f.get("fechado") else "Mês fechado.", st["Normal"]), Spacer(1, 10)]
+    res = [["Cobranças pagas", str(f["cobrancas_pagas"])], ["Recebido (bruto)", br(f["recebido_bruto"])], ["Recebido (líquido do Asaas)", br(f["recebido_liquido"])],
+           ["Taxa da plataforma", br(f["taxa_plataforma"])], ["Tarifas do Asaas", br(f["tarifas_asaas"])], ["Entradas no extrato", br(f["entradas"])],
+           ["Saídas no extrato", br(f["saidas"])], [f"Transferências ({f['transferencias']}, {f['saques_automaticos']} automáticas)", br(f["transferido"])], ["Saldo ao final", br(f["saldo_final"])]]
+    t = Table(res, colWidths=[300, 180])
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, rlc.HexColor("#CBD5E1")), ("ALIGN", (1, 0), (1, -1), "RIGHT"), ("FONTSIZE", (0, 0), (-1, -1), 10)]))
+    el += [t, Spacer(1, 14), Paragraph("Movimentos do extrato", st["Heading3"])]
+    linhas = [["Data", "Descrição", "Valor", "Saldo"]] + [[str(x.get("data") or "")[:10], Paragraph(_esc(x["descricao"]), st["BodyText"]), br(x["valor"]), br(x.get("saldo"))] for x in f.get("movimentos") or []]
+    if len(linhas) == 1:
+        linhas.append(["", "Nenhum movimento no mês.", "", ""])
+    t2 = Table(linhas, colWidths=[62, 268, 80, 80], repeatRows=1)
+    t2.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, rlc.HexColor("#CBD5E1")), ("BACKGROUND", (0, 0), (-1, 0), rlc.HexColor("#E2E8F0")),
+                            ("ALIGN", (2, 0), (-1, -1), "RIGHT"), ("FONTSIZE", (0, 0), (-1, -1), 8), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    el += [t2, Spacer(1, 12), Paragraph(BAAS_AVISO, st["Italic"])]
+    SimpleDocTemplate(buf, pagesize=A4, title=f"Fechamento {f['mes']}", leftMargin=40, rightMargin=40, topMargin=40, bottomMargin=40).build(el)
+    return buf.getvalue()
+
+
+def _saque_dia_ok(cfg: dict, hoje: date) -> bool:
+    fq = cfg.get("frequencia")
+    return fq == "diaria" or (fq == "semanal" and hoje.isoweekday() == int(cfg.get("dia") or 1)) or (fq == "mensal" and hoje.day == int(cfg.get("dia") or 1))
+
+
+async def _baas_saque_auto(c: dict, hoje: str) -> Optional[dict]:
+    """Manda o saldo (menos o valor a manter) para a chave Pix do dono. Trava por dia: no máximo um saque automático por dia."""
+    cfg = c.get("saque") or {}
+    if not await db.baas_contas.find_one_and_update({"office_id": c["office_id"], "saque.ativo": True, "saque.ultimo_dia": {"$ne": hoje}}, {"$set": {"saque.ultimo_dia": hoje}}):
+        return None
+    k = _baas_key(c)
+    saldo = float((await _baas("GET", "/finance/balance", k)).get("balance") or 0)
+    valor = round(saldo - float(cfg.get("manter") or 0), 2)
+    if valor < float(cfg.get("minimo") or 10):
+        await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saque.ultimo_resultado": f"Sem saque: saldo de {_brl(saldo)} abaixo do mínimo."}})
+        return None
+    try:
+        t = await _baas("POST", "/transfers", k, {"value": valor, "operationType": "PIX", "pixAddressKey": cfg["pixChave"], "pixAddressKeyType": cfg["pixTipo"], "description": "Saque automático Aposentei!"})
+    except HTTPException as e:
+        txt = (e.detail or {}).get("texto") if isinstance(e.detail, dict) else str(e.detail)
+        await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saque.ultimo_resultado": f"Falhou: {txt}"}})
+        await _baas_avisar_donos(c["office_id"], "Saque automático não saiu", f"O saque de {_brl(valor)} não foi feito: {txt}")
+        return None
+    await db.baas_transacoes.insert_one({"office_id": c["office_id"], "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": "PIX", "valor": valor, "status": t.get("status"),
+                                         "descricao": "Saque automático", "contraparte": f"Pix para a chave {cfg['pixChave']}", "automatico": True, "por": "automatico", "em": now_utc()})
+    await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saque.ultimo_resultado": f"Saque de {_brl(valor)} enviado em {hoje[8:10]}/{hoje[5:7]}."}})
+    await _baas_avisar_donos(c["office_id"], "Saque automático enviado", f"{_brl(valor)} foram para a chave Pix {cfg['pixChave']}.")
+    return t
+
+
+async def _baas_acertos():
+    """Rotina do relógio: 6h conferência diária; dia 1 às 7h fechamento do mês anterior; das 10h às 17h os saques automáticos do dia."""
+    agora = datetime.now(TZ)
+    hoje = agora.date().isoformat()
+    contas = await db.baas_contas.find({"enc": {"$ne": None}, "status": "APPROVED"}, {"_id": 0}).to_list(5000)
+    await db.app_settings.update_one({"key": "baas_acertos"}, {"$setOnInsert": {"key": "baas_acertos"}}, upsert=True)
+    if agora.hour >= 6 and await db.app_settings.find_one_and_update({"key": "baas_acertos", "conc_dia": {"$ne": hoje}}, {"$set": {"conc_dia": hoje}}):
+        for c in contas:
+            try:
+                await _baas_conciliar_conta(c)
+            except Exception as e:
+                logger.warning("baas conciliação %s: %s", c["office_id"], e)
+    ant = (agora.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    if agora.day == 1 and agora.hour >= 7 and await db.app_settings.find_one_and_update({"key": "baas_acertos", "fech_mes": {"$ne": ant}}, {"$set": {"fech_mes": ant}}):
+        for c in contas:
+            try:
+                f = await _baas_fechar(c, ant)
+                await _baas_avisar_donos(c["office_id"], f"Fechamento de {MES_NOME[int(ant[5:7]) - 1]} da Conta Digital",
+                                         f"{f['cobrancas_pagas']} cobrança(s) paga(s), {_brl(f['recebido_liquido'])} líquidos e saldo de {_brl(f['saldo_final'] or 0)}. O PDF está na Conta Digital.")
+            except Exception as e:
+                logger.warning("baas fechamento %s: %s", c["office_id"], e)
+    if 10 <= agora.hour < 17:
+        for c in contas:
+            if (c.get("saque") or {}).get("ativo") and not c.get("bloqueada") and _saque_dia_ok(c["saque"], agora.date()):
+                try:
+                    await _baas_saque_auto(c, hoje)
+                except Exception as e:
+                    logger.warning("baas saque %s: %s", c["office_id"], e)
+
+
+@api.get("/office/conta-digital/acertos")
+async def baas_acertos_ver(ctx=Depends(office_ctx)):
+    """Última conferência, fechamentos e saque automático (só o dono)."""
+    _baas_dono(ctx)
+    c = await _baas_conta(ctx["office_id"]) or {}
+    u = await db.baas_conciliacoes.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 0}, sort=[("em", DESCENDING)])
+    fs = await db.baas_fechamentos.find({"office_id": ctx["office_id"]}, {"_id": 0, "movimentos": 0, "office_id": 0}).sort("mes", DESCENDING).limit(24).to_list(24)
+    sq = {k: v for k, v in (c.get("saque") or {}).items() if k != "ultimo_dia"}
+    iso = lambda v: _aware(v).isoformat() if isinstance(v, datetime) else v  # noqa: E731
+    return {"conciliacao": {k: iso(v) for k, v in u.items()} if u else None, "fechamentos": [{k: iso(v) for k, v in f.items()} for f in fs], "saque": sq or None}
+
+
+@api.post("/office/conta-digital/conciliar")
+async def baas_conciliar_agora(ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    c = await _baas_aprovada(ctx)
+    if c.get("conciliada_em") and now_utc() - _aware(c["conciliada_em"]) < timedelta(minutes=2):
+        raise HTTPException(status_code=429, detail={"codigo": "CD-21", "texto": "A conferência acabou de rodar. Tente de novo em 2 minutos."})
+    r = await _baas_conciliar_conta(c)
+    return {**{k: v for k, v in r.items() if k not in ("office_id", "em")}, "em": r["em"].isoformat()}
+
+
+@api.post("/office/conta-digital/fechamentos/{mes}")
+async def baas_fechamento_gerar(mes: str, ctx=Depends(office_ctx)):
+    """Gera (ou refaz) o fechamento de um mês; o do mês atual sai como parcial."""
+    _baas_dono(ctx)
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", mes) or mes > datetime.now(TZ).strftime("%Y-%m") or mes < "2024-01":
+        raise HTTPException(status_code=422, detail={"codigo": "CD-22", "texto": "Mês inválido."})
+    c = await _baas_conta(ctx["office_id"])
+    if not c or not c.get("enc"):
+        raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital primeiro."})
+    f = await _baas_fechar(c, mes)
+    return {k: (_aware(v).isoformat() if isinstance(v, datetime) else v) for k, v in f.items() if k not in ("movimentos", "office_id")}
+
+
+@api.post("/office/conta-digital/fechamentos/{mes}/pdf-link")
+async def baas_fechamento_link(mes: str, ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    if not await db.baas_fechamentos.find_one({"office_id": ctx["office_id"], "mes": mes}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail={"codigo": "CD-23", "texto": "Gere o fechamento deste mês primeiro."})
+    t = jwt.encode({"o": ctx["office_id"], "m": mes, "aud": "baas_fech", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/baas-fechamento/pdf/{t}"}
+
+
+@api.get("/baas-fechamento/pdf/{ticket}")
+async def baas_fechamento_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="baas_fech")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="link_expirado")
+    f = await db.baas_fechamentos.find_one({"office_id": t["o"], "mes": t["m"]}, {"_id": 0})
+    if not f:
+        raise HTTPException(status_code=404, detail="not_found")
+    o = await db.offices.find_one({"office_id": t["o"]}, {"_id": 0, "name": 1}) or {}
+    return Response(await asyncio.to_thread(_baas_fech_pdf, o, f), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="fechamento-conta-digital-{t["m"]}.pdf"'})
+
+
+class SaqueAutoIn(BaseModel):
+    frequencia: str = Field(pattern=r"^(diaria|semanal|mensal)$")
+    dia: int = Field(1, ge=1, le=28)
+    manter: float = Field(0, ge=0, le=1_000_000)
+    minimo: float = Field(10, ge=10, le=1_000_000)
+    pixTipo: str = Field(pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")
+    pixChave: str = Field(min_length=3, max_length=120)
+
+
+@api.post("/office/conta-digital/saque-auto/previa")
+async def baas_saque_previa(b: SaqueAutoIn, ctx=Depends(office_ctx)):
+    """1º passo para ligar ou mudar o saque automático: resumo + código de confirmação de 5 minutos."""
+    _baas_dono(ctx)
+    await _baas_aprovada(ctx)
+    if b.frequencia == "semanal" and b.dia > 7:
+        raise HTTPException(status_code=422, detail={"codigo": "CD-24", "texto": "Escolha o dia da semana."})
+    ch = _so_digitos(b.pixChave) if b.pixTipo in ("CPF", "CNPJ", "PHONE") else b.pixChave.strip()
+    cfg = {"ativo": True, "frequencia": b.frequencia, "dia": b.dia, "manter": round(b.manter, 2), "minimo": round(b.minimo, 2), "pixTipo": b.pixTipo, "pixChave": ch}
+    if b.frequencia == "semanal":  # só indexa o dia da semana quando é semanal (mensal vai de 1 a 28)
+        quando = f"toda {['segunda', 'terça', 'quarta', 'quinta', 'sexta'][b.dia - 1]}-feira" if b.dia <= 5 else ("todo sábado" if b.dia == 6 else "todo domingo")
+    else:
+        quando = "todo dia" if b.frequencia == "diaria" else f"todo dia {b.dia}"
+    resumo = f"{quando.capitalize()}, entre 10h e 17h, o saldo acima de {_brl(cfg['manter'])} vai para a chave Pix {ch} (só se passar de {_brl(cfg['minimo'])})."
+    cod = pysecrets.token_urlsafe(16)
+    await db.baas_previas.insert_one({"codigo": cod, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "corpo": cfg, "destino": resumo, "tipo": "SAQUE_AUTO",
+                                      "expira": now_utc() + timedelta(minutes=5), "usada": False})
+    return {"codigo": cod, "resumo": resumo}
+
+
+@api.post("/office/conta-digital/saque-auto")
+async def baas_saque_confirmar(b: BaasConfirmaIn, ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    await _baas_aprovada(ctx)
+    p = await db.baas_previas.find_one_and_update({"codigo": b.codigo, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "tipo": "SAQUE_AUTO", "usada": False, "expira": {"$gt": now_utc()}},
+                                                  {"$set": {"usada": True, "usada_em": now_utc()}})
+    if not p:
+        raise HTTPException(status_code=410, detail={"codigo": "CD-16", "texto": "A confirmação expirou ou já foi usada. Revise os dados e confirme de novo."})
+    await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": {**{f"saque.{k}": v for k, v in p["corpo"].items()}, "saque.resumo": p["destino"], "saque.por": ctx["user_id"], "saque.em": now_utc().isoformat()}})
+    return {"ok": True, "resumo": p["destino"]}
+
+
+@api.delete("/office/conta-digital/saque-auto")
+async def baas_saque_desligar(ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": {"saque.ativo": False}})
+    return {"ok": True}
+
+
+@api.get("/admin/baas/contas")
+async def admin_baas_contas(saldo: bool = True, admin=Depends(require_admin)):
+    """Contas Digitais de todos os espaços: aprovação, pendências, saldo, bloqueio, saque automático e última conferência."""
+    cs = await db.baas_contas.find({}, {"_id": 0}).sort("aberta_em", DESCENDING).to_list(2000)
+    nomes = {o["office_id"]: o.get("name") async for o in db.offices.find({"office_id": {"$in": [c["office_id"] for c in cs]}}, {"_id": 0, "office_id": 1, "name": 1})}
+    sem = asyncio.Semaphore(5)
+
+    async def um(c):
+        s = None
+        s = c.get("saldo_cache")
+        if saldo and c.get("enc") and (not c.get("saldo_em") or now_utc() - _aware(c["saldo_em"]) > timedelta(minutes=10)):
+            async with sem:
+                with suppress(Exception):
+                    s = float((await _baas("GET", "/finance/balance", _baas_key(c))).get("balance") or 0)
+                    await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saldo_cache": s, "saldo_em": now_utc()}})
+        iso = lambda v: _aware(v).isoformat() if isinstance(v, datetime) else v  # noqa: E731
+        return {"office_id": c["office_id"], "escritorio": nomes.get(c["office_id"]) or c["office_id"], "titular": c.get("nome"), "tipo": c.get("tipo"),
+                "status": "CRIANDO" if not c.get("enc") else (c.get("status") or "PENDING"), "detalhe": c.get("detalhe") or {}, "pendencias": len(c.get("documentos") or []),
+                "saldo": s, "bloqueada": bool(c.get("bloqueada")), "bloqueio_motivo": c.get("bloqueio_motivo"), "saque_auto": bool((c.get("saque") or {}).get("ativo")),
+                "divergencias": c.get("divergencias") or 0, "conciliada_em": iso(c.get("conciliada_em")), "aberta_em": iso(c.get("aberta_em"))}
+    lista = await asyncio.gather(*(um(c) for c in cs))
+    return {"contas": lista, "saldo_total": round(sum(x["saldo"] or 0 for x in lista), 2), "aprovadas": sum(1 for x in lista if x["status"] == "APPROVED"),
+            "bloqueadas": sum(1 for x in lista if x["bloqueada"]), "com_divergencia": sum(1 for x in lista if x["divergencias"])}
+
+
+class AdmBloqueioIn(BaseModel):
+    bloquear: bool
+    motivo: str = Field("", max_length=200)
+
+
+@api.post("/admin/baas/contas/{oid}/bloqueio")
+async def admin_baas_bloqueio(oid: str, b: AdmBloqueioIn, admin=Depends(require_admin)):
+    """Bloqueia (cobranças, transferências e saque automático param) ou desbloqueia a Conta Digital do espaço."""
+    if b.bloquear and len(b.motivo.strip()) < 3:
+        raise HTTPException(status_code=422, detail={"codigo": "CD-25", "texto": "Informe o motivo do bloqueio."})
+    r = await db.baas_contas.update_one({"office_id": oid}, {"$set": {"bloqueada": b.bloquear, "bloqueio_motivo": b.motivo.strip() if b.bloquear else None,
+                                                                    "bloqueio_por": admin["user_id"], "bloqueio_em": now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await _baas_avisar_donos(oid, "Conta Digital bloqueada" if b.bloquear else "Conta Digital desbloqueada",
+                             f"A equipe do Aposentei! bloqueou a sua Conta Digital: {b.motivo.strip()}" if b.bloquear else "A sua Conta Digital voltou a funcionar normalmente.")
+    return {"office_id": oid, "bloqueada": b.bloquear}
+
+
+@api.get("/admin/baas/conciliacoes")
+async def admin_baas_conciliacoes(dias: int = 30, admin=Depends(require_admin)):
+    """Pontos para conferir (inclusive a taxa da plataforma) nas conferências dos últimos dias."""
+    rows = await db.baas_conciliacoes.find({"em": {"$gte": now_utc() - timedelta(days=max(1, min(dias, 120)))}, "$or": [{"divergencias.0": {"$exists": True}}, {"corrigidos.0": {"$exists": True}}]},
+                                           {"_id": 0}).sort("em", DESCENDING).limit(300).to_list(300)
+    nomes = {o["office_id"]: o.get("name") async for o in db.offices.find({"office_id": {"$in": list({r["office_id"] for r in rows})}}, {"_id": 0, "office_id": 1, "name": 1})}
+    return [{**r, "escritorio": nomes.get(r["office_id"]) or r["office_id"], "em": _aware(r["em"]).isoformat()} for r in rows]
+
+
+@api.post("/admin/baas/conciliar")
+async def admin_baas_conciliar(admin=Depends(require_admin)):
+    """Roda a conferência de todas as contas aprovadas agora, em segundo plano."""
+    contas = await db.baas_contas.find({"enc": {"$ne": None}, "status": "APPROVED"}, {"_id": 0}).to_list(5000)
+
+    async def rodar():
+        for c in contas:
+            with suppress(Exception):
+                await _baas_conciliar_conta(c)
+    t = asyncio.create_task(rodar())
+    _BAAS_TAREFAS.add(t)
+    t.add_done_callback(_BAAS_TAREFAS.discard)
+    return {"contas": len(contas)}
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)
