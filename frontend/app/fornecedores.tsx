@@ -21,13 +21,30 @@ export default function Fornecedores() {
   const [pag, setPag] = useState<any>(null);
   const [previa, setPrevia] = useState<any>(null);
   const [nota, setNota] = useState<any>(null);  // nota do fornecedor no pagamento (conferência do extrato)
-  const anexar = async () => { const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/xml", "application/xml", "image/*"], copyToCacheDirectory: true }); if (!r.canceled && r.assets?.[0]) { const a = r.assets[0]; setNota({ ...nota, arquivo: { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" } }); } };
-  const salvarNota = () => run(async () => {
-    const t = await getToken();
-    const r = await uploadForm(`${API_URL}/api/office/fornecedores/pagamentos/${nota.pag_id}/nota`, { headers: { Authorization: `Bearer ${t}` }, fields: { numero: nota.numero.trim() }, files: nota.arquivo ? { file: nota.arquivo } : {} });
-    if (!r.ok) throw new Error(await r.text());
-    setNota(null); return "Nota do fornecedor guardada. O pagamento sai da lista de pendências da conferência.";
-  });
+  const anexar = async () => {
+    const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/xml", "application/xml", "image/*"], copyToCacheDirectory: true });
+    if (r.canceled || !r.assets?.[0]) return;
+    const a = r.assets[0]; const arquivo = { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" };
+    setNota((n: any) => ({ ...n, arquivo, lendo: true, leitura: null }));
+    try {  // lê a nota (XML direto; PDF ou foto com IA) e preenche o número
+      const t = await getToken();
+      const res = await uploadForm(`${API_URL}/api/office/fornecedores/pagamentos/${nota.pag_id}/nota/ler`, { headers: { Authorization: `Bearer ${t}` }, files: { file: arquivo } });
+      const j = await res.json();
+      if (!res.ok) throw new Error(JSON.stringify(j.detail || j));
+      setNota((n: any) => ({ ...n, lendo: false, leitura: j, numero: j.numero || n.numero }));
+    } catch (e) { setNota((n: any) => ({ ...n, lendo: false, leitura: { erro: msgErro(e, "Não consegui ler a nota. Digite o número.") } })); }
+  };
+  const salvarNota = async () => {
+    setBusy(true); setNota((n: any) => ({ ...n, erro: null }));
+    try {
+      const t = await getToken();
+      const r = await uploadForm(`${API_URL}/api/office/fornecedores/pagamentos/${nota.pag_id}/nota`, { headers: { Authorization: `Bearer ${t}` }, fields: { numero: nota.numero.trim() }, files: nota.arquivo ? { file: nota.arquivo } : {} });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(JSON.stringify(j.detail || j));
+      setNota(null); setMsg({ ok: true, t: "Nota do fornecedor guardada. O pagamento sai da lista de pendências da conferência." }); load();
+    } catch (e) { setNota((n: any) => ({ ...n, erro: msgErro(e, "Não foi possível guardar a nota. Confira o arquivo e tente de novo.") })); }
+    finally { setBusy(false); }
+  };
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => { api<any>("/office/fornecedores").then(setD).catch((e) => setD({ erro: msgErro(e) })); }, []);
@@ -118,7 +135,12 @@ export default function Fornecedores() {
           </View>) : nota ? (<View style={{ gap: spacing.sm }} testID="forn-nota-form">
             <Text style={s.h}>Nota fiscal do fornecedor</Text>
             <TextInput testID="forn-nota-numero" value={nota.numero} onChangeText={(v) => setNota({ ...nota, numero: v })} placeholder="Número da nota" placeholderTextColor={colors.muted} style={s.input} />
-            <Pressable testID="forn-nota-anexar" onPress={anexar} style={s.chip}><Text style={s.chipT}>{nota.arquivo ? `Anexado: ${nota.arquivo.name}` : "Anexar PDF, XML ou foto (opcional)"}</Text></Pressable>
+            <Pressable testID="forn-nota-anexar" onPress={anexar} style={s.chip}><Text style={s.chipT}>{nota.arquivo ? `Anexado: ${nota.arquivo.name}` : "Anexar PDF, XML ou foto: o app lê e preenche"}</Text></Pressable>
+            {nota.lendo ? <ActivityIndicator color={colors.brandPrimary} /> : null}
+            {nota.leitura ? <Text testID="forn-nota-leitura" style={[s.p, { color: nota.leitura.erro || nota.leitura.valor_confere === false ? colors.warning : colors.success, fontWeight: "700" }]}>
+              {nota.leitura.erro || `Lido ${nota.leitura.fonte === "xml" ? "do XML" : "com IA"}: nota ${nota.leitura.numero || "?"}${nota.leitura.valor != null ? ` · ${brl(nota.leitura.valor)}` : ""}${nota.leitura.emitente ? ` · ${nota.leitura.emitente}` : ""}${nota.leitura.valor_confere === false ? ` · valor diferente do pago (${brl(nota.leitura.valor_pago)})` : ""}. Confira antes de salvar.`}
+            </Text> : null}
+            {nota.erro ? <Text testID="forn-nota-erro" style={[s.p, { color: colors.error, fontWeight: "700" }]}>{nota.erro}</Text> : null}
             <Pressable testID="forn-nota-salvar" disabled={busy || !nota.numero.trim()} onPress={salvarNota} style={[s.bt, !nota.numero.trim() && { opacity: 0.5 }]}><Text style={s.btT}>Salvar nota</Text></Pressable>
             <Pressable onPress={() => setNota(null)} style={s.link}><Text style={s.linkT}>Cancelar</Text></Pressable>
           </View>) : null}

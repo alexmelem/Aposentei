@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the 3 automations (Envio ao Contador, Leitura da Nota, Nota Automática), backend and frontend at 390x844. Backend: 17/17 pytest pass after 1 fix. Covered: GET/PUT envio (owner, apoio 403, CF-04), enviar (real e-mail to delivered@resend.dev returned email_id; CF-04; 503 CF-06 when send_email returns None, triggered with a demo-account recipient so nothing was sent; 429 CF-05 on the 2nd call), public PDF link 200 %PDF and invalid token 404, extra to/subject/html fields ignored, nota/ler with XML, BOM XML, PDF via AI (Gemini read numero 4567 / 150.0 correctly), txt 415, unknown pid 404, other office 404, apoio 403, nf-automatica NA-01/NA-02/NA-03 + aliquota>5 422 + persistence. sim_auto_conferencia.py prints OK. All previous-run fixes confirmed (BOM on reading, '80.00' decimal, email_id, 503 CF-06). NEW BUG found and fixed: saving the supplier invoice with the same BOM XML returned 415 FN-07. Frontend: conf-envio (toggle on/off, invalid-email error, send now success, 429 message), nf-auto (warning with no emitente, chips with and without certificate, NA-02/NA-03 messages, turn on, persisted after reload, turn off) and fornecedores nota (XML read fills the number and shows the value difference warning, save works, NF 789 + Ver nota shown) all work.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/fornecedores/pagamentos/{pid}/nota", "issue": "FIXED by testing agent: an XML with UTF-8 BOM (accepted by /nota/ler) was rejected with 415 FN-07 because bytes.lstrip() does not strip the BOM. Now uses the same lstrip(b'\\xef\\xbb\\xbf \\r\\n\\t') as forn_nota_ler."},
+      {"endpoint": "POST /api/office/fornecedores/pagamentos/{pid}/nota/ler", "issue": "AI path returns the cnpj formatted ('11.222.333/0001-81') while the XML path returns digits only. Normalise with so_dig for consistency."},
+      {"endpoint": "_conf_enviar", "issue": "conf_links token is inserted before send_email; when sending fails (503 CF-06) a valid 60-day link is left behind. Insert it only after success, or delete it on failure."},
+      {"endpoint": "PUT /api/office/nf-automatica", "issue": "Turning off with a partial body ({ativo:false,cnpj}) clears codigo_servico/aliquota/descricao because the whole nf_auto object is replaced. The UI sends the full body so this does not affect it."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "fornecedores.tsx salvarNota", "issue": "On a save error the message goes to the page-level msg, which is behind the modal overlay (the user can't see it), and the text is always the generic 'Não foi possível concluir agora' because `throw new Error(await r.text())` wraps {detail:{codigo,texto}} and msgErro only reads a top-level texto. Throw JSON.stringify(j.detail) like anexar() does and show the error inside forn-nota-form.", "testID": "forn-nota-salvar", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/conferencia-nf AutomacoesConferencia", "issues": ["The auto-msg for actions in the conf-envio card shows below the nf-auto card, at the very bottom of the viewport (y≈835/844), so feedback for 'Enviar este mês agora' is easy to miss. Show the message inside each card.", "With only one emitente and an empty nf.cnpj, the nf-auto-ativo switch stays disabled with no hint; preselect the only emitente or explain that the user must pick one.", "On web the RN Switch hit area is 40x20 (the row is 48 high, but only the switch can be tapped)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter400_automacoes_conferencia.py", "/app/test_reports/pytest/pytest_iter400.xml", "/app/backend/tests/sim_auto_conferencia.py"],
+  "action_items": [
+    "fornecedores.tsx salvarNota: show the API error text (detail.texto) inside the nota modal, not behind the overlay",
+    "Show auto-msg feedback inside the card the action came from (conf-envio vs nf-auto)",
+    "Normalise the AI-read cnpj to digits in forn_nota_ler",
+    "_conf_enviar: don't leave a conf_links token when sending fails",
+    "Optional: preselect the emitente when there is only one in nf-auto"
+  ],
+  "critical_code_review_comments": [
+    "Email template: absolute https link via PUBLIC_BASE (set from the request host, so manual send is always absolute; the monthly job waits for it). No form/input. Footer says 'Enviado pelo Aposentei!'. Recipient comes only from the stored office config, and request body to/subject/html are ignored (verified).",
+    "forn_nota_ler reads the whole upload into memory before the 10 MB check (minor).",
+    "_nf_automatica is idempotent through the {nf_auto: None} conditional update. The sim confirms one emission plus linking. No real invoice was emitted."
+  ],
+  "updated_files": ["/app/backend/server.py (forn_pag_nota: BOM-safe XML detection, 1 line)", "/app/backend/tests/test_iter400_automacoes_conferencia.py (new)"],
+  "success_rate": {"backend": "100% (17/17) after 1 fix (16/17 before)", "frontend": "100% of the requested flows; 1 error-display bug"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py + ui_seed_iter399.py (both cleaned) and the TEST_ emitentes in nfse_emitentes (deleted). Deleted 3 conf_links of the TEST office. 2 real e-mails sent to delivered@resend.dev (1 pytest + 1 UI).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run setup scripts first. The enviar test needs >1 min since the last successful send (CF-05). 503 CF-06 is triggered with the recipient revisao@aposentei.com (demo account, send_email returns None, nothing sent). The web file upload works with page.expect_file_chooser on forn-nota-anexar.",
+  "rca_of_issue": "BOM XML 415 on save: forn_pag_nota used data.lstrip()[:1]=='<', and bytes.lstrip() removes only ASCII whitespace, so the EF BB BF prefix made it fall through to None -> 415. Reproduced with curl (BOM 415, no BOM 200) and in the UI (read OK, save failed). Fixed and verified in pytest and UI."
+}

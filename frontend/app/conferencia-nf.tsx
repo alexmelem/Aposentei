@@ -6,6 +6,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { AutomacoesConferencia } from "@/src/components/office/AutomacoesConferencia";
 
 const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
@@ -106,6 +107,7 @@ export default function ConferenciaNF() {
             {d.tarifas.itens.map((x: any, i: number) => <Linha key={i} esq={x.descricao} sub={dm(x.data)} dir={brl(x.valor)} />)}
           </Secao>
           {!d.tarifas.disponivel ? <Text style={s.p}>As tarifas aparecem quando a Conta Digital estiver aberta e aprovada.</Text> : null}
+          <AutomacoesConferencia mes={mes} />
         </>)}
       </ScrollView>
     </View>

@@ -6646,6 +6646,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _folha_pagar_auto()
             with suppress(Exception):
+                await _conferencia_envio_mensal()
+            with suppress(Exception):
                 await _forn_avisos()
             with suppress(Exception):
                 await _baas_acertos()
@@ -11105,7 +11107,7 @@ def _office_owner(ctx: dict):
 # sem marcação a função segue o perfil pronto. Clientes e casos ficam sempre abertos (base de todos os serviços).
 AREAS_FUNCAO = {"servicos": "Serviços, peças e análises", "agenda": "Calendário", "crm": "CRM", "whatsapp": "WhatsApp", "financeiro": "Financeiro e cobranças",
                 "fiscal": "Fiscal e eSocial", "folha": "Folha de pagamento", "fornecedores": "Fornecedores", "relatorios": "Relatórios", "publicacoes": "Publicações (DJEN)"}
-_ROTA_AREA = [("/api/office/agenda-pagamentos", "financeiro"), ("/api/office/conferencia-nf", "financeiro"), ("/api/office/painel-vendas", "fiscal"), ("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
+_ROTA_AREA = [("/api/office/agenda-pagamentos", "financeiro"), ("/api/office/nf-automatica", "fiscal"), ("/api/office/conferencia-nf", "financeiro"), ("/api/office/painel-vendas", "fiscal"), ("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
               ("/api/office/cobrancas", "financeiro"), ("/api/office/whatsapp", "whatsapp"), ("/api/office/crm", "crm"), ("/api/office/agenda", "agenda"),
               ("/api/office/djen", "publicacoes"), ("/api/office/relatorios-simplificados", "relatorios"), ("/api/office/nfse", "fiscal"), ("/api/office/fiscal", "fiscal"),
               ("/api/office/esocial", "fiscal"), ("/api/office/fgts", "fiscal"), ("/api/office/integra-contador", "fiscal"), ("/api/office/acbr", "fiscal"),
@@ -32988,7 +32990,10 @@ async def _baas_evento_pagamento(pay: dict, conta: str, oid: Optional[str] = Non
         st_t.pop("pago_em", None)  # já estava paga: mantém a data do primeiro aviso
     if t and t.get("status") not in PAGO_ASAAS and pay.get("status") in PAGO_ASAAS and t.get("client_id") and not t.get("recibo_status"):
         st_t.update({"recibo_status": "pendente", "recibo_url": pay.get("transactionReceiptUrl")})
+    virou_pago = bool(t and t.get("status") not in PAGO_ASAAS and pay.get("status") in PAGO_ASAAS)
     t = await db.baas_transacoes.find_one_and_update(q, {"$set": st_t}, projection={"_id": 0}) if t else None
+    if virou_pago and t and t.get("tipo") == "COBRANCA" and t.get("client_id"):
+        asyncio.create_task(_nf_automatica(t))
     if not t and pay.get("subscription") and pay.get("status") not in ("DELETED", "REFUNDED"):
         a = await db.cob_assinaturas.find_one({"asaas_id": pay["subscription"], "conta": conta, **({"office_id": oid} if oid else {})}, {"_id": 0})
         if a:
@@ -34128,7 +34133,7 @@ async def forn_pag_nota(pid: str, numero: str = Form(..., min_length=1, max_leng
         data = await file.read()
         if not data or len(data) > 10 * 1024 * 1024:
             raise HTTPException(status_code=413, detail={"codigo": "FN-06", "texto": "Envie um arquivo de até 10 MB."})
-        ct = "application/pdf" if data[:4] == b"%PDF" else "application/xml" if data.lstrip()[:1] == b"<" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
+        ct = "application/pdf" if data[:4] == b"%PDF" else "application/xml" if data.lstrip(b"\xef\xbb\xbf \r\n\t")[:1] == b"<" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
         if not ct:
             raise HTTPException(status_code=415, detail={"codigo": "FN-07", "texto": "Envie a nota em PDF, XML ou foto."})
         ext = {"application/pdf": "pdf", "application/xml": "xml", "image/jpeg": "jpg", "image/png": "png"}[ct]
@@ -34196,6 +34201,208 @@ async def painel_vendas(ano: int = Query(ge=2000, le=2100), ctx=Depends(office_c
             "funil": {e: sum(1 for v in vendas if v["etapas"][e]) for e in ("vendido", "nota", "cobrado", "recebido")}}
 
 
+# ---- dez/2026: envio mensal da conferência ao contador, leitura da nota do fornecedor e nota automática
+class ConfEnvioIn(BaseModel):
+    email: str = Field("", max_length=160)
+    ativo: bool = False
+
+
+@api.get("/office/conferencia-nf/envio")
+async def conf_envio_ver(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    c = ctx["office"].get("conf_contador") or {}
+    return {"email": c.get("email") or "", "ativo": bool(c.get("ativo")), "ultimo": c.get("ultimo")}
+
+
+@api.put("/office/conferencia-nf/envio")
+async def conf_envio_salvar(b: ConfEnvioIn, ctx=Depends(office_ctx)):
+    """O dono informa o e-mail do contador; todo dia 5 a conferência do mês anterior vai sozinha por e-mail (link seguro para o PDF)."""
+    _office_owner(ctx)
+    em = b.email.strip().lower()
+    if b.ativo and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
+        raise HTTPException(status_code=422, detail={"codigo": "CF-04", "texto": "Informe um e-mail válido do contador."})
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"conf_contador.email": em, "conf_contador.ativo": b.ativo}})
+    return {"ok": True}
+
+
+async def _conf_enviar(off: dict, mes: str) -> bool:
+    c = off.get("conf_contador") or {}
+    em = c.get("email") or ""
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
+        return False
+    tok = pysecrets.token_urlsafe(24)
+    await db.conf_links.insert_one({"token": tok, "office_id": off["office_id"], "mes": mes, "expira": now_utc() + timedelta(days=60), "em": now_utc()})
+    ctx = {"office_id": off["office_id"], "role": "proprietario", "office": off}
+    cf = await _conferencia(ctx, mes)
+    r = cf["resumo"]
+    nome = MES_NOME[int(mes[5:]) - 1]
+    ok = await send_email(to=em, subject=f"Conferência de {nome}/{mes[:4]} — {off.get('name')}",
+                          html=f"<p>Olá! Segue a conferência do extrato com as notas fiscais de <b>{_esc(off.get('name') or '')}</b>, referente a {nome} de {mes[:4]}.</p>"
+                               f"<p>Recebido {_brl(r['recebido'])} · notas emitidas {_brl(r['notas_emitidas'])} · fornecedores {_brl(r['fornecedores'])} · salários {_brl(r['salarios'])} · "
+                               f"guias {_brl(r['guias'])} · tarifas {_brl(r['tarifas'])} · <b>{cf['pendencias']} pendência(s)</b>.</p>"
+                               f"<p><a href='{PUBLIC_BASE['url'] or ''}/api/conferencia/doc/{tok}'>Abrir o PDF da conferência</a></p><p style='font-size:12px;color:#888'>O link vale por 60 dias. Enviado pelo Aposentei!</p>")
+    if ok:
+        await db.offices.update_one({"office_id": off["office_id"]}, {"$set": {"conf_contador.ultimo": {"mes": mes, "em": now_utc().isoformat(), "para": em}}})
+    return ok or False
+
+
+@api.post("/office/conferencia-nf/enviar")
+async def conf_enviar_agora(mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    ult = (ctx["office"].get("conf_contador") or {}).get("ultimo") or {}
+    if ult.get("em") and datetime.fromisoformat(ult["em"]) > now_utc() - timedelta(minutes=1):
+        raise HTTPException(status_code=429, detail={"codigo": "CF-05", "texto": "Acabou de enviar. Aguarde um minuto."})
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", (ctx["office"].get("conf_contador") or {}).get("email") or ""):
+        raise HTTPException(status_code=422, detail={"codigo": "CF-04", "texto": "Informe um e-mail válido do contador."})
+    eid = await _conf_enviar(ctx["office"], mes)
+    if not eid:
+        raise HTTPException(status_code=503, detail={"codigo": "CF-06", "texto": "O e-mail não saiu agora. Tente de novo em alguns minutos."})
+    return {"ok": True, "email_id": eid if isinstance(eid, str) else None}
+
+
+@api.get("/conferencia/doc/{token}")
+async def conf_doc_publico(token: str):
+    lk = await db.conf_links.find_one({"token": token}, {"_id": 0})
+    if len(token) < 20 or not lk or _aware(lk["expira"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_expirado")
+    off = await db.offices.find_one({"office_id": lk["office_id"]}, {"_id": 0})
+    if not off:
+        raise HTTPException(status_code=404, detail="link_expirado")
+    return await conferencia_nf_pdf(lk["mes"], {"office_id": off["office_id"], "role": "proprietario", "office": off})
+
+
+async def _conferencia_envio_mensal():
+    """Dia 5 em diante (8h–18h): conferência do mês anterior ao contador, uma vez por mês e escritório."""
+    agora = datetime.now(TZ)
+    if agora.day < 5 or not 8 <= agora.hour < 18 or not PUBLIC_BASE["url"]:
+        return  # sem endereço público conhecido (logo após reiniciar) o link sairia quebrado: espera o próximo ciclo
+    mes = (agora.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    async for off in db.offices.find({"conf_contador.ativo": True, "active": True}, {"_id": 0}):
+        try:
+            await db.cobranca_avisos.insert_one({"key": f"{off['office_id']}:conf_contador:{mes}", "office_id": off["office_id"], "etapa": "conf_contador", "at": now_utc()})
+        except DuplicateKeyError:
+            continue
+        with suppress(Exception):
+            if not await _conf_enviar(off, mes):
+                await _baas_avisar_donos(off["office_id"], "Conferência não enviada", "Confira o e-mail do contador na Conferência com nota.")
+
+
+def _nota_xml(txt: str) -> dict:
+    g = lambda *tags: next((m.group(1).strip() for t in tags if (m := re.search(fr"<(?:\w+:)?{t}>([^<]+)</(?:\w+:)?{t}>", txt))), None)  # noqa: E731
+    v = g("vNF", "vLiq", "vServ", "ValorServicos", "ValorLiquidoNfse")
+    return {"numero": g("nNF", "nNFSe", "Numero"), "valor": float(v) if v and re.fullmatch(r"\d+(\.\d+)?", v) else None,
+            "emitente": g("xNome", "RazaoSocial"), "cnpj": g("CNPJ", "Cnpj"), "data": (g("dhEmi", "dEmi", "dhProc", "DataEmissao") or "")[:10] or None}
+
+
+@api.post("/office/fornecedores/pagamentos/{pid}/nota/ler")
+async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Lê a nota do fornecedor: XML direto; PDF ou foto com IA. Devolve número, valor, emitente e data para conferir antes de salvar."""
+    _no_apoio(ctx)
+    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid}, {"_id": 0, "valor": 1})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail={"codigo": "FN-06", "texto": "Envie um arquivo de até 10 MB."})
+    if data.lstrip(b"\xef\xbb\xbf \r\n\t")[:1] == b"<":  # XML (com ou sem BOM)
+        r = _nota_xml(data.decode("utf-8-sig", "ignore"))
+        fonte = "xml"
+    else:
+        ct = "application/pdf" if data[:4] == b"%PDF" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
+        if not ct:
+            raise HTTPException(status_code=415, detail={"codigo": "FN-07", "texto": "Envie a nota em PDF, XML ou foto."})
+        try:
+            out = await _analyze_image_ai(data, ct, "Leia esta nota fiscal (NF-e, NFS-e ou cupom). Responda só JSON: "
+                                          '{"numero": "número da nota", "valor": total em reais como número, "emitente": "razão social de quem emitiu", "cnpj": "CNPJ do emitente", "data": "AAAA-MM-DD da emissão"}. '
+                                          "Use null no que não estiver legível.")
+            m = re.search(r"\{.*\}", out or "", re.S)
+            j = json.loads(m.group(0)) if m else {}
+        except Exception as e:
+            logger.warning("leitura nota fornecedor: %s", e)
+            raise HTTPException(status_code=502, detail={"codigo": "FN-08", "texto": "Não consegui ler a nota agora. Digite o número."})
+        val = j.get("valor")
+        try:
+            if isinstance(val, str):
+                v0 = val.replace("R$", "").strip()
+                val = float(v0.replace(".", "").replace(",", ".") if "," in v0 else v0)  # "1.234,56" ou "80.00"
+            else:
+                val = float(val) if val is not None else None
+        except ValueError:
+            val = None
+        r = {"numero": (str(j.get("numero")) if j.get("numero") else None), "valor": val, "emitente": j.get("emitente"), "cnpj": j.get("cnpj"), "data": j.get("data")}
+        fonte = "ia"
+    if r.get("numero"):
+        r["numero"] = r["numero"].lstrip("0") or r["numero"]
+    dif = r.get("valor") is not None and abs(float(r["valor"]) - float(p["valor"])) > 0.05
+    return {**r, "fonte": fonte, "valor_pago": p["valor"], "valor_confere": None if r.get("valor") is None else not dif}
+
+
+class NfAutoIn(BaseModel):
+    ativo: bool = False
+    cnpj: str = Field("", max_length=18)
+    codigo_servico: str = Field("", max_length=6)
+    aliquota: Optional[float] = Field(None, ge=0, le=5)
+    descricao: str = Field("", max_length=300)  # vazio: usa a descrição da cobrança
+
+
+@api.get("/office/nf-automatica")
+async def nf_auto_ver(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    emis = await db.nfse_emitentes.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "cnpj": 1, "razao": 1, "certificado_ok": 1}).to_list(50)
+    return {**{"ativo": False, "cnpj": "", "codigo_servico": "", "aliquota": None, "descricao": ""}, **(ctx["office"].get("nf_auto") or {}), "emitentes": emis}
+
+
+@api.put("/office/nf-automatica")
+async def nf_auto_salvar(b: NfAutoIn, ctx=Depends(office_ctx)):
+    """Nota automática: quando a cobrança do cliente é paga, a NFS-e sai sozinha pela empresa escolhida."""
+    _office_owner(ctx)
+    if b.ativo:
+        e = await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "cnpj": _assist.so_dig(b.cnpj), "removido_em": None}, {"_id": 0, "certificado_ok": 1})
+        if not e:
+            raise HTTPException(status_code=422, detail={"codigo": "NA-01", "texto": "Escolha a empresa emitente cadastrada no Fiscal."})
+        if not e.get("certificado_ok"):
+            raise HTTPException(status_code=422, detail={"codigo": "NA-02", "texto": "Envie o certificado A1 da empresa no Fiscal antes de ligar."})
+        if not re.fullmatch(r"\d{6}", b.codigo_servico):
+            raise HTTPException(status_code=422, detail={"codigo": "NA-03", "texto": "Informe o código do serviço (6 dígitos, tributação nacional)."})
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"nf_auto": {**b.model_dump(), "cnpj": _assist.so_dig(b.cnpj), "por": ctx["user_id"]}}})
+    return {"ok": True}
+
+
+async def _nf_automatica(t: dict):
+    """Cobrança paga: emite a NFS-e do cliente uma única vez e liga a nota ao recebimento (a conferência já sai casada)."""
+    oid = t["office_id"]
+    try:
+        off = await db.offices.find_one({"office_id": oid}, {"_id": 0})
+        cfg = (off or {}).get("nf_auto") or {}
+        if not cfg.get("ativo") or t.get("nf_id"):
+            return
+        r = await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t["asaas_id"], "nf_auto": None}, {"$set": {"nf_auto": {"status": "emitindo", "em": now_utc()}}})
+        if not r.modified_count:
+            return  # já tentada
+        cli = await db.office_clients.find_one({"office_id": oid, "client_id": t["client_id"]}, {"_id": 0}) or {}
+        doc = _assist.so_dig(cli.get("cnpj") or cli.get("cpf") or "")
+        if len(doc) not in (11, 14):
+            await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t["asaas_id"]}, {"$set": {"nf_auto.status": "sem_documento"}})
+            await _baas_avisar_donos(oid, "Nota não emitida", f"{cli.get('name') or t.get('contraparte')}: cadastre o CPF ou CNPJ do cliente e emita a nota no Fiscal.")
+            return
+        dono = (await _baas_donos(oid) or [None])[0]
+        ctx = {"office_id": oid, "role": "proprietario", "user_id": dono, "office": off, "isento": False, "areas": None, "cobra_office_id": await _office_cobranca(oid, [oid])}
+        em = (cli.get("email") or "").strip() or None
+        desc = (cfg.get("descricao") or t.get("descricao") or "Prestação de serviços").strip()
+        b = NfNotaIn(cnpj=cfg["cnpj"], tomador_doc=doc, tomador_nome=(cli.get("name") or t.get("contraparte") or "Cliente")[:150], tomador_email=em if em and "@" in em else None,
+                     valor=round(float(t["valor"]), 2), descricao=(desc if len(desc) >= 5 else f"Serviço: {desc}")[:2000], codigo_servico=cfg["codigo_servico"], aliquota=cfg.get("aliquota"),
+                     confirmar=True, referencia=f"auto-{t['asaas_id']}"[:50], client_id=t["client_id"])
+        res = await _nf_emitir(b, ctx)
+        await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t["asaas_id"]}, {"$set": {"nf_id": res["nf_id"], "nf_auto.status": "emitida", "nf_auto.nf_id": res["nf_id"]}})
+        await _baas_avisar_donos(oid, "Nota emitida sozinha", f"NFS-e de {_brl(t['valor'])} para {b.tomador_nome}, pela cobrança paga.")
+    except Exception as e:
+        txt = (e.detail.get("texto") if isinstance(getattr(e, "detail", None), dict) else str(getattr(e, "detail", e)))[:300]
+        logger.warning("nota automática %s: %s", oid, txt)
+        await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t.get("asaas_id")}, {"$set": {"nf_auto.status": "falhou", "nf_auto.motivo": txt}})
+        with suppress(Exception):
+            await _baas_avisar_donos(oid, "Nota automática falhou", f"{t.get('contraparte') or 'Cliente'} ({_brl(t.get('valor') or 0)}): {txt}")
+
+
 async def _forn_avisos():
     """No dia do vencimento, avisa o dono que há pagamento de fornecedor para confirmar."""
     hoje = datetime.now(TZ).date().isoformat()
@@ -34212,6 +34419,8 @@ async def _folha_forn_indices():
         await db.folha_pagamentos.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("competencia", ASCENDING), ("func_id", ASCENDING)], unique=True)
         await db.forn_pagamentos.create_index("comprovante.token", sparse=True)
         await db.portal_pedidos.create_index([("func_id", ASCENDING), ("user_id", ASCENDING)], unique=True)
+        await db.conf_links.create_index("token", unique=True)
+        await db.conf_links.create_index("expira", expireAfterSeconds=0)
 
 
 # ---------------------------------------------------------------- Cobrança dos clientes cadastrados (dez/2026)
