@@ -1,0 +1,36 @@
+{
+  "summary": "iter405: Contas Recorrentes (contas de consumo) + Gastos por Categoria. sim_consumo_gastos.py prints OK. New pytest file has 11/11 passing: contas-consumo moves from aguardando_foto to lancada after a real POST pagamento with a 48-digit line; that payment is stored with consumo=true and Financeiro categoria=contas_consumo; apoio gets 403 and no auth is rejected; gastos returns 12 months, totals add up, the supplier's Financeiro entry is not counted twice, out-of-range or missing ano returns 422, and an empty year is all zero. UI at 390x844: the contas-consumo card on /fornecedores shows the estado text and the Foto button, which opens the file chooser; the lancada state shows 'Nova já lançada' with no Foto button. atalho-gastos in Financeiro opens /gastos. gastos-total, gastos-mes-N (tap shows the month, tap again goes back to the year), gastos-cat-* and anterior/proximo all work. Apoio sees gastos-erro. No deprecated Expo packages in the changed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_contas_consumo + recorrente", "issue": "If a utility payment was created with recorrente=true, paying it clones next month with the same OLD linha and valor (forn_pag_pagar line ~33771). Estado then becomes 'lancada' at once, so the photo reminder never fires and the cloned payment holds last month's barcode. For consumo payments, skip auto-cloning or clone without linha/valor."},
+      {"endpoint": "_contas_consumo", "issue": "'lancada' is any status != pago (cancelado is excluded in the query), so a 'falhou' payment counts as the new bill being lançada."},
+      {"endpoint": "GET /api/office/gastos", "issue": "The category regexes on descricao give false positives: '\\bdas\\b' sends 'Manutenção das impressoras' to impostos, and 'folha' sends 'Resma de folhas A4' to salarios. Match on categoria first, or use tighter word patterns."},
+      {"endpoint": "GET /api/office/gastos", "issue": "Skips every gestao_lanc with origem=fornecedor. If the owner marks that entry paid directly in Financeiro without paying the forn_pagamento, the expense is counted nowhere."},
+      {"endpoint": "POST /api/office/fornecedores/{fid}/pagamentos", "issue": "Linha validation runs before _no_apoio, so apoio with an invalid line gets 422 instead of 403. There is also a misplaced docstring in the middle of the function."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/gastos", "issues": ["Month bars (gastos-mes-N) are about 23px wide at 390px. They are 140px tall, but the width is under the 44pt touch target (12 columns). Acceptable, but consider a larger hit slop.", "The apoio error text says 'peça ao dono para liberar o Financeiro', but apoio is always blocked (_no_apoio), so granting the area would not help."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter405_consumo_gastos.py", "/app/backend/tests/sim_consumo_gastos.py", "/app/test_reports/pytest/pytest_iter405.xml"],
+  "action_items": [
+    "Optional: for consumo payments, don't auto-clone next month with the old linha when recorrente=true.",
+    "Optional: exclude 'falhou' from the 'lancada' detection in _contas_consumo.",
+    "Optional: tighten the gastos category regexes (das/folha false positives)."
+  ],
+  "critical_code_review_comments": [
+    "sim_consumo_gastos.py calls the real _forn_avisos with _notify patched. In a DB with real pending supplier payments, it would set avisado=True on them (and insert cobranca_avisos keys) without sending any notification. It was safe this run (0 such records), but the sim should scope or stub the DB queries."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter405_consumo_gastos.py (new)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "iter336 TEST office of_322825f3a880 + supplier + seeded paid utility bill + gestao_lanc. Everything was deleted by office_id, then iter336 clean ran. The sim cleaned TESTSIM_gc. Office 'Alex' was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -n 0: tests/test_iter405_consumo_gastos.py uses a module fixture across classes and needs /tmp/iter336.json from ui_setup_iter336_apoio.py setup. Afterwards, delete forn_pagamentos/fornecedores/gestao_lanc of the TEST office by its office_id before iter336 clean."
+}

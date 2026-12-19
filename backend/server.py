@@ -11,6 +11,7 @@ import uuid
 import base64
 import io
 import json
+import calendar
 import re
 import unicodedata
 import time
@@ -11109,7 +11110,7 @@ def _office_owner(ctx: dict):
 # sem marcação a função segue o perfil pronto. Clientes e casos ficam sempre abertos (base de todos os serviços).
 AREAS_FUNCAO = {"servicos": "Serviços, peças e análises", "agenda": "Calendário", "crm": "CRM", "whatsapp": "WhatsApp", "financeiro": "Financeiro e cobranças",
                 "fiscal": "Fiscal e eSocial", "folha": "Folha de pagamento", "fornecedores": "Fornecedores", "relatorios": "Relatórios", "publicacoes": "Publicações (DJEN)"}
-_ROTA_AREA = [("/api/office/agenda-pagamentos", "financeiro"), ("/api/office/nf-automatica", "fiscal"), ("/api/office/conferencia-nf", "financeiro"), ("/api/office/painel-vendas", "fiscal"), ("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
+_ROTA_AREA = [("/api/office/agenda-pagamentos", "financeiro"), ("/api/office/gastos", "financeiro"), ("/api/office/nf-automatica", "fiscal"), ("/api/office/conferencia-nf", "financeiro"), ("/api/office/painel-vendas", "fiscal"), ("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
               ("/api/office/cobrancas", "financeiro"), ("/api/office/whatsapp", "whatsapp"), ("/api/office/crm", "crm"), ("/api/office/agenda", "agenda"),
               ("/api/office/djen", "publicacoes"), ("/api/office/relatorios-simplificados", "relatorios"), ("/api/office/nfse", "fiscal"), ("/api/office/fiscal", "fiscal"),
               ("/api/office/esocial", "fiscal"), ("/api/office/fgts", "fiscal"), ("/api/office/integra-contador", "fiscal"), ("/api/office/acbr", "fiscal"),
@@ -33684,12 +33685,16 @@ class FornPagIn(BaseModel):
     linha: str = Field("", max_length=60)  # linha digitável quando for boleto
 
 
+def _e_consumo(linha: str) -> bool:
+    return len(linha or "") == 48 and (linha or "").startswith("8")
+
+
 async def _forn_pag_criar(oid: str, forn: dict, d: dict, venc: str, por: str) -> dict:
-    p = {"pag_id": f"fp_{uuid.uuid4().hex[:10]}", "office_id": oid, "forn_id": forn["forn_id"], "fornecedor": forn["nome"], "descricao": d["descricao"], "valor": d["valor"],
+    p = {"consumo": _e_consumo(d.get("linha") or ""), "pag_id": f"fp_{uuid.uuid4().hex[:10]}", "office_id": oid, "forn_id": forn["forn_id"], "fornecedor": forn["nome"], "descricao": d["descricao"], "valor": d["valor"],
          "vencimento": venc, "recorrente": d["recorrente"], "forma": d["forma"], "linha": d.get("linha") or "", "status": "pendente", "por": por, "em": now_utc(), "avisado": False}
     lid = f"lc_{uuid.uuid4().hex[:12]}"
     await db.gestao_lanc.insert_one({"lanc_id": lid, "office_id": oid, "eid": "principal", "tipo": "pagar", "descricao": f"{forn['nome']}: {d['descricao']}"[:200], "valor": d["valor"],
-                                     "vencimento": venc, "categoria": "fornecedores", "client_id": None, "pago_em": None, "origem": "fornecedor", "por": por, "criado_em": now_utc(),
+                                     "vencimento": venc, "categoria": "contas_consumo" if p["consumo"] else "fornecedores", "client_id": None, "pago_em": None, "origem": "fornecedor", "por": por, "criado_em": now_utc(),
                                      "removido_em": None, "avisos": []})
     p["lanc_id"] = lid
     await db.forn_pagamentos.insert_one(dict(p))
@@ -33699,6 +33704,7 @@ async def _forn_pag_criar(oid: str, forn: dict, d: dict, venc: str, por: str) ->
 
 @api.post("/office/fornecedores/{fid}/pagamentos")
 async def forn_pag_novo(fid: str, b: FornPagIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
     ln = _so_digitos(b.linha)
     if ln and len(ln) in (47, 48):  # linha digitada à mão também é conferida antes de virar pagamento
         bi = _boleto_info(ln) if len(ln) == 47 else _consumo_info(ln)
@@ -33763,7 +33769,7 @@ async def forn_pag_pagar(pid: str, b: BaasConfirmaIn, ctx=Depends(office_ctx)):
     enviado = await _forn_comprovante_email(ctx["office"], {**p, "pago_em": hoje, "asaas_id": t.get("id"), "comprovante": {"token": tok}}, forn)
     await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": p.get("lanc_id"), "pago_em": None}, {"$set": {"pago_em": hoje, "baixa": "conta_digital"}})
     prox = None
-    if p.get("recorrente"):  # mensal: já deixa o próximo mês pronto
+    if p.get("recorrente") and not (p.get("consumo") or _e_consumo(p.get("linha") or "")):  # mensal: já deixa o próximo mês pronto (conta de consumo muda todo mês: pede a foto)
         v = date.fromisoformat(p["vencimento"])
         a, m = (v.year + (v.month == 12), v.month % 12 + 1)
         prox = (await _forn_pag_criar(ctx["office_id"], forn or {"forn_id": p["forn_id"], "nome": p["fornecedor"]}, p, date(a, m, min(v.day, 28)).isoformat(), ctx["user_id"]))["vencimento"]
@@ -34656,14 +34662,101 @@ async def resumo_semanal_salvar(b: ResumoSemanalIn, ctx=Depends(office_ctx)):
     return {"ok": True}
 
 
+def _mais_um_mes(iso: str) -> str:
+    a, m, d = int(iso[:4]), int(iso[5:7]), int(iso[8:10])
+    a, m = (a + 1, 1) if m == 12 else (a, m + 1)
+    return date(a, m, min(d, calendar.monthrange(a, m)[1])).isoformat()
+
+
+async def _contas_consumo(oid: str) -> list:
+    """Contas de luz, água, gás e telefone já pagas: quando vem a próxima e se a foto da nova já foi mandada."""
+    hoje = datetime.now(TZ).date()
+    grupos = {}
+    async for p in db.forn_pagamentos.find({"office_id": oid, "status": {"$ne": "cancelado"}, "$or": [{"consumo": True}, {"linha": {"$regex": "^8\\d{47}$"}}]}, {"_id": 0}).sort("vencimento", 1):
+        grupos.setdefault(p["forn_id"], []).append(p)
+    out = []
+    for fid, ps in grupos.items():
+        pagos = [p for p in ps if p["status"] == "pago"]
+        if not pagos:
+            continue
+        ult = pagos[-1]
+        prox = _mais_um_mes(ult["vencimento"])
+        lancada = next((p for p in ps if p["status"] not in ("pago", "falhou", "cancelado") and p["vencimento"] >= (date.fromisoformat(prox) - timedelta(days=12)).isoformat()), None)
+        falta = (date.fromisoformat(prox) - hoje).days
+        out.append({"forn_id": fid, "fornecedor": ult["fornecedor"], "ultima": {"vencimento": ult["vencimento"], "valor": ult["valor"], "pago_em": ult.get("pago_em")},
+                    "media": round(sum(p["valor"] for p in pagos[-3:]) / len(pagos[-3:]), 2), "proxima": prox, "dias": falta,
+                    "estado": "lancada" if lancada else "aguardando_foto" if falta <= 7 else "em_dia", "lancada": {"pag_id": lancada["pag_id"], "valor": lancada["valor"], "vencimento": lancada["vencimento"]} if lancada else None})
+    return sorted(out, key=lambda x: x["proxima"])
+
+
+@api.get("/office/fornecedores/contas-consumo")
+async def contas_consumo(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    return {"contas": await _contas_consumo(ctx["office_id"])}
+
+
+@api.get("/office/gastos")
+async def gastos(ano: int = Query(ge=2000, le=2100), ctx=Depends(office_ctx)):
+    """Quanto o escritório gasta por mês: fornecedores, contas de consumo, salários, impostos e guias, outras despesas (só o que foi pago)."""
+    _no_apoio(ctx)
+    oid = ctx["office_id"]
+    cats = ["fornecedores", "contas_consumo", "salarios", "impostos", "outras"]
+    meses = [{"mes": f"{ano}-{m:02d}", **{c: 0.0 for c in cats}} for m in range(1, 13)]
+    def somar(data: str, cat: str, v):
+        if data and data[:4] == str(ano):
+            mm = meses[int(data[5:7]) - 1]
+            mm[cat] = round(mm[cat] + float(v or 0), 2)
+    lanc_forn = set()
+    async for p in db.forn_pagamentos.find({"office_id": oid, "status": "pago", "pago_em": {"$regex": f"^{ano}"}}, {"_id": 0}):
+        somar(p["pago_em"], "contas_consumo" if p.get("consumo") or _e_consumo(p.get("linha") or "") else "fornecedores", p["valor"])
+        if p.get("lanc_id"):
+            lanc_forn.add(p["lanc_id"])
+    ini, fim = datetime(ano, 1, 1, tzinfo=TZ).astimezone(timezone.utc), datetime(ano + 1, 1, 1, tzinfo=TZ).astimezone(timezone.utc)
+    async for x in db.folha_pagamentos.find({"office_id": oid, "status": "enviado", "em": {"$gte": ini, "$lt": fim}}, {"_id": 0, "valor": 1, "em": 1}):
+        somar(_aware(x["em"]).astimezone(TZ).date().isoformat(), "salarios", x["valor"])
+    imp = re.compile(r"(?i:impost|tribut|guia de|guias)|\b(?:DAS|DARF|FGTS|INSS|ISS|GPS|DCTFWeb)\b")
+    async for l in db.gestao_lanc.find({"office_id": oid, "tipo": "pagar", "removido_em": None, "pago_em": {"$regex": f"^{ano}"}}, {"_id": 0}):
+        if l["lanc_id"] in lanc_forn:
+            continue  # já contado pelo pagamento ao fornecedor
+        cat = str(l.get("categoria") or "")
+        if cat in ("fornecedores", "contas_consumo"):  # baixado direto no Financeiro
+            somar(l["pago_em"], cat, l["valor"])
+            continue
+        somar(l["pago_em"], "salarios" if re.search(r"sal[aá]rio|folha de pagamento|pr[oó].?labore", cat + " " + l.get("descricao", ""), re.I)
+              else "impostos" if imp.search(cat + " " + l.get("descricao", "")) else "contas_consumo" if re.search(r"luz|energia|agua|água|telefone|internet|gás|gas\b", cat + " " + l.get("descricao", ""), re.I)
+              else "outras", l["valor"])
+    tot = {c: round(sum(m[c] for m in meses), 2) for c in cats}
+    hoje = datetime.now(TZ).date()
+    nm = hoje.month if ano == hoje.year else 12
+    return {"ano": ano, "meses": meses, "totais": tot, "total": round(sum(tot.values()), 2), "media_mensal": round(sum(tot.values()) / max(1, nm), 2)}
+
+
 async def _forn_avisos():
-    """No dia do vencimento, avisa o dono que há pagamento de fornecedor para confirmar."""
+    """No dia do vencimento, avisa o dono que há pagamento de fornecedor para confirmar; e pede a foto da conta de consumo nova."""
     hoje = datetime.now(TZ).date().isoformat()
+    await _consumo_lembretes()
     async for p in db.forn_pagamentos.find({"status": "pendente", "vencimento": {"$lte": hoje}, "avisado": False}, {"_id": 0}).limit(500):
         await db.forn_pagamentos.update_one({"pag_id": p["pag_id"]}, {"$set": {"avisado": True}})
         for u in await _baas_donos(p["office_id"]):
             await _notify(u, "Pagamento de fornecedor para confirmar", f"{p['fornecedor']}: {p['descricao']} de {_brl(p['valor'])}, vence {p['vencimento'][8:10]}/{p['vencimento'][5:7]}.",
                           "billing", "/fornecedores", "Confirmar pagamento")
+
+
+async def _consumo_lembretes(so_oid: Optional[str] = None):
+    """Conta de consumo chegando: pede a foto da nova (uma vez por mês e conta)."""
+    q = {"status": "pago", "$or": [{"consumo": True}, {"linha": {"$regex": "^8\\d{47}$"}}], **({"office_id": so_oid} if so_oid else {})}
+    oids = {x["office_id"] async for x in db.forn_pagamentos.find(q, {"_id": 0, "office_id": 1}).limit(5000)}
+    for oid in oids:
+        for c in await _contas_consumo(oid):
+            if c["estado"] != "aguardando_foto":
+                continue
+            try:
+                await db.cobranca_avisos.insert_one({"key": f"{oid}:consumo:{c['forn_id']}:{c['proxima'][:7]}", "office_id": oid, "etapa": "consumo", "at": now_utc()})
+            except DuplicateKeyError:
+                continue
+            for u in await _baas_donos(oid):
+                await _notify(u, f"Conta de {c['fornecedor']} chegando", f"A última foi {_brl(c['ultima']['valor'])}. A nova vence por volta de {c['proxima'][8:10]}/{c['proxima'][5:7]}: mande só a foto e eu preencho.",
+                              "billing", "/fornecedores", "Mandar a foto")
 
 
 @app.on_event("startup")

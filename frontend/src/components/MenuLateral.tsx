@@ -35,7 +35,8 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
     { id: "profile", rotulo: "Conta", icone: "account-outline", testID: "menu-profile" },
     ...(cliente ? [] : [{ id: "/adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "menu-adicionais", destaque: true }]),
     ...(cliente ? [] : [{ id: "/fornecedores", rotulo: "Fornecedores", icone: "truck-outline", testID: "menu-fornecedores" }, { id: "/agenda-pagamentos", rotulo: "Agenda de pagamentos", icone: "calendar-clock", testID: "menu-agenda-pagamentos" },
-      { id: "/conferencia-nf", rotulo: "Conferência com nota", icone: "file-compare", testID: "menu-conferencia-nf" }, { id: "/painel-vendas", rotulo: "Vendas e notas", icone: "chart-timeline-variant", testID: "menu-painel-vendas" }]),
+      { id: "/conferencia-nf", rotulo: "Conferência com nota", icone: "file-compare", testID: "menu-conferencia-nf" }, { id: "/painel-vendas", rotulo: "Vendas e notas", icone: "chart-timeline-variant", testID: "menu-painel-vendas" },
+      { id: "/gastos", rotulo: "Gastos por categoria", icone: "chart-donut", testID: "menu-gastos" }]),
     // dez/2026: serviços da equipe (painel de gestão) no menu lateral, só para quem é da equipe
     ...(admin ? [
       { id: "/admin?tab=resumo", rotulo: "Equipe: Resumo", icone: "view-dashboard-outline", testID: "menu-adm-resumo" },

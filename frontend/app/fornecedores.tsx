@@ -5,6 +5,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
+import { ContasConsumo } from "@/src/components/office/ContasConsumo";
 import * as DocumentPicker from "expo-document-picker";
 import { msgErro } from "@/src/utils/erro";
 
@@ -129,6 +130,7 @@ export default function Fornecedores() {
               </View>
             ))}
           </View> : null}
+          <ContasConsumo onFoto={lancarPelaNota} versao={d.pagamentos?.length + (d.pagos?.length || 0) * 1000} />
           <Pressable testID="forn-lancar-nota" disabled={busy} onPress={lancarPelaNota} style={[s.bt, { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.brandPrimary }]} accessibilityRole="button"><Text style={[s.btT, { color: colors.brandPrimary }]}>Lançar pela nota (PDF, XML ou foto)</Text></Pressable>
           <Pressable testID="forn-novo" onPress={() => { setMsg(null); setForm({ pix_tipo: "CPF" }); }} style={s.bt} accessibilityRole="button"><Text style={s.btT}>+ Cadastrar fornecedor</Text></Pressable>
           {d.fornecedores.map((f: any) => (

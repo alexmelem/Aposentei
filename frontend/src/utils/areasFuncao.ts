@@ -2,7 +2,7 @@
 export const AREA_DA_ABA: Record<string, string> = { "Serviços": "servicos", Pecas: "servicos", Tempo: "servicos", "Vínculos": "servicos", Acompanhamento: "servicos", Agenda: "agenda", CRM: "crm",
   WhatsApp: "whatsapp", "Gestão": "financeiro", Fiscal: "fiscal", Relatorios: "relatorios", Publicacoes: "publicacoes" };
 // telas soltas do menu lateral -> serviço (o Apoio nunca usa as de dinheiro)
-export const AREA_DA_ROTA: Record<string, string> = { "/fornecedores": "fornecedores", "/agenda-pagamentos": "financeiro", "/conferencia-nf": "financeiro", "/painel-vendas": "fiscal" };
+export const AREA_DA_ROTA: Record<string, string> = { "/fornecedores": "fornecedores", "/agenda-pagamentos": "financeiro", "/conferencia-nf": "financeiro", "/painel-vendas": "fiscal", "/gastos": "financeiro" };
 export const SO_SEM_APOIO = ["financeiro", "fiscal", "relatorios", "folha", "fornecedores"];
 
 /** Pode usar? `areas` null = perfil pronto (tudo do papel). */
