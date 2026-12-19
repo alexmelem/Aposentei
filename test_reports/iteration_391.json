@@ -1,0 +1,50 @@
+{
+  "summary": "Iter391: admin team panel (Resumo, Painel de Taxas, Escritórios ficha) and Conta Digital payment reminders. Backend: 16 of 18 pytest checks passed, plus 15 of 15 in-process reminder checks. Two real bugs. (1) CRITICAL: POST /api/admin/escritorios/{oid}/creditos always returns 500. It calls KeyError 'avulso' in cobranca.PRIORIDADE, so the 'Dar créditos' button in the ficha always shows 'Não foi possível concluir agora.'. (2) Suspending an office blocks the team with 403, but the response body is 'acesso_recusado', never ES-01. _vinculos_ativos already filters active:True, so the ES-01 branch in office_ctx is never reached. Data bugs in the Resumo KPIs: creditos_vendidos_mes counts tipo 'avulso', but real credit packs are tipo 'pacote', so it currently shows 700 from leftover TEST seeds. The TEST-exclusion regex is applied to office_id, which does not contain TEST, so 'Espaços' shows 53 when 48 of them are TEST offices. Taxas includes TEST offices. Reminders: Pix, boleto (linha+pdf), sem_whatsapp (client without phone and office without WA), falhou, AWAITING_RISK_ANALYSIS, no resend, and skipping paid / no client_id / due in 2 days all work. Frontend at 390px: opens on Resumo, all 6 KPIs render and navigate (escritorios -> EscritoriosPanel, creditos -> Créditos tab in Financeiro, taxa -> /admin/conta-digital). Groups render. Search finds the seeded office. Ficha opens. Suspend/reactivate toggles the label. Voltar works. Configurações > Ajustes > Conta Digital shows the total, 12 month bars and the per-office list. All seeded data was cleaned. The platform fee was untouched (2.0). No real WhatsApp messages or Asaas charges were sent or created.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/admin/escritorios/{oid}/creditos", "issue": "Always 500: server.py:32159 calls _cob.conceder(db, oid, 'avulso', ...), but cobranca.PRIORIDADE (cobranca.py:282) only has plano/boas_vindas/pacote -> KeyError: 'avulso' (seen in backend.err.log). No credit is granted.", "priority": "CRITICAL"},
+      {"endpoint": "office_ctx (ES-01 suspended office)", "issue": "A suspended office returns 403 {detail:'acesso_recusado'} instead of ES-01. _vinculos_ativos (server.py:11031) filters offices with active:True, so the office is never in vins and the ES-01 branch (server.py:11060) is dead code. Side effects: the platform_admin bypass for suspended offices is unreachable, and a member of several offices is silently switched to another one. Blocking itself works (403 on /office/conta-digital).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/admin/resumo", "issue": "creditos_vendidos_mes / creditos_receita_mes match credit_grants tipo:'avulso', but real pack purchases are tipo:'pacote' (cobranca.py:618/626). The KPI currently shows 700, which comes from 4 old TEST seed grants (TEST_it156/161/158) with R$0. Real sales are never counted. If the fix for courtesy uses 'pacote', exclude courtesy grants (origem ^cortesia_admin or valor_pago 0) from 'vendidos'."},
+      {"endpoint": "GET /api/admin/resumo", "issue": "The TEST exclusion uses office_id $not /TEST/, but API-created offices have ids like of_xxxx and only the NAME starts with TEST. Result: escritorios=53 (48 are TEST-named) and escritorios_novos_mes=53. taxa_conta_digital_mes (via admin_baas_taxas) does not exclude TEST at all, so seeded TEST charges showed up as R$30."},
+      {"endpoint": "_baas_lembretes", "issue": "It only checks hour>=9, so a charge created e.g. at 22h–23h that is due tomorrow gets a WhatsApp reminder at night. Consider a 9h–20h window. Status 'falhou' is never retried because lembrete_em is already set. If _wa_mandar raises, the loop aborts and that charge is left with lembrete_em set and no status."},
+      {"endpoint": "GET /api/admin/baas/taxas", "issue": "The fee is computed as valor*taxa_pct/100 on the gross amount. The Asaas split percentualValue applies to netValue (after Asaas fees), so the panel overstates what the platform actually received. The webhook also overwrites pago_em on every paid-status event (CONFIRMED then RECEIVED), which can move a payment to another month at month boundaries."},
+      {"endpoint": "ES-01 code", "issue": "The code ES-01 is reused with a different meaning at server.py:26601 ('Esta função fica disponível para contabilidade e empresa')."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EscritoriosPanel Ficha – Dar créditos", "issue": "Always shows 'Não foi possível concluir agora.' and the balance is unchanged (backend 500 KeyError 'avulso').", "testID": "admin-ficha-dar", "priority": "HIGH"},
+      {"component": "EscritoriosPanel Ficha – Suspender", "issue": "Suspends the whole office with one tap and no confirmation dialog. The suspension reason reuses the cortesia 'motivo' input (or 'pela equipe').", "testID": "admin-ficha-suspender", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Resumo KPIs", "issue": "The 'Créditos avulsos vendidos' KPI shows 700 while the Créditos tab shows 'Créditos vendidos 4' (wrong grant tipo). 'Espaços 53 / 53 novos no mês' is polluted by TEST offices.", "affected_testIDs": ["admin-kpi-creditos", "admin-kpi-escritorios"]}
+    ],
+    "design_issues": [
+      {"screen": "/admin Resumo", "issues": ["The 'Com pagamento atrasado' KPI shows 0 ('ninguém em atraso') while the red banner right above says '5 cliente(s) com pagamento em atraso'. These are different universes (office subscriptions vs B2C clients), which is confusing. Label the KPI 'Espaços com assinatura atrasada' or unify.", "Header title is truncated ('Painel da equ…') at 390px.", "The delinquency banner is repeated on every tab, including the ficha, and takes about 70px."]},
+      {"screen": "Ficha", "issues": ["The team role shows the raw value 'proprietario' (no accent or friendly label).", "The 'Ativo/Suspenso' badge is only 12px text."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter391_admin_painel.py", "/app/backend/tests/inproc_iter391_lembrete.py", "/app/backend/tests/ui_seed_iter391.py", "/app/test_reports/pytest/pytest_iter391.xml"],
+  "action_items": [
+    "Fix admin_escritorio_creditos: use a valid grant tipo ('pacote', as for paid packs, with expira_em 365d) or add a 'cortesia' tipo to cobranca.PRIORIDADE and include it in the saldo/consumption logic. Then retest that admin-ficha-dar increases admin-ficha-saldo.",
+    "Make ES-01 reachable: in office_ctx, detect members of offices with active:False (e.g. let _vinculos_ativos return inactive offices and check off.active), so suspended members get {codigo:'ES-01'} and the admin bypass works.",
+    "admin_resumo: count real sold credits (tipo 'pacote', valor_pago>0, excluding courtesy). Exclude TEST offices by name (^TEST) instead of the office_id regex, and apply the same exclusion to taxa_conta_digital_mes.",
+    "Add a confirmation (Alert / window.confirm) before Suspender o espaço, with a dedicated reason field.",
+    "Optional: limit WhatsApp reminders to business hours (9h–20h) and retry 'falhou' once."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 32,742 lines; the new admin/BaaS code should live in its own module.",
+    "The fee panel uses gross valor * taxa_pct; the Asaas split percentual is applied to netValue.",
+    "_baas_lembretes processes reminders globally with find_one_and_update. It is safe against double sends, but in-process tests must scope the query (inproc_iter391_lembrete.py wraps the collection) so real production charges are not marked as reminded."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter391_admin_painel.py (new)", "/app/backend/tests/inproc_iter391_lembrete.py (new)", "/app/backend/tests/ui_seed_iter391.py (new)"],
+  "success_rate": {"backend": "94% (31/33 checks: pytest 16/18, lembrete 15/15)", "frontend": "90% (all navigation/render flows pass; Dar créditos fails)"},
+  "seed_data_creation": "TEST office via ui_setup_iter387_modelos.py (renamed temporarily to 'Escritório QA i391'), TEST baas_transacoes pay_TEST_* and of_TEST_lb* offices/clients. All removed and verified (0 left). The platform fee is unchanged at 2.0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin web login: /admin-login, then the profile chooser 'Equipe de Suporte Administrativo' must be tapped. localStorage token injection did not work. Run: python ui_setup_iter387_modelos.py setup && python ui_seed_iter391.py setup; afterwards clean in reverse order. pytest: pytest -n 0 tests/test_iter391_admin_painel.py (needs /tmp/iter387.json). Lembrete: python tests/inproc_iter391_lembrete.py (only after 9h SP; scoped to its own TEST offices, never sends real WA).",
+  "rca_of_issue": "Cortesia 500: conceder() looks up PRIORIDADE[tipo]; 'avulso' is not a key. ES-01: office suspension sets offices.active=false, and _vinculos_ativos queries active:True first, so office_ctx goes down the 'no vínculo' path -> RECUSA_ESPACO."
+}

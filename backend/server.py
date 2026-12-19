@@ -6638,6 +6638,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _prazos_auto_avisar()
             with suppress(Exception):
+                await _baas_lembretes()
+            with suppress(Exception):
                 await _caepi_atualizar()
             with suppress(Exception):
                 await _estornos_varrer()
@@ -11055,6 +11057,8 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
                 await _gravar_espaco_ativo(req, user, par[0]["office_id"])
         m, off = par
         plataforma_admin = "admin" in (user.get("role"), user.get("real_role"))
+        if off.get("suspenso") and not plataforma_admin:  # suspenso pela equipe da plataforma
+            raise HTTPException(status_code=403, detail={"codigo": "ES-09", "texto": "Este espaço está suspenso. Fale com o suporte do Aposentei!."})
         if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin:  # passo 6
             raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
         ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin,
@@ -30468,7 +30472,8 @@ def _wa_fone(p: str) -> str:
 
 
 import core.zap as _zap
-import core.wabot as _bot  # noqa: E402  dez/2026: WhatsApp por QR code no servidor próprio (substitui a Z-API)
+import core.wabot as _bot
+import core.nomes as _nomes  # noqa: E402  dez/2026: WhatsApp por QR code no servidor próprio (substitui a Z-API)
 
 
 def _wa_creds(o: dict) -> Optional[str]:
@@ -31979,6 +31984,38 @@ class BaasAbrirIn(BaseModel):
     aceite: bool = False
 
 
+async def _baas_lembretes():
+    """A partir das 9h: lembra pelo WhatsApp do escritório as cobranças da Conta Digital que vencem amanhã (Pix, boleto ou link)."""
+    agora = datetime.now(TZ)
+    if not 9 <= agora.hour < 20:  # só em horário comercial; cobrança criada à noite recebe o lembrete na manhã seguinte se ainda vencer amanhã
+        return
+    amanha = (agora.date() + timedelta(days=1)).isoformat()
+    for _ in range(200):
+        t = await db.baas_transacoes.find_one_and_update(
+            {"tipo": "COBRANCA", "status": {"$in": ["PENDING", "AWAITING_RISK_ANALYSIS"]}, "vencimento": amanha, "client_id": {"$ne": None}, "lembrete_em": None},
+            {"$set": {"lembrete_em": now_utc()}}, projection={"_id": 0})
+        if not t:
+            return
+        o = await db.offices.find_one({"office_id": t["office_id"]}, {"_id": 0}) or {}
+        cli = await db.office_clients.find_one({"office_id": t["office_id"], "client_id": t["client_id"]}, {"_id": 0, "name": 1, "whatsapp": 1, "phone": 1, "contact": 1}) or {}
+        fone = _wa_fone(cli.get("whatsapp") or cli.get("phone") or cli.get("contact") or "")
+        if not fone or not _wa_creds(o):
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"lembrete_status": "sem_whatsapp"}})
+            continue
+        nome = (cli.get("name") or "").split(" ")[0]
+        venc = f"{amanha[8:10]}/{amanha[5:7]}"
+        txt = f"Olá{', ' + nome if nome else ''}! Lembrete do {o.get('name') or 'escritório'}: {t.get('descricao') or 'a cobrança'} de {_brl(t['valor'])} vence amanhã ({venc})."
+        if t.get("copia_cola"):
+            txt += f"\n\nPix copia e cola:\n{t['copia_cola']}"
+        elif t.get("linha"):
+            txt += f"\n\nLinha digitável do boleto:\n{t['linha']}" + (f"\nPDF: {t['pdf']}" if t.get("pdf") else "")
+        if t.get("link"):
+            txt += f"\n\nPara pagar pelo link: {t['link']}"
+        txt += "\n\nSe já pagou, desconsidere."
+        ok = await _wa_mandar(t["office_id"], fone, txt, t["client_id"], "lembrete_pagamento")
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"lembrete_status": "enviado" if ok else "falhou"}})
+
+
 class BaasTaxaIn(BaseModel):
     taxa_pct: float = Field(ge=0, le=20)
 
@@ -31994,6 +32031,156 @@ async def admin_baas_taxa(b: BaasTaxaIn, admin=Depends(require_admin)):
     """Percentual da plataforma (split) em cada cobrança nova da Conta Digital; as já emitidas não mudam."""
     await db.app_settings.update_one({"key": "baas"}, {"$set": {"taxa_pct": round(b.taxa_pct, 2), "taxa_por": admin["user_id"], "taxa_em": now_utc()}}, upsert=True)
     return await admin_baas(admin)
+
+
+def _mes_ini(n_atras: int = 0) -> datetime:
+    t = datetime.now(TZ)
+    y, m = t.year, t.month - n_atras
+    while m < 1:
+        y, m = y - 1, m + 12
+    return datetime(y, m, 1, tzinfo=TZ).astimezone(timezone.utc)
+
+
+async def _ids_teste() -> list:
+    return [o["office_id"] async for o in db.offices.find({"name": {"$regex": "^TEST"}}, {"_id": 0, "office_id": 1})]
+
+
+@api.get("/admin/baas/taxas")
+async def admin_baas_taxas(meses: int = 12, admin=Depends(require_admin)):
+    """Quanto a plataforma recebeu de taxa (split) da Conta Digital, por mês e por escritório (cobranças pagas)."""
+    meses = max(1, min(meses, 36))
+    ini = _mes_ini(meses - 1)
+    rows = await db.baas_transacoes.find({"tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "$or": [{"pago_em": {"$gte": ini}}, {"pago_em": None, "atualizado_em": {"$gte": ini}}]},
+                                         {"_id": 0, "office_id": 1, "valor": 1, "valor_liquido": 1, "taxa_pct": 1, "pago_em": 1, "atualizado_em": 1}).to_list(50000)
+    teste = set(await _ids_teste())
+    rows = [r for r in rows if r["office_id"] not in teste]
+    por_mes, por_of = {}, {}
+    for r in rows:
+        dt = _aware(r.get("pago_em") or r.get("atualizado_em")).astimezone(TZ)
+        k = f"{dt.year}-{dt.month:02d}"
+        taxa = round(float(r.get("valor_liquido") or r["valor"]) * float(r.get("taxa_pct") or 0) / 100, 2)  # o Asaas aplica o split sobre o valor líquido
+        m = por_mes.setdefault(k, {"mes": k, "cobrancas": 0, "recebido": 0.0, "taxa": 0.0})
+        o = por_of.setdefault(r["office_id"], {"office_id": r["office_id"], "cobrancas": 0, "recebido": 0.0, "taxa": 0.0})
+        for x in (m, o):
+            x["cobrancas"] += 1
+            x["recebido"] = round(x["recebido"] + float(r["valor"]), 2)
+            x["taxa"] = round(x["taxa"] + taxa, 2)
+    nomes = {o["office_id"]: o.get("name") or o["office_id"] async for o in db.offices.find({"office_id": {"$in": list(por_of)}}, {"_id": 0, "office_id": 1, "name": 1})}
+    lista_m = []
+    for i in range(meses - 1, -1, -1):
+        d = _mes_ini(i).astimezone(TZ)
+        k = f"{d.year}-{d.month:02d}"
+        lista_m.append(por_mes.get(k, {"mes": k, "cobrancas": 0, "recebido": 0.0, "taxa": 0.0}))
+    escr = sorted(({**v, "nome": nomes.get(k, k)} for k, v in por_of.items()), key=lambda x: -x["taxa"])
+    return {"taxa_atual": await _baas_taxa(), "meses": lista_m, "escritorios": escr, "total_taxa": round(sum(x["taxa"] for x in lista_m), 2)}
+
+
+@api.get("/admin/resumo")
+async def admin_resumo(admin=Depends(require_admin)):
+    """Resumo do negócio na abertura do painel: receita, assinantes, inadimplência, créditos e Conta Digital."""
+    ini, ant = _mes_ini(0), _mes_ini(1)
+    real = {"$nin": await _ids_teste()}
+    async def receita(a, b):
+        r = await db.billing_orders.aggregate([{"$match": {"status": "pago", "paid_at": {"$gte": a, "$lt": b}, "office_id": real}},
+                                               {"$group": {"_id": None, "t": {"$sum": "$total"}, "n": {"$sum": 1}}}]).to_list(1)
+        return (round(r[0]["t"], 2), r[0]["n"]) if r else (0.0, 0)
+    rec, n_ped = await receita(ini, now_utc() + timedelta(days=1))
+    rec_ant, _ = await receita(ant, ini)
+    subs = await db.subscriptions.find({"status": "ativa", "cancelada_em": None, "office_id": real}, {"_id": 0, "plano": 1, "pago_ate": 1, "teste_24h": 1}).to_list(20000)
+    hoje = now_utc()
+    atrasadas = sum(1 for x in subs if x.get("pago_ate") and _aware(x["pago_ate"]) < hoje)
+    por_plano = {}
+    for x in subs:
+        por_plano[x.get("plano") or "—"] = por_plano.get(x.get("plano") or "—", 0) + 1
+    vend = await db.credit_grants.aggregate([{"$match": {"tipo": "pacote", "valor_pago": {"$gt": 0}, "at": {"$gte": ini}, "office_id": real}},
+                                             {"$group": {"_id": None, "c": {"$sum": "$concedido"}, "v": {"$sum": "$valor_pago"}}}]).to_list(1)
+    usados = await db.consumos.aggregate([{"$match": {"status": "debitado", "at": {"$gte": ini}, "office_id": real}},
+                                          {"$group": {"_id": None, "c": {"$sum": "$creditos"}}}]).to_list(1)
+    taxas = await admin_baas_taxas(1, admin)
+    novos = await db.offices.count_documents({"created_at": {"$gte": ini}, "office_id": real})
+    return {"receita_mes": rec, "receita_mes_anterior": rec_ant, "pedidos_pagos_mes": n_ped, "assinantes": len(subs), "por_plano": por_plano,
+            "inadimplentes": atrasadas, "creditos_vendidos_mes": (vend[0]["c"] if vend else 0), "creditos_receita_mes": round(vend[0]["v"], 2) if vend else 0.0,
+            "creditos_usados_mes": (usados[0]["c"] if usados else 0), "taxa_conta_digital_mes": taxas["total_taxa"],
+            "contas_digitais": await db.baas_contas.count_documents({"enc": {"$ne": None}}), "escritorios_novos_mes": novos,
+            "escritorios": await db.offices.count_documents({"office_id": real})}
+
+
+KIND_NOME = {"escritorio": "Advocacia", "contabil": "Contabilidade", "empresa": "Empresa"}
+
+
+@api.get("/admin/escritorios")
+async def admin_escritorios(q: str = "", teste: bool = False, admin=Depends(require_admin)):
+    f = {} if teste else {"name": {"$not": {"$regex": "^TEST"}}}
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        donos = [m["office_id"] async for m in db.office_members.find({"email": rx}, {"_id": 0, "office_id": 1}).limit(200)]
+        f = {"$and": [f, {"$or": [{"name": rx}, {"office_id": {"$in": donos}}]}]}
+    offs = await db.offices.find(f, {"_id": 0, "office_id": 1, "name": 1, "kind": 1, "suspenso": 1, "created_at": 1}).sort("created_at", DESCENDING).limit(100).to_list(100)
+    ids = [o["office_id"] for o in offs]
+    subs = {x["office_id"]: x async for x in db.subscriptions.find({"office_id": {"$in": ids}}, {"_id": 0, "office_id": 1, "plano": 1, "status": 1, "pago_ate": 1})}
+    out = []
+    for o in offs:
+        sb = subs.get(o["office_id"]) or {}
+        out.append({"office_id": o["office_id"], "nome": o.get("name") or "—", "perfil": KIND_NOME.get(o.get("kind"), o.get("kind") or "—"), "ativo": not o.get("suspenso"),
+                    "plano": sb.get("plano"), "assinatura": sb.get("status"), "pago_ate": _aware(sb["pago_ate"]).isoformat() if sb.get("pago_ate") else None,
+                    "criado_em": _aware(o["created_at"]).isoformat() if o.get("created_at") else None})
+    return out
+
+
+@api.get("/admin/escritorios/{oid}")
+async def admin_escritorio(oid: str, admin=Depends(require_admin)):
+    """Ficha do escritório: plano, créditos, uso dos últimos 30 dias, equipe, pagamentos e Conta Digital."""
+    o = await db.offices.find_one({"office_id": oid}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    sb = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0}) or {}
+    membros = await db.office_members.find({"office_id": oid}, {"_id": 0, "user_id": 1, "email": 1, "role": 1, "status": 1}).to_list(200)
+    nomes = {u["user_id"]: u.get("name") async for u in db.users.find({"user_id": {"$in": [m["user_id"] for m in membros]}}, {"_id": 0, "user_id": 1, "name": 1})}
+    sal = await _cob.saldo(db, oid)
+    uso = await db.consumos.aggregate([{"$match": {"office_id": oid, "status": "debitado", "at": {"$gte": now_utc() - timedelta(days=30)}}},
+                                       {"$group": {"_id": "$servico", "c": {"$sum": "$creditos"}, "n": {"$sum": 1}}}, {"$sort": {"c": -1}}]).to_list(30)
+    peds = await db.billing_orders.find({"office_id": oid}, {"_id": 0, "order_id": 1, "total": 1, "status": 1, "created_at": 1, "paid_at": 1}).sort("created_at", DESCENDING).limit(15).to_list(15)
+    bc = await db.baas_contas.find_one({"office_id": oid}, {"_id": 0, "status": 1, "nome": 1, "aberta_em": 1}) or None
+    iso = lambda v: _aware(v).isoformat() if isinstance(v, datetime) else v  # noqa: E731
+    return {"office_id": oid, "nome": o.get("name"), "perfil": KIND_NOME.get(o.get("kind"), o.get("kind")), "ativo": not o.get("suspenso"), "suspenso_motivo": o.get("suspenso_motivo"), "criado_em": iso(o.get("created_at")),
+            "assinatura": {k: iso(sb.get(k)) for k in ("plano", "status", "periodicidade", "pago_ate", "marca_propria", "ciclo_inicio")} if sb else None,
+            "equipe": [{**m, "nome": nomes.get(m["user_id"]) or ""} for m in membros],
+            "creditos": {"saldo": sal["total"], "por_tipo": sal["por_tipo"], "vence_em_7_dias": sal["vence_em_7_dias"],
+                         "vencimentos": [{"quantidade": v["quantidade"], "vence_em": iso(v["vence_em"])} for v in sal["vencimentos"][:10]]},
+            "uso_30_dias": [{"servico": _nomes.texto(o.get("kind") or "escritorio", u["_id"])[0] if _nomes.texto(o.get("kind") or "escritorio", u["_id"]) else u["_id"], "creditos": u["c"], "vezes": u["n"]} for u in uso],
+            "pagamentos": [{**{k: iso(v) for k, v in p.items()}} for p in peds],
+            "conta_digital": {k: iso(v) for k, v in bc.items()} if bc else None,
+            "whatsapp": bool((o.get("wa") or {})), "crm_teste_ate": iso(o.get("crm_teste_ate"))}
+
+
+class AdmCreditoIn(BaseModel):
+    quantidade: int = Field(ge=1, le=10000)
+    motivo: str = Field(min_length=3, max_length=200)
+
+
+@api.post("/admin/escritorios/{oid}/creditos")
+async def admin_escritorio_creditos(oid: str, b: AdmCreditoIn, admin=Depends(require_admin)):
+    """Cortesia da equipe: créditos avulsos de 12 meses, com o motivo registrado."""
+    if not await db.offices.find_one({"office_id": oid}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    g = await _cob.conceder(db, oid, "pacote", b.quantidade, 0.0, f"cortesia_admin:{uuid.uuid4().hex[:10]}", expira_em=now_utc() + timedelta(days=365))
+    await db.credit_grants.update_one({"grant_id": g["grant_id"]}, {"$set": {"motivo": b.motivo.strip(), "por_admin": admin["user_id"]}})
+    return await admin_escritorio(oid, admin)
+
+
+class AdmAtivoIn(BaseModel):
+    ativo: bool
+    motivo: str = Field("", max_length=200)
+
+
+@api.post("/admin/escritorios/{oid}/ativo")
+async def admin_escritorio_ativo(oid: str, b: AdmAtivoIn, admin=Depends(require_admin)):
+    """Suspende ou reativa o espaço (a equipe deixa de entrar enquanto estiver suspenso)."""
+    r = await db.offices.update_one({"office_id": oid}, {"$set": {"suspenso": not b.ativo, "suspenso_motivo": None if b.ativo else b.motivo.strip(), "suspenso_por": None if b.ativo else admin["user_id"],
+                                                                 "suspenso_em": None if b.ativo else now_utc()}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return await admin_escritorio(oid, admin)
 
 
 @api.get("/office/conta-digital")
@@ -32136,7 +32323,9 @@ async def _baas_cobranca(b: BaasCobrancaIn, ctx: dict, lanc_id: Optional[str]) -
             extra["boleto"] = {"linha": (await _baas("GET", f"/payments/{pg['id']}/identificationField", k)).get("identificationField"), "pdf": pg.get("bankSlipUrl")}
     await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "COBRANCA", "asaas_id": pg["id"], "forma": b.forma, "valor": round(b.valor, 2),
                                          "status": pg.get("status"), "descricao": b.descricao.strip(), "contraparte": b.nome.strip(), "vencimento": b.vencimento.isoformat(),
-                                         "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, "client_id": b.client_id, "lanc_id": lanc_id, "por": ctx["user_id"], "em": now_utc()})
+                                         "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, "client_id": b.client_id, "lanc_id": lanc_id, "por": ctx["user_id"], "em": now_utc(),
+                                         "copia_cola": (extra.get("pix") or {}).get("copia_cola"), "linha": (extra.get("boleto") or {}).get("linha"), "pdf": (extra.get("boleto") or {}).get("pdf"),
+                                         "lembrete_em": None})
     out = {"id": pg["id"], "status": pg.get("status"), "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, **extra}
     if lanc_id:
         await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": lanc_id}, {"$set": {"cobranca": {
@@ -32263,7 +32452,8 @@ async def baas_webhook(req: Request):
         return {"received": True, "duplicate": True}
     pay, tr, acc = p.get("payment") or {}, p.get("transfer") or {}, p.get("accountStatus") or {}
     if pay.get("id"):
-        t = await db.baas_transacoes.find_one_and_update({"asaas_id": pay["id"]}, {"$set": {"status": pay.get("status"), "atualizado_em": now_utc()}}, projection={"_id": 0})
+        st_t = {"status": pay.get("status"), "atualizado_em": now_utc(), **({"pago_em": now_utc(), "valor_liquido": pay.get("netValue")} if pay.get("status") in PAGO_ASAAS else {})}
+        t = await db.baas_transacoes.find_one_and_update({"asaas_id": pay["id"]}, {"$set": st_t}, projection={"_id": 0})
         if t and t.get("lanc_id"):  # só a cobrança atual da conta: aviso atrasado de uma cobrança substituída não mexe na nova
             alvo = {"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": pay["id"]}
             if pay.get("status") in PAGO_ASAAS:  # pago: baixa a conta a receber do Financeiro na data do pagamento

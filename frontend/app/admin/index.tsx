@@ -21,6 +21,8 @@ import { IntegrationHealth } from "@/src/components/admin/IntegrationHealth";
 import { AcbrCreditos } from "@/src/components/admin/AcbrCreditos";
 import { IaSaldoCard } from "@/src/components/admin/IaSaldoCard";
 import { waDigits } from "@/src/utils/whatsapp";
+import { ResumoNegocio } from "@/src/components/admin/ResumoNegocio";
+import { EscritoriosPanel } from "@/src/components/admin/EscritoriosPanel";
 
 const money = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const CFILTERS = [
@@ -28,8 +30,10 @@ const CFILTERS = [
   { k: "em_preparacao", l: "Preparando" }, { k: "protocolado", l: "Protocolado" }, { k: "em_analise", l: "Em análise" }, { k: "exigencia", l: "Exigência" }, { k: "pericia_agendada", l: "Perícia" }, { k: "avaliacao_social_agendada", l: "Avaliação social" },
   { k: "deferido", l: "Aprovado" }, { k: "indeferido", l: "Negado" }, { k: "recurso", l: "Recurso" }, { k: "judicial", l: "Na Justiça" }, { k: "rescindido", l: "Rescindido" },
 ];
-type Tab = "tarefas" | "campanhas" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "suporte" | "creditos" | "estudio" | "ajustes" | "usuarios";
+type Tab = "resumo" | "escritorios" | "tarefas" | "campanhas" | "clientes" | "cnis" | "ppp" | "assinaturas" | "depoimentos" | "financeiro" | "cupons" | "duvidas" | "suporte" | "creditos" | "estudio" | "ajustes" | "usuarios";
 const TABS: { key: Tab; label: string; icon: any }[] = [
+  { key: "resumo", label: "Resumo", icon: "view-dashboard-outline" },
+  { key: "escritorios", label: "Espaços (ficha)", icon: "office-building" },
   { key: "tarefas", label: "Tarefas pendentes", icon: "clipboard-check-multiple" },
   { key: "duvidas", label: "Dúvidas sobre o app", icon: "chat-question" },
   { key: "suporte", label: "Pedidos de suporte", icon: "email-alert-outline" },
@@ -47,12 +51,14 @@ const TABS: { key: Tab; label: string; icon: any }[] = [
   { key: "ajustes", label: "Ajustes do app", icon: "cog" },
 ];
 // Abas agrupadas: menos botões no topo; cada grupo mostra suas sub-abas.
+// dez/2026: menu por assunto — Resumo, Atendimento, Clientes, Serviços, Financeiro e Configurações
 const GROUPS: { key: string; label: string; icon: any; tabs: Tab[] }[] = [
-  { key: "tarefas", label: "Tarefas", icon: "clipboard-check-multiple", tabs: ["tarefas", "suporte", "duvidas", "creditos"] },
-  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["usuarios", "clientes", "assinaturas"] },
+  { key: "resumo", label: "Resumo", icon: "view-dashboard-outline", tabs: ["resumo"] },
+  { key: "tarefas", label: "Atendimento", icon: "clipboard-check-multiple", tabs: ["tarefas", "suporte", "duvidas"] },
+  { key: "clientes", label: "Clientes", icon: "account-group", tabs: ["escritorios", "usuarios", "clientes", "assinaturas"] },
   { key: "servicos", label: "Serviços", icon: "briefcase-check", tabs: ["cnis", "ppp", "depoimentos"] },
-  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "cupons", "campanhas"] },
-  { key: "mais", label: "Mais", icon: "dots-horizontal-circle", tabs: ["estudio", "ajustes"] },
+  { key: "financeiro", label: "Financeiro", icon: "cash-multiple", tabs: ["financeiro", "creditos", "cupons", "campanhas"] },
+  { key: "mais", label: "Configurações", icon: "cog-outline", tabs: ["ajustes", "estudio"] },
 ];
 const groupOf = (t: Tab) => GROUPS.find((g) => g.tabs.includes(t)) || GROUPS[0];
 
@@ -72,7 +78,7 @@ export default function AdminHome() {
   const router = useRouter();
   const { signOut, user } = useAuth();
   const { tab: tabParam } = useLocalSearchParams<{ tab?: string }>();
-  const [tab, setTab] = useState<Tab>((tabParam as Tab) || "tarefas");
+  const [tab, setTab] = useState<Tab>((tabParam as Tab) || "resumo");
   const [data, setData] = useState<any[]>([]);
   const [cfilter, setCfilter] = useState("todos");
   const [loading, setLoading] = useState(true);
@@ -233,7 +239,7 @@ export default function AdminHome() {
       <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
         <Logo size={44} showText={false} />
         <View style={{ flex: 1 }}>
-          <Text style={styles.title} numberOfLines={1}>Painel da equipe</Text>
+          <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>Painel da equipe</Text>
           <Text style={styles.hSub}>{user?.email}</Text>
         </View>
         <Pressable testID="admin-switch-profile" onPress={() => router.push("/choose-profile" as any)} style={styles.iconBtn} accessibilityLabel="Trocar perfil"><MaterialCommunityIcons name="account-switch" size={26} color={colors.onHeader} /></Pressable>
@@ -274,7 +280,11 @@ export default function AdminHome() {
         </Pressable>
       ) : null}
 
-      {tab === "financeiro" ? (
+      {tab === "resumo" ? (
+        <ResumoNegocio bottom={insets.bottom} abrir={(t) => selectTab(t as Tab)} />
+      ) : tab === "escritorios" ? (
+        <EscritoriosPanel bottom={insets.bottom} />
+      ) : tab === "financeiro" ? (
         <FinancePanel bottom={insets.bottom} />
       ) : tab === "duvidas" ? (
         <SupportChatsPanel bottom={insets.bottom} />
@@ -299,6 +309,7 @@ export default function AdminHome() {
           <AcbrCreditos />
           <IaSaldoCard />
           <Text style={styles.secao}>Assinaturas e cobrança</Text>
+          <Item testID="admin-open-conta-digital" icon="bank-outline" label="Conta Digital: taxa da plataforma e quanto foi recebido" onPress={() => router.push("/admin/conta-digital" as any)} />
           <Item testID="admin-open-canais" icon="chart-box-outline" label="Cadastros e pagamentos por canal (site, web, Android, iPhone)" onPress={() => router.push("/admin/canais" as any)} />
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />
           <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />
