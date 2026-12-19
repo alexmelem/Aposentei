@@ -79,7 +79,7 @@ export default function FolhaEmpresa() {
   const salvarFunc = () => run(async () => {
     const b = { ...novo, email: novo.email?.trim() || null, ferias_quitadas_ate: ymd(novo.ferias_quitadas_ate || ""), salario: Number(String(novo.salario).replace(/\./g, "").replace(",", ".")), dependentes: Number(novo.dependentes) || 0, cpf: novo.cpf || null, cargo: novo.cargo || null,
       admissao: /^\d{2}\/\d{2}\/\d{4}$/.test(novo.admissao) ? novo.admissao.split("/").reverse().join("-") : novo.admissao,
-      pix_chave: novo.pix_chave?.trim() || null, pix_tipo: tipoPix(novo.pix_chave || "") };
+      pix_chave: novo.pix_chave?.trim() || null, pix_tipo: tipoPix(novo.pix_chave || ""), telefone: String(novo.telefone || "").replace(/\D/g, "") || null };
     await api(`/folha/empresas/${eid}/funcionarios${novo.func_id ? `/${novo.func_id}` : ""}`, { method: novo.func_id ? "PUT" : "POST", body: JSON.stringify(b) });
     setNovo(null);
   }, "Funcionário salvo.");
@@ -173,9 +173,9 @@ export default function FolhaEmpresa() {
           {aberta ? <Text style={s.small}>Planilha: colunas nome, cpf, cargo, admissao, salario, dependentes, vt, he50, he100, faltas, noturno, outros_proventos, outros_descontos.</Text> : null}
           {novo ? (
             <View style={s.card} testID="folha-func-form">
-              {[["nome", "Nome"], ["cpf", "CPF"], ["cargo", "Cargo"], ["admissao", "Admissão (dd/mm/aaaa)"], ["salario", "Salário (R$)"], ["dependentes", "Dependentes para IR"], ["email", "E-mail (recebe o holerite)"], ["pix_chave", "Chave Pix para receber o salário (CPF, e-mail, celular ou aleatória)"], ["ferias_quitadas_ate", "Férias concedidas até o período que termina em (dd/mm/aaaa, opcional)"]].map(([k, t]) => (
+              {[["nome", "Nome"], ["cpf", "CPF"], ["cargo", "Cargo"], ["admissao", "Admissão (dd/mm/aaaa)"], ["salario", "Salário (R$)"], ["dependentes", "Dependentes para IR"], ["email", "E-mail (recebe o holerite)"], ["pix_chave", "Chave Pix para receber o salário (CPF, e-mail, celular ou aleatória)"], ["telefone", "WhatsApp com DDD (recebe o contracheque quando o salário for pago)"], ["ferias_quitadas_ate", "Férias concedidas até o período que termina em (dd/mm/aaaa, opcional)"]].map(([k, t]) => (
                 <View key={k}><Text style={s.lbl}>{t}</Text><TextInput testID={`folha-func-${k}`} value={String(novo[k] ?? "")} onChangeText={(v) => setNovo({ ...novo, [k]: v })} style={s.input}
-                  keyboardType={["salario", "dependentes", "cpf"].includes(k) ? "numeric" : k === "email" ? "email-address" : "default"} autoCapitalize={k === "email" ? "none" : "sentences"} /></View>
+                  keyboardType={["salario", "dependentes", "cpf"].includes(k) ? "numeric" : k === "email" ? "email-address" : k === "telefone" ? "phone-pad" : "default"} autoCapitalize={k === "email" ? "none" : "sentences"} /></View>
               ))}
               <Pressable testID="folha-func-vt" onPress={() => setNovo({ ...novo, vt: !novo.vt })} style={[s.chip, novo.vt && s.chipOn, { alignSelf: "flex-start", marginTop: spacing.sm }]} accessibilityRole="checkbox" accessibilityState={{ checked: !!novo.vt }}>
                 <Text style={[s.chipT, novo.vt && { color: colors.onBrandPrimary }]}>Vale-transporte (desconto de 6%)</Text>

@@ -11075,6 +11075,9 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
                "cobra_office_id": await _office_cobranca(off["office_id"], [v[0]["office_id"] for v in vins])}
         if (c := _AI_CTX.get()) is not None:
             c["office_id"] = off["office_id"]
+        if not plataforma_admin and m["role"] != "proprietario":
+            _barreira_funcao(req.url.path, (off.get("permissoes_funcao") or {}).get(m["role"]))
+        ctx["areas"] = None if m["role"] == "proprietario" else (off.get("permissoes_funcao") or {}).get(m["role"])
         if not plataforma_admin and not req.url.path.startswith("/api/office/seats"):
             await _barreira_assento(off["office_id"], user["user_id"])  # planilha v12: uso simultâneo limitado aos assentos contratados
         resultado = "ok"
@@ -11096,6 +11099,58 @@ async def _office_cobranca(office_id: str, meus: list) -> str:
 def _office_owner(ctx: dict):
     if ctx["role"] != "proprietario":
         raise HTTPException(status_code=403, detail=RECUSA_ESPACO)  # papel insuficiente: mesma recusa de espaço inexistente
+
+
+# dez/2026: serviços liberados por função. O dono marca, para cada função da equipe, as áreas que ela pode usar;
+# sem marcação a função segue o perfil pronto. Clientes e casos ficam sempre abertos (base de todos os serviços).
+AREAS_FUNCAO = {"servicos": "Serviços, peças e análises", "agenda": "Calendário", "crm": "CRM", "whatsapp": "WhatsApp", "financeiro": "Financeiro e cobranças",
+                "fiscal": "Fiscal e eSocial", "folha": "Folha de pagamento", "fornecedores": "Fornecedores", "relatorios": "Relatórios", "publicacoes": "Publicações (DJEN)"}
+_ROTA_AREA = [("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
+              ("/api/office/cobrancas", "financeiro"), ("/api/office/whatsapp", "whatsapp"), ("/api/office/crm", "crm"), ("/api/office/agenda", "agenda"),
+              ("/api/office/djen", "publicacoes"), ("/api/office/relatorios-simplificados", "relatorios"), ("/api/office/nfse", "fiscal"), ("/api/office/fiscal", "fiscal"),
+              ("/api/office/esocial", "fiscal"), ("/api/office/fgts", "fiscal"), ("/api/office/integra-contador", "fiscal"), ("/api/office/acbr", "fiscal"),
+              ("/api/office/pecas", "servicos"), ("/api/office/motores", "servicos"), ("/api/office/cumprimentos", "servicos"), ("/api/office/tempo-especial", "servicos"),
+              ("/api/office/vinculos", "servicos"), ("/api/office/ppp", "servicos"), ("/api/office/consultas", "servicos"), ("/api/office/pericia", "servicos"),
+              ("/api/office/simulacao", "servicos"), ("/api/office/prova-substituta", "servicos"), ("/api/office/revisao", "servicos")]
+
+
+def _area_da_rota(path: str) -> Optional[str]:
+    return next((a for pre, a in _ROTA_AREA if path.startswith(pre)), None)
+
+
+def _barreira_funcao(path: str, liberadas: Optional[list]):
+    if liberadas is None:
+        return
+    a = _area_da_rota(path)
+    if a and a not in liberadas:
+        raise HTTPException(status_code=403, detail={"codigo": "PF-01", "texto": f"Sua função não tem acesso a {AREAS_FUNCAO[a]}. Peça ao dono do escritório para liberar."})
+
+
+class FuncaoAreasIn(BaseModel):
+    areas: Optional[List[str]] = None  # None: volta ao perfil pronto (tudo do papel)
+
+    @field_validator("areas")
+    @classmethod
+    def _a(cls, v):
+        if v is not None and any(x not in AREAS_FUNCAO for x in v):
+            raise ValueError("area_invalida")
+        return v
+
+
+@api.get("/office/funcoes")
+async def office_funcoes(ctx=Depends(office_ctx)):
+    perm = ctx["office"].get("permissoes_funcao") or {}
+    return {"areas": [{"id": k, "nome": v} for k, v in AREAS_FUNCAO.items()], "funcoes": {r: perm.get(r) for r in OFFICE_ROLES if r != "proprietario"}, "minhas": ctx.get("areas")}
+
+
+@api.put("/office/funcoes/{role}")
+async def office_funcao_salvar(role: str, b: FuncaoAreasIn, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    if role not in OFFICE_ROLES or role == "proprietario":
+        raise HTTPException(status_code=404, detail="papel_invalido")
+    op = {"$unset": {f"permissoes_funcao.{role}": ""}} if b.areas is None else {"$set": {f"permissoes_funcao.{role}": sorted(set(b.areas))}}
+    await db.offices.update_one({"office_id": ctx["office_id"]}, op)
+    return {"role": role, "areas": None if b.areas is None else sorted(set(b.areas))}
 
 
 async def _read_log(ctx: dict, req: Request, resource: str, resource_id: str):
@@ -11129,7 +11184,7 @@ async def office_members(ctx=Depends(office_ctx)):
     rows = await db.office_members.find(_repo(ctx).f(), {"_id": 0, "invite_token": 0}).sort("created_at", ASCENDING).to_list(200)
     for r in rows:
         r["created_at"] = _aware(r["created_at"]).isoformat() if r.get("created_at") else None
-    return {"role": ctx["role"], "office": {"name": ctx["office"]["name"], "kind": ctx["office"]["kind"]}, "members": rows}
+    return {"role": ctx["role"], "office": {"name": ctx["office"]["name"], "kind": ctx["office"]["kind"]}, "members": rows, "areas": ctx.get("areas")}
 
 
 @api.post("/office/invites")
@@ -22122,6 +22177,7 @@ class FolhaFuncIn(BaseModel):
     email: Optional[str] = Field(default=None, max_length=160)  # recebe o próprio holerite
     pix_tipo: Optional[str] = Field(default=None, pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")  # dez/2026: conta para receber o salário pela Conta Digital
     pix_chave: Optional[str] = Field(default=None, max_length=120)
+    telefone: Optional[str] = Field(default=None, max_length=20)  # dez/2026: recebe o contracheque no WhatsApp
     ferias_quitadas_ate: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")  # fim do último período aquisitivo já concedido
 
 
@@ -33330,6 +33386,24 @@ async def folha_pagamentos(eid: str, comp: str, ctx=Depends(office_ctx)):
     return await db.folha_pagamentos.find({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp}, {"_id": 0}).sort("nome", 1).to_list(2000)
 
 
+async def _contracheque_auto(oid: str, e: dict, comp: str, ln: dict, f: dict) -> dict:
+    """Assim que o Pix do salário sai: contracheque ao funcionário por e-mail e WhatsApp (link seguro de 60 dias)."""
+    ref, canais = f"{comp[5:]}/{comp[:4]}", {}
+    em, fone = (f.get("email") or "").strip(), f.get("telefone") or ""
+    if not em and not fone:
+        return {"sem_contato": True}
+    link = await _folha_link({"office_id": oid}, e["empresa_id"], comp, "holerites", ln["func_id"], em or fone, ln.get("nome"))
+    if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
+        with suppress(Exception):
+            canais["email"] = bool(await send_email(to=em, subject=f"Salário de {ref} pago — {e['razao']}",
+                                                    html=f"<p>Olá, {_esc(ln.get('nome') or '')}!</p><p>Seu salário de <b>{ref}</b> ({_brl(ln['liquido'])}) foi pago por Pix por {_esc(e['razao'])}.</p>"
+                                                         f"<p><a href='{link}'>Abrir o contracheque</a></p><p style='font-size:12px;color:#888'>O link vale por 60 dias. Aposentei!</p>"))
+    if fone:
+        with suppress(Exception):
+            canais["whatsapp"] = await _wa_mandar(oid, fone, f"Olá, {ln.get('nome')}! Seu salário de {ref} ({_brl(ln['liquido'])}) foi pago por Pix por {e['razao']}. Contracheque: {link}")
+    return canais
+
+
 async def _folha_pagar_auto():
     """10h–17h: no dia marcado, paga por Pix o líquido de cada funcionário (folha fechada do mês anterior). Um Pix por funcionário e mês (índice único)."""
     agora = datetime.now(TZ)
@@ -33344,7 +33418,7 @@ async def _folha_pagar_auto():
         if not c or not (c.get("resultado") or {}).get("linhas") or not conta or conta.get("status") != "APPROVED" or conta.get("bloqueada"):
             continue
         k = _baas_key(conta)
-        funcs = {f["func_id"]: f async for f in db.folha_funcionarios.find({"office_id": oid, "empresa_id": eid}, {"_id": 0, "func_id": 1, "pix_tipo": 1, "pix_chave": 1})}
+        funcs = {f["func_id"]: f async for f in db.folha_funcionarios.find({"office_id": oid, "empresa_id": eid}, {"_id": 0, "func_id": 1, "pix_tipo": 1, "pix_chave": 1, "email": 1, "telefone": 1})}
         feitos = []
         for ln in c["resultado"]["linhas"]:
             f = funcs.get(ln["func_id"]) or {}
@@ -33370,6 +33444,8 @@ async def _folha_pagar_auto():
                                                      "descricao": f"Salário {comp[5:]}/{comp[:4]}", "contraparte": ln.get("nome"), "automatico": True, "por": "folha", "em": now_utc()})
                 await db.folha_pagamentos.update_one({"office_id": oid, "empresa_id": eid, "competencia": comp, "func_id": ln["func_id"]}, {"$set": {"status": "enviado", "asaas_id": t.get("id")}})
                 feitos.append(valor)
+                cc = await _contracheque_auto(oid, e, comp, ln, f)
+                await db.folha_pagamentos.update_one({"office_id": oid, "empresa_id": eid, "competencia": comp, "func_id": ln["func_id"]}, {"$set": {"contracheque": cc}})
             except HTTPException as ex:
                 txt = (ex.detail or {}).get("texto") if isinstance(ex.detail, dict) else str(ex.detail)
                 # falha: libera para tentar de novo amanhã (ex.: faltou saldo), com o motivo guardado
@@ -33401,7 +33477,10 @@ async def forn_listar(ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     fs = await db.fornecedores.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0}).sort("nome", 1).to_list(1000)
     ps = await db.forn_pagamentos.find({"office_id": ctx["office_id"], "status": {"$in": ["pendente", "falhou"]}}, {"_id": 0}).sort("vencimento", 1).to_list(1000)
-    return {"fornecedores": fs, "pagamentos": [{**p, "em": None} for p in ps]}
+    pagos = await db.forn_pagamentos.find({"office_id": ctx["office_id"], "status": "pago"}, {"_id": 0}).sort("pago_em", -1).to_list(30)
+    hist = [{"pag_id": p["pag_id"], "fornecedor": p["fornecedor"], "descricao": p["descricao"], "valor": p["valor"], "pago_em": p.get("pago_em"),
+             "comprovante_url": _forn_comp_url(p["comprovante"]["token"]) if p.get("comprovante") else None, "enviado": bool((p.get("comprovante") or {}).get("enviado_em"))} for p in pagos]
+    return {"fornecedores": fs, "pagamentos": [{**p, "em": None} for p in ps], "pagos": hist}
 
 
 @api.post("/office/fornecedores")
@@ -33507,14 +33586,72 @@ async def forn_pag_pagar(pid: str, b: BaasConfirmaIn, ctx=Depends(office_ctx)):
     hoje = datetime.now(TZ).date().isoformat()
     await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": p["forma"], "valor": p["valor"], "status": t.get("status"),
                                          "descricao": p["descricao"], "contraparte": p["fornecedor"], "por": ctx["user_id"], "em": now_utc()})
-    await db.forn_pagamentos.update_one({"pag_id": pid}, {"$set": {"status": "pago", "pago_em": hoje, "asaas_id": t.get("id")}})
+    tok = pysecrets.token_urlsafe(24)
+    await db.forn_pagamentos.update_one({"pag_id": pid}, {"$set": {"status": "pago", "pago_em": hoje, "asaas_id": t.get("id"),
+                                                                  "comprovante": {"token": tok, "banco_url": t.get("transactionReceiptUrl"), "em": now_utc()}}})
+    enviado = await _forn_comprovante_email(ctx["office"], {**p, "pago_em": hoje, "asaas_id": t.get("id"), "comprovante": {"token": tok}}, forn)
     await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": p.get("lanc_id"), "pago_em": None}, {"$set": {"pago_em": hoje, "baixa": "conta_digital"}})
     prox = None
     if p.get("recorrente"):  # mensal: já deixa o próximo mês pronto
         v = date.fromisoformat(p["vencimento"])
         a, m = (v.year + (v.month == 12), v.month % 12 + 1)
         prox = (await _forn_pag_criar(ctx["office_id"], forn or {"forn_id": p["forn_id"], "nome": p["fornecedor"]}, p, date(a, m, min(v.day, 28)).isoformat(), ctx["user_id"]))["vencimento"]
-    return {"ok": True, "proximo": prox}
+    return {"ok": True, "proximo": prox, "comprovante_url": _forn_comp_url(tok), "comprovante_enviado": enviado}
+
+
+def _forn_comp_url(tok: str) -> str:
+    return f"{PUBLIC_BASE['url'] or ''}/api/fornecedores/comprovante/{tok}"
+
+
+async def _forn_comprovante_email(off: dict, p: dict, forn: dict) -> bool:
+    """Recibo do fornecedor: e-mail com o comprovante guardado (o e-mail vem do cadastro do fornecedor)."""
+    em = (forn.get("email") or "").strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", em):
+        return False
+    ok = False
+    with suppress(Exception):
+        ok = bool(await send_email(to=em, subject=f"Comprovante de pagamento — {off.get('name')}",
+                                   html=f"<p>Olá, {_esc(p['fornecedor'])}!</p><p>{_esc(off.get('name') or '')} pagou <b>{_brl(p['valor'])}</b> ({_esc(p['descricao'])}) em "
+                                        f"{p['pago_em'][8:]}/{p['pago_em'][5:7]}/{p['pago_em'][:4]}, por {'Pix' if p['forma'] == 'PIX' else 'boleto'}.</p>"
+                                        f"<p><a href='{_forn_comp_url(p['comprovante']['token'])}'>Abrir o comprovante</a></p><p style='font-size:12px;color:#888'>Enviado pelo Aposentei!</p>"))
+    if ok:
+        await db.forn_pagamentos.update_one({"pag_id": p["pag_id"]}, {"$set": {"comprovante.enviado_em": now_utc(), "comprovante.enviado_para": em}})
+    return ok
+
+
+@api.get("/fornecedores/comprovante/{token}")
+async def forn_comprovante_pdf(token: str):
+    """Comprovante guardado de cada pagamento a fornecedor (link do e-mail, sem login)."""
+    if len(token) < 20:
+        raise HTTPException(status_code=404, detail="not_found")
+    p = await db.forn_pagamentos.find_one({"comprovante.token": token, "status": "pago"}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    off = await db.offices.find_one({"office_id": p["office_id"]}, {"_id": 0, "name": 1, "cnpj": 1}) or {}
+    forn = await db.fornecedores.find_one({"office_id": p["office_id"], "forn_id": p["forn_id"]}, {"_id": 0}) or {}
+    d = p["pago_em"]
+    doc = forn.get("documento") or ""
+    linhas = [["Pagador", off.get("name") or "—"], ["Recebedor", p["fornecedor"]], ["CPF/CNPJ do recebedor", doc or "—"], ["Valor", _brl(p["valor"])],
+              ["Data do pagamento", f"{d[8:]}/{d[5:7]}/{d[:4]}"], ["Forma", "Pix" + (f" (chave {forn.get('pix_chave')})" if forn.get("pix_chave") else "") if p["forma"] == "PIX" else "Boleto"],
+              ["Referente a", p["descricao"]], ["Identificação da operação", p.get("asaas_id") or "—"]]
+    blocos = [("tabela", "Comprovante de pagamento a fornecedor", [[_fp.Paragraph(a, _fp._ST), _fp.Paragraph(_esc(str(b)), _fp._ST)] for a, b in linhas], [170, 310]),
+              ("texto", "Pagamento feito pela Conta Digital do Aposentei!." + (f" Comprovante do banco: {_esc(p['comprovante']['banco_url'])}" if (p.get("comprovante") or {}).get("banco_url") else ""))]
+    return _pdf_resp(_fp.pdf("Comprovante de pagamento", {"razao": off.get("name") or "", "cnpj": off.get("cnpj")}, blocos), f"comprovante-{p['pag_id']}.pdf")
+
+
+@api.post("/office/fornecedores/pagamentos/{pid}/comprovante/enviar")
+async def forn_comprovante_reenviar(pid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid, "status": "pago"}, {"_id": 0})
+    if not p or not p.get("comprovante"):
+        raise HTTPException(status_code=404, detail="not_found")
+    ult = (p["comprovante"].get("enviado_em"))
+    if ult and _aware(ult) > now_utc() - timedelta(minutes=1):
+        raise HTTPException(status_code=429, detail={"codigo": "FN-05", "texto": "O comprovante acabou de ser enviado. Aguarde um minuto."})
+    forn = await db.fornecedores.find_one({"office_id": ctx["office_id"], "forn_id": p["forn_id"]}, {"_id": 0}) or {}
+    if not await _forn_comprovante_email(ctx["office"], p, forn):
+        raise HTTPException(status_code=422, detail={"codigo": "FN-04", "texto": "Cadastre o e-mail do fornecedor para enviar o comprovante."})
+    return {"ok": True}
 
 
 async def _forn_avisos():
@@ -33531,6 +33668,7 @@ async def _forn_avisos():
 async def _folha_forn_indices():
     with suppress(Exception):
         await db.folha_pagamentos.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("competencia", ASCENDING), ("func_id", ASCENDING)], unique=True)
+        await db.forn_pagamentos.create_index("comprovante.token", sparse=True)
 
 
 # ---------------------------------------------------------------- Cobrança dos clientes cadastrados (dez/2026)

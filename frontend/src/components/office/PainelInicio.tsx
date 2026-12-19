@@ -29,7 +29,7 @@ const ATALHOS: Record<string, [string, string, string, string?][]> = {
 };
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
-export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda, kind = "escritorio", onIr, onAbrirCliente }: Props & { kind?: string; onIr?: (aba: string, fiscal?: string) => void; onAbrirCliente?: (id: string) => void }) {
+export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda, kind = "escritorio", onIr, onAbrirCliente, permitida }: Props & { kind?: string; onIr?: (aba: string, fiscal?: string) => void; onAbrirCliente?: (id: string) => void; permitida?: (aba: string) => boolean }) {
   const [pend, setPend] = useState<{ hoje: Pend[]; amanha: Pend[]; semana?: Pend[] } | null>(null);
   const [erro, setErro] = useState("");
   const [gerando, setGerando] = useState(false);
@@ -82,7 +82,7 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
       </View>
       {onIr && ATALHOS[kind] ? (
         <View style={s.atalhos} testID="office-atalhos">
-          {ATALHOS[kind].map(([rot, ic, aba, f]) => (
+          {ATALHOS[kind].filter(([, , aba]) => !permitida || permitida(aba)).map(([rot, ic, aba, f]) => (
             <Pressable key={rot} onPress={() => onIr(aba, f)} style={({ pressed }) => [s.atalho, pressed && { opacity: 0.8 }]} testID={`office-atalho-${aba}${f ? `-${f}` : ""}`} accessibilityRole="button">
               <MaterialCommunityIcons name={ic as any} size={22} color={colors.brandPrimary} />
               <Text style={s.atalhoT} numberOfLines={2}>{rot}</Text>

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -36,7 +36,7 @@ export default function Fornecedores() {
     setPag(null); return "Pagamento lançado no Financeiro. No vencimento você recebe o aviso para confirmar.";
   });
   const pedir = (p: any) => run(async () => { setPrevia({ ...(await api<any>(`/office/fornecedores/pagamentos/${p.pag_id}/previa`, { method: "POST" })), pag_id: p.pag_id }); return ""; });
-  const pagar = () => run(async () => { const r = await api<any>(`/office/fornecedores/pagamentos/${previa.pag_id}/pagar`, { method: "POST", body: JSON.stringify({ codigo: previa.codigo }) }); setPrevia(null); return r.proximo ? `Pago. O próximo mês já está lançado (vence ${br(r.proximo)}).` : "Pago pela Conta Digital."; });
+  const pagar = () => run(async () => { const r = await api<any>(`/office/fornecedores/pagamentos/${previa.pag_id}/pagar`, { method: "POST", body: JSON.stringify({ codigo: previa.codigo }) }); setPrevia(null); const c = r.comprovante_enviado ? " Comprovante enviado ao fornecedor por e-mail." : " Comprovante guardado em Pagos."; return (r.proximo ? `Pago. O próximo mês já está lançado (vence ${br(r.proximo)}).` : "Pago pela Conta Digital.") + c; });
   return (
     <View style={s.root}>
       <ScreenHeader title="Fornecedores" />
@@ -52,6 +52,16 @@ export default function Fornecedores() {
               </View>
             ))}
           </View>
+          {d.pagos?.length ? <View style={s.card} testID="forn-pagos">
+            <Text style={s.h}>Pagos e comprovantes</Text>
+            {d.pagos.map((p: any) => (
+              <View key={p.pag_id} style={s.item} testID={`forn-pago-${p.pag_id}`}>
+                <View style={{ flex: 1 }}><Text style={s.t}>{p.fornecedor} · {brl(p.valor)}</Text><Text style={s.p}>{p.descricao} · pago {p.pago_em ? br(p.pago_em) : ""}{p.enviado ? " · comprovante enviado" : ""}</Text></View>
+                {p.comprovante_url ? <Pressable testID={`forn-comp-${p.pag_id}`} onPress={() => Linking.openURL(p.comprovante_url)} style={s.chip} accessibilityRole="button"><Text style={s.chipT}>Comprovante</Text></Pressable> : null}
+                {p.comprovante_url ? <Pressable testID={`forn-comp-enviar-${p.pag_id}`} disabled={busy} onPress={() => run(async () => { await api(`/office/fornecedores/pagamentos/${p.pag_id}/comprovante/enviar`, { method: "POST" }); return "Comprovante enviado ao fornecedor por e-mail."; })} style={s.chip} accessibilityRole="button"><Text style={s.chipT}>Enviar</Text></Pressable> : null}
+              </View>
+            ))}
+          </View> : null}
           <Pressable testID="forn-novo" onPress={() => setForm({ pix_tipo: "CPF" })} style={s.bt} accessibilityRole="button"><Text style={s.btT}>+ Cadastrar fornecedor</Text></Pressable>
           {d.fornecedores.map((f: any) => (
             <View key={f.forn_id} style={s.card} testID={`forn-${f.forn_id}`}>

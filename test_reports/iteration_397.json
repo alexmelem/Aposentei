@@ -1,0 +1,46 @@
+{
+  "summary": "Iter397: Serviços por Função, contracheque automático e recibo do fornecedor. Backend: 20/20 pytest pass (GET/PUT /api/office/funcoes, 403/422/404, reset com null, barreira PF-01 em fornecedores/crm/gestao/djen/whatsapp/folha, clients aberto, members.areas). sim_folha_fornecedores.py imprime OK (Pix salário + contracheque e-mail/WhatsApp, comprovante do fornecedor enviado). Comprovante PDF público 200 application/pdf, token inválido 404; reenviar comprovante: 200 com dono, 429 FN-05 na repetição, 401 sem login, 404 de outro escritório; campos to/html/subject do body ignorados (foi para o e-mail do cadastro, delivered@resend.dev). Frontend (390x844): card funcoes-servicos, chips, salvar, funcoes-msg e Voltar ao perfil pronto funcionam; apoio restrito a agenda só vê Início/Clientes/Calendário/Admin/Conta na barra; /fornecedores carrega, forn-pagos só aparece com pago, Comprovante/Enviar funcionam. Achados: atalhos da página Início e o MenuLateral não respeitam as áreas liberadas.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/fornecedores/pagamentos/{pid}/comprovante/enviar", "issue": "A resposta é só {ok:true}, sem email_id. O playbook de e-mail gerenciado espera um email_id não vazio."},
+      {"endpoint": "_ROTA_AREA (server.py:11108)", "issue": "Algumas rotas de serviço não estão mapeadas para nenhuma área e continuam abertas quando 'servicos' fica desmarcado: /api/office/consultas, /api/office/calculos, /api/office/pericia, /api/office/cnis, /api/office/simulacao, /api/office/prova-substituta, /api/office/conta-digital, /api/office/transferencias. Confirmado: apoio só com ['agenda'] recebe 200 em /api/office/consultas. Decidir se são 'servicos'/'financeiro' ou se ficam abertas de propósito."},
+      {"endpoint": "/api/office/crm/agenda", "issue": "Está mapeada para a área 'crm' (prefixo /api/office/crm), não para 'agenda'. Para quem só tem Calendário liberado, a agenda do CRM dá 403. Provavelmente aceitável, mas vale confirmar."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PainelInicio ATALHOS (src/components/office/PainelInicio.tsx:27)", "issue": "Os atalhos da página Início ('Serviços', 'Tempo de contribuição') aparecem para o apoio sem a área 'servicos'. Ao tocar em 'Serviços', a aba Serviços abre com o catálogo inteiro, embora a barra inferior a esconda. Os atalhos precisam ser filtrados por d.areas / AREA_DA_ABA.", "testID": "office-tab-Carteira", "priority": "MEDIUM"},
+      {"component": "MenuLateral (src/components/MenuLateral.tsx:31)", "issue": "A entrada 'Fornecedores' (menu-fornecedores) aparece para todo usuário que não é cliente, sem olhar áreas nem papel. O apoio toca e cai num erro PF-01 ou de apoio, em vez de a entrada ficar escondida.", "testID": "menu-fornecedores", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Chips de Serviços por função para o apoio", "issue": "Ao abrir o apoio sem ajuste, vêm pré-marcadas as 10 áreas, inclusive Financeiro, Fiscal, Relatórios, Folha e Fornecedores. O perfil pronto do apoio já bloqueia essas áreas (_no_apoio e filtros de aba), então marcá-las não libera nada e engana o dono. Pré-marcar e mostrar só as áreas que o papel realmente pode ter.", "affected_testIDs": ["funcao-apoio", "funcao-apoio-financeiro", "funcao-apoio-folha", "funcao-apoio-fornecedores"]}
+    ],
+    "design_issues": [
+      {"screen": "/fornecedores > forn-pagos", "issues": ["A 390px, o texto de cada pagamento quebra em 5 linhas ao lado dos dois botões (Comprovante, Enviar). Sugestão: colocar os botões numa linha abaixo do texto."]},
+      {"screen": "/folha/[eid] formulário de funcionário", "issues": ["O campo folha-func-telefone (WhatsApp com DDD) usa o teclado padrão. Deveria usar keyboardType='phone-pad'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter397_funcoes.py", "/app/backend/tests/sim_folha_fornecedores.py", "/app/test_reports/pytest/pytest_iter397.xml"],
+  "action_items": [
+    "Filtrar os ATALHOS de PainelInicio por d.areas, como a barra inferior faz com AREA_DA_ABA, para que o apoio sem 'servicos' não abra o catálogo de Serviços nem o Tempo pela página Início.",
+    "Esconder 'Fornecedores' no MenuLateral quando o papel é apoio ou quando areas não inclui 'fornecedores'.",
+    "Em FuncoesServicos, mostrar ou pré-marcar só as áreas que o perfil pronto do papel permite (o apoio não pode ter financeiro, fiscal, relatorios, folha nem fornecedores).",
+    "Rever _ROTA_AREA: incluir consultas, calculos, pericia, cnis, simulacao e prova-substituta em 'servicos' e conta-digital e transferencias em 'financeiro', ou deixar documentado que ficam abertas.",
+    "Opcional: devolver email_id em comprovante/enviar; usar phone-pad no campo telefone da folha."
+  ],
+  "critical_code_review_comments": [
+    "_forn_comp_url e _folha_link montam o link do e-mail com PUBLIC_BASE['url'] or ''. Se o job em segundo plano rodar antes de qualquer requisição com host, o link do e-mail sai relativo (/api/...). Usar uma URL base vinda do ambiente.",
+    "server.py tem mais de 34 mil linhas. Os módulos novos (funções, fornecedores, folha) deveriam ir para arquivos próprios.",
+    "Os HTML do contracheque e do comprovante usam _esc no nome e no texto, não têm form nem input, e o rodapé cita o Aposentei!. OK.",
+    "A barreira PF-01 roda em office_ctx antes de _barreira_assento, e o proprietário e o admin da plataforma ficam isentos. OK."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter397_funcoes.py (novo)"],
+  "success_rate": {"backend": "100% (20/20 pytest + sim OK)", "frontend": "90% (fluxos funcionam; vazamento nos atalhos do Início)"},
+  "seed_data_creation": "Escritório TEST_i336 pelo ui_setup_iter336_apoio.py (limpo com clean). Fornecedor fn_TEST397 e pagamento fp_TEST397 inseridos no escritório TEST e apagados depois. Os escritórios of_ac4b1287d74d e of_27fedcd80d0b (TEST_i336, criados às 17:37 por outra execução) não foram tocados.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use ui_setup_iter336_apoio.py setup/clean. Na web, o token vai em localStorage inss_facil_token como string JSON. Dono: office-tab-Gestão > office-sub-Equipe > funcoes-servicos. Um fornecedor inserido direto no banco precisa de produtos:[], senão /fornecedores quebra com 'reading map'. O reenvio do comprovante tem limite de 1 por minuto (FN-05).",
+  "rca_of_issue": "Vazamento pelos atalhos: o filtro de áreas em escritorio.tsx:245 só se aplica à lista 'areas' da barra inferior. PainelInicio tem uma lista ATALHOS própria e chama setTab direto, sem checar d.areas, e a aba Serviços é renderizada sem guarda de área."
+}

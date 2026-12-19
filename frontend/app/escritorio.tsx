@@ -57,6 +57,7 @@ import { CatalogoIntegracoes } from "@/src/components/office/CatalogoIntegracoes
 import { definirAlvo } from "@/src/utils/servicoAlvo";
 import { GuiaEtapas } from "@/src/components/office/GuiaEtapas";
 import { gravarGuia, lerGuia } from "@/src/utils/guia";
+import { FuncoesServicos } from "@/src/components/office/FuncoesServicos";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -94,6 +95,9 @@ const FISCAL_SERVICOS: [string, string, string, string][] = [["resumo", "Resumo 
   ["acbr", "Consultas ACBr", "magnify", "CNPJ, CEP, situação de notas na SEFAZ e certificados"], ["fontes", "Fontes oficiais", "book-open-outline", "Leis, instruções e manuais usados nos cálculos"]];
 const SEL_KEY = "office_cliente_caso";  // cliente e caso escolhidos (voltam ao abrir de novo)
 const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Fluxo de caixa e gestão", Equipe: "Equipe", Publicacoes: "Publicações" };
+// serviços por função (dono marca em Equipe): aba -> serviço
+const AREA_DA_ABA: Record<string, string> = { "Serviços": "servicos", Pecas: "servicos", Tempo: "servicos", "Vínculos": "servicos", Acompanhamento: "servicos", Agenda: "agenda", CRM: "crm",
+  WhatsApp: "whatsapp", "Gestão": "financeiro", Fiscal: "fiscal", Relatorios: "relatorios", Publicacoes: "publicacoes" };
 // perfis prontos: o que cada pessoa adicionada pode fazer
 const ROLE_DESC: Record<string, string> = { advogado: "Casos, serviços, peças e pareceres (com OAB)", apoio: "Cadastra clientes, documentos e prazos; não apaga nem vê análises", compliance: "Consulta, auditoria e relatórios, sem editar", contabil: "Fiscal, folha, notas e financeiro" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
@@ -237,7 +241,8 @@ export default function Escritorio() {
   const areas = (AREAS[d?.office?.kind] || AREAS.escritorio)  // apoio não vê Financeiro nem Fiscal (sai a sub-aba; a área some se ficar vazia)
     .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Gestão" && t !== "Fiscal") : ts] as [string, string, Aba[]])
     .map(([n, i, ts]) => [n, i, ts.filter((t) => t !== "Publicacoes" || (d?.office?.kind === "escritorio" ? ["advogado", "proprietario"].includes(d?.role) : d?.role !== "apoio"))] as [string, string, Aba[]])
-    .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Relatorios") : ts] as [string, string, Aba[]]).filter(([, , ts]) => ts.length);  // Publicações: advogado (OAB) ou contabilidade/empresa (por nome)
+    .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Relatorios") : ts] as [string, string, Aba[]])
+    .map(([n, i, ts]) => [n, i, d?.areas ? ts.filter((t) => !AREA_DA_ABA[t] || d.areas.includes(AREA_DA_ABA[t])) : ts] as [string, string, Aba[]]).filter(([, , ts]) => ts.length);  // serviços liberados para a função  // Publicações: advogado (OAB) ou contabilidade/empresa (por nome)
   const atual = areas.find(([, , ts]) => ts.includes(tab)) || (tab === "RelEscritorio" ? areas[0] : undefined);  // Relatórios do escritório: aberto pelo Início
   const subs = atual && atual[2].length > 1 && atual[2].includes(tab) ? atual[2] : null;
   const subRotulo = (t: string) => (t === atual?.[0] ? "Cadastro" : SUB_LABEL[t]);  // a subseção nunca repete o nome da área
@@ -360,6 +365,7 @@ export default function Escritorio() {
               {lastCode ? <Text style={styles.small} selectable testID="office-last-code">Código do último convite (vale 7 dias): {lastCode}</Text> : null}
             </>) : null}
           </View> : null}
+          {tab === "Equipe" && owner ? <FuncoesServicos /> : null}
           {compraNoApp() && tab === "Conta" && cur ? <Pressable testID="office-open-plans" style={styles.planLink} onPress={() => router.push({ pathname: "/planos", params: { office: cur } } as any)} accessibilityRole="button">
             <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Básico, Intermediário, Pró e Volume, com franquia mensal</Text></View>
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
@@ -394,7 +400,7 @@ export default function Escritorio() {
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{d.office?.kind === "escritorio" ? ((d.role === "advogado" || d.role === "proprietario") ? <DjenCalendario /> : null) : d.role !== "apoio" ? <DjenCalendario /> : null}</> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresasGrupo onTrocar={() => setEmpK((k) => k + 1)} /> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
-          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
+          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio permitida={(a) => !d.areas || !AREA_DA_ABA[a] || d.areas.includes(AREA_DA_ABA[a])} nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
             onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
             <Pressable testID="gestao-conta-digital" onPress={() => router.push("/conta-digital" as any)} accessibilityRole="button"
@@ -436,7 +442,7 @@ export default function Escritorio() {
           </> : null}
           {tab === "CRM" ? <CrmEscritorio key={cur || ""} wide={wide} /> : null}
           {tab === "WhatsApp" ? <CrmWhatsApp key={`wa-${cur || ""}`} wide={wide} /> : null}
-          {tab === "Carteira" && d.role !== "apoio" ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
+          {tab === "Carteira" && d.role !== "apoio" && (!d.areas || d.areas.includes("crm")) ? <CrmInicio key={`ci-${cur}`} wide={wide} /> : null}
           {tab === "Publicacoes" && (d.office?.kind === "escritorio" ? ["advogado", "proprietario"].includes(d.role) : d.role !== "apoio") ? <><Text style={styles.small}>{d.office?.kind === "escritorio" ? "Publicações do Diário de Justiça (DJEN) no nome do escritório ou do advogado com OAB cadastrada." : "Publicações do Diário de Justiça (DJEN) em que o nome acompanhado aparece como parte."} Toque numa publicação para criar o prazo no Calendário.</Text><DjenResumo onVer={() => rolagem.current?.scrollTo({ y: Math.max(djenY.current - spacing.md, 0), animated: true })} /><View onLayout={(e) => { djenY.current = e.nativeEvent.layout.y; }}><DjenCard porNome={d.office?.kind !== "escritorio"} /></View><DjenCalendario /></> : null}
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}-${fichaCli || ""}`} abrirId={fichaCli} clients={clients} onCadastrar={() => setNovoCli(true)}

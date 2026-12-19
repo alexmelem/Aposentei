@@ -21,7 +21,7 @@ export function FolhaPagAuto({ eid, empresa }: { eid: string; empresa?: any }) {
   return (
     <View style={s.card} testID="folha-pag-auto">
       <Text style={s.h}>Pagamento automático dos salários</Text>
-      <Text style={s.p}>{ativo ? `Ligado: todo dia ${atual.dia || dia}, entre 10h e 17h, o líquido de cada funcionário da folha fechada do mês anterior vai por Pix pela Conta Digital.` : "Com a folha fechada, o líquido de cada funcionário vai sozinho por Pix pela Conta Digital no dia escolhido. Cadastre a chave Pix de cada funcionário."}</Text>
+      <Text style={s.p}>{ativo ? `Ligado: todo dia ${atual.dia || dia}, entre 10h e 17h, o líquido de cada funcionário da folha fechada do mês anterior vai por Pix pela Conta Digital, e o contracheque segue sozinho por e-mail e WhatsApp.` : "Com a folha fechada, o líquido de cada funcionário vai sozinho por Pix pela Conta Digital no dia escolhido. Cadastre a chave Pix de cada funcionário."}</Text>
       {!ativo ? (<>
         <Text style={s.lbl}>Dia do pagamento (1 a 28)</Text>
         <TextInput testID="folha-pag-dia" value={dia} onChangeText={setDia} keyboardType="number-pad" style={s.input} />
