@@ -1044,3 +1044,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Telas: aba "Acertos" em /conta-digital (só dono); cartão "Contas Digitais" em /admin/conta-digital.
 - Testes: tests/sim_baas_acertos.py (Asaas simulado) e tests/test_baas_acertos.py (rodar com -n 0 após ui_setup_iter336_apoio.py setup).
 - Situação: chave Asaas de PRODUÇÃO aprovada; webhook ativo; 0 subcontas abertas ainda.
+- Painel de saques automáticos (equipe): GET /api/admin/baas/saques?mes=YYYY-MM (coleção baas_saques: enviado/falhou/sem_saldo; situação final do Asaas via baas_transacoes); cartão 'Saques automáticos' em /admin/conta-digital.

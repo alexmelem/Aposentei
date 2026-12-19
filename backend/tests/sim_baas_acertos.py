@@ -40,7 +40,7 @@ async def main():
     S._baas_key = lambda c: "k"
     S._baas_avisar_equipe = lambda *a: asyncio.sleep(0)
     S._baas_avisar_donos = lambda *a: asyncio.sleep(0)
-    for col in ("baas_contas", "baas_transacoes", "baas_conciliacoes", "baas_fechamentos", "gestao_lanc", "baas_previas"):
+    for col in ("baas_contas", "baas_transacoes", "baas_conciliacoes", "baas_fechamentos", "gestao_lanc", "baas_previas", "baas_saques"):
         await db[col].delete_many({"office_id": OID})
     await db.baas_contas.insert_one({"office_id": OID, "enc": b"x", "status": "APPROVED", "nome": "Sim"})
     base = {"office_id": OID, "tipo": "COBRANCA", "forma": "PIX", "taxa_pct": 2.0, "em": S.now_utc(), "contraparte": "Cliente"}
@@ -76,6 +76,25 @@ async def main():
     tr = [x for x in CHAMADAS if x[1] == "/transfers"]
     print("saque", t1, t2, tr[0][2]["value"])
     assert t1 and t2 is None and len(tr) == 1 and tr[0][2]["value"] == 200
+    # sem saldo e falha também entram no painel de saques
+    await db.baas_contas.update_one({"office_id": OID}, {"$set": {"saque.minimo": 5000}})
+    await S._baas_saque_auto(await db.baas_contas.find_one({"office_id": OID}), "2026-12-20")
+    await db.baas_contas.update_one({"office_id": OID}, {"$set": {"saque.minimo": 50}})
+
+    async def recusa(method, path, key, body=None, params=None):
+        if path == "/transfers":
+            raise S.HTTPException(status_code=422, detail={"codigo": "CD-01", "texto": "Chave Pix inválida"})
+        return await fake(method, path, key, body, params)
+    S._baas = recusa
+    await S._baas_saque_auto(await db.baas_contas.find_one({"office_id": OID}), "2026-12-21")
+    S._baas = fake
+    p = await S.admin_baas_saques(mes="2026-12", admin={})
+    meus = [x for x in p["itens"] if x["office_id"] == OID]
+    print("painel", sorted(x["status"] for x in meus), [x["motivo"] for x in meus if x["status"] == "falhou"])
+    assert sorted(x["status"] for x in meus) == ["enviado", "falhou", "sem_saldo"]
+    po = [x for x in p["por_escritorio"] if x["enviados"] == 1 and x["falhas"] == 1 and x["sem_saldo"] == 1]
+    assert po and po[0]["valor"] == 200
+    await db.baas_saques.delete_many({"office_id": OID})
     # bloqueio impede cobrar
     await db.baas_contas.update_one({"office_id": OID}, {"$set": {"bloqueada": True}})
     try:
@@ -84,7 +103,7 @@ async def main():
     except S.HTTPException as e:
         print("bloqueada ->", e.status_code)
         assert e.status_code == 423
-    for col in ("baas_contas", "baas_transacoes", "baas_conciliacoes", "baas_fechamentos", "gestao_lanc", "baas_previas"):
+    for col in ("baas_contas", "baas_transacoes", "baas_conciliacoes", "baas_fechamentos", "gestao_lanc", "baas_previas", "baas_saques"):
         await db[col].delete_many({"office_id": OID})
     print("OK")
 

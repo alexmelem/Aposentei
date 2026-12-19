@@ -32496,6 +32496,7 @@ async def _baas_indices():
         await db.baas_eventos.create_index("event_id", unique=True)
         await db.baas_fechamentos.create_index([("office_id", ASCENDING), ("mes", ASCENDING)], unique=True)
         await db.baas_conciliacoes.create_index([("office_id", ASCENDING), ("em", DESCENDING)])
+        await db.baas_saques.create_index([("mes", ASCENDING), ("em", DESCENDING)])
 
 
 async def _baas_donos(oid: str) -> list:
@@ -32697,18 +32698,22 @@ async def _baas_saque_auto(c: dict, hoje: str) -> Optional[dict]:
     k = _baas_key(c)
     saldo = float((await _baas("GET", "/finance/balance", k)).get("balance") or 0)
     valor = round(saldo - float(cfg.get("manter") or 0), 2)
+    reg = {"office_id": c["office_id"], "dia": hoje, "mes": hoje[:7], "saldo": saldo, "chave": cfg.get("pixChave"), "em": now_utc()}
     if valor < float(cfg.get("minimo") or 10):
         await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saque.ultimo_resultado": f"Sem saque: saldo de {_brl(saldo)} abaixo do mínimo."}})
+        await db.baas_saques.insert_one({**reg, "valor": 0, "status": "sem_saldo", "motivo": f"Saldo de {_brl(saldo)} abaixo do mínimo de {_brl(float(cfg.get('minimo') or 10))}."})
         return None
     try:
         t = await _baas("POST", "/transfers", k, {"value": valor, "operationType": "PIX", "pixAddressKey": cfg["pixChave"], "pixAddressKeyType": cfg["pixTipo"], "description": "Saque automático Aposentei!"})
     except HTTPException as e:
         txt = (e.detail or {}).get("texto") if isinstance(e.detail, dict) else str(e.detail)
         await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saque.ultimo_resultado": f"Falhou: {txt}"}})
+        await db.baas_saques.insert_one({**reg, "valor": valor, "status": "falhou", "motivo": txt})
         await _baas_avisar_donos(c["office_id"], "Saque automático não saiu", f"O saque de {_brl(valor)} não foi feito: {txt}")
         return None
     await db.baas_transacoes.insert_one({"office_id": c["office_id"], "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": "PIX", "valor": valor, "status": t.get("status"),
                                          "descricao": "Saque automático", "contraparte": f"Pix para a chave {cfg['pixChave']}", "automatico": True, "por": "automatico", "em": now_utc()})
+    await db.baas_saques.insert_one({**reg, "valor": valor, "status": "enviado", "asaas_id": t.get("id")})
     await db.baas_contas.update_one({"office_id": c["office_id"]}, {"$set": {"saque.ultimo_resultado": f"Saque de {_brl(valor)} enviado em {hoje[8:10]}/{hoje[5:7]}."}})
     await _baas_avisar_donos(c["office_id"], "Saque automático enviado", f"{_brl(valor)} foram para a chave Pix {cfg['pixChave']}.")
     return t
@@ -32742,6 +32747,8 @@ async def _baas_acertos():
                     await _baas_saque_auto(c, hoje)
                 except Exception as e:
                     logger.warning("baas saque %s: %s", c["office_id"], e)
+                    await db.baas_saques.insert_one({"office_id": c["office_id"], "dia": hoje, "mes": hoje[:7], "valor": 0, "status": "falhou",
+                                                     "motivo": "Não foi possível consultar o saldo no Asaas.", "em": now_utc()})
 
 
 @api.get("/office/conta-digital/acertos")
@@ -32891,6 +32898,39 @@ async def admin_baas_bloqueio(oid: str, b: AdmBloqueioIn, admin=Depends(require_
     await _baas_avisar_donos(oid, "Conta Digital bloqueada" if b.bloquear else "Conta Digital desbloqueada",
                              f"A equipe do Aposentei! bloqueou a sua Conta Digital: {b.motivo.strip()}" if b.bloquear else "A sua Conta Digital voltou a funcionar normalmente.")
     return {"office_id": oid, "bloqueada": b.bloquear}
+
+
+@api.get("/admin/baas/saques")
+async def admin_baas_saques(mes: Optional[str] = None, admin=Depends(require_admin)):
+    """Saques automáticos do mês: enviados (com a situação final do Asaas), falhas e dias sem saldo, por escritório."""
+    mes = mes or datetime.now(TZ).strftime("%Y-%m")
+    if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$", mes):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-22", "texto": "Mês inválido."})
+    rows = await db.baas_saques.find({"mes": mes}, {"_id": 0}).sort("em", DESCENDING).to_list(5000)
+    ids = [r["asaas_id"] for r in rows if r.get("asaas_id")]
+    st = {t["asaas_id"]: t.get("status") async for t in db.baas_transacoes.find({"asaas_id": {"$in": ids}}, {"_id": 0, "asaas_id": 1, "status": 1})}
+    nomes = {o["office_id"]: o.get("name") async for o in db.offices.find({"office_id": {"$in": list({r["office_id"] for r in rows})}}, {"_id": 0, "office_id": 1, "name": 1})}
+    itens = []
+    for r in rows:
+        s = r["status"]
+        fin = st.get(r.get("asaas_id")) if s == "enviado" else None
+        if fin in ("FAILED", "CANCELLED"):
+            s, r["motivo"] = "falhou", f"O Asaas recusou a transferência ({fin})."
+        itens.append({"escritorio": nomes.get(r["office_id"]) or r["office_id"], "office_id": r["office_id"], "dia": r["dia"], "valor": r.get("valor") or 0,
+                      "status": s, "situacao_asaas": fin, "motivo": r.get("motivo"), "chave": r.get("chave")})
+    env = [x for x in itens if x["status"] == "enviado"]
+    por = {}
+    for x in itens:
+        p = por.setdefault(x["office_id"], {"escritorio": x["escritorio"], "enviados": 0, "valor": 0.0, "falhas": 0, "sem_saldo": 0})
+        if x["status"] == "enviado":
+            p["enviados"] += 1
+            p["valor"] = round(p["valor"] + x["valor"], 2)
+        elif x["status"] == "falhou":
+            p["falhas"] += 1
+        else:
+            p["sem_saldo"] += 1
+    return {"mes": mes, "total_enviado": round(sum(x["valor"] for x in env), 2), "enviados": len(env), "falhas": sum(1 for x in itens if x["status"] == "falhou"),
+            "sem_saldo": sum(1 for x in itens if x["status"] == "sem_saldo"), "por_escritorio": sorted(por.values(), key=lambda p: -p["valor"]), "itens": itens}
 
 
 @api.get("/admin/baas/conciliacoes")
