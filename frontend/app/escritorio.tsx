@@ -60,6 +60,7 @@ import { gravarGuia, lerGuia } from "@/src/utils/guia";
 import { FuncoesServicos } from "@/src/components/office/FuncoesServicos";
 import { AREA_DA_ABA } from "@/src/utils/areasFuncao";
 import { AtalhosFinanceiro } from "@/src/components/office/AtalhosFinanceiro";
+import { PendenciasConferencia } from "@/src/components/office/PendenciasConferencia";
 import { PortalPedidos } from "@/src/components/folha/PortalPedidos";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
@@ -397,6 +398,7 @@ export default function Escritorio() {
             </View>
           ) : null}
           {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
+          {tab === "Carteira" && d.role !== "apoio" && (!d.areas || d.areas.includes("financeiro")) ? <PendenciasConferencia /> : null}
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{d.office?.kind === "escritorio" ? ((d.role === "advogado" || d.role === "proprietario") ? <DjenCalendario /> : null) : d.role !== "apoio" ? <DjenCalendario /> : null}</> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresasGrupo onTrocar={() => setEmpK((k) => k + 1)} /> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}

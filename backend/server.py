@@ -34027,7 +34027,7 @@ def _casar(t: dict, notas: list, usadas: set) -> Optional[dict]:
     return None
 
 
-async def _conferencia(ctx: dict, mes: str) -> dict:
+async def _conferencia(ctx: dict, mes: str, com_tarifas: bool = True) -> dict:
     oid = ctx["office_id"]
     ini, fim = _mes_utc(mes)
     notas = await _notas_periodo(oid, mes, ini, fim)
@@ -34057,7 +34057,7 @@ async def _conferencia(ctx: dict, mes: str) -> dict:
         guias.append({"data": l["pago_em"], "guia": l["descricao"], "valor": round(float(l["valor"]), 2), "origem": "Financeiro"})
     tarifas = {"total": 0.0, "itens": [], "disponivel": False}
     with suppress(Exception):
-        conta = await _baas_conta(oid)
+        conta = await _baas_conta(oid) if com_tarifas else None
         if conta and conta.get("status") == "APPROVED":
             i0, f0 = _mes_intervalo(mes)
             movs = await _baas_listar(_baas_key(conta), "/financialTransactions", {"startDate": i0.date().isoformat(), "finishDate": (f0 - timedelta(days=1)).date().isoformat()}, 3000)
@@ -34077,6 +34077,19 @@ async def conferencia_nf(mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends
     """Extrato x nota fiscal: entrada sem nota, nota sem entrada, pagamento a fornecedor sem nota, salários, guias e tarifas do mês."""
     _no_apoio(ctx)
     return await _conferencia(ctx, mes)
+
+
+@api.get("/office/conferencia-nf/resumo")
+async def conferencia_resumo(ctx=Depends(office_ctx)):
+    """Início do escritório: pendências da conferência do mês atual e do anterior (sem consultar o Asaas)."""
+    _no_apoio(ctx)
+    hoje = datetime.now(TZ).date()
+    out = []
+    for m in ((hoje.replace(day=1) - timedelta(days=1)).strftime("%Y-%m"), hoje.strftime("%Y-%m")):
+        c = await _conferencia(ctx, m, com_tarifas=False)
+        out.append({"mes": m, "pendencias": c["pendencias"], "sem_nota": len(c["entradas"]["sem_nota"]), "nota_sem_entrada": len(c["notas_sem_entrada"]),
+                    "fornecedor_sem_nota": len(c["fornecedores"]["sem_nota"])})
+    return {"meses": out}
 
 
 @api.get("/office/conferencia-nf/pdf")
@@ -34294,32 +34307,30 @@ def _nota_xml(txt: str) -> dict:
             "emitente": g("xNome", "RazaoSocial"), "cnpj": g("CNPJ", "Cnpj"), "data": (g("dhEmi", "dEmi", "dhProc", "DataEmissao") or "")[:10] or None}
 
 
-@api.post("/office/fornecedores/pagamentos/{pid}/nota/ler")
-async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
-    """Lê a nota do fornecedor: XML direto; PDF ou foto com IA. Devolve número, valor, emitente e data para conferir antes de salvar."""
-    _no_apoio(ctx)
-    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid}, {"_id": 0, "valor": 1})
-    if not p:
-        raise HTTPException(status_code=404, detail="not_found")
-    data = await file.read()
+async def _ler_nota(data: bytes) -> dict:
+    """XML direto; PDF ou foto com IA. Número, valor, emitente, CNPJ (só dígitos), emissão, vencimento e linha do boleto."""
     if not data or len(data) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail={"codigo": "FN-06", "texto": "Envie um arquivo de até 10 MB."})
     if data.lstrip(b"\xef\xbb\xbf \r\n\t")[:1] == b"<":  # XML (com ou sem BOM)
-        r = _nota_xml(data.decode("utf-8-sig", "ignore"))
+        txt = data.decode("utf-8-sig", "ignore")
+        r = _nota_xml(txt)
+        mv = re.search(r"<(?:\w+:)?dVenc>([^<]+)<", txt)
+        r.update({"vencimento": mv.group(1)[:10] if mv else None, "linha": None, "cnpj": _so_digitos(r.get("cnpj") or "") or None})
         fonte = "xml"
     else:
         ct = "application/pdf" if data[:4] == b"%PDF" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
         if not ct:
             raise HTTPException(status_code=415, detail={"codigo": "FN-07", "texto": "Envie a nota em PDF, XML ou foto."})
         try:
-            out = await _analyze_image_ai(data, ct, "Leia esta nota fiscal (NF-e, NFS-e ou cupom). Responda só JSON: "
-                                          '{"numero": "número da nota", "valor": total em reais como número, "emitente": "razão social de quem emitiu", "cnpj": "CNPJ do emitente", "data": "AAAA-MM-DD da emissão"}. '
+            out = await _analyze_image_ai(data, ct, "Leia esta nota fiscal ou boleto (NF-e, NFS-e, cupom). Responda só JSON: "
+                                          '{"numero": "número da nota", "valor": total em reais como número, "emitente": "razão social de quem emitiu", "cnpj": "CNPJ do emitente", '
+                                          '"data": "AAAA-MM-DD da emissão", "vencimento": "AAAA-MM-DD do vencimento ou da 1ª parcela", "linha_digitavel": "linha digitável do boleto, se houver"}. '
                                           "Use null no que não estiver legível.")
             m = re.search(r"\{.*\}", out or "", re.S)
             j = json.loads(m.group(0)) if m else {}
         except Exception as e:
             logger.warning("leitura nota fornecedor: %s", e)
-            raise HTTPException(status_code=502, detail={"codigo": "FN-08", "texto": "Não consegui ler a nota agora. Digite o número."})
+            raise HTTPException(status_code=502, detail={"codigo": "FN-08", "texto": "Não consegui ler a nota agora. Digite os dados."})
         val = j.get("valor")
         try:
             if isinstance(val, str):
@@ -34329,12 +34340,44 @@ async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(offi
                 val = float(val) if val is not None else None
         except ValueError:
             val = None
-        r = {"numero": (str(j.get("numero")) if j.get("numero") else None), "valor": val, "emitente": j.get("emitente"), "cnpj": j.get("cnpj"), "data": j.get("data")}
+        dt = lambda x: x if isinstance(x, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", x) else None  # noqa: E731
+        ln = _so_digitos(str(j.get("linha_digitavel") or ""))
+        r = {"numero": (str(j.get("numero")) if j.get("numero") else None), "valor": val, "emitente": j.get("emitente"), "cnpj": _so_digitos(str(j.get("cnpj") or "")) or None,
+             "data": dt(j.get("data")), "vencimento": dt(j.get("vencimento")), "linha": ln if len(ln) >= 44 else None}
         fonte = "ia"
     if r.get("numero"):
         r["numero"] = r["numero"].lstrip("0") or r["numero"]
+    return {**r, "fonte": fonte}
+
+
+@api.post("/office/fornecedores/pagamentos/{pid}/nota/ler")
+async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Lê a nota do fornecedor de um pagamento e confere o valor pago."""
+    _no_apoio(ctx)
+    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid}, {"_id": 0, "valor": 1})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    r = await _ler_nota(await file.read())
     dif = r.get("valor") is not None and abs(float(r["valor"]) - float(p["valor"])) > 0.05
-    return {**r, "fonte": fonte, "valor_pago": p["valor"], "valor_confere": None if r.get("valor") is None else not dif}
+    return {**r, "valor_pago": p["valor"], "valor_confere": None if r.get("valor") is None else not dif}
+
+
+@api.post("/office/fornecedores/nota/ler")
+async def forn_nota_lancar_ler(file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Lançar pela nota: lê a nota e acha o fornecedor pelo CNPJ (ou sugere cadastrar), para abrir o pagamento já preenchido."""
+    _no_apoio(ctx)
+    r = await _ler_nota(await file.read())
+    forn = None
+    if r.get("cnpj"):
+        async for f in db.fornecedores.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "forn_id": 1, "nome": 1, "documento": 1, "pix_chave": 1}):
+            if _so_digitos(f.get("documento") or "") == r["cnpj"]:
+                forn = {"forn_id": f["forn_id"], "nome": f["nome"], "tem_pix": bool(f.get("pix_chave"))}
+                break
+    dup = None
+    if forn and r.get("numero"):  # mesma nota já lançada para este fornecedor
+        dup = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "forn_id": forn["forn_id"], "nota.numero": r["numero"], "status": {"$ne": "cancelado"}},
+                                               {"_id": 0, "pag_id": 1, "status": 1, "vencimento": 1, "valor": 1})
+    return {**r, "fornecedor": forn, "ja_lancada": dup}
 
 
 class NfAutoIn(BaseModel):

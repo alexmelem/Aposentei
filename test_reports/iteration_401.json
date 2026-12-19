@@ -1,0 +1,39 @@
+{
+  "summary": "iter401: tested Lançar pela nota (backend + UI) and Pendências no Início (backend + UI). Backend 13/14 pytest passed. The one failure: when a CNPJ in an XML note is written with dots and slashes, it is returned as-is (not only digits), so the supplier is not matched. Checked and working: XML with and without BOM (numero without leading zeros, valor, emitente, cnpj, data, vencimento from dVenc, linha null, fonte xml), the fornecedor match {forn_id, nome, tem_pix}, unknown, deleted and other-office suppliers never matched, PNG read by AI (fonte ia, supplier matched), .txt 415 FN-07, apoio 403, no token 401/403, regression for pagamentos/{pid}/nota/ler (valor_confere true/false, 404), and resumo (previous + current month, pendencias = sum of the three counts, same as GET /conferencia-nf, apoio 403). UI at 390x844 all passed: known-supplier XML opens forn-pag-form filled in (hint 'nota 789 (XML)', desc 'NF 789 · TEST_UI Papelaria Ltda', valor 245,90, venc 28/12/2026); saving creates the payment and stores the note (db nota.numero=789 plus the XML file). Unknown CNPJ opens forn-form filled in (nome, documento, hint forn-form-da-nota); after saving, the payment form opens filled in. The Início card inicio-pendencias-conferencia shows '4 pendência(s)' with inicio-pend-2026-11 and inicio-pend-2026-12; tapping it goes to /conferencia-nf; the card is hidden for apoio.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/fornecedores/nota/ler (XML path, _nota_xml)", "issue": "The XML path does not reduce the CNPJ to digits. Example: an ABRASF NFS-e with <Cnpj>11.222.333/0001-81</Cnpj> returns cnpj '11.222.333/0001-81' and fornecedor null, even though a supplier with documento 11222333000181 exists. The AI path does use _so_digitos. Fix: in _ler_nota (XML branch), r['cnpj'] = _so_digitos(r['cnpj'] or '') or None."},
+      {"endpoint": "DELETE /api/office/fornecedores/{fid} (existing before this iteration)", "issue": "Deleting a supplier sets its pending forn_pagamentos to 'cancelado', but the matching gestao_lanc 'pagar' entry (lanc_id) stays open in Financeiro. Seen in this run: the cancelled payment fp_07a8af7dbb still had its open lanc."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "fornecedores.tsx salvarPag error display", "issue": "When the form opens from a note for a supplier without Pix, forma defaults to BOLETO and the linha digitável is required. Tapping Lançar without it fails with 'Informe a linha digitável do boleto.', but the message goes to forn-msg on the screen behind the modal, under the dim overlay, not inside the modal. The user sees no feedback in the form.", "testID": "forn-pag-salvar", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/fornecedores", "issues": ["The forn-lancar-nota button is white text on brandSecondary #4F8C8A, about 3.9:1 contrast, which is below 4.5:1 for 14-15px bold text."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter401_lancar_nota_pendencias.py", "/app/test_reports/pytest/pytest_iter401.xml"],
+  "action_items": [
+    "Reduce the CNPJ to digits in the XML branch of _ler_nota (_so_digitos), so XMLs with a formatted CNPJ still match the supplier.",
+    "fornecedores.tsx: show salvarPag/salvarForn errors inside the modal (for example a forn-pag-erro Text), not only in forn-msg behind the overlay.",
+    "Optional: warn about duplicates when the same NF number has already been launched for the same supplier. Re-uploading the same note currently creates a second payment.",
+    "Optional: when a supplier is deleted, also close or remove the gestao_lanc entries of its cancelled payments.",
+    "Optional: PendenciasConferencia in escritorio.tsx:401 has no office.kind check, so it also shows for empresa offices. Confirm this is intended."
+  ],
+  "critical_code_review_comments": [
+    "_ler_nota XML branch: g('CNPJ','Cnpj') takes the first CNPJ in the document. In NF-e that is the emit block (correct). In other layouts, for example a NFref/refNF CNPJ placed before emit, it could be the wrong one.",
+    "abrirPagDaNota uses r.valor.toFixed. This is safe because the backend always returns a float or null."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter401_lancar_nota_pendencias.py (new)"],
+  "success_rate": {"backend": "93% (13/14)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py and ui_seed_iter399.py (both cleaned). Created TEST_ suppliers and payments in the two TEST_i336 offices. Cleaned fornecedores, forn_pagamentos and gestao_lanc only for those office_ids, then ran the iter336 clean. The 'Alex' office was not touched. Note XML files stay in object storage under the deleted TEST offices.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_iter401 after ui_setup_iter336_apoio.py setup and ui_seed_iter399.py setup. The iter336 clean does NOT delete fornecedores, forn_pagamentos or gestao_lanc: delete them by the TEST office_id. Web file picker: page.expect_file_chooser + set_files works for forn-lancar-nota. Screenshots taken right after the modal opens are semi-transparent because of the fade animation. Wait about 1s first.",
+  "rca_of_issue": "CNPJ mismatch: _nota_xml returns the raw tag text, and the supplier lookup compares _so_digitos(documento) with r['cnpj'] without normalizing it."
+}

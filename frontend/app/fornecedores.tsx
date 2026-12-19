@@ -53,14 +53,46 @@ export default function Fornecedores() {
   const salvarForn = () => run(async () => {
     const prods = String(form.produtos || "").split("\n").map((l: string) => { const [n, v] = l.split(";"); return { nome: (n || "").trim(), valor: num(v || "0") }; }).filter((x: any) => x.nome);
     const b = { nome: form.nome, documento: form.documento || "", email: form.email || "", telefone: form.telefone || "", pix_tipo: form.pix_chave ? form.pix_tipo || "CPF" : null, pix_chave: form.pix_chave || "", produtos: prods };
-    await api(`/office/fornecedores${form.forn_id ? `/${form.forn_id}` : ""}`, { method: form.forn_id ? "PUT" : "POST", body: JSON.stringify(b) });
-    setForm(null); return "Fornecedor salvo.";
+    const f = await api<any>(`/office/fornecedores${form.forn_id ? `/${form.forn_id}` : ""}`, { method: form.forn_id ? "PUT" : "POST", body: JSON.stringify(b) });
+    const lida = form.leitura;
+    setForm(null);
+    if (lida && f?.forn_id) { abrirPagDaNota(lida, { forn_id: f.forn_id, tem_pix: !!b.pix_chave }); return "Fornecedor salvo. Confira o pagamento preenchido pela nota."; }
+    return "Fornecedor salvo.";
   });
+  // Lançar pela nota: lê a nota, acha (ou cadastra) o fornecedor e abre o pagamento já preenchido
+  const abrirPagDaNota = (r: any, forn: any) => setPag({
+    forn_id: forn.forn_id, forma: r.linha ? "BOLETO" : forn.tem_pix ? "PIX" : "BOLETO", linha: r.linha || "",
+    descricao: `NF ${r.numero || ""}${r.emitente ? ` · ${r.emitente}` : ""}`.trim().slice(0, 160), valor: r.valor != null ? String(r.valor.toFixed(2)).replace(".", ",") : "",
+    venc: r.vencimento ? br(r.vencimento) : "", notaNum: r.numero || "", notaArq: r.arquivo, leitura: r,
+  });
+  const lancarPelaNota = async () => {
+    const pk = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/xml", "application/xml", "image/*"], copyToCacheDirectory: true });
+    if (pk.canceled || !pk.assets?.[0]) return;
+    const a = pk.assets[0]; const arquivo = { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" };
+    setBusy(true); setMsg({ ok: true, t: "Lendo a nota…" });
+    try {
+      const t = await getToken();
+      const res = await uploadForm(`${API_URL}/api/office/fornecedores/nota/ler`, { headers: { Authorization: `Bearer ${t}` }, files: { file: arquivo } });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(JSON.stringify(j.detail || j));
+      const r = { ...j, arquivo };
+      setMsg(null);
+      if (j.fornecedor) abrirPagDaNota(r, j.fornecedor);
+      else setForm({ nome: j.emitente || "", documento: j.cnpj || "", pix_tipo: "CNPJ", pix_chave: "", leitura: r });
+    } catch (e) { setMsg({ ok: false, t: msgErro(e, "Não consegui ler a nota. Lance o pagamento à mão.") }); }
+    finally { setBusy(false); }
+  };
   const salvarPag = () => run(async () => {
     const venc = isoDe(pag.venc || "");
     if (!venc) throw new Error("Informe o vencimento no formato dd/mm/aaaa.");
-    await api(`/office/fornecedores/${pag.forn_id}/pagamentos`, { method: "POST", body: JSON.stringify({ descricao: pag.descricao, valor: num(pag.valor), vencimento: venc, recorrente: !!pag.recorrente, forma: pag.forma || "PIX", linha: pag.linha || "" }) });
-    setPag(null); return "Pagamento lançado no Financeiro. No vencimento você recebe o aviso para confirmar.";
+    const novo = await api<any>(`/office/fornecedores/${pag.forn_id}/pagamentos`, { method: "POST", body: JSON.stringify({ descricao: pag.descricao, valor: num(pag.valor), vencimento: venc, recorrente: !!pag.recorrente, forma: pag.forma || "PIX", linha: pag.linha || "" }) });
+    let extra = "";
+    if (pag.notaNum && novo?.pag_id) {  // a nota lida já fica guardada no pagamento (conferência sem pendência)
+      const t = await getToken();
+      const r = await uploadForm(`${API_URL}/api/office/fornecedores/pagamentos/${novo.pag_id}/nota`, { headers: { Authorization: `Bearer ${t}` }, fields: { numero: pag.notaNum }, files: pag.notaArq ? { file: pag.notaArq } : {} });
+      extra = r.ok ? ` Nota ${pag.notaNum} guardada no pagamento.` : " A nota não foi guardada; anexe em Pagos depois.";
+    }
+    setPag(null); return "Pagamento lançado no Financeiro. No vencimento você recebe o aviso para confirmar." + extra;
   });
   const pedir = (p: any) => run(async () => { setPrevia({ ...(await api<any>(`/office/fornecedores/pagamentos/${p.pag_id}/previa`, { method: "POST" })), pag_id: p.pag_id }); return ""; });
   const pagar = () => run(async () => { const r = await api<any>(`/office/fornecedores/pagamentos/${previa.pag_id}/pagar`, { method: "POST", body: JSON.stringify({ codigo: previa.codigo }) }); setPrevia(null); const c = r.comprovante_enviado ? " Comprovante enviado ao fornecedor por e-mail." : " Comprovante guardado em Pagos."; return (r.proximo ? `Pago. O próximo mês já está lançado (vence ${br(r.proximo)}).` : "Pago pela Conta Digital.") + c; });
@@ -91,14 +123,15 @@ export default function Fornecedores() {
               </View>
             ))}
           </View> : null}
-          <Pressable testID="forn-novo" onPress={() => setForm({ pix_tipo: "CPF" })} style={s.bt} accessibilityRole="button"><Text style={s.btT}>+ Cadastrar fornecedor</Text></Pressable>
+          <Pressable testID="forn-lancar-nota" disabled={busy} onPress={lancarPelaNota} style={[s.bt, { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.brandPrimary }]} accessibilityRole="button"><Text style={[s.btT, { color: colors.brandPrimary }]}>Lançar pela nota (PDF, XML ou foto)</Text></Pressable>
+          <Pressable testID="forn-novo" onPress={() => { setMsg(null); setForm({ pix_tipo: "CPF" }); }} style={s.bt} accessibilityRole="button"><Text style={s.btT}>+ Cadastrar fornecedor</Text></Pressable>
           {d.fornecedores.map((f: any) => (
             <View key={f.forn_id} style={s.card} testID={`forn-${f.forn_id}`}>
               <Text style={s.h}>{f.nome}</Text>
               <Text style={s.p}>{f.documento || "sem documento"} · {f.pix_chave ? `Pix ${f.pix_chave}` : "sem Pix"}</Text>
               {f.produtos.map((x: any, i: number) => <Text key={i} style={s.p}>• {x.nome}: {brl(x.valor)}</Text>)}
               <View style={s.row}>
-                <Pressable testID={`forn-lancar-${f.forn_id}`} onPress={() => setPag({ forn_id: f.forn_id, forma: f.pix_chave ? "PIX" : "BOLETO", descricao: f.produtos[0]?.nome || "", valor: f.produtos[0] ? String(f.produtos[0].valor).replace(".", ",") : "" })} style={s.chip}><Text style={s.chipT}>Lançar pagamento</Text></Pressable>
+                <Pressable testID={`forn-lancar-${f.forn_id}`} onPress={() => { setMsg(null); setPag({ forn_id: f.forn_id, forma: f.pix_chave ? "PIX" : "BOLETO", descricao: f.produtos[0]?.nome || "", valor: f.produtos[0] ? String(f.produtos[0].valor).replace(".", ",") : "" }); }} style={s.chip}><Text style={s.chipT}>Lançar pagamento</Text></Pressable>
                 <Pressable testID={`forn-editar-${f.forn_id}`} onPress={() => setForm({ ...f, produtos: f.produtos.map((x: any) => `${x.nome};${String(x.valor).replace(".", ",")}`).join("\n") })} style={s.chip}><Text style={s.chipT}>Editar</Text></Pressable>
               </View>
             </View>
@@ -109,6 +142,8 @@ export default function Fornecedores() {
         <View style={s.fundo}><ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }} keyboardShouldPersistTaps="handled"><View style={s.modal}>
           {form ? (<View style={{ gap: spacing.sm }} testID="forn-form">
             <Text style={s.h}>{form.forn_id ? "Editar fornecedor" : "Novo fornecedor"}</Text>
+            {msg && !msg.ok ? <Text testID="forn-form-erro" style={[s.p, { color: colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
+            {form.leitura ? <Text testID="forn-form-da-nota" style={s.p}>Fornecedor da nota {form.leitura.numero || ""} ainda não cadastrado. Confira os dados e salve: o pagamento abre já preenchido.</Text> : null}
             {[["nome", "Nome ou razão social"], ["documento", "CPF ou CNPJ"], ["email", "E-mail"], ["telefone", "Telefone"], ["pix_chave", "Chave Pix"]].map(([k, t]) => (
               <TextInput key={k} testID={`forn-${k}`} value={form[k] || ""} onChangeText={(v) => setForm({ ...form, [k]: v })} placeholder={t} placeholderTextColor={colors.muted} style={s.input} />
             ))}
@@ -118,6 +153,9 @@ export default function Fornecedores() {
             <Pressable onPress={() => setForm(null)} style={s.link}><Text style={s.linkT}>Cancelar</Text></Pressable>
           </View>) : pag ? (<View style={{ gap: spacing.sm }} testID="forn-pag-form">
             <Text style={s.h}>Lançar pagamento</Text>
+            {pag.leitura ? <Text testID="forn-pag-da-nota" style={[s.p, { color: colors.success, fontWeight: "700" }]}>Preenchido pela nota {pag.leitura.numero || ""} ({pag.leitura.fonte === "xml" ? "XML" : "lida com IA"}). Confira valor e vencimento.</Text> : null}
+            {pag.leitura?.ja_lancada ? <Text testID="forn-pag-duplicada" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>Atenção: esta nota já foi lançada para este fornecedor ({brl(pag.leitura.ja_lancada.valor)}, vence {br(pag.leitura.ja_lancada.vencimento)}). Só salve se for outro pagamento.</Text> : null}
+            {msg && !msg.ok ? <Text testID="forn-pag-erro" style={[s.p, { color: colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
             <TextInput testID="forn-pag-desc" value={pag.descricao} onChangeText={(v) => setPag({ ...pag, descricao: v })} placeholder="Descrição" placeholderTextColor={colors.muted} style={s.input} />
             <TextInput testID="forn-pag-valor" value={pag.valor} onChangeText={(v) => setPag({ ...pag, valor: v })} keyboardType="decimal-pad" placeholder="Valor (R$)" placeholderTextColor={colors.muted} style={s.input} />
             <TextInput testID="forn-pag-venc" value={pag.venc || ""} onChangeText={(v) => setPag({ ...pag, venc: v })} keyboardType="number-pad" placeholder="Vencimento (dd/mm/aaaa)" placeholderTextColor={colors.muted} style={s.input} />
