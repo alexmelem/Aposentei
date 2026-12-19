@@ -62,7 +62,7 @@ export default function Fornecedores() {
   // Lançar pela nota: lê a nota, acha (ou cadastra) o fornecedor e abre o pagamento já preenchido
   const abrirPagDaNota = (r: any, forn: any) => setPag({
     forn_id: forn.forn_id, forma: r.linha || r.linha_invalida ? "BOLETO" : forn.tem_pix ? "PIX" : "BOLETO", linha: r.linha || "",
-    descricao: `NF ${r.numero || ""}${r.emitente ? ` · ${r.emitente}` : ""}`.trim().slice(0, 160), valor: r.valor != null ? String(r.valor.toFixed(2)).replace(".", ",") : "",
+    descricao: [r.consumo ? "Conta de consumo" : r.numero ? `NF ${r.numero}` : "Boleto", r.emitente].filter(Boolean).join(" · ").slice(0, 160), valor: r.valor != null ? String(r.valor.toFixed(2)).replace(".", ",") : "",
     venc: r.vencimento ? br(r.vencimento) : "", notaNum: r.fonte === "xml" || !(r.linha || r.linha_invalida) ? r.numero || "" : "", notaArq: r.arquivo, leitura: r,  // boleto sozinho não conta como nota
   });
   const lancarPelaNota = async () => {
@@ -159,8 +159,9 @@ export default function Fornecedores() {
             <Pressable onPress={() => setForm(null)} style={s.link}><Text style={s.linkT}>Cancelar</Text></Pressable>
           </View>) : pag ? (<View style={{ gap: spacing.sm }} testID="forn-pag-form">
             <Text style={s.h}>Lançar pagamento</Text>
-            {pag.leitura ? <Text testID="forn-pag-da-nota" style={[s.p, { color: colors.success, fontWeight: "700" }]}>Preenchido pela nota {pag.leitura.numero || ""} ({pag.leitura.fonte === "xml" ? "XML" : "lida com IA"}). Confira valor e vencimento.</Text> : null}
-            {pag.leitura?.linha_invalida ? <Text testID="forn-pag-linha-invalida" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>A linha digitável lida na foto não confere. Digite a linha do boleto antes de pagar.</Text> : null}
+            {pag.leitura ? <Text testID="forn-pag-da-nota" style={[s.p, { color: colors.success, fontWeight: "700" }]}>Preenchido pela {pag.leitura.consumo ? "conta" : pag.leitura.numero ? `nota ${pag.leitura.numero}` : "leitura"} ({pag.leitura.fonte === "xml" ? "XML" : "lida com IA"}). Confira valor e vencimento.</Text> : null}
+            {pag.leitura?.consumo ? <Text testID="forn-pag-consumo" style={[s.p, { color: colors.success, fontWeight: "700" }]}>Conta de consumo (luz, água, telefone): linha conferida. Confira o vencimento na conta.</Text> : null}
+            {pag.leitura?.linha_invalida ? <Text testID="forn-pag-linha-invalida" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>A linha digitável lida na foto não confere. Digite a linha do boleto ou da conta antes de pagar.</Text> : null}
             {pag.leitura?.ja_lancada ? <Text testID="forn-pag-duplicada" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>Atenção: esta nota ou boleto já foi lançado para este fornecedor ({brl(pag.leitura.ja_lancada.valor)}, vence {br(pag.leitura.ja_lancada.vencimento)}). Só salve se for outro pagamento.</Text> : null}
             {msg && !msg.ok ? <Text testID="forn-pag-erro" style={[s.p, { color: colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
             <TextInput testID="forn-pag-desc" value={pag.descricao} onChangeText={(v) => setPag({ ...pag, descricao: v })} placeholder="Descrição" placeholderTextColor={colors.muted} style={s.input} />

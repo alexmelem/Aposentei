@@ -65,3 +65,36 @@ async def main():
     print("OK")
 
 asyncio.run(main())
+
+
+def conta_consumo(valor_cent: int, ref: str = "6") -> str:
+    """Conta de luz válida (segmento 3 = energia) para o teste do _consumo_info."""
+    import server as S2
+    def m10(x):
+        t, p = 0, 2
+        for c in reversed(x):
+            v = int(c) * p
+            t += v // 10 + v % 10
+            p = 1 if p == 2 else 2
+        return str((10 - t % 10) % 10)
+    def m11(x):
+        t, p = 0, 2
+        for c in reversed(x):
+            t += int(c) * p
+            p = 2 if p == 9 else p + 1
+        r = t % 11
+        return str(0 if r in (0, 1) else 11 - r)
+    dv = m10 if ref in "67" else m11
+    sem = "83" + ref + f"{valor_cent:011d}" + "0001" + "2" * 25
+    barras = sem[:3] + dv(sem) + sem[3:]
+    l = "".join(barras[i * 11:(i + 1) * 11] + dv(barras[i * 11:(i + 1) * 11]) for i in range(4))
+    r = S2._consumo_info(l)
+    assert r == {"valida": True, "valor": valor_cent / 100, "vencimento": None, "consumo": True}, r
+    errada = l[:5] + ("0" if l[5] != "0" else "1") + l[6:]
+    assert S2._consumo_info(errada) == {"valida": False}
+    return l
+
+
+conta_consumo(15780, "6")
+conta_consumo(9912, "8")
+print("consumo OK")

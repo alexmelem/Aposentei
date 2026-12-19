@@ -33,6 +33,10 @@ export function AutomacoesConferencia({ mes }: { mes: string }) {
         <View style={s.lin}><Text style={[s.p, { flex: 1 }]}>Enviar todo mês</Text><Switch testID="conf-envio-ativo" value={!!env.ativo} disabled={busy} onValueChange={salvarEnv} /></View>
         <View style={s.lin}><Text style={[s.p, { flex: 1 }]}>Resumo semanal para mim (toda segunda: recebidos, a pagar e pendências)</Text><Switch testID="resumo-semanal-ativo" value={!!env.resumo_semanal} disabled={busy}
           onValueChange={(v) => run("env", async () => { await api("/office/resumo-semanal", { method: "PUT", body: JSON.stringify({ ativo: v }) }); return v ? "Resumo semanal ligado." : "Resumo semanal desligado."; })} /></View>
+        {env.resumo_semanal ? <View style={s.lin}><Text style={[s.p, { flex: 1 }]}>{env.whatsapp_conectado ? "Também pelo WhatsApp (do número do escritório para o seu celular)" : "Também pelo WhatsApp: conecte o WhatsApp do escritório e cadastre seu celular na Conta"}</Text>
+          <Switch testID="resumo-semanal-whatsapp" value={!!env.resumo_whatsapp && !!env.whatsapp_conectado} disabled={busy || !env.whatsapp_conectado}
+            onValueChange={(v) => run("env", async () => { await api("/office/resumo-semanal", { method: "PUT", body: JSON.stringify({ ativo: true, whatsapp: v }) }); return v ? "Resumo também pelo WhatsApp." : "Resumo só por e-mail e aviso no app."; })} /></View> : null}
+        {env.resumo_semanal && env.whatsapp_conectado && env.resumo_whatsapp && !env.dono_tem_celular ? <Text testID="resumo-sem-celular" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>Cadastre seu celular em Conta &gt; Dados pessoais para receber o resumo no WhatsApp.</Text> : null}
         <Pressable testID="conf-envio-agora" disabled={busy || !env.email.includes("@")} onPress={enviarAgora} style={[s.bt, !env.email.includes("@") && { opacity: 0.5 }]} accessibilityRole="button"><Text style={s.btT}>Enviar este mês agora</Text></Pressable>
         {aviso("env")}
       </View> : null}

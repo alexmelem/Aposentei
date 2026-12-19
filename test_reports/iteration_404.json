@@ -1,0 +1,39 @@
+{
+  "summary": "iter404: Contas de Consumo (48-digit arrecadação line read from a photo) and Resumo semanal via WhatsApp. ALL REQUESTED FLOWS PASS. sim_boleto_resumo_nfwa.py prints OK and 'consumo OK'. New pytest test_iter404_consumo_resumo_wa.py passed 12/12. Covered: utility-bill PNG read with ref 6 (mod10) and ref 8 (mod11). For ref 8 the value in the line overrides a different printed value. A wrong digit gives linha_invalida true and linha null. Apoio gets 403. PUT /office/resumo-semanal works for the owner only, persists, and omitting whatsapp keeps the previous value; apoio and anonymous calls are rejected; a bad body gives 422. GET /conferencia-nf/envio returns resumo_semanal, resumo_whatsapp and whatsapp_conectado as bools. Regression iter401+iter402: 26/26 pass. UI at 390x844: on /fornecedores, Lançar pela nota with the bill photo opens the form as Boleto with the 48-digit line, value 157,80, due date 28/12/2026, and shows forn-pag-consumo and forn-pag-pagar-agora. The payment persisted with a 48-digit line. Pagar agora shows the expected 'Abra a Conta Digital primeiro.' in preview. With an invalid line, forn-pag-linha-invalida shows, the line field is empty and there is no pagar agora. On /conferencia-nf the resumo-semanal-whatsapp switch appears only while resumo semanal is on. It is disabled with an explanation when office WhatsApp is not connected. With wa.instance set on the TEST office it is enabled and toggles both ways with messages. Only cosmetic issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/conferencia-nf/envio", "issue": "whatsapp_conectado = bool(_wa_creds(office)) only checks that wa.instance exists and zap is configured, not that the instance is currently connected. A logged-out instance still shows the switch as enabled, and the weekly WA send silently fails (suppressed)."},
+      {"endpoint": "_ler_nota", "issue": "A 48-digit line not starting with 8 (or with 3rd digit not 6-9) is kept unvalidated: _boleto_info and _consumo_info both return None, so it is neither flagged linha_invalida nor consumo. Consider marking it linha_invalida."},
+      {"endpoint": "POST /api/office/fornecedores/{fid}/pagamentos", "issue": "A manually typed line is only checked for length >= 44. No DV check for 47/48 digits, so a mistyped utility line goes to Asaas /bill."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "fornecedores.tsx abrirPagDaNota (line ~65)", "issue": "For utility bills or boletos without a nota number, the description becomes 'NF  · EQUATORIAL PARA' (stray 'NF' and a double space). The header 'Preenchido pela nota  (lida com IA)' also has a double space. For a consumo bill, use e.g. 'Conta · EQUATORIAL PARA'.", "testID": "forn-pag-descricao", "priority": "low"},
+      {"component": "fornecedores.tsx line 164", "issue": "The invalid-line warning and placeholder say 'linha do boleto' even for a utility bill. Wording could be 'linha digitável (boleto ou conta)'.", "testID": "forn-pag-linha-invalida", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/conferencia-nf", "issues": ["When WhatsApp is connected but the owner has no phone on file, the switch looks enabled and nothing tells them the resumo will not reach WhatsApp. Consider exposing dono_tem_celular in GET /envio."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter404_consumo_resumo_wa.py", "/app/backend/tests/ui_iter404_files.py", "/app/test_reports/pytest/iter404.xml"],
+  "action_items": [
+    "(low) fornecedores.tsx: build the description without the 'NF ' prefix when r.numero is empty or r.consumo is set; fix the double spaces.",
+    "(low) Optionally validate the DV of a manually typed 47/48 line in the payment form and on POST /fornecedores/{fid}/pagamentos with _boleto_info/_consumo_info.",
+    "(low) whatsapp_conectado: consider the instance's real connection state, and warn when the owner has no phone."
+  ],
+  "critical_code_review_comments": [
+    "_consumo_info matches the FEBRABAN rules: 3rd digit 6/7 uses mod10, 8/9 uses mod11 (remainder 0/1 gives 0). It checks the 4 block DVs and the general DV over 43 digits (position 4 excluded). The value comes from barras[4:15] only for 6/8. OK.",
+    "_resumo_semanal WhatsApp part: sends via _wa_mandar(oid, fone, text, None, 'resumo_semanal') from the office instance, only when _wa_creds(off) is truthy, the owner has a phone (whatsapp/phone/telefone through _wa_fone) and resumo_semanal.whatsapp is not False. The whole office is skipped when ativo is False. The send is wrapped in suppress so e-mail still goes out. OK.",
+    "resumo_semanal_salvar: owner only (_office_owner) and partial $set of whatsapp. OK."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter404_consumo_resumo_wa.py (new)", "/app/backend/tests/ui_iter404_files.py (new)"],
+  "success_rate": {"backend": "100% (12/12 new + 26/26 regression + sim OK)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Used the iter336 and iter399 setups, plus the TEST supplier 'TEST_Equatorial UI404' (CNPJ 04.895.728/0001-80) and the temporary wa.instance=TEST_i404 on the TEST office. All were removed: wa unset, iter399/iter336 clean, and the orphan forn_pagamentos/fornecedores/gestao_lanc left under the deleted TEST office of_cfd5b394f2ef were deleted by that office_id. Office 'Alex' was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "First run iter336 setup, then iter399 setup, then `python tests/ui_iter404_files.py setup`. This creates /tmp/i404_ok.png and /tmp/i404_bad.png (utility bill with 48-digit line 836400000011578000012224222222222226222222222226, R$157,80) and a supplier with the matching CNPJ (/tmp/i404.json). Upload with page.expect_file_chooser on forn-lancar-nota. The AI reads the 48 digits reliably when printed in 4 groups of 12. iter336 clean does NOT remove forn_pagamentos/fornecedores/gestao_lanc of the TEST office; delete them by that office_id. To enable the WA switch, set offices.wa.instance on the TEST office (zap is configured in env) and unset it afterwards."
+}

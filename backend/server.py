@@ -33699,6 +33699,11 @@ async def _forn_pag_criar(oid: str, forn: dict, d: dict, venc: str, por: str) ->
 
 @api.post("/office/fornecedores/{fid}/pagamentos")
 async def forn_pag_novo(fid: str, b: FornPagIn, ctx=Depends(office_ctx)):
+    ln = _so_digitos(b.linha)
+    if ln and len(ln) in (47, 48):  # linha digitada à mão também é conferida antes de virar pagamento
+        bi = _boleto_info(ln) if len(ln) == 47 else _consumo_info(ln)
+        if not bi or not bi["valida"]:
+            raise HTTPException(status_code=422, detail={"codigo": "FN-09", "texto": "A linha digitável não confere. Revise os números do boleto ou da conta."})
     """Pagamento eventual ou recorrente (mensal): vira conta a pagar no Financeiro e é pago pela Conta Digital com a confirmação do dono."""
     _no_apoio(ctx)
     forn = await db.fornecedores.find_one({"office_id": ctx["office_id"], "forn_id": fid, "removido_em": None}, {"_id": 0})
@@ -34226,7 +34231,10 @@ class ConfEnvioIn(BaseModel):
 async def conf_envio_ver(ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     c = ctx["office"].get("conf_contador") or {}
-    return {"email": c.get("email") or "", "ativo": bool(c.get("ativo")), "ultimo": c.get("ultimo"), "resumo_semanal": (ctx["office"].get("resumo_semanal") or {}).get("ativo") is not False}
+    eu = await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "whatsapp": 1, "phone": 1, "telefone": 1}) or {}
+    return {"email": c.get("email") or "", "ativo": bool(c.get("ativo")), "ultimo": c.get("ultimo"), "resumo_semanal": (ctx["office"].get("resumo_semanal") or {}).get("ativo") is not False,
+            "resumo_whatsapp": (ctx["office"].get("resumo_semanal") or {}).get("whatsapp") is not False, "whatsapp_conectado": bool(_wa_creds(ctx["office"])),
+            "dono_tem_celular": bool(_wa_fone(next((eu.get(k) for k in ("whatsapp", "phone", "telefone") if eu.get(k)), "")))}
 
 
 @api.put("/office/conferencia-nf/envio")
@@ -34326,7 +34334,7 @@ async def _ler_nota(data: bytes) -> dict:
         try:
             out = await _analyze_image_ai(data, ct, "Leia esta nota fiscal ou boleto (NF-e, NFS-e, cupom). Responda só JSON: "
                                           '{"numero": "número da nota", "valor": total em reais como número, "emitente": "razão social de quem emitiu", "cnpj": "CNPJ do emitente", '
-                                          '"data": "AAAA-MM-DD da emissão", "vencimento": "AAAA-MM-DD do vencimento ou da 1ª parcela", "linha_digitavel": "linha digitável do boleto, se houver"}. '
+                                          '"data": "AAAA-MM-DD da emissão", "vencimento": "AAAA-MM-DD do vencimento ou da 1ª parcela", "linha_digitavel": "linha digitável do boleto (47 dígitos) ou da conta de luz, água, gás ou telefone (48 dígitos, começa com 8), todos os dígitos"}. '
                                           "Use null no que não estiver legível.")
             m = re.search(r"\{.*\}", out or "", re.S)
             j = json.loads(m.group(0)) if m else {}
@@ -34344,13 +34352,17 @@ async def _ler_nota(data: bytes) -> dict:
             val = None
         dt = lambda x: x if isinstance(x, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", x) else None  # noqa: E731
         ln = _so_digitos(str(j.get("linha_digitavel") or ""))
+        if len(ln) not in (47, 48) and len(ln) >= 44:
+            ln = ""  # comprimento que não é de boleto nem de conta de consumo: melhor digitar
         r = {"numero": (str(j.get("numero")) if j.get("numero") else None), "valor": val, "emitente": j.get("emitente"), "cnpj": _so_digitos(str(j.get("cnpj") or "")) or None,
              "data": dt(j.get("data")), "vencimento": dt(j.get("vencimento")), "linha": ln if len(ln) >= 44 else None}
         fonte = "ia"
     if r.get("numero"):
         r["numero"] = r["numero"].lstrip("0") or r["numero"]
-    if r.get("linha"):  # boleto: confere a linha lida e completa valor e vencimento
-        bi = _boleto_info(r["linha"])
+    if r.get("linha"):  # boleto ou conta de consumo: confere a linha lida e completa valor e vencimento
+        bi = _boleto_info(r["linha"]) or _consumo_info(r["linha"])
+        if bi and bi.get("consumo"):
+            r["consumo"] = True
         if bi and not bi["valida"]:
             r.update({"linha": None, "linha_invalida": True})
         elif bi:
@@ -34550,6 +34562,35 @@ def _boleto_info(linha: str) -> Optional[dict]:
     return {"valida": True, "valor": valor or None, "vencimento": venc}
 
 
+def _consumo_info(linha: str) -> Optional[dict]:
+    """Conta de consumo / arrecadação (luz, água, telefone, tributos: 48 dígitos começando com 8): confere os 4 dígitos dos blocos e o geral; tira o valor."""
+    l = _so_digitos(linha)
+    if len(l) != 48 or l[0] != "8" or l[2] not in "6789":
+        return None
+    def m10(x):
+        t, p = 0, 2
+        for c in reversed(x):
+            v = int(c) * p
+            t += v // 10 + v % 10
+            p = 1 if p == 2 else 2
+        return (10 - t % 10) % 10
+    def m11(x):
+        t, p = 0, 2
+        for c in reversed(x):
+            t += int(c) * p
+            p = 2 if p == 9 else p + 1
+        r = t % 11
+        return 0 if r in (0, 1) else 11 - r
+    dv = m10 if l[2] in "67" else m11
+    blocos = [l[i * 12:i * 12 + 11] for i in range(4)]
+    if any(dv(b) != int(l[i * 12 + 11]) for i, b in enumerate(blocos)):
+        return {"valida": False}
+    barras = "".join(blocos)
+    if dv(barras[:3] + barras[4:]) != int(barras[3]):
+        return {"valida": False}
+    return {"valida": True, "valor": (int(barras[4:15]) / 100 or None) if l[2] in "68" else None, "vencimento": None, "consumo": True}
+
+
 async def _resumo_semanal():
     """Segunda-feira, 8h–11h: ao dono, recebidos dos últimos 7 dias, o que vence nos próximos 7 e as pendências da conferência."""
     agora = datetime.now(TZ)
@@ -34586,9 +34627,14 @@ async def _resumo_semanal():
                       f"Clientes com cobrança vencida: {len(vencidos)} ({_brl(soma(vencidos))})",
                       f"Pendências da conferência com nota: {cf['pendencias']}"]
             html = "".join(f"<li>{_esc(x)}</li>" for x in linhas)
+            wa_ok = bool(_wa_creds(off))
             for u in await _baas_donos(oid):
                 await _notify(u, "Resumo da semana", " · ".join(linhas), "info", "/conferencia-nf", "Abrir")
-                us = await db.users.find_one({"user_id": u}, {"_id": 0, "email": 1})
+                us = await db.users.find_one({"user_id": u}, {"_id": 0, "email": 1, "phone": 1, "telefone": 1, "whatsapp": 1})
+                fone = _wa_fone((us or {}).get("whatsapp") or (us or {}).get("phone") or (us or {}).get("telefone") or "")
+                if wa_ok and fone and (off.get("resumo_semanal") or {}).get("whatsapp") is not False:  # pelo WhatsApp do escritório para o celular do dono
+                    with suppress(Exception):
+                        await _wa_mandar(oid, fone, f"Resumo da semana — {off.get('name')}\n\n" + "\n".join(f"• {x}" for x in linhas) + f"\n\nAbrir: {PUBLIC_BASE['url']}/conferencia-nf", None, "resumo_semanal")
                 if us and us.get("email"):
                     await send_email(to=us["email"], subject=f"Resumo da semana — {off.get('name')}",
                                      html=f"<p>Bom dia! O resumo de <b>{_esc(off.get('name') or '')}</b>:</p><ul>{html}</ul><p><a href='{PUBLIC_BASE['url']}/conferencia-nf'>Abrir no Aposentei!</a></p>"
@@ -34600,12 +34646,13 @@ async def _resumo_semanal():
 
 class ResumoSemanalIn(BaseModel):
     ativo: bool
+    whatsapp: Optional[bool] = None
 
 
 @api.put("/office/resumo-semanal")
 async def resumo_semanal_salvar(b: ResumoSemanalIn, ctx=Depends(office_ctx)):
     _office_owner(ctx)
-    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"resumo_semanal.ativo": b.ativo}})
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"resumo_semanal.ativo": b.ativo, **({"resumo_semanal.whatsapp": b.whatsapp} if b.whatsapp is not None else {})}})
     return {"ok": True}
 
 
