@@ -10,7 +10,7 @@ WM = "wallet-mestre-sim"
 CHAMADAS = []
 
 
-async def fake(method, path, key, body=None, params=None):
+async def fake(method, path, key, body=None, params=None, base=None):
     CHAMADAS.append((method, path, body))
     if path == "/payments" and (params or {}).get("status") == "RECEIVED":
         return {"data": [
@@ -81,7 +81,7 @@ async def main():
     await S._baas_saque_auto(await db.baas_contas.find_one({"office_id": OID}), "2026-12-20")
     await db.baas_contas.update_one({"office_id": OID}, {"$set": {"saque.minimo": 50}})
 
-    async def recusa(method, path, key, body=None, params=None):
+    async def recusa(method, path, key, body=None, params=None, base=None):
         if path == "/transfers":
             raise S.HTTPException(status_code=422, detail={"codigo": "CD-01", "texto": "Chave Pix inválida"})
         return await fake(method, path, key, body, params)

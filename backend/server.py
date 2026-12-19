@@ -19312,6 +19312,7 @@ async def fin_asaas_ligar(body: FinAsaasIn, ctx=Depends(office_ctx)):
         r = await hc.get(f"{_fin_base(body.ambiente)}/finance/balance", headers={"access_token": body.api_key.strip()})
     if r.status_code != 200:
         raise HTTPException(status_code=422, detail={"codigo": "FA-01", "texto": "O Asaas recusou a chave. Confira a chave de API e o ambiente."})
+    await _cob_webhook_remover(ctx["office_id"])
     nonce = pysecrets.token_bytes(12)
     enc = nonce + _fin_aes().encrypt(nonce, body.api_key.strip().encode(), ctx["office_id"].encode())
     await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"fin_asaas": {"enc": enc, "ambiente": body.ambiente, "em": now_utc(), "fim": body.api_key.strip()[-4:]}}})
@@ -19322,6 +19323,7 @@ async def fin_asaas_ligar(body: FinAsaasIn, ctx=Depends(office_ctx)):
 async def fin_asaas_desligar(ctx=Depends(office_ctx)):
     if ctx["role"] != "proprietario":
         raise HTTPException(status_code=403, detail="so_proprietario")
+    await _cob_webhook_remover(ctx["office_id"])
     await db.offices.update_one({"office_id": ctx["office_id"]}, {"$unset": {"fin_asaas": ""}})
     return {"ok": True}
 
@@ -31900,10 +31902,10 @@ def _so_digitos(x: Optional[str]) -> str:
     return re.sub(r"\D", "", x or "")
 
 
-async def _baas(method: str, path: str, key: str, body: Optional[dict] = None, params: Optional[dict] = None) -> dict:
+async def _baas(method: str, path: str, key: str, body: Optional[dict] = None, params: Optional[dict] = None, base: Optional[str] = None) -> dict:
     try:
         async with httpx.AsyncClient(timeout=30) as hc:
-            r = await hc.request(method, _asaas_base() + path, json=body, params=params,
+            r = await hc.request(method, (base or _asaas_base()) + path, json=body, params=params,
                                  headers={"access_token": key, "Content-Type": "application/json", "User-Agent": "aposentei-baas/1.0"})
     except httpx.HTTPError as e:
         logger.warning("baas %s %s: %s", method, path, e)
@@ -32004,6 +32006,9 @@ async def _baas_lembretes():
         if not fone or not _wa_creds(o):
             await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"lembrete_status": "sem_whatsapp"}})
             continue
+        if not t.get("copia_cola") and not t.get("linha") and t.get("forma") in ("PIX", "BOLETO"):
+            with suppress(Exception):
+                t.update(await _cob_codigos(t))
         nome = (cli.get("name") or "").split(" ")[0]
         venc = f"{amanha[8:10]}/{amanha[5:7]}"
         txt = f"Olá{', ' + nome if nome else ''}! Lembrete do {o.get('name') or 'escritório'}: {t.get('descricao') or 'a cobrança'} de {_brl(t['valor'])} vence amanhã ({venc})."
@@ -32442,9 +32447,33 @@ async def baas_transferir(b: BaasConfirmaIn, ctx=Depends(office_ctx)):
 @api.get("/office/conta-digital/extrato")
 async def baas_extrato(ctx=Depends(office_ctx)):
     _baas_pode_ver(ctx)
-    q = {"office_id": ctx["office_id"]} if ctx["role"] == "proprietario" else {"office_id": ctx["office_id"], "tipo": "COBRANCA"}
+    q = {"office_id": ctx["office_id"], "conta": {"$ne": "propria"}, **({} if ctx["role"] == "proprietario" else {"tipo": "COBRANCA"})}
     rows = await db.baas_transacoes.find(q, {"_id": 0, "office_id": 0}).sort("em", DESCENDING).limit(200).to_list(200)
     return [{**r, "em": _aware(r["em"]).isoformat()} for r in rows]
+
+
+async def _baas_evento_pagamento(pay: dict, conta: str, oid: Optional[str] = None):
+    """Aviso de cobrança (webhook ou conferência): atualiza a cobrança e baixa a conta a receber ligada; mensalidade nova da assinatura entra sozinha."""
+    q = {"asaas_id": pay["id"], **({"office_id": oid} if oid else {})}
+    st_t = {"status": pay.get("status"), "atualizado_em": now_utc(), **({"pago_em": now_utc(), "valor_liquido": pay.get("netValue")} if pay.get("status") in PAGO_ASAAS else {})}
+    t = await db.baas_transacoes.find_one(q, {"_id": 0})
+    if t and t.get("status") in PAGO_ASAAS and pay.get("status") in PAGO_ASAAS:
+        st_t.pop("pago_em", None)  # já estava paga: mantém a data do primeiro aviso
+    t = await db.baas_transacoes.find_one_and_update(q, {"$set": st_t}, projection={"_id": 0}) if t else None
+    if not t and pay.get("subscription") and pay.get("status") not in ("DELETED", "REFUNDED"):
+        a = await db.cob_assinaturas.find_one({"asaas_id": pay["subscription"], "conta": conta, **({"office_id": oid} if oid else {})}, {"_id": 0})
+        if a:
+            await _cob_registrar(a, pay)
+            t = await db.baas_transacoes.find_one(q, {"_id": 0})
+            if t and pay.get("status") in PAGO_ASAAS:
+                await db.baas_transacoes.update_one(q, {"$set": st_t})
+    if t and t.get("lanc_id"):  # só a cobrança atual da conta: aviso atrasado de uma cobrança substituída não mexe na nova
+        alvo = {"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": pay["id"]}
+        if pay.get("status") in PAGO_ASAAS:  # pago: baixa a conta a receber do Financeiro na data do pagamento
+            dia = str(pay.get("paymentDate") or pay.get("clientPaymentDate") or pay.get("confirmedDate") or datetime.now(TZ).date().isoformat())[:10]
+            await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital" if conta == "digital" else "asaas"}})
+        await db.gestao_lanc.update_one(alvo, {"$set": {"cobranca.status": pay.get("status")}})
+    return t
 
 
 @api.post("/baas/webhooks")
@@ -32462,14 +32491,7 @@ async def baas_webhook(req: Request):
         return {"received": True, "duplicate": True}
     pay, tr, acc = p.get("payment") or {}, p.get("transfer") or {}, p.get("accountStatus") or {}
     if pay.get("id"):
-        st_t = {"status": pay.get("status"), "atualizado_em": now_utc(), **({"pago_em": now_utc(), "valor_liquido": pay.get("netValue")} if pay.get("status") in PAGO_ASAAS else {})}
-        t = await db.baas_transacoes.find_one_and_update({"asaas_id": pay["id"]}, {"$set": st_t}, projection={"_id": 0})
-        if t and t.get("lanc_id"):  # só a cobrança atual da conta: aviso atrasado de uma cobrança substituída não mexe na nova
-            alvo = {"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": pay["id"]}
-            if pay.get("status") in PAGO_ASAAS:  # pago: baixa a conta a receber do Financeiro na data do pagamento
-                dia = str(pay.get("paymentDate") or pay.get("clientPaymentDate") or datetime.now(TZ).date().isoformat())[:10]
-                await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital"}})
-            await db.gestao_lanc.update_one(alvo, {"$set": {"cobranca.status": pay.get("status")}})
+        await _baas_evento_pagamento(pay, "digital")
     elif tr.get("id"):
         await db.baas_transacoes.update_one({"asaas_id": tr["id"]}, {"$set": {"status": tr.get("status"), "atualizado_em": now_utc()}})
     if ev.startswith("ACCOUNT_STATUS_") and acc.get("id"):
@@ -32497,6 +32519,8 @@ async def _baas_indices():
         await db.baas_fechamentos.create_index([("office_id", ASCENDING), ("mes", ASCENDING)], unique=True)
         await db.baas_conciliacoes.create_index([("office_id", ASCENDING), ("em", DESCENDING)])
         await db.baas_saques.create_index([("mes", ASCENDING), ("em", DESCENDING)])
+    with suppress(Exception):
+        await db.baas_transacoes.create_index("asaas_id", name="asaas_id_unico", unique=True, partialFilterExpression={"asaas_id": {"$type": "string"}})
 
 
 async def _baas_donos(oid: str) -> list:
@@ -32514,10 +32538,10 @@ async def _baas_avisar_equipe(titulo: str, linhas: list):
     await _notify_admin(titulo, linhas)
 
 
-async def _baas_listar(k: str, path: str, params: dict, limite: int = 2000) -> list:
+async def _baas_listar(k: str, path: str, params: dict, limite: int = 2000, base: Optional[str] = None) -> list:
     out, off = [], 0
     while len(out) < limite:
-        r = await _baas("GET", path, k, params={**params, "limit": 100, "offset": off})
+        r = await _baas("GET", path, k, params={**params, "limit": 100, "offset": off}, base=base)
         out += r.get("data") or []
         if not r.get("hasMore"):
             break
@@ -32542,13 +32566,13 @@ async def _baas_marcar_pago(t: dict, pay: dict) -> list:
     return feito
 
 
-async def _baas_conferir_taxa(t: dict, pay: dict, k: str, wm: Optional[str]) -> Optional[dict]:
+async def _baas_conferir_taxa(t: dict, pay: dict, k: str, wm: Optional[str], base: Optional[str] = None) -> Optional[dict]:
     """A parte da plataforma (split) caiu certa? Devolve a divergência ou None."""
     pct = float(t.get("taxa_pct") or 0)
     if pct <= 0 or not wm:
         return None
     if "split" not in pay:
-        pay = await _baas("GET", f"/payments/{pay['id']}", k)
+        pay = await _baas("GET", f"/payments/{pay['id']}", k, base=base)
     liq = float(pay.get("netValue") or t.get("valor_liquido") or t["valor"])
     esperado = round(liq * pct / 100, 2)
     sp = [x for x in (pay.get("split") or []) if x.get("walletId") == wm]
@@ -32582,6 +32606,8 @@ async def _baas_conciliar_conta(c: dict, dias: int = 35) -> dict:
         t = await db.baas_transacoes.find_one({"asaas_id": p["id"]}, {"_id": 0})
         if t and t["office_id"] != oid:
             continue
+        if not t and p.get("subscription") and await _baas_evento_pagamento(p, "digital", oid):
+            continue  # mensalidade de assinatura do app cujo aviso não chegou: entrou agora
         if not t:  # cobrança criada direto no Asaas, fora do app: entra no extrato para o fechamento bater
             t = {"office_id": oid, "tipo": "COBRANCA", "asaas_id": p["id"], "forma": p.get("billingType"), "valor": float(p.get("value") or 0), "status": p.get("status"),
                  "descricao": p.get("description") or "", "contraparte": "Cobrança feita fora do app", "vencimento": p.get("dueDate"), "link": p.get("invoiceUrl"),
@@ -32597,7 +32623,7 @@ async def _baas_conciliar_conta(c: dict, dias: int = 35) -> dict:
             if d:
                 div.append(d)
     # o app diz pago, mas o Asaas não listou como pago no período: confere uma a uma
-    async for t in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": now_utc() - timedelta(days=dias)}}, {"_id": 0}):
+    async for t in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "conta": {"$ne": "propria"}, "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": now_utc() - timedelta(days=dias)}}, {"_id": 0}):
         if t["asaas_id"] in vistos:
             continue
         with suppress(HTTPException):
@@ -32639,7 +32665,7 @@ async def _baas_fechar(c: dict, mes: str) -> dict:
     ent = round(sum(float(x.get("value") or 0) for x in movs if float(x.get("value") or 0) > 0), 2)
     sai = round(-sum(float(x.get("value") or 0) for x in movs if float(x.get("value") or 0) < 0), 2)
     tar = round(-sum(float(x.get("value") or 0) for x in movs if "FEE" in str(x.get("type") or "") and float(x.get("value") or 0) < 0), 2)
-    loc = await db.baas_transacoes.find({"office_id": oid, "$or": [{"tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
+    loc = await db.baas_transacoes.find({"office_id": oid, "conta": {"$ne": "propria"}, "$or": [{"tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}},
                                                                  {"tipo": "TRANSFERENCIA", "status": "DONE", "em": {"$gte": ini.astimezone(timezone.utc), "$lt": fim.astimezone(timezone.utc)}}]}, {"_id": 0}).to_list(5000)
     cobs = [x for x in loc if x["tipo"] == "COBRANCA"]
     trs = [x for x in loc if x["tipo"] == "TRANSFERENCIA"]
@@ -32731,6 +32757,8 @@ async def _baas_acertos():
                 await _baas_conciliar_conta(c)
             except Exception as e:
                 logger.warning("baas conciliação %s: %s", c["office_id"], e)
+        with suppress(Exception):
+            await _cob_sincronizar()
     ant = (agora.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     if agora.day == 1 and agora.hour >= 7 and await db.app_settings.find_one_and_update({"key": "baas_acertos", "fech_mes": {"$ne": ant}}, {"$set": {"fech_mes": ant}}):
         for c in contas:
@@ -32955,6 +32983,311 @@ async def admin_baas_conciliar(admin=Depends(require_admin)):
     _BAAS_TAREFAS.add(t)
     t.add_done_callback(_BAAS_TAREFAS.discard)
     return {"contas": len(contas)}
+
+
+# ---------------------------------------------------------------- Cobrança dos clientes cadastrados (dez/2026)
+# Pela Conta Digital (subconta) ou pela conta Asaas própria do escritório; avulsa, parcelada ou mensal (assinatura);
+# taxa da plataforma pelo split nas duas; cada cobrança vira conta a receber no Financeiro, ganha lembrete no WhatsApp e é baixada sozinha.
+COB_EVENTOS = ["PAYMENT_CREATED", "PAYMENT_UPDATED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_DELETED",
+               "PAYMENT_RESTORED", "PAYMENT_REFUNDED", "PAYMENT_RECEIVED_IN_CASH_UNDONE"]
+
+
+async def _cob_fonte(oid: str, conta: str) -> dict:
+    """Chave e endereço da conta que cobra. split=False quando a taxa da plataforma não pode ser aplicada (sandbox ou a própria conta da plataforma)."""
+    if conta == "digital":
+        c = await _baas_conta(oid)
+        if not c or not c.get("enc"):
+            raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital primeiro."})
+        if c.get("status") != "APPROVED":
+            raise HTTPException(status_code=409, detail={"codigo": "CD-11", "texto": "A Conta Digital ainda está em análise no Asaas."})
+        _baas_nao_bloqueada(c)
+        return {"conta": "digital", "key": _baas_key(c), "base": None, "split": True}
+    fa = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "fin_asaas": 1}) or {}).get("fin_asaas")
+    if not fa:
+        raise HTTPException(status_code=404, detail={"codigo": "CB-01", "texto": "Ligue a conta Asaas do escritório no Financeiro primeiro."})
+    try:
+        key = _fin_aes().decrypt(fa["enc"][:12], fa["enc"][12:], oid.encode()).decode()
+    except Exception:
+        raise HTTPException(status_code=409, detail={"codigo": "CB-02", "texto": "Ligue a conta Asaas do escritório de novo no Financeiro."})
+    amb = fa.get("ambiente") or "producao"
+    f = {"conta": "propria", "key": key, "base": _fin_base(amb), "split": amb == "producao" and "sandbox" not in _asaas_base(), "fa": fa}
+    if f["split"]:
+        w = fa.get("wallet_id")
+        if not w:
+            with suppress(HTTPException):
+                w = ((await _baas("GET", "/wallets", key, base=f["base"])).get("data") or [{}])[0].get("id")
+                if w:
+                    await db.offices.update_one({"office_id": oid}, {"$set": {"fin_asaas.wallet_id": w}})
+        if w and w == await _baas_wallet_mestre():
+            f["split"] = False  # é a própria conta da plataforma: não há taxa para separar
+    return f
+
+
+async def _cob_split(f: dict) -> tuple:
+    taxa = await _baas_taxa()
+    wm = await _baas_wallet_mestre() if f["split"] and taxa > 0 else None
+    return ([{"walletId": wm, "percentualValue": taxa}] if wm else []), (taxa if wm else 0)
+
+
+async def _cob_webhook_propria(oid: str, f: dict, base_publica: str, email: str):
+    """Liga, uma vez, o aviso de pagamentos da conta Asaas própria para o app (a conferência diária cobre se falhar)."""
+    if f["fa"].get("wh_ok") or base_publica.startswith(("http://localhost", "http://127.")):
+        return
+    tok = pysecrets.token_urlsafe(24)
+    try:
+        w = await _baas("POST", "/webhooks", f["key"], {"name": "Aposentei! cobranças", "url": f"{base_publica}/api/baas/webhooks/propria/{oid}", "email": email,
+                                                    "enabled": True, "interrupted": False, "authToken": tok, "sendType": "SEQUENTIALLY", "events": COB_EVENTOS}, base=f["base"])
+        await db.offices.update_one({"office_id": oid}, {"$set": {"fin_asaas.wh_ok": True, "fin_asaas.wh_id": w.get("id"), "fin_asaas.wh_hash": _hashlib.sha256(tok.encode()).hexdigest()}})
+    except HTTPException as e:
+        logger.warning("cob webhook própria %s: %s", oid, e.detail)
+
+
+async def _cob_webhook_remover(oid: str):
+    """Ao religar ou desligar a conta própria, apaga do Asaas o aviso de pagamentos antigo do app (não acumula)."""
+    fa = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "fin_asaas": 1}) or {}).get("fin_asaas") or {}
+    if fa.get("wh_id"):
+        with suppress(Exception):
+            f = await _cob_fonte(oid, "propria")
+            await _baas("DELETE", f"/webhooks/{fa['wh_id']}", f["key"], base=f["base"])
+
+
+async def _cob_registrar(a: dict, pay: dict) -> Optional[dict]:
+    """Cada cobrança (avulsa, parcela ou mensalidade) vira conta a receber do cliente no Financeiro, ligada à cobrança."""
+    if await db.baas_transacoes.find_one({"asaas_id": pay["id"]}, {"_id": 1}):
+        return None
+    venc = str(pay.get("dueDate") or "")[:10]
+    desc = a["descricao"]
+    if a.get("parcelas"):
+        desc += f" ({pay.get('installmentNumber') or '?'}/{a['parcelas']})"
+    elif a.get("assinatura"):
+        desc += f" · {venc[5:7]}/{venc[:4]}"
+    valor = round(float(pay.get("value") or 0), 2)
+    cob = {"asaas_id": pay["id"], "forma": a["forma"], "link": pay.get("invoiceUrl"), "status": pay.get("status"), "em": now_utc().isoformat(), "conta": a["conta"],
+           **({"pdf": pay.get("bankSlipUrl")} if pay.get("bankSlipUrl") else {})}
+    lid = f"lc_{uuid.uuid4().hex[:12]}"
+    t = {"office_id": a["office_id"], "tipo": "COBRANCA", "conta": a["conta"], "asaas_id": pay["id"], "forma": a["forma"], "valor": valor, "status": pay.get("status"),
+         "descricao": desc[:300], "contraparte": a.get("contraparte") or "", "vencimento": venc, "link": pay.get("invoiceUrl"), "taxa_pct": a.get("taxa_pct") or 0,
+         "client_id": a["client_id"], "lanc_id": lid, "por": a.get("por"), "em": now_utc(), "copia_cola": None, "linha": None, "pdf": pay.get("bankSlipUrl"),
+         "lembrete_em": None, "parcelamento": a.get("parcelamento"), "assinatura": a.get("assinatura")}
+    try:  # índice único em asaas_id: aviso do Asaas chegando junto com a criação não duplica a conta a receber
+        await db.baas_transacoes.insert_one(dict(t))
+    except DuplicateKeyError:
+        return None
+    await db.gestao_lanc.insert_one({"lanc_id": lid, "office_id": a["office_id"], "eid": a.get("eid") or "principal", "tipo": "receber", "descricao": desc[:200], "valor": valor,
+                                     "vencimento": venc, "categoria": "honorarios", "client_id": a["client_id"], "pago_em": None, "origem": "cobranca", "por": a.get("por"),
+                                     "criado_em": now_utc(), "removido_em": None, "avisos": [], "cobranca": cob})
+    return t
+
+
+async def _cob_codigos(t: dict) -> dict:
+    """Pix copia e cola (com a imagem do QR) ou linha do boleto da cobrança; guarda o código para o lembrete e o Financeiro."""
+    f = await _cob_fonte(t["office_id"], t.get("conta") or "digital")
+    out, img = {}, None
+    if t.get("forma") == "PIX":
+        q = await _baas("GET", f"/payments/{t['asaas_id']}/pixQrCode", f["key"], base=f["base"])
+        out, img = {"copia_cola": q.get("payload")}, q.get("encodedImage")
+    elif t.get("forma") == "BOLETO":
+        out = {"linha": (await _baas("GET", f"/payments/{t['asaas_id']}/identificationField", f["key"], base=f["base"])).get("identificationField")}
+    if out:
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": out})
+        if t.get("lanc_id"):
+            await db.gestao_lanc.update_one({"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": t["asaas_id"]},
+                                            {"$set": {f"cobranca.{k}": v for k, v in out.items()}})
+    return {**out, **({"imagem": img} if img else {})}
+
+
+class CobClienteIn(BaseModel):
+    client_id: str = Field(min_length=3, max_length=60)
+    conta: str = Field(pattern=r"^(digital|propria)$")
+    tipo: str = Field(pattern=r"^(avulsa|parcelada|mensal)$")
+    forma: str = Field(pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+    valor: float = Field(ge=5, le=1_000_000)  # avulsa: o valor; parcelada: o total; mensal: a mensalidade
+    vencimento: date  # o primeiro
+    parcelas: int = Field(1, ge=1, le=24)
+    descricao: str = Field("", max_length=160)
+    cpfCnpj: str = Field("", max_length=18)
+
+
+@api.get("/office/cobrancas/opcoes")
+async def cob_opcoes(ctx=Depends(office_ctx)):
+    """De quais contas o escritório pode cobrar e a taxa da plataforma."""
+    _no_apoio(ctx)
+    c = await _baas_conta(ctx["office_id"]) or {}
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "fin_asaas": 1}) or {}
+    fa = o.get("fin_asaas") or {}
+    return {"digital": bool(c.get("enc")) and c.get("status") == "APPROVED" and not c.get("bloqueada"), "propria": bool(fa),
+            "propria_sandbox": (fa.get("ambiente") == "sandbox") if fa else False, "taxa_pct": await _baas_taxa(), "sandbox_plataforma": "sandbox" in _asaas_base()}
+
+
+@api.post("/office/cobrancas")
+async def cob_criar(b: CobClienteIn, req: Request, ctx=Depends(office_ctx)):
+    """Cobra um cliente cadastrado: avulsa, parcelada (até 24x) ou mensal recorrente, pela Conta Digital ou pela conta Asaas própria."""
+    _no_apoio(ctx)
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 0, "name": 1, "cpf": 1, "cnpj": 1, "email": 1, "whatsapp": 1, "phone": 1})
+    if not cli:
+        raise HTTPException(status_code=404, detail={"codigo": "CB-03", "texto": "Cliente não encontrado."})
+    hoje = datetime.now(TZ).date()
+    if b.vencimento < hoje:
+        raise HTTPException(status_code=422, detail={"codigo": "CD-12", "texto": "O vencimento não pode ser no passado."})
+    if b.tipo == "parcelada" and (b.parcelas < 2 or b.valor / b.parcelas < 5):
+        raise HTTPException(status_code=422, detail={"codigo": "CB-04", "texto": "Parcele em 2 a 24 vezes, com parcelas de pelo menos R$ 5,00."})
+    doc = _so_digitos(b.cpfCnpj) or _so_digitos(cli.get("cnpj")) or _so_digitos(cli.get("cpf"))
+    nome = (cli.get("name") or "").strip()
+    if len(nome) < 3 or len(doc) not in (11, 14):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-18", "texto": "Informe o CPF ou CNPJ do cliente (não está no cadastro)."})
+    f = await _cob_fonte(ctx["office_id"], b.conta)
+    campo = "cpf" if len(doc) == 11 else "cnpj"
+    if _so_digitos(b.cpfCnpj) and not _so_digitos(cli.get(campo)):  # guarda no cadastro para a próxima cobrança
+        await db.office_clients.update_one(_repo(ctx).f({"client_id": b.client_id}), {"$set": {campo: doc}})
+    if f["conta"] == "propria":
+        await _cob_webhook_propria(ctx["office_id"], f, _public_base(req),
+                                   (await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1}) or {}).get("email") or "")
+    k, base = f["key"], f["base"]
+    achou = await _baas("GET", "/customers", k, params={"cpfCnpj": doc}, base=base)
+    fone = _so_digitos(cli.get("whatsapp") or cli.get("phone") or "")[-11:]
+    cus = ((achou.get("data") or [{}])[0]).get("id") or (await _baas("POST", "/customers", k, {
+        "name": nome, "cpfCnpj": doc, **({"email": cli["email"].strip()} if (cli.get("email") or "").strip() else {}), **({"mobilePhone": fone} if len(fone) >= 10 else {})}, base=base))["id"]
+    split, taxa = await _cob_split(f)
+    desc = b.descricao.strip() or "Honorários"
+    a = {"office_id": ctx["office_id"], "conta": f["conta"], "client_id": b.client_id, "eid": await _eid_ativa(ctx), "por": ctx["user_id"], "descricao": desc,
+         "forma": b.forma, "taxa_pct": taxa, "contraparte": nome}
+    corpo = {"customer": cus, "billingType": b.forma, "description": desc, **({"split": split} if split else {})}
+    criadas = []
+    if b.tipo == "mensal":
+        sub = await _baas("POST", "/subscriptions", k, {**corpo, "value": round(b.valor, 2), "nextDueDate": b.vencimento.isoformat(), "cycle": "MONTHLY"}, base=base)
+        assin_id = f"as_{uuid.uuid4().hex[:10]}"
+        await db.cob_assinaturas.insert_one({**a, "assin_id": assin_id, "asaas_id": sub["id"], "assinatura": sub["id"], "valor": round(b.valor, 2), "status": "ATIVA",
+                                             "proximo": b.vencimento.isoformat(), "em": now_utc()})
+        a["assinatura"] = sub["id"]
+        for pay in sorted(await _baas_listar(k, "/payments", {"subscription": sub["id"]}, 50, base), key=lambda x: x.get("dueDate") or ""):
+            if (t := await _cob_registrar(a, pay)):
+                criadas.append(t)
+    elif b.tipo == "parcelada":
+        pg = await _baas("POST", "/payments", k, {**corpo, "installmentCount": b.parcelas, "totalValue": round(b.valor, 2), "dueDate": b.vencimento.isoformat()}, base=base)
+        a.update({"parcelas": b.parcelas, "parcelamento": pg.get("installment")})
+        pays = await _baas_listar(k, "/payments", {"installment": pg["installment"]}, 50, base) if pg.get("installment") else [pg]
+        for i, pay in enumerate(sorted(pays, key=lambda x: x.get("dueDate") or ""), 1):
+            pay.setdefault("installmentNumber", i)
+            if (t := await _cob_registrar(a, pay)):
+                criadas.append(t)
+    else:
+        pg = await _baas("POST", "/payments", k, {**corpo, "value": round(b.valor, 2), "dueDate": b.vencimento.isoformat()}, base=base)
+        if (t := await _cob_registrar(a, pg)):
+            criadas.append(t)
+    if not criadas:
+        raise HTTPException(status_code=502, detail={"codigo": "CB-05", "texto": "O Asaas criou a cobrança, mas não devolveu as parcelas. Atualize em instantes."})
+    prim = criadas[0]
+    codigos = {}
+    with suppress(HTTPException):
+        codigos = await _cob_codigos(prim)
+    return {"criadas": len(criadas), "conta": f["conta"], "taxa_pct": taxa, "primeira": {"asaas_id": prim["asaas_id"], "valor": prim["valor"], "vencimento": prim["vencimento"],
+            "link": prim["link"], "pdf": prim.get("pdf"), "descricao": prim["descricao"], **codigos}}
+
+
+@api.get("/office/cobrancas")
+async def cob_listar(client_id: str, ctx=Depends(office_ctx)):
+    """Cobranças e assinaturas do cliente (as duas contas)."""
+    _no_apoio(ctx)
+    if not await db.office_clients.find_one(_repo(ctx).f({"client_id": client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="not_found")
+    q = {"office_id": ctx["office_id"], "client_id": client_id}
+    cobs = await db.baas_transacoes.find({**q, "tipo": "COBRANCA"}, {"_id": 0, "asaas_id": 1, "conta": 1, "forma": 1, "valor": 1, "status": 1, "descricao": 1, "vencimento": 1,
+                                                                   "link": 1, "pdf": 1, "copia_cola": 1, "linha": 1, "pago_em": 1, "assinatura": 1, "parcelamento": 1,
+                                                                   "lembrete_status": 1}).sort("vencimento", DESCENDING).limit(120).to_list(120)
+    ass = await db.cob_assinaturas.find(q, {"_id": 0, "assin_id": 1, "conta": 1, "forma": 1, "valor": 1, "descricao": 1, "status": 1, "proximo": 1, "em": 1}).sort("em", DESCENDING).to_list(50)
+    iso = lambda r: {k: (_aware(v).isoformat() if isinstance(v, datetime) else v) for k, v in r.items()}  # noqa: E731
+    return {"cobrancas": [{**iso(c), "conta": c.get("conta") or "digital"} for c in cobs], "assinaturas": [iso(x) for x in ass]}
+
+
+@api.delete("/office/cobrancas/assinaturas/{assin_id}")
+async def cob_assinatura_cancelar(assin_id: str, ctx=Depends(office_ctx)):
+    """Cancela a mensalidade: o Asaas para de gerar cobranças; as em aberto saem do Financeiro."""
+    _no_apoio(ctx)
+    a = await db.cob_assinaturas.find_one({"office_id": ctx["office_id"], "assin_id": assin_id, "status": "ATIVA"}, {"_id": 0})
+    if not a:
+        raise HTTPException(status_code=404, detail={"codigo": "CB-06", "texto": "Assinatura não encontrada ou já cancelada."})
+    f = await _cob_fonte(ctx["office_id"], a["conta"])
+    await _baas("DELETE", f"/subscriptions/{a['asaas_id']}", f["key"], base=f["base"])
+    await db.cob_assinaturas.update_one({"assin_id": assin_id}, {"$set": {"status": "CANCELADA", "cancelada_em": now_utc(), "cancelada_por": ctx["user_id"]}})
+    abertas = await db.baas_transacoes.find({"office_id": ctx["office_id"], "assinatura": a["asaas_id"], "status": {"$nin": list(PAGO_ASAAS)}}, {"_id": 0, "asaas_id": 1, "lanc_id": 1}).to_list(100)
+    for t in abertas:
+        with suppress(HTTPException):
+            await _baas("DELETE", f"/payments/{t['asaas_id']}", f["key"], base=f["base"])
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"status": "DELETED", "atualizado_em": now_utc()}})
+        await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": t.get("lanc_id"), "pago_em": None}, {"$set": {"removido_em": now_utc(), "cobranca.status": "DELETED"}})
+    return {"ok": True, "removidas": len(abertas)}
+
+
+@api.delete("/office/cobrancas/{asaas_id}")
+async def cob_cancelar(asaas_id: str, ctx=Depends(office_ctx)):
+    """Cancela uma cobrança em aberto no Asaas e tira a conta a receber do Financeiro."""
+    _no_apoio(ctx)
+    t = await db.baas_transacoes.find_one({"office_id": ctx["office_id"], "asaas_id": asaas_id, "tipo": "COBRANCA"}, {"_id": 0})
+    if not t:
+        raise HTTPException(status_code=404, detail="not_found")
+    if t.get("status") in PAGO_ASAAS or t.get("status") == "DELETED":
+        raise HTTPException(status_code=409, detail={"codigo": "CB-07", "texto": "Esta cobrança já foi paga ou cancelada."})
+    f = await _cob_fonte(ctx["office_id"], t.get("conta") or "digital")
+    await _baas("DELETE", f"/payments/{asaas_id}", f["key"], base=f["base"])
+    await db.baas_transacoes.update_one({"asaas_id": asaas_id}, {"$set": {"status": "DELETED", "atualizado_em": now_utc()}})
+    if t.get("lanc_id"):
+        await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": t["lanc_id"], "pago_em": None, "origem": "cobranca"}, {"$set": {"removido_em": now_utc()}})
+        await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": t["lanc_id"]}, {"$set": {"cobranca.status": "DELETED"}})
+    return {"ok": True}
+
+
+@api.post("/baas/webhooks/propria/{oid}")
+async def cob_webhook_propria(oid: str, req: Request):
+    """Avisos de cobrança da conta Asaas própria do escritório (token próprio de cada escritório)."""
+    fa = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "fin_asaas": 1}) or {}).get("fin_asaas") or {}
+    tok = req.headers.get("asaas-access-token") or ""
+    if not fa.get("wh_hash") or not _hmac.compare_digest(_hashlib.sha256(tok.encode()).hexdigest(), fa["wh_hash"]):
+        raise HTTPException(status_code=401, detail="token")
+    try:
+        p = await req.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="json")
+    eid = f"{oid}:{p.get('id')}" if p.get("id") else None
+    if eid and await db.baas_eventos.find_one({"event_id": eid}, {"_id": 1}):
+        return {"received": True, "duplicate": True}
+    if (p.get("payment") or {}).get("id"):
+        await _baas_evento_pagamento(p["payment"], "propria", oid)
+    if eid:
+        with suppress(Exception):
+            await db.baas_eventos.insert_one({"event_id": eid, "evento": p.get("event"), "em": now_utc()})
+    return {"received": True}
+
+
+async def _cob_sincronizar():
+    """Conferência diária das cobranças da conta própria e das assinaturas (caso algum aviso do Asaas não tenha chegado)."""
+    wm = await _baas_wallet_mestre()
+    limite = now_utc() - timedelta(days=120)
+    for oid in await db.baas_transacoes.distinct("office_id", {"conta": "propria", "tipo": "COBRANCA", "em": {"$gte": limite}}):
+        try:
+            f = await _cob_fonte(oid, "propria")
+        except HTTPException:
+            continue
+        div = []
+        async for t in db.baas_transacoes.find({"office_id": oid, "conta": "propria", "tipo": "COBRANCA", "em": {"$gte": limite},
+                                               "$or": [{"status": {"$nin": list(PAGO_ASAAS) + ["DELETED", "REFUNDED"]}}, {"taxa_status": None, "status": {"$in": list(PAGO_ASAAS)}}]},
+                                              {"_id": 0}).limit(300):
+            with suppress(HTTPException):
+                p = await _baas("GET", f"/payments/{t['asaas_id']}", f["key"], base=f["base"])
+                await _baas_evento_pagamento(p, "propria", oid)
+                if p.get("status") in PAGO_ASAAS:
+                    d = await _baas_conferir_taxa({**t, "valor_liquido": p.get("netValue")}, p, f["key"], wm, f["base"])
+                    if d:
+                        div.append(d)
+        if div:
+            nome = (await db.offices.find_one({"office_id": oid}, {"_id": 0, "name": 1}) or {}).get("name") or oid
+            await db.baas_conciliacoes.insert_one({"office_id": oid, "em": now_utc(), "dia": datetime.now(TZ).date().isoformat(), "conferidas": 0, "corrigidos": [],
+                                                   "divergencias": div, "conta": "propria"})
+            await _baas_avisar_equipe("Taxa da conta Asaas própria não conferiu", [f"Espaço: {nome}"] + [d["texto"] for d in div[:10]])
+    async for a in db.cob_assinaturas.find({"status": "ATIVA"}, {"_id": 0}):
+        with suppress(HTTPException):
+            f = await _cob_fonte(a["office_id"], a["conta"])
+            for pay in await _baas_listar(f["key"], "/payments", {"subscription": a["asaas_id"]}, 200, f["base"]):
+                await _baas_evento_pagamento(pay, a["conta"], a["office_id"])
 
 
 app.include_router(api)  # depois de todas as rotas @api (rota declarada depois do include não é registrada)

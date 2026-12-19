@@ -1,0 +1,40 @@
+{
+  "summary": "Cobrança dos clientes cadastrados (Conta Digital + conta Asaas própria). Backend: 21/21 pytest novos passaram (opcoes 401/403, CB-03 cliente de outro escritório/inexistente, CD-12, CB-04 x2, CD-18, CB-01, CD-09, listar 404, DELETE 404/CB-06, webhook própria 401 sem token/token errado/escritório inexistente e 200 com token certo). Regressão: sim_cobranca_clientes.py OK, sim_baas_acertos.py OK, test_baas_acertos.py 26/26. Frontend (390x844): ficha do CRM mostra cob-cliente; sem contas mostra cob-sem-conta; com conta própria FALSA sandbox: cob-nova -> cob-form, tipos/formas, cob-parcelas só em parcelada com '3x de R$ 50,00', erros cob-erro de valor < 5 e de data inválida, e o envio válido mostra a recusa do Asaas (CD-01 'chave de API inválida') em cob-erro. Nenhuma cobrança real foi criada.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/cobrancas (mensal/parcelada) + POST /api/baas/webhooks/propria/{oid}", "issue": "Risco de corrida: _cob_registrar verifica e depois insere (find_one e então insert_one), e o índice baas_transacoes.asaas_id não é único. Um webhook PAYMENT_CREATED da assinatura chegando junto com o laço de registro em cob_criar pode criar duas contas a receber (gestao_lanc) para a mesma cobrança."},
+      {"endpoint": "PUT/DELETE da conta Asaas própria no Financeiro (server.py:19317/19325)", "issue": "Ao ligar a conta de novo, fin_asaas é sobrescrito e wh_ok/wh_hash se perdem; um novo webhook é criado no Asaas a cada religação e o antigo nunca é apagado (o antigo recebe 401 para sempre e os webhooks se acumulam até o limite do Asaas). Ao desligar a conta, o webhook também não é removido."},
+      {"endpoint": "POST /api/office/clients", "issue": "Não aceita cpf, e CobClienteIn depende de cpf/cnpj do cadastro (senão CD-18). O campo cob-doc do formulário contorna isso, mas o documento informado não fica salvo no cliente, então é preciso digitá-lo a cada cobrança."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CobrarCliente", "issue": "Se GET /office/cobrancas/opcoes falha (ex.: 403 para apoio), o catch faz setOp({}) e o cartão mostra cob-sem-conta ('abra a Conta Digital...'), o que engana: deveria esconder o cartão ou dizer que o papel não tem permissão.", "testID": "cob-sem-conta", "priority": "LOW"},
+      {"component": "CobrarCliente", "issue": "O texto 'Taxa da plataforma: 2%' aparece mesmo quando a única conta é a própria em sandbox, que não tem split (a nota de sandbox no formulário contradiz o texto).", "testID": "cob-cliente", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Ficha CRM > Cobranças", "issues": ["Os chips de tipo/forma não expõem aria-checked na web (accessibilityState.checked com role radio voltou como None)", "Parcelas > 24 ou parcela < R$5 não são validadas no cliente; só o backend responde (para >24 cai num 422 genérico do Pydantic)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter_cobranca_clientes.py", "/app/backend/tests/ui_cob_fake_propria.py", "/app/test_reports/pytest/pytest_cobranca_clientes.xml"],
+  "action_items": [
+    "Tornar _cob_registrar atômico: índice único em baas_transacoes.asaas_id (ou upsert com $setOnInsert) e criar o gestao_lanc só quando a transação foi de fato inserida",
+    "Ao religar ou desligar a conta Asaas própria, apagar o webhook antigo (guardar o id do webhook) ou reaproveitá-lo, para não acumular webhooks",
+    "CobrarCliente: esconder o cartão para apoio ou quando opcoes der 403, em vez de mostrar cob-sem-conta",
+    "Opcional: não mostrar a taxa da plataforma quando a única conta é sandbox; validar parcelas 2-24 e parcela >= R$5 no formulário"
+  ],
+  "critical_code_review_comments": [
+    "Ordem das validações em cob_criar está correta: CB-03, depois CD-12, CB-04, CD-18 e por fim a conta (CB-01/CD-09), sem nenhuma chamada ao Asaas antes",
+    "O webhook da própria compara o hash sha256 do token com hmac.compare_digest e isola a busca por office_id: bom",
+    "Falha ao registrar o webhook só gera aviso no log (vimos CD-01 com a chave falsa) e é tentada de novo a cada cobrança; a conferência diária cobre o que faltar"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter_cobranca_clientes.py (novo)", "/app/backend/tests/ui_cob_fake_propria.py (novo, helper para plantar/remover conta própria falsa em sandbox)"],
+  "success_rate": {"backend": "100% (21/21 novos + 26/26 baas_acertos + 2 sims OK)", "frontend": "100% dos fluxos pedidos"},
+  "seed_data_creation": "Dono/apoio/outro TEST_i336 via ui_setup_iter336_apoio.py; clientes TEST_Cob; fin_asaas falso (sandbox, chave 'fake'); offices.crm_teste_ate para liberar o CRM. Tudo removido (clean + unset).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "O CRM depende de plano: libere com offices.crm_teste_ate no futuro. O token web fica em localStorage 'inss_facil_token' como JSON.stringify(token). POST /office/clients não grava cpf: gravar direto no DB. Abrir /escritorio?aba=CRM, preencher crm-busca e clicar crm-cliente-{id}. A pytest exige rodar antes ui_setup_iter336_apoio.py setup, com -n 0."
+}

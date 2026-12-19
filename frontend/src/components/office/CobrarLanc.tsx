@@ -21,7 +21,7 @@ export function CobrarLanc({ l, onMudou }: { l: any; onMudou: () => void }) {
   const [copiado, setCopiado] = useState(false);
   const cb = l.cobranca;
   if (l.tipo !== "receber" || l.pago_em) {
-    return l.pago_em && l.baixa === "conta_digital" ? <Text style={[cs.p, { color: colors.success }]} testID="gest-baixa-auto">Baixa automática pela Conta Digital</Text> : null;
+    return l.pago_em && ["conta_digital", "asaas"].includes(l.baixa) ? <Text style={[cs.p, { color: colors.success }]} testID="gest-baixa-auto">Baixa automática {l.baixa === "asaas" ? "pela conta Asaas" : "pela Conta Digital"}</Text> : null;
   }
   if (cb && !["CANCELLED", "DELETED", "REFUNDED"].includes(cb.status)) {
     const codigo = cb.copia_cola || cb.linha || cb.link;
