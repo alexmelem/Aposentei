@@ -22,6 +22,9 @@ export function FichaDocumentos({ cid, checklist, onMudou }: { cid: string; chec
   const [menu, setMenu] = useState<string | null>(null);
   const [foto, setFoto] = useState<string | null>(null);
   const [erro, setErro] = useState("");
+  const [classif, setClassif] = useState<string | null>(null);  // arquivo recebido pelo WhatsApp sendo classificado
+  const classificar = (docId: string, kind: string) => api(`/office/clients/${cid}/docs/${docId}/tipo`, { method: "PUT", body: JSON.stringify({ kind }) })
+    .then(() => { setClassif(null); onMudou(); }).catch(() => setErro("Não foi possível classificar agora."));
 
   const enviar = async (kind: string, f: LocalFile) => {
     setEnviando(kind); setErro(""); setMenu(null);
@@ -86,9 +89,18 @@ export function FichaDocumentos({ cid, checklist, onMudou }: { cid: string; chec
               <View key={a.doc_id} style={s.arq}>
                 <Text style={[s.p, { flex: 1 }]} numberOfLines={1}>{a.filename}</Text>
                 {Platform.OS === "web" ? <Pressable testID={`ficha-arq-${a.doc_id}-ver`} onPress={() => abrir(a.doc_id)} style={s.ico} accessibilityLabel="Ver arquivo"><MaterialCommunityIcons name="eye-outline" size={20} color={colors.onSurface} /></Pressable> : null}
+                {it.kind === "whatsapp" ? <Pressable testID={`ficha-arq-${a.doc_id}-classificar`} onPress={() => setClassif(classif === a.doc_id ? null : a.doc_id)} style={s.ico} accessibilityLabel="Classificar arquivo"><MaterialCommunityIcons name="tag-outline" size={20} color={colors.brandPrimary} /></Pressable> : null}
                 <Pressable testID={`ficha-arq-${a.doc_id}-apagar`} onPress={() => apagar(a.doc_id)} style={s.ico} accessibilityLabel="Remover arquivo"><MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.error} /></Pressable>
               </View>
             )) : null}
+            {it.kind === "whatsapp" && menu === it.kind && classif ? (
+              <View style={s.menu} testID="ficha-classificar">
+                <Text style={s.p}>Guardar este arquivo como:</Text>
+                {checklist.itens.filter((x: any) => x.kind !== "whatsapp").map((x: any) => (
+                  <Pressable key={x.kind} testID={`ficha-classificar-${x.kind}`} onPress={() => classificar(classif, x.kind)} style={s.op} accessibilityRole="button"><Text style={s.opT}>{x.nome}</Text></Pressable>
+                ))}
+              </View>
+            ) : null}
           </View>
         );
       })}
@@ -113,8 +125,8 @@ const s = StyleSheet.create({
   btn: { minHeight: 44, minWidth: 64, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   menu: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" },
-  op: { flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.brandTertiary },
-  opT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandTertiary },
+  op: { flexGrow: 1, flexShrink: 1, maxWidth: "100%", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.brandTertiary },
+  opT: { flexShrink: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.onBrandTertiary, textAlign: "center" },
   arq: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
   ico: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 });

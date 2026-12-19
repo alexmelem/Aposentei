@@ -1,4 +1,5 @@
 import { FolhaPagAuto } from "@/src/components/folha/FolhaPagAuto";
+import { PortalPedidos } from "@/src/components/folha/PortalPedidos";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -108,6 +109,7 @@ export default function FolhaEmpresa() {
         </View>
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
+          <PortalPedidos eid={String(eid)} />
           <View style={s.card} testID="folha-status">
             <Text style={[s.t, { color: (colors as any)[stC] }]}>Situação: {stT}</Text>
             {calc ? (

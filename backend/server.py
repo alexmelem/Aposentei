@@ -11075,9 +11075,9 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
                "cobra_office_id": await _office_cobranca(off["office_id"], [v[0]["office_id"] for v in vins])}
         if (c := _AI_CTX.get()) is not None:
             c["office_id"] = off["office_id"]
+        ctx["areas"] = None if m["role"] == "proprietario" else _areas_do_membro(off, m)
         if not plataforma_admin and m["role"] != "proprietario":
-            _barreira_funcao(req.url.path, (off.get("permissoes_funcao") or {}).get(m["role"]))
-        ctx["areas"] = None if m["role"] == "proprietario" else (off.get("permissoes_funcao") or {}).get(m["role"])
+            _barreira_funcao(req.url.path, ctx["areas"])
         if not plataforma_admin and not req.url.path.startswith("/api/office/seats"):
             await _barreira_assento(off["office_id"], user["user_id"])  # planilha v12: uso simultâneo limitado aos assentos contratados
         resultado = "ok"
@@ -11105,13 +11105,19 @@ def _office_owner(ctx: dict):
 # sem marcação a função segue o perfil pronto. Clientes e casos ficam sempre abertos (base de todos os serviços).
 AREAS_FUNCAO = {"servicos": "Serviços, peças e análises", "agenda": "Calendário", "crm": "CRM", "whatsapp": "WhatsApp", "financeiro": "Financeiro e cobranças",
                 "fiscal": "Fiscal e eSocial", "folha": "Folha de pagamento", "fornecedores": "Fornecedores", "relatorios": "Relatórios", "publicacoes": "Publicações (DJEN)"}
-_ROTA_AREA = [("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
+_ROTA_AREA = [("/api/office/agenda-pagamentos", "financeiro"), ("/api/office/conferencia-nf", "financeiro"), ("/api/office/painel-vendas", "fiscal"), ("/api/folha/", "folha"), ("/api/office/fornecedores", "fornecedores"), ("/api/office/gestao", "financeiro"), ("/api/office/financeiro", "financeiro"),
               ("/api/office/cobrancas", "financeiro"), ("/api/office/whatsapp", "whatsapp"), ("/api/office/crm", "crm"), ("/api/office/agenda", "agenda"),
               ("/api/office/djen", "publicacoes"), ("/api/office/relatorios-simplificados", "relatorios"), ("/api/office/nfse", "fiscal"), ("/api/office/fiscal", "fiscal"),
               ("/api/office/esocial", "fiscal"), ("/api/office/fgts", "fiscal"), ("/api/office/integra-contador", "fiscal"), ("/api/office/acbr", "fiscal"),
               ("/api/office/pecas", "servicos"), ("/api/office/motores", "servicos"), ("/api/office/cumprimentos", "servicos"), ("/api/office/tempo-especial", "servicos"),
               ("/api/office/vinculos", "servicos"), ("/api/office/ppp", "servicos"), ("/api/office/consultas", "servicos"), ("/api/office/pericia", "servicos"),
               ("/api/office/simulacao", "servicos"), ("/api/office/prova-substituta", "servicos"), ("/api/office/revisao", "servicos")]
+
+
+def _areas_do_membro(off: dict, m: dict) -> Optional[list]:
+    """Função personalizada (Recepção, Financeiro…) vale primeiro; sem ela, o ajuste da função pronta; sem ajuste, None (perfil pronto)."""
+    fc = next((x for x in off.get("funcoes_custom") or [] if x["id"] == m.get("funcao_id")), None) if m.get("funcao_id") else None
+    return fc["areas"] if fc else (off.get("permissoes_funcao") or {}).get(m["role"])
 
 
 def _area_da_rota(path: str) -> Optional[str]:
@@ -11140,7 +11146,81 @@ class FuncaoAreasIn(BaseModel):
 @api.get("/office/funcoes")
 async def office_funcoes(ctx=Depends(office_ctx)):
     perm = ctx["office"].get("permissoes_funcao") or {}
-    return {"areas": [{"id": k, "nome": v} for k, v in AREAS_FUNCAO.items()], "funcoes": {r: perm.get(r) for r in OFFICE_ROLES if r != "proprietario"}, "minhas": ctx.get("areas")}
+    return {"areas": [{"id": k, "nome": v} for k, v in AREAS_FUNCAO.items()], "funcoes": {r: perm.get(r) for r in OFFICE_ROLES if r != "proprietario"}, "minhas": ctx.get("areas"),
+            "papel": ctx["role"], "personalizadas": ctx["office"].get("funcoes_custom") or []}
+
+
+class FuncaoCustomIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=40)
+    papel: str
+    areas: List[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("papel")
+    @classmethod
+    def _p(cls, v):
+        if v not in OFFICE_ROLES or v == "proprietario":
+            raise ValueError("papel_invalido")
+        return v
+
+    @field_validator("areas")
+    @classmethod
+    def _a(cls, v):
+        if any(x not in AREAS_FUNCAO for x in v):
+            raise ValueError("area_invalida")
+        return sorted(set(v))
+
+
+@api.post("/office/funcoes-personalizadas")
+async def funcao_custom_criar(b: FuncaoCustomIn, ctx=Depends(office_ctx)):
+    """Função com nome próprio (ex.: Recepção, Financeiro): perfil base + serviços liberados."""
+    _office_owner(ctx)
+    atuais = ctx["office"].get("funcoes_custom") or []
+    if len(atuais) >= 20:
+        raise HTTPException(status_code=422, detail={"codigo": "PF-02", "texto": "Limite de 20 funções personalizadas."})
+    if any(x["nome"].lower() == b.nome.strip().lower() for x in atuais):
+        raise HTTPException(status_code=409, detail={"codigo": "PF-03", "texto": "Já existe uma função com esse nome."})
+    fc = {"id": f"fc_{uuid.uuid4().hex[:8]}", "nome": b.nome.strip(), "papel": b.papel, "areas": b.areas}
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$push": {"funcoes_custom": fc}})
+    return fc
+
+
+@api.put("/office/funcoes-personalizadas/{fid}")
+async def funcao_custom_editar(fid: str, b: FuncaoCustomIn, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    r = await db.offices.update_one({"office_id": ctx["office_id"], "funcoes_custom.id": fid},
+                                    {"$set": {"funcoes_custom.$.nome": b.nome.strip(), "funcoes_custom.$.papel": b.papel, "funcoes_custom.$.areas": b.areas}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    await db.office_members.update_many({"office_id": ctx["office_id"], "funcao_id": fid, "role": {"$ne": "proprietario"}}, {"$set": {"role": b.papel}})
+    return {"ok": True}
+
+
+@api.delete("/office/funcoes-personalizadas/{fid}")
+async def funcao_custom_remover(fid: str, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$pull": {"funcoes_custom": {"id": fid}}})
+    await db.office_members.update_many({"office_id": ctx["office_id"], "funcao_id": fid}, {"$unset": {"funcao_id": ""}})  # a pessoa volta à função pronta
+    return {"ok": True}
+
+
+class MembroFuncaoIn(BaseModel):
+    funcao_id: Optional[str] = Field(None, max_length=20)
+
+
+@api.put("/office/members/{email}/funcao")
+async def membro_funcao(email: str, b: MembroFuncaoIn, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    filtro = _repo(ctx).f({"email": email.lower(), "role": {"$ne": "proprietario"}, "status": {"$in": ["ativo", "convidado"]}})
+    if b.funcao_id is None:
+        r = await db.office_members.update_one(filtro, {"$unset": {"funcao_id": ""}})
+    else:
+        fc = next((x for x in ctx["office"].get("funcoes_custom") or [] if x["id"] == b.funcao_id), None)
+        if not fc:
+            raise HTTPException(status_code=404, detail="funcao_nao_encontrada")
+        r = await db.office_members.update_one(filtro, {"$set": {"funcao_id": fc["id"], "role": fc["papel"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
 
 
 @api.put("/office/funcoes/{role}")
@@ -23438,6 +23518,21 @@ async def ficha_doc_baixar(cid: str, doc_id: str, ctx=Depends(office_ctx)):
     return Response(content=content, media_type=d.get("content_type") or ctype)
 
 
+class DocTipoIn(BaseModel):
+    kind: str
+
+
+@api.put("/office/clients/{cid}/docs/{doc_id}/tipo")
+async def ficha_doc_tipo(cid: str, doc_id: str, b: DocTipoIn, ctx=Depends(office_ctx)):
+    """Classificar o arquivo (ex.: o que veio pelo WhatsApp vira Comprovante de residência ou Procuração e contrato)."""
+    if b.kind not in _ficha.KINDS:
+        raise HTTPException(status_code=422, detail={"codigo": "FC-01", "texto": "Tipo de documento inválido."})
+    r = await db.office_client_docs.update_one(_repo(ctx).f({"client_id": cid, "doc_id": doc_id, "deleted_at": None}), {"$set": {"kind": b.kind, "classificado_por": ctx["user_id"]}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
 @api.delete("/office/clients/{cid}/docs/{doc_id}")
 async def ficha_doc_apagar(cid: str, doc_id: str, ctx=Depends(office_ctx)):
     r = await db.office_client_docs.update_one(_repo(ctx).f({"client_id": cid, "doc_id": doc_id, "deleted_at": None}), {"$set": {"deleted_at": now_utc()}})
@@ -30876,6 +30971,8 @@ async def wa_entrada(oid: str, segredo: str, req: Request):
     if cv.get("client_id"):
         await db.office_crm_contatos.insert_one({"office_id": oid, "contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cv["client_id"], "tipo": "whatsapp",
                                                  "texto": f"{'Equipe' if de_mim else 'Mensagem recebida'}: {txt}", "por": None, "em": em})
+    if ev.get("midia"):
+        asyncio.create_task(_wa_arquivo(oid, fone, cv, ev))
     eco_robo = de_mim and (cv.get("bot") or {}).get("enviando_em") and now_utc() - _aware(cv["bot"]["enviando_em"]) < timedelta(seconds=60)
     if de_mim and not eco_robo:  # a equipe respondeu pelo celular: o robô sai da conversa
         await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone}, {"$set": {"bot.humano_em": now_utc(), "fila": False}})
@@ -30889,6 +30986,66 @@ async def wa_entrada(oid: str, segredo: str, req: Request):
             with suppress(Exception):
                 await _wa_auto(oid, fone, txt, cv)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- dez/2026: arquivos das conversas vão sozinhos para a pasta do cliente
+_WA_TIPOS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/msword": "doc",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx", "application/vnd.ms-excel": "xls",
+             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx", "text/xml": "xml", "application/xml": "xml"}
+
+
+async def _wa_cliente_por_fone(oid: str, fone: str) -> Optional[str]:
+    fim = re.sub(r"\D", "", fone)[-8:]
+    if len(fim) < 8:
+        return None
+    async for c in db.office_clients.find({"office_id": oid, "deleted_at": None}, {"_id": 0, "client_id": 1, "contact": 1, "whatsapp": 1, "phone": 1}).limit(5000):
+        if any(re.sub(r"\D", "", str(c.get(k) or "")).endswith(fim) for k in ("whatsapp", "contact", "phone")):
+            return c["client_id"]
+    return None
+
+
+async def _wa_arquivo(oid: str, fone: str, cv: dict, ev: dict):
+    """Foto ou documento da conversa: entra na pasta "Recebidos pelo WhatsApp" do cliente; número sem cliente fica guardado até o vínculo."""
+    try:
+        m = ev["midia"]
+        b64, mime = m.get("base64"), m["mime"]
+        if not b64:
+            r = await _zap.midia(_zap.nome_instancia(oid), ev["raw"])
+            b64, mime = r.get("base64"), (r.get("mimetype") or mime).split(";")[0]
+        if not b64:
+            return
+        data = base64.b64decode(str(b64).split(",")[-1])
+        if not data or len(data) > 20 * 1024 * 1024:
+            return
+        if data[:4] == b"%PDF":
+            mime = "application/pdf"
+        ext = _WA_TIPOS.get(mime)
+        if not ext:
+            return  # áudio, vídeo e figurinhas não vão para a pasta
+        cid = cv.get("client_id") or await _wa_cliente_por_fone(oid, fone)
+        if cid and not cv.get("client_id"):
+            await db.office_wa_conversas.update_one({"office_id": oid, "phone": fone, "client_id": None}, {"$set": {"client_id": cid, "vinculada_em": now_utc()}})
+        doc_id = f"ocd_{uuid.uuid4().hex[:12]}"
+        quando = datetime.now(TZ)
+        nome = re.sub(r"[^\w.\- ]", "_", m.get("nome") or f"whatsapp-{quando:%Y%m%d-%H%M%S}.{ext}")[:120]
+        if "." not in nome:
+            nome += f".{ext}"
+        r = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/office/{oid}/{cid or 'whatsapp'}/{doc_id}.{ext}", data, mime)
+        d = {"office_id": oid, "doc_id": doc_id, "filename": nome, "storage_path": r["path"], "content_type": mime, "size": len(data),
+             "origem": "whatsapp", "phone": fone, "de_mim": ev["de_mim"], "msg_id": ev.get("id"), "created_by": None, "created_at": now_utc(), "deleted_at": None}
+        if cid:
+            await db.office_client_docs.insert_one({**d, "client_id": cid, "kind": "whatsapp"})
+        else:
+            await db.office_wa_arquivos.insert_one({**d, "movido_em": None})
+    except Exception as e:
+        logger.warning("arquivo whatsapp %s: %s", oid, e)
+
+
+async def _wa_arquivos_para_pasta(oid: str, fone: str, cid: str):
+    """Conversa vinculada a um cliente: os arquivos que chegaram antes vão para a pasta dele."""
+    async for a in db.office_wa_arquivos.find({"office_id": oid, "phone": fone, "movido_em": None}, {"_id": 0}):
+        await db.office_client_docs.insert_one({**{k: v for k, v in a.items() if k != "movido_em"}, "client_id": cid, "kind": "whatsapp"})
+        await db.office_wa_arquivos.update_one({"office_id": oid, "doc_id": a["doc_id"]}, {"$set": {"movido_em": now_utc(), "client_id": cid}})
 
 
 # ---------------------------------------------------------------- resposta automática (dez/2026)
@@ -31263,6 +31420,7 @@ async def wa_cadastrar(phone: str, body: WaCadastrarIn, ctx=Depends(crm_ctx)):
             raise HTTPException(status_code=422, detail="Informe o nome")
         cid = (await crm_cliente_criar(CrmClienteIn(name=body.name.strip(), whatsapp=phone, area=body.area, etapa=body.etapa, situation=body.resumo), ctx))["client_id"]
     await db.office_wa_conversas.update_one({"office_id": ctx["office_id"], "phone": phone}, {"$set": {"client_id": cid, "vinculada_em": now_utc()}})
+    await _wa_arquivos_para_pasta(ctx["office_id"], phone, cid)
     conv = await _wa_transcricao(ctx, phone, 40)
     texto = (f"Resumo: {body.resumo.strip()}\n\n" if body.resumo.strip() else "") + f"Conversa do WhatsApp ({phone}):\n{conv}"
     await db.office_crm_contatos.insert_one(_repo(ctx).doc({"contato_id": f"ct_{uuid.uuid4().hex[:10]}", "client_id": cid, "tipo": "whatsapp",
@@ -33479,7 +33637,8 @@ async def forn_listar(ctx=Depends(office_ctx)):
     ps = await db.forn_pagamentos.find({"office_id": ctx["office_id"], "status": {"$in": ["pendente", "falhou"]}}, {"_id": 0}).sort("vencimento", 1).to_list(1000)
     pagos = await db.forn_pagamentos.find({"office_id": ctx["office_id"], "status": "pago"}, {"_id": 0}).sort("pago_em", -1).to_list(30)
     hist = [{"pag_id": p["pag_id"], "fornecedor": p["fornecedor"], "descricao": p["descricao"], "valor": p["valor"], "pago_em": p.get("pago_em"),
-             "comprovante_url": _forn_comp_url(p["comprovante"]["token"]) if p.get("comprovante") else None, "enviado": bool((p.get("comprovante") or {}).get("enviado_em"))} for p in pagos]
+             "comprovante_url": _forn_comp_url(p["comprovante"]["token"]) if p.get("comprovante") else None, "enviado": bool((p.get("comprovante") or {}).get("enviado_em")),
+             "nota": (p.get("nota") or {}).get("numero"), "nota_arquivo": bool((p.get("nota") or {}).get("storage_path"))} for p in pagos]
     return {"fornecedores": fs, "pagamentos": [{**p, "em": None} for p in ps], "pagos": hist}
 
 
@@ -33654,6 +33813,389 @@ async def forn_comprovante_reenviar(pid: str, ctx=Depends(office_ctx)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- dez/2026: Portal do Funcionário (entra com CPF e PIN; vínculo pelo CPF da folha)
+def _nome_norm(n: str) -> list:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", (n or "").lower()).encode("ascii", "ignore").decode()
+    return [x for x in re.split(r"[^a-z]+", t) if len(x) > 2 and x not in ("dos", "das", "de", "da", "do")]
+
+
+def _portal_confere(user: dict, f: dict) -> bool:
+    """Cadastro da empresa x conta: mesmo e-mail, mesmo celular ou mesmo primeiro e último nome."""
+    em = (user.get("email") or "").strip().lower()
+    if em and em == (f.get("email") or "").strip().lower():
+        return True
+    fu, ff = re.sub(r"\D", "", user.get("phone") or user.get("telefone") or "")[-9:], re.sub(r"\D", "", f.get("telefone") or "")[-9:]
+    if len(fu) == 9 and fu == ff:
+        return True
+    a, b = _nome_norm(user.get("name") or ""), _nome_norm(f.get("nome") or "")
+    return bool(a and b and a[0] == b[0] and a[-1] == b[-1])
+
+
+async def _portal_funcs(user: dict, pendentes: Optional[list] = None) -> list:
+    """Só libera quando a conta confere com o cadastro da empresa (ou a empresa aprovou); sem conferir, a empresa é avisada para corrigir ou avaliar."""
+    d = re.sub(r"\D", "", user.get("cpf") or "")
+    if len(d) != 11:
+        return []
+    fmt = f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    out = []
+    for f in await db.folha_funcionarios.find({"cpf": {"$in": [d, fmt]}}, {"_id": 0}).to_list(20):
+        dono = f.get("portal_user_id")
+        if dono == user.get("user_id"):
+            out.append(f)
+            continue
+        if not dono and _portal_confere(user, f):
+            r = await db.folha_funcionarios.update_one({"office_id": f["office_id"], "func_id": f["func_id"], "portal_user_id": None}, {"$set": {"portal_user_id": user["user_id"], "portal_em": now_utc()}})
+            if r.modified_count:
+                out.append(f)
+                continue
+        if pendentes is not None and user.get("user_id"):
+            ant = await db.portal_pedidos.find_one({"func_id": f["func_id"], "user_id": user["user_id"]}, {"_id": 0, "status": 1})
+            if ant:
+                if ant["status"] == "pendente":
+                    pendentes.append(f)
+                continue  # recusado: não conta como aguardando
+            pendentes.append(f)
+            try:
+                await db.portal_pedidos.insert_one({"pedido_id": f"pp_{uuid.uuid4().hex[:10]}", "office_id": f["office_id"], "empresa_id": f["empresa_id"], "func_id": f["func_id"],
+                                                    "func_nome": f.get("nome"), "user_id": user["user_id"], "conta_nome": user.get("name"), "conta_email": user.get("email"),
+                                                    "status": "pendente", "em": now_utc()})
+                for u in await _baas_donos(f["office_id"]):
+                    await _notify(u, "Confirme o acesso ao Portal do Funcionário",
+                                  f"{user.get('name') or 'Uma pessoa'} entrou com o CPF de {f.get('nome')}, mas os dados não conferem com o cadastro da empresa. Corrija o cadastro ou avalie o pedido.",
+                                  "info", "/escritorio?aba=Equipe", "Avaliar")
+            except DuplicateKeyError:
+                pass
+    return out
+
+
+@api.get("/folha/portal-pedidos")
+async def portal_pedidos(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    rows = await db.portal_pedidos.find({"office_id": ctx["office_id"], "status": "pendente"}, {"_id": 0, "user_id": 0}).sort("em", -1).to_list(100)
+    ligados = {f["func_id"] async for f in db.folha_funcionarios.find({"office_id": ctx["office_id"], "func_id": {"$in": [r["func_id"] for r in rows]}, "portal_user_id": {"$ne": None}}, {"_id": 0, "func_id": 1})}
+    return [{**r, "em": _aware(r["em"]).isoformat(), "ja_ligado": r["func_id"] in ligados} for r in rows]
+
+
+class PortalPedidoIn(BaseModel):
+    aprovar: bool
+
+
+@api.post("/folha/portal-pedidos/{pid}")
+async def portal_pedido_decidir(pid: str, b: PortalPedidoIn, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    p = await db.portal_pedidos.find_one_and_update({"office_id": ctx["office_id"], "pedido_id": pid, "status": "pendente"},
+                                                    {"$set": {"status": "aprovado" if b.aprovar else "recusado", "decidido_por": ctx["user_id"], "decidido_em": now_utc()}})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    if b.aprovar:
+        r = await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "func_id": p["func_id"], "portal_user_id": {"$in": [None, p["user_id"]]}},
+                                                   {"$set": {"portal_user_id": p["user_id"], "portal_em": now_utc()}})
+        if not r.matched_count:  # já ligado a outra conta: não troca sem conferir
+            await db.portal_pedidos.update_one({"pedido_id": pid}, {"$set": {"status": "pendente"}, "$unset": {"decidido_por": "", "decidido_em": ""}})
+            raise HTTPException(status_code=409, detail={"codigo": "PT-01", "texto": "Este funcionário já está ligado a outra conta. Confira o cadastro (e-mail e celular) antes de liberar."})
+        await db.portal_pedidos.update_many({"office_id": ctx["office_id"], "func_id": p["func_id"], "status": "pendente"}, {"$set": {"status": "recusado"}})
+    await _notify(p["user_id"], "Portal do Funcionário", "A empresa liberou seus contracheques." if b.aprovar else "A empresa não confirmou o acesso. Fale com o RH.", "info", "/portal-funcionario", "Abrir")
+    return {"ok": True}
+
+
+async def _portal_func(user: dict, fid: str) -> tuple:
+    f = next((x for x in await _portal_funcs(user) if x["func_id"] == fid), None)
+    e = f and await db.folha_empresas.find_one({"office_id": f["office_id"], "empresa_id": f["empresa_id"]}, {"_id": 0})
+    if not f or not e:
+        raise HTTPException(status_code=404, detail="not_found")
+    return e, f
+
+
+@api.get("/portal-funcionario")
+async def portal_funcionario(user=Depends(get_user)):
+    """Contracheques, férias e informes de cada empresa onde o CPF da pessoa está na folha (só folhas fechadas)."""
+    out, pend = [], []
+    hoje = datetime.now(TZ).date()
+    for f in await _portal_funcs(user, pend):
+        e = await db.folha_empresas.find_one({"office_id": f["office_id"], "empresa_id": f["empresa_id"]}, {"_id": 0, "razao": 1})
+        if not e:
+            continue
+        cs = await db.folha_competencias.find({"office_id": f["office_id"], "empresa_id": f["empresa_id"], "status": {"$in": ["fechada", "guias_pagas"]}},
+                                              {"_id": 0, "competencia": 1, "resultado.linhas": 1}).sort("competencia", -1).to_list(60)
+        cc = [{"competencia": c["competencia"], "bruto": l.get("bruto"), "liquido": l.get("liquido")} for c in cs for l in (c.get("resultado") or {}).get("linhas", []) if l["func_id"] == f["func_id"]]
+        pg = {p["competencia"]: p.get("status") async for p in db.folha_pagamentos.find({"office_id": f["office_id"], "func_id": f["func_id"]}, {"_id": 0, "competencia": 1, "status": 1})}
+        for c in cc:
+            c["pago_pix"] = pg.get(c["competencia"]) == "enviado"
+        fer = None
+        with suppress(Exception):
+            st = _fp.ferias_situacao(f, hoje)
+            fer = {"periodo_inicio": st["periodo_inicio"], "periodo_fim": st["periodo_fim"], "limite": st["limite"], "dias_para_limite": st["dias_para_limite"],
+                   "emitidas": f.get("ferias_emitidas") or [], "quitadas_ate": f.get("ferias_quitadas_ate")}
+        out.append({"func_id": f["func_id"], "empresa": e["razao"], "cargo": f.get("cargo"), "admissao": f.get("admissao"), "ativo": f.get("ativo", True) and not f.get("demissao"),
+                    "contracheques": cc, "ferias": fer, "informes": sorted({int(c["competencia"][:4]) for c in cc}, reverse=True)})
+    return {"vinculos": out, "aguardando": len(pend)}
+
+
+@api.get("/portal-funcionario/{fid}/contracheque/{comp}")
+async def portal_contracheque(fid: str, comp: str, user=Depends(get_user)):
+    e, f = await _portal_func(user, fid)
+    c = await db.folha_competencias.find_one({"office_id": f["office_id"], "empresa_id": f["empresa_id"], "competencia": comp, "status": {"$in": ["fechada", "guias_pagas"]}}, {"_id": 0})
+    if not c or not c.get("resultado"):
+        raise HTTPException(status_code=404, detail="not_found")
+    return _folha_doc(e, c, c["resultado"], "holerites", fid)
+
+
+@api.get("/portal-funcionario/{fid}/informe/{ano}")
+async def portal_informe(fid: str, ano: int, user=Depends(get_user)):
+    if not 2000 <= ano <= 2100:
+        raise HTTPException(status_code=400, detail="ano_invalido")
+    e, f = await _portal_func(user, fid)
+    i = await _informe_dados({"office_id": f["office_id"]}, f["empresa_id"], f, ano)
+    return _pdf_resp(_fp.pdf(f"Informe de rendimentos {ano}", e, _informe_blocos(e, f, i)), f"informe-{ano}.pdf")
+
+
+# ---------------------------------------------------------------- dez/2026: Agenda de pagamentos (salários e fornecedores que saem da Conta Digital)
+@api.get("/office/agenda-pagamentos")
+async def agenda_pagamentos(mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    oid = ctx["office_id"]
+    a, m = int(mes[:4]), int(mes[5:])
+    ini, fim = f"{mes}-01", f"{mes}-31"
+    itens = []
+    async for p in db.forn_pagamentos.find({"office_id": oid, "status": {"$in": ["pendente", "falhou", "pago", "pagando"]}, "vencimento": {"$gte": ini, "$lte": fim}}, {"_id": 0}):
+        itens.append({"data": p["pago_em"] if p["status"] == "pago" and (p.get("pago_em") or "")[:7] == mes else p["vencimento"], "tipo": "fornecedor", "titulo": p["fornecedor"],
+                      "detalhe": p["descricao"] + (" · mensal" if p.get("recorrente") else ""), "valor": p["valor"],
+                      "status": {"pago": "pago", "falhou": "falhou"}.get(p["status"], "a_confirmar"), "pag_id": p["pag_id"]})
+    comp = f"{a - (m == 1)}-{(m - 2) % 12 + 1:02d}"  # salário pago no mês = folha do mês anterior
+    async for e in db.folha_empresas.find({"office_id": oid, "pagamento_auto.ativo": True}, {"_id": 0}):
+        dia = int(e["pagamento_auto"]["dia"])
+        c = await db.folha_competencias.find_one({"office_id": oid, "empresa_id": e["empresa_id"], "competencia": comp}, {"_id": 0, "status": 1, "resultado.totais": 1, "resultado.linhas": 1})
+        fechada = bool(c and c.get("status") in ("fechada", "guias_pagas") and c.get("resultado"))
+        pgs = await db.folha_pagamentos.find({"office_id": oid, "empresa_id": e["empresa_id"], "competencia": comp}, {"_id": 0, "status": 1, "valor": 1}).to_list(2000)
+        n = len((c or {}).get("resultado", {}).get("linhas") or []) if fechada else 0
+        enviados = [x for x in pgs if x["status"] == "enviado"]
+        st = "pago" if fechada and enviados and len(enviados) >= n else "falhou" if any(x["status"] in ("falhou", "sem_pix") for x in pgs) else "automatico" if fechada else "aguardando_folha"
+        itens.append({"data": f"{mes}-{dia:02d}", "tipo": "salarios", "titulo": f"Salários · {e.get('razao') or ''}".strip(" ·"),
+                      "detalhe": f"Folha {comp[5:]}/{comp[:4]}" + (f" · {n} funcionário(s)" if fechada else " ainda não fechada"),
+                      "valor": round(float(c["resultado"]["totais"]["liquido"]), 2) if fechada else None, "status": st})
+    itens.sort(key=lambda x: x["data"])
+    saldo = None
+    with suppress(Exception):
+        conta = await _baas_conta(oid)
+        if conta and conta.get("status") == "APPROVED":
+            saldo = float((await _baas("GET", "/finance/balance", _baas_key(conta))).get("balance") or 0)
+    a_sair = round(sum(x["valor"] or 0 for x in itens if x["status"] not in ("pago",)), 2)
+    return {"mes": mes, "itens": itens, "a_sair": a_sair, "pago": round(sum(x["valor"] or 0 for x in itens if x["status"] == "pago"), 2), "saldo": saldo}
+
+
+# ---------------------------------------------------------------- dez/2026: conferência do extrato com nota fiscal e painel de vendas e notas
+_NF_OK = ("autorizada", "autorizado", "concluido")
+
+
+def _mes_utc(mes: str) -> tuple:
+    ini, fim = _mes_intervalo(mes)
+    return ini.astimezone(timezone.utc), fim.astimezone(timezone.utc)
+
+
+async def _notas_periodo(oid: str, prefixo: str, ini, fim) -> list:
+    """NFS-e (serviço) autorizadas pela competência e NF-e/NFC-e (produto) pela data de emissão."""
+    out = []
+    async for n in db.nfse_notas.find({"office_id": oid, "status": {"$in": list(_NF_OK)}, "competencia": {"$regex": f"^{re.escape(prefixo)}"}}, {"_id": 0}):
+        cp = str(n.get("competencia") or "")
+        dia = cp[:10] if len(cp) >= 10 else (_aware(n["criado_em"]).astimezone(TZ).date().isoformat() if n.get("criado_em") and _aware(n["criado_em"]).astimezone(TZ).date().isoformat()[:7] == cp[:7] else cp[:7] + "-01")
+        out.append({"nf_id": n["nf_id"], "tipo": "NFS-e", "numero": n.get("numero") or n.get("numero_dps"), "valor": round(float(n.get("valor") or 0), 2), "client_id": n.get("client_id"),
+                    "tomador": n.get("tomador_nome") or "", "descricao": (n.get("descricao") or "")[:120], "data": dia})
+    async for d in db.acbr_docs.find({"office_id": oid, "tipo": {"$in": ["nfe", "nfce"]}, "em": {"$gte": ini, "$lt": fim}}, {"_id": 0}):
+        prods = ((d.get("form") or {}).get("produtos")) or []
+        out.append({"nf_id": f"acbr:{d['id']}", "tipo": "NF-e" if d.get("tipo") == "nfe" else "NFC-e", "numero": d.get("numero") or d["id"], "client_id": d.get("client_id"),
+                    "valor": round(sum(float(x.get("valor_unitario") or 0) * float(x.get("quantidade") or 1) for x in prods), 2), "tomador": ((d.get("form") or {}).get("destinatario") or {}).get("nome") or "",
+                    "descricao": ", ".join(str(x.get("descricao") or "") for x in prods)[:120], "produtos": prods, "data": _aware(d["em"]).date().isoformat()})
+    return out
+
+
+def _casar(t: dict, notas: list, usadas: set) -> Optional[dict]:
+    if t.get("nf_id"):
+        return next((n for n in notas if n["nf_id"] == t["nf_id"] and n["nf_id"] not in usadas), None)
+    v = float(t.get("valor") or 0)
+    perto = lambda n: abs(n["valor"] - v) <= max(0.05, v * 0.01)  # noqa: E731
+    for regra in (lambda n: t.get("client_id") and n.get("client_id") == t.get("client_id") and perto(n),
+                  lambda n: perto(n) and len(_nome_norm(n["tomador"])) > 1 and _nome_norm(n["tomador"]) == _nome_norm(t.get("contraparte") or "")):  # nome completo igual
+        n = next((n for n in notas if n["nf_id"] not in usadas and regra(n)), None)
+        if n:
+            return n
+    return None
+
+
+async def _conferencia(ctx: dict, mes: str) -> dict:
+    oid = ctx["office_id"]
+    ini, fim = _mes_utc(mes)
+    notas = await _notas_periodo(oid, mes, ini, fim)
+    usadas, casadas, sem_nota = set(), [], []
+    async for t in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": ini, "$lt": fim}}, {"_id": 0}).sort("pago_em", 1):
+        e = {"asaas_id": t.get("asaas_id"), "data": _aware(t["pago_em"]).date().isoformat(), "valor": round(float(t.get("valor") or 0), 2), "cliente": t.get("contraparte") or "",
+             "descricao": t.get("descricao") or "", "conta": "Asaas próprio" if t.get("conta") == "propria" else "Conta Digital"}
+        n = _casar(t, notas, usadas)
+        if n:
+            usadas.add(n["nf_id"])
+            casadas.append({**e, "nota": {k: n[k] for k in ("nf_id", "tipo", "numero", "valor")}})
+        else:
+            sem_nota.append(e)
+    nota_sem = [n for n in notas if n["nf_id"] not in usadas]
+    forn_ok, forn_sem = [], []
+    async for f in db.forn_pagamentos.find({"office_id": oid, "status": "pago", "pago_em": {"$gte": mes + "-01", "$lte": mes + "-31"}}, {"_id": 0}):
+        x = {"pag_id": f["pag_id"], "data": f["pago_em"], "valor": f["valor"], "fornecedor": f["fornecedor"], "descricao": f["descricao"], "nota": (f.get("nota") or {}).get("numero")}
+        (forn_ok if f.get("nota") else forn_sem).append(x)
+    sal = [{"data": _aware(x["em"]).date().isoformat(), "nome": x.get("nome"), "valor": x["valor"], "competencia": x["competencia"]}
+           async for x in db.folha_pagamentos.find({"office_id": oid, "status": "enviado", "em": {"$gte": ini, "$lt": fim}}, {"_id": 0})]
+    guias = []
+    async for c in db.folha_competencias.find({"office_id": oid, "status": "guias_pagas"}, {"_id": 0, "competencia": 1, "empresa_id": 1, "resultado.guias": 1}):
+        guias += [{"data": g["vencimento"], "guia": g["guia"], "valor": round(float(g["valor"]), 2), "origem": f"Folha {c['competencia'][5:]}/{c['competencia'][:4]}"}
+                  for g in (c.get("resultado") or {}).get("guias") or [] if str(g.get("vencimento") or "")[:7] == mes]
+    async for l in db.gestao_lanc.find({"office_id": oid, "tipo": "pagar", "removido_em": None, "pago_em": {"$gte": mes + "-01", "$lte": mes + "-31"},
+                                         "$or": [{"categoria": {"$regex": "impost|tribut|guia|das|darf|fgts", "$options": "i"}}, {"descricao": {"$regex": r"\b(DAS|DARF|FGTS|GPS|ISS|DCTFWeb)\b", "$options": "i"}}]}, {"_id": 0}):
+        guias.append({"data": l["pago_em"], "guia": l["descricao"], "valor": round(float(l["valor"]), 2), "origem": "Financeiro"})
+    tarifas = {"total": 0.0, "itens": [], "disponivel": False}
+    with suppress(Exception):
+        conta = await _baas_conta(oid)
+        if conta and conta.get("status") == "APPROVED":
+            i0, f0 = _mes_intervalo(mes)
+            movs = await _baas_listar(_baas_key(conta), "/financialTransactions", {"startDate": i0.date().isoformat(), "finishDate": (f0 - timedelta(days=1)).date().isoformat()}, 3000)
+            it = [{"data": x.get("date"), "descricao": (x.get("description") or x.get("type") or "")[:120], "valor": round(-float(x.get("value") or 0), 2)}
+                  for x in movs if "FEE" in str(x.get("type") or "") and float(x.get("value") or 0) < 0]
+            tarifas = {"total": round(sum(x["valor"] for x in it), 2), "itens": it, "disponivel": True}
+    soma = lambda xs: round(sum(float(x["valor"] or 0) for x in xs), 2)  # noqa: E731
+    pend = len(sem_nota) + len(nota_sem) + len(forn_sem)
+    return {"mes": mes, "entradas": {"com_nota": casadas, "sem_nota": sem_nota}, "notas_sem_entrada": nota_sem, "fornecedores": {"com_nota": forn_ok, "sem_nota": forn_sem},
+            "salarios": sal, "guias": sorted(guias, key=lambda x: x["data"]), "tarifas": tarifas, "pendencias": pend,
+            "resumo": {"recebido": soma(casadas + sem_nota), "recebido_com_nota": soma(casadas), "notas_emitidas": soma(notas), "fornecedores": soma(forn_ok + forn_sem),
+                       "salarios": soma(sal), "guias": soma(guias), "tarifas": tarifas["total"]}}
+
+
+@api.get("/office/conferencia-nf")
+async def conferencia_nf(mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    """Extrato x nota fiscal: entrada sem nota, nota sem entrada, pagamento a fornecedor sem nota, salários, guias e tarifas do mês."""
+    _no_apoio(ctx)
+    return await _conferencia(ctx, mes)
+
+
+@api.get("/office/conferencia-nf/pdf")
+async def conferencia_nf_pdf(mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    c = await _conferencia(ctx, mes)
+    b, P = _brl, (lambda t: _fp.Paragraph(_esc(str(t or "")), _fp._ST))  # noqa: E731
+    br = lambda d: f"{d[8:10]}/{d[5:7]}" if d else ""  # noqa: E731
+    r = c["resumo"]
+    tab = lambda titulo, cab, linhas, larg: ("tabela", titulo, [cab] + (linhas or [["—"] + [""] * (len(cab) - 1)]), larg)  # noqa: E731
+    blocos = [("texto", f"<b>{_esc(ctx['office'].get('name') or '')}</b> · Conferência de {MES_NOME[int(mes[5:]) - 1]} de {mes[:4]} · {c['pendencias']} pendência(s)"),
+              tab("Resumo", ["Item", "Valor"], [["Recebido no mês", b(r["recebido"])], ["Recebido com nota", b(r["recebido_com_nota"])], ["Notas emitidas", b(r["notas_emitidas"])],
+                                                ["Fornecedores pagos", b(r["fornecedores"])], ["Salários pagos", b(r["salarios"])], ["Guias e impostos", b(r["guias"])], ["Tarifas da Conta Digital", b(r["tarifas"])]], [330, 150]),
+              tab("Recebimentos com nota", ["Data", "Cliente", "Valor", "Nota"], [[br(x["data"]), P(x["cliente"]), b(x["valor"]), P(f"{x['nota']['tipo']} {x['nota']['numero']}")] for x in c["entradas"]["com_nota"]], [50, 220, 90, 120]),
+              tab("Recebimentos SEM nota", ["Data", "Cliente", "Valor", "Conta"], [[br(x["data"]), P(x["cliente"]), b(x["valor"]), x["conta"]] for x in c["entradas"]["sem_nota"]], [50, 220, 90, 120]),
+              tab("Notas sem recebimento no mês", ["Data", "Tomador", "Valor", "Nota"], [[br(x["data"]), P(x["tomador"]), b(x["valor"]), P(f"{x['tipo']} {x['numero']}")] for x in c["notas_sem_entrada"]], [50, 220, 90, 120]),
+              tab("Pagamentos a fornecedores", ["Data", "Fornecedor", "Valor", "Nota"], [[br(x["data"]), P(x["fornecedor"]), b(x["valor"]), x["nota"] or "SEM NOTA"] for x in c["fornecedores"]["com_nota"] + c["fornecedores"]["sem_nota"]], [50, 220, 90, 120]),
+              tab("Salários (folha)", ["Data", "Funcionário", "Valor", "Competência"], [[br(x["data"]), P(x["nome"]), b(x["valor"]), x["competencia"]] for x in c["salarios"]], [50, 220, 90, 120]),
+              tab("Guias e impostos", ["Data", "Guia", "Valor", "Origem"], [[br(x["data"]), P(x["guia"]), b(x["valor"]), x["origem"]] for x in c["guias"]], [50, 220, 90, 120]),
+              tab("Tarifas da Conta Digital", ["Data", "Descrição", "Valor", ""], [[br(x["data"]), P(x["descricao"]), b(x["valor"]), ""] for x in c["tarifas"]["itens"]], [50, 220, 90, 120]),
+              ("texto", "Conferência automática pelo valor, cliente e mês. Confira as pendências antes de lançar na contabilidade.")]
+    return _pdf_resp(_fp.pdf(f"Conferência do extrato {mes}", {"razao": ctx["office"].get("name") or "", "cnpj": ctx["office"].get("cnpj")}, blocos), f"conferencia-{mes}.pdf")
+
+
+class ConfVinculoIn(BaseModel):
+    asaas_id: str = Field(min_length=3, max_length=60)
+    nf_id: Optional[str] = Field(None, max_length=60)  # None desfaz
+
+
+@api.post("/office/conferencia-nf/vincular")
+async def conferencia_vincular(b: ConfVinculoIn, ctx=Depends(office_ctx)):
+    """Liga à mão um recebimento a uma nota (quando a conferência automática não achou)."""
+    _no_apoio(ctx)
+    if b.nf_id and not (await db.nfse_notas.find_one({"office_id": ctx["office_id"], "nf_id": b.nf_id}, {"_id": 1}) if not b.nf_id.startswith("acbr:")
+                        else await db.acbr_docs.find_one({"office_id": ctx["office_id"], "id": b.nf_id[5:]}, {"_id": 1})):
+        raise HTTPException(status_code=404, detail={"codigo": "CF-01", "texto": "Nota não encontrada."})
+    if b.nf_id and await db.baas_transacoes.find_one({"office_id": ctx["office_id"], "nf_id": b.nf_id, "asaas_id": {"$ne": b.asaas_id}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "CF-03", "texto": "Esta nota já está ligada a outro recebimento."})
+    r = await db.baas_transacoes.update_one({"office_id": ctx["office_id"], "asaas_id": b.asaas_id, "tipo": "COBRANCA"}, {"$set": {"nf_id": b.nf_id}} if b.nf_id else {"$unset": {"nf_id": ""}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail={"codigo": "CF-02", "texto": "Recebimento não encontrado."})
+    return {"ok": True}
+
+
+@api.post("/office/fornecedores/pagamentos/{pid}/nota")
+async def forn_pag_nota(pid: str, numero: str = Form(..., min_length=1, max_length=60), file: Optional[UploadFile] = File(None), ctx=Depends(office_ctx)):
+    """Nota do fornecedor no pagamento (número e, se quiser, o PDF ou XML da nota)."""
+    _no_apoio(ctx)
+    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid}, {"_id": 0, "pag_id": 1})
+    if not p:
+        raise HTTPException(status_code=404, detail="not_found")
+    nota = {"numero": numero.strip(), "em": now_utc(), "por": ctx["user_id"]}
+    if file is not None:
+        data = await file.read()
+        if not data or len(data) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail={"codigo": "FN-06", "texto": "Envie um arquivo de até 10 MB."})
+        ct = "application/pdf" if data[:4] == b"%PDF" else "application/xml" if data.lstrip()[:1] == b"<" else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else None
+        if not ct:
+            raise HTTPException(status_code=415, detail={"codigo": "FN-07", "texto": "Envie a nota em PDF, XML ou foto."})
+        ext = {"application/pdf": "pdf", "application/xml": "xml", "image/jpeg": "jpg", "image/png": "png"}[ct]
+        r = await run_in_threadpool(_put_object_sync, f"{APP_NAME}/office/{ctx['office_id']}/fornecedores/{pid}-nota.{ext}", data, ct)
+        nota.update({"storage_path": r["path"], "content_type": ct})
+    await db.forn_pagamentos.update_one({"office_id": ctx["office_id"], "pag_id": pid}, {"$set": {"nota": nota}})
+    return {"ok": True, "numero": nota["numero"], "arquivo": "storage_path" in nota}
+
+
+@api.get("/office/fornecedores/pagamentos/{pid}/nota")
+async def forn_pag_nota_ver(pid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid}, {"_id": 0, "nota": 1})
+    if not p or not (p.get("nota") or {}).get("storage_path"):
+        raise HTTPException(status_code=404, detail="not_found")
+    content, ctype = await run_in_threadpool(_get_object_sync, p["nota"]["storage_path"])
+    return Response(content=content, media_type=p["nota"].get("content_type") or ctype)
+
+
+@api.get("/office/painel-vendas")
+async def painel_vendas(ano: int = Query(ge=2000, le=2100), ctx=Depends(office_ctx)):
+    """Notas de serviço e de produto por mês, mais vendidos e andamento de cada venda (vendido → nota → cobrado → recebido)."""
+    _no_apoio(ctx)
+    oid = ctx["office_id"]
+    ini, fim = datetime(ano, 1, 1, tzinfo=TZ).astimezone(timezone.utc), datetime(ano + 1, 1, 1, tzinfo=TZ).astimezone(timezone.utc)
+    notas = await _notas_periodo(oid, str(ano), ini, fim)
+    meses = [{"mes": f"{ano}-{m:02d}", "servico_qtd": 0, "servico_valor": 0.0, "produto_qtd": 0, "produto_valor": 0.0} for m in range(1, 13)]
+    serv, prod = {}, {}
+    for n in notas:
+        mm = meses[int(str(n["data"])[5:7]) - 1]
+        k = "servico" if n["tipo"] == "NFS-e" else "produto"
+        mm[f"{k}_qtd"] += 1
+        mm[f"{k}_valor"] = round(mm[f"{k}_valor"] + n["valor"], 2)
+        if k == "servico":
+            nome = (n["descricao"] or "Serviço").split("\n")[0][:60]
+            x = serv.setdefault(nome.lower(), {"nome": nome, "qtd": 0, "valor": 0.0})
+            x["qtd"] += 1
+            x["valor"] = round(x["valor"] + n["valor"], 2)
+        for pr in n.get("produtos") or []:
+            nome = str(pr.get("descricao") or "Produto")[:60]
+            x = prod.setdefault(nome.lower(), {"nome": nome, "qtd": 0, "valor": 0.0})
+            q = float(pr.get("quantidade") or 1)
+            x["qtd"] += q
+            x["valor"] = round(x["valor"] + q * float(pr.get("valor_unitario") or 0), 2)
+    top = lambda d, k: sorted(d.values(), key=lambda x: -x[k])[:10]  # noqa: E731
+    usadas, vendas = set(), []
+    async for t in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "em": {"$gte": ini, "$lt": fim}}, {"_id": 0}).sort("em", -1).limit(80):
+        n = _casar(t, notas, usadas)
+        if n:
+            usadas.add(n["nf_id"])
+        pago = t.get("status") in PAGO_ASAAS
+        vendas.append({"id": t.get("asaas_id"), "data": _aware(t["em"]).date().isoformat(), "cliente": t.get("contraparte") or "", "descricao": t.get("descricao") or "",
+                       "valor": round(float(t.get("valor") or 0), 2), "nota": f"{n['tipo']} {n['numero']}" if n else None,
+                       "etapas": {"vendido": True, "nota": bool(n), "cobrado": True, "recebido": pago}, "vencido": t.get("status") == "OVERDUE"})
+    async for l in db.gestao_lanc.find({"office_id": oid, "tipo": "receber", "removido_em": None, "cobranca": None, "vencimento": {"$gte": f"{ano}-01-01", "$lte": f"{ano}-12-31"}}, {"_id": 0}).sort("vencimento", -1).limit(40):
+        n = _casar({"valor": l["valor"], "client_id": l.get("client_id"), "contraparte": ""}, notas, usadas)
+        if n:
+            usadas.add(n["nf_id"])
+        vendas.append({"id": l["lanc_id"], "data": l["vencimento"], "cliente": "", "descricao": l["descricao"], "valor": round(float(l["valor"]), 2), "nota": f"{n['tipo']} {n['numero']}" if n else None,
+                       "etapas": {"vendido": True, "nota": bool(n), "cobrado": False, "recebido": bool(l.get("pago_em"))}, "vencido": not l.get("pago_em") and l["vencimento"] < datetime.now(TZ).date().isoformat()})
+    vendas.sort(key=lambda x: x["data"], reverse=True)
+    tot = lambda k: round(sum(m[k] for m in meses), 2)  # noqa: E731
+    return {"ano": ano, "meses": meses, "totais": {"servico_qtd": tot("servico_qtd"), "servico_valor": tot("servico_valor"), "produto_qtd": tot("produto_qtd"), "produto_valor": tot("produto_valor")},
+            "servicos_top": top(serv, "valor"), "produtos_top": top(prod, "valor"), "vendas": vendas[:100],
+            "funil": {e: sum(1 for v in vendas if v["etapas"][e]) for e in ("vendido", "nota", "cobrado", "recebido")}}
+
+
 async def _forn_avisos():
     """No dia do vencimento, avisa o dono que há pagamento de fornecedor para confirmar."""
     hoje = datetime.now(TZ).date().isoformat()
@@ -33669,6 +34211,7 @@ async def _folha_forn_indices():
     with suppress(Exception):
         await db.folha_pagamentos.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("competencia", ASCENDING), ("func_id", ASCENDING)], unique=True)
         await db.forn_pagamentos.create_index("comprovante.token", sparse=True)
+        await db.portal_pedidos.create_index([("func_id", ASCENDING), ("user_id", ASCENDING)], unique=True)
 
 
 # ---------------------------------------------------------------- Cobrança dos clientes cadastrados (dez/2026)

@@ -22,6 +22,7 @@ CHECKLIST = [
     ("certidoes_familia", "Certidões de casamento e nascimento (pensão)", False, "account-heart-outline"),
     ("uniao_estavel", "Provas de união estável (pensão)", False, "ring"),
     ("dependencia", "Provas de dependência econômica (pensão)", False, "hand-heart-outline"),
+    ("whatsapp", "Recebidos pelo WhatsApp", False, "whatsapp"),  # dez/2026: arquivos das conversas entram sozinhos aqui; o escritório reclassifica
 ]
 KINDS = {k for k, *_ in CHECKLIST}
 

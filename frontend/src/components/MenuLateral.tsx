@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { router } from "expo-router";
+import { api } from "@/src/utils/api";
+import { AREA_DA_ABA, AREA_DA_ROTA, liberado } from "@/src/utils/areasFuncao";
 import { BarraInferior } from "@/src/components/BarraInferior";
 import { useAuth } from "@/src/utils/auth";
 
@@ -21,14 +24,18 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
   const { user } = useAuth() as any;
   const admin = user?.role === "admin";
   const oculto = descriptors?.[state.routes[state.index]?.key]?.options?.tabBarStyle?.display === "none";
-  const areas = [
+  const [fn, setFn] = useState<{ minhas: string[] | null; papel?: string } | null>(null);  // serviços liberados para a função de quem está no escritório
+  useEffect(() => { if (cliente || !user) return; api<any>("/office/funcoes").then(setFn).catch(() => setFn(null)); }, [cliente, user]);
+  const pode = (id: string) => !fn || liberado(id.startsWith("@") ? AREA_DA_ABA[id.slice(1).split("|")[0]] : AREA_DA_ROTA[id], fn.minhas, fn.papel);
+  const todas = [
     // profissional: mesma ordem do escritório (Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais)
     ...ABAS.filter(([id]) => (prof && !cliente ? id === "index" : !(cliente && id === "meu-caso"))).map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),
     ...(cliente ? [] : geraisDo(perfil).map(([aba, rotulo, icone]) => ({ id: `@${aba}`, rotulo, icone, testID: `menu-geral-${aba.replace("|", "-")}` }))),
     ...(cliente ? [] : [{ id: "/conta-digital", rotulo: "Conta Digital", icone: "bank-outline", testID: "menu-conta-digital" }]),
     { id: "profile", rotulo: "Conta", icone: "account-outline", testID: "menu-profile" },
     ...(cliente ? [] : [{ id: "/adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "menu-adicionais", destaque: true }]),
-    ...(cliente ? [] : [{ id: "/fornecedores", rotulo: "Fornecedores", icone: "truck-outline", testID: "menu-fornecedores" }]),
+    ...(cliente ? [] : [{ id: "/fornecedores", rotulo: "Fornecedores", icone: "truck-outline", testID: "menu-fornecedores" }, { id: "/agenda-pagamentos", rotulo: "Agenda de pagamentos", icone: "calendar-clock", testID: "menu-agenda-pagamentos" },
+      { id: "/conferencia-nf", rotulo: "Conferência com nota", icone: "file-compare", testID: "menu-conferencia-nf" }, { id: "/painel-vendas", rotulo: "Vendas e notas", icone: "chart-timeline-variant", testID: "menu-painel-vendas" }]),
     // dez/2026: serviços da equipe (painel de gestão) no menu lateral, só para quem é da equipe
     ...(admin ? [
       { id: "/admin?tab=resumo", rotulo: "Equipe: Resumo", icone: "view-dashboard-outline", testID: "menu-adm-resumo" },
@@ -41,6 +48,7 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
       { id: "/admin?tab=ajustes", rotulo: "Equipe: Configurações", icone: "cog-outline", testID: "menu-adm-config" },
     ] : []),
   ];
+  const areas = todas.filter((x) => pode(x.id));
   if (oculto) return null;  // página da escolha inicial: sem menu
   return <BarraInferior lateral areas={areas} ativa={ativa}
     aoTrocar={(id) => (id.startsWith("/") ? router.push(id as any) : id.startsWith("@") ? router.push({ pathname: "/escritorio", params: { aba: id.slice(1).split("|")[0], tipo: id.split("|")[1] || "" } } as any) : navigation?.navigate ? navigation.navigate(id) : router.navigate((id === "index" ? "/(tabs)" : `/(tabs)/${id}`) as any))} />;  // expo-router 58: a barra personalizada não recebe "navigation"

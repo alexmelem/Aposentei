@@ -1,0 +1,59 @@
+{
+  "summary": "Iter399: Conferência do extrato x NF (+PDF, vincular manual), nota do fornecedor (multipart + GET arquivo), Painel de vendas e notas, Portal do Funcionário endurecido (confere cadastro / pedidos à empresa), atalhos do Financeiro, regressões iter398. Backend: 53/53 pytest passed (new test_iter399 16 tests + iter398 + iter397 regression) and sim_conferencia_nf.py prints OK. Frontend (390x844): conferencia-nf (resumo, seções expansíveis, ligar recebimento→nota, navegação de mês, header PDF), fornecedores forn-nota form (número + anexo PDF via file chooser, arquivo persistido), painel-vendas (cards, gráfico mensal, abas serviços/produtos, funil e etapas por venda, troca de ano), escritório Admin > Fluxo de caixa e gestão shows atalhos-financeiro with 4 shortcuts that navigate correctly, portal-aguardando for mismatched account, portal-pedidos card on /folha/[eid] → Liberar → employee then sees the company, apoio sees no-access messages on conferencia/painel/agenda, FichaDocumentos classify options (20) fit within 390px, agenda 'A sair' single line. All core flows work; a few minor UX/logic issues below. No deprecated Expo packages found (no expo-av/expo-barcode-scanner/expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/portal-funcionario", "issue": "After the company REFUSES a portal_pedido, the employee keeps getting aguardando>0 forever ('A empresa foi avisada para corrigir ou liberar seu acesso') because _portal_funcs appends to pendentes regardless of pedido status (server.py ~33852). Verified: refuse → aguardando still 1. Should not count recusado pedidos (or return a 'recusado' state)."},
+      {"endpoint": "POST /api/folha/portal-pedidos/{id}", "issue": "Approving overwrites folha_funcionarios.portal_user_id even if the employee is already linked to another account (server.py ~33886). A second account with the same CPF (e.g. stored formatted vs digits) still creates a pedido when the employee is already linked; the PortalPedidos card does not show that the employee already has a linked account, so the owner may hand payslips to an impostor. Suggest: flag 'ja_vinculado' in the pedido list and/or require explicit transfer."},
+      {"endpoint": "_casar (conferência / painel)", "issue": "Automatic match by value + only the FIRST name token of tomador vs contraparte (server.py ~34006). Two different people with the same first name and same value get matched (seen in test: 'TEST_Zeca' note matched to 'TEST_Beltrano' payment). Consider first+last name or CPF/CNPJ of tomador."},
+      {"endpoint": "_casar with manual nf_id", "issue": "When a transaction has nf_id set manually, the note is returned even if it is already in 'usadas' → the same note can be linked to two payments and counted twice in recebido_com_nota. vincular endpoint also does not block linking a note already linked to another payment."},
+      {"endpoint": "GET /api/office/conferencia-nf/pdf", "issue": "NFS-e 'data' is the competencia 'YYYY-MM' (no day), so br(d) renders '/12' in the PDF tables (server.py ~34070/34078). Same in UI."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "conferencia-nf Notas sem recebimento / Ligar a uma nota", "issue": "NFS-e date shows '/12' because dm() slices day from 'YYYY-MM' competencia. Show 'MM/AAAA' when there is no day.", "testID": "conf-nota-sem", "priority": "low"},
+      {"component": "portal-funcionario", "issue": "When aguardando>0 the empty card 'Nenhuma empresa encontrada … Confira se o CPF da sua conta está certo' is shown together with the aguardando warning — contradictory copy. Hide/adjust the empty state when aguardando>0.", "testID": "portal-aguardando", "priority": "low"}
+    ],
+    "integration_issues": [
+      {"flow": "Nota do fornecedor (arquivo)", "issue": "GET /api/office/fornecedores/pagamentos/{pid}/nota is never used by the frontend and /office/fornecedores 'pagos' items only return the note number (no flag that a file is attached), so the uploaded PDF/XML/photo cannot be viewed in the app.", "affected_testIDs": ["forn-nota-<pag_id>"]},
+      {"flow": "Portal pedidos visibility", "issue": "PortalPedidos card lives only inside /folha/[eid]; if the office has no active folha subscription (402 folha_exige_assinatura) the owner cannot see/decide pedidos although the notification deep-links there. Also the list is office-wide but rendered inside each empresa screen (pedidos from other empresas appear there too).", "affected_testIDs": ["portal-pedidos"]}
+    ],
+    "design_issues": [
+      {"screen": "conferencia-nf", "issues": ["Header title 'Conferência com nota fiscal' truncated to 'Conferência com nota …' at 390px with the PDF action — consider shorter title"]},
+      {"screen": "painel-vendas", "issues": ["Apoio no-access message says 'liberar o Fiscal' while conferência says 'Financeiro' — inconsistent wording (optional)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter399_conferencia_painel_portal.py",
+    "/app/backend/tests/test_iter398_funcoes_portal_agenda.py",
+    "/app/backend/tests/ui_seed_iter399.py",
+    "/app/test_reports/pytest/pytest_iter399.xml"
+  ],
+  "action_items": [
+    "Portal: do not report aguardando for pedidos already 'recusado' (or show a 'recusado — fale com o RH' state) in _portal_funcs",
+    "Portal: in portal_pedido_decidir, do not silently overwrite an existing portal_user_id; expose 'ja_vinculado' to PortalPedidos so the owner knows it is a transfer",
+    "Conferência: format NFS-e competencia (YYYY-MM) dates properly in UI (dm) and PDF (br)",
+    "Conferência/_casar: prevent the same NF being matched/linked to two payments; consider stronger name matching (first+last or document)",
+    "Fornecedores: add a 'Ver nota' action when a file is attached (use GET /office/fornecedores/pagamentos/{pid}/nota, include 'nota_arquivo' flag in pagos)",
+    "Portal-funcionário: hide the 'Nenhuma empresa encontrada' empty-state copy when aguardando>0"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 34.8k lines — far above the 700-line guideline; new conferencia/painel/portal code should live in its own module",
+    "conferencia: folha_competencias query for guias has no competencia/date filter (scans all guias_pagas of the office every request) — fine now, slow later",
+    "PDF opened with ?token=<JWT> in the URL (conf-pdf) — token ends up in browser history/proxy logs; existing pattern but worth a short-lived download token",
+    "backend.err.log shows sporadic 'RuntimeError: No response returned.' (starlette middleware on client disconnect) — not reproducible as functional failure"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter398_funcoes_portal_agenda.py (portal fixture now sets employee email = apoio account email, teardown also cleans portal_pedidos — needed after portal hardening)",
+    "/app/backend/tests/test_iter399_conferencia_painel_portal.py (new)",
+    "/app/backend/tests/ui_seed_iter399.py (new UI seed: setup|clean)"
+  ],
+  "success_rate": {"backend": "100% (53/53 + sim OK)", "frontend": "100% of requested flows working; 2 low-priority UI bugs"},
+  "seed_data_creation": "All TEST_ data created via ui_setup_iter336_apoio.py + ui_seed_iter399.py + test fixtures; removed by id (ui_seed_iter399 clean, iter336 clean, temporary TEST subscription for the TEST office deleted). One stale TEST note (nf_TESTb9083c1) from an aborted run was deleted by id.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `python tests/ui_setup_iter336_apoio.py setup` first. users.cpf has a unique index → to test 'second account same CPF' set the 2nd user's cpf in formatted form (xxx.xxx.xxx-xx). nfse_notas has unique (office_id, referencia) → always set referencia on inserted notes. /folha/[eid] needs an active subscription {ilimitado:true,status:'ativa'} for the office (insert a TEST one and delete after). _casar name rule compares only first name token, so 'TEST_' prefixes on both sides auto-match — use real-looking contraparte names in seeds. FichaDocumentos classify: open client via office-tab-Clientes → client name → ficha-doc-whatsapp-enviar ('Mais') → ficha-arq-<doc>-classificar.",
+  "rca_of_issue": "Portal aguardando-after-refuse: _portal_funcs appends f to pendentes for every non-linked match before trying insert_one; DuplicateKeyError (pedido already exists, any status) is swallowed, so a refused pedido still counts as aguardando."
+}

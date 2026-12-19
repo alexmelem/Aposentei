@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { FuncoesPersonalizadas } from "@/src/components/office/FuncoesPersonalizadas";
 
 const ROTULO: Record<string, string> = { advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
 const SO_SEM_APOIO = ["financeiro", "fiscal", "relatorios", "folha", "fornecedores"];  // o perfil Apoio nunca acessa estes
@@ -24,7 +25,7 @@ export function FuncoesServicos() {
   };
   if (!d) return <ActivityIndicator color={colors.brandPrimary} />;
   if (d.erro) return <Text style={s.err}>{d.erro}</Text>;
-  return (
+  return (<>
     <View style={s.card} testID="funcoes-servicos">
       <Text style={s.h}>Serviços por função</Text>
       <Text style={s.p}>Escolha o que cada função da equipe pode usar. Clientes e casos ficam sempre abertos.</Text>
@@ -55,7 +56,8 @@ export function FuncoesServicos() {
       })}
       {msg ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="funcoes-msg">{msg.t}</Text> : null}
     </View>
-  );
+    <FuncoesPersonalizadas areas={d.areas} lista={d.personalizadas || []} onMudou={load} />
+  </>);
 }
 
 const s = StyleSheet.create({

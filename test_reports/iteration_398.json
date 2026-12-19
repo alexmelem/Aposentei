@@ -1,0 +1,47 @@
+{
+  "summary": "Iter398: tested custom functions (Funções Personalizadas), area enforcement (PF-01), menu by function, Agenda de pagamentos, Portal do Funcionário, and classifying WhatsApp files. Backend: 17/17 new pytest pass and the iter397 regression passes 20/20. sim_wa_portal_agenda.py prints OK (WhatsApp auto-filing). Frontend (390px + desktop): every requested flow works end to end: agenda calendar, days and month navigation; portal list and PDF popups, plus the empty state for the owner; profile-portal-funcionario row; forn-agenda header action; owner creating a function, the duplicate-name error, assigning and removing a member; WhatsApp file classification; desktop menu hides fornecedores and agenda-pagamentos for apoio and shows them for the owner. Found 1 security concern and 4 small UI/UX issues.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/portal-funcionario (+ /contracheque, /informe)", "issue": "SECURITY/PRIVACY: the link is made only by the CPF on the account, and nobody checks that the CPF belongs to the person. Anyone who creates a CPF+PIN account (or sets the CPF on a CPF-less account) with an employee's CPF before the real employee does gets that person's payslips, salary, férias and informe de rendimentos. Recommend a second check on first link, e.g. the employee's birth or admission date, or a code sent to the phone/e-mail registered in the folha. Ref: server.py:33816 _portal_funcs", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/office/agenda-pagamentos", "issue": "Supplier items are filtered by vencimento only. A bill due in Nov but paid in Dec does not show in Dec (Já pago) and shows in Nov dated on vencimento. An overdue pending bill from a past month does not carry into the current month, so a_sair can under-count. Ref: server.py:33883"},
+      {"endpoint": "_wa_arquivo", "issue": "Files the office sends (de_mim=True) are also filed under 'Recebidos pelo WhatsApp'. The folder name says 'received'. Consider skipping de_mim, or renaming. Unlinked files in office_wa_arquivos are never deleted (no TTL). Ref: server.py:31007"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FichaDocumentos classification menu", "issue": "At 390px, the 'Guardar este arquivo como' option buttons are wider than the card. Long labels (CTC/DTC/DTS ... '(se houver)') are clipped off the right edge. RCA: s.op has flexGrow but no maxWidth:'100%' or flexShrink, and opT has no wrapping or numberOfLines. Ref: FichaDocumentos.tsx:128", "testID": "ficha-classificar-ctc", "priority": "MEDIUM"},
+      {"component": "Agenda de pagamentos summary boxes", "issue": "At 390px the 'A sair' value wraps mid-number ('R$ 3.001,4' then '0' on the next line). Use numberOfLines={1} with adjustsFontSizeToFit, or a smaller font. Ref: agenda-pagamentos.tsx:42", "testID": "agp-a-sair", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Apoio opening /agenda-pagamentos directly", "issue": "The backend returns 403 (_no_apoio) but the screen shows the generic 'Não foi possível concluir agora. Tente de novo.' It should say the function has no access to this area.", "affected_testIDs": ["agenda-pagamentos"]}
+    ],
+    "design_issues": [
+      {"screen": "Ficha > Recebidos pelo WhatsApp", "issues": ["Once all files are classified, the item shows 'Pendente de envio' and a 'Pendente' pill, and still offers Tirar foto/Galeria/PDF upload. This is confusing for an inbox folder.", "The classify menu stays open after classifying, showing upload options."]},
+      {"screen": "Equipe > Funções com nome próprio", "issues": ["Member chips show only the (truncated) e-mail, not the name.", "Remover deletes right away with no confirmation.", "The Cancelar link has no testID.", "In the fixed-role list, 'Apoio · Perfil pronto' gives no hint that a member is overridden by a custom function."]},
+      {"screen": "Portal do funcionário", "issues": ["Férias says 'Período aquisitivo atual' but shows the oldest pending period (2024-25, prazo vencido), not the current one. Wording is misleading."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter398_funcoes_portal_agenda.py", "/app/backend/tests/ui_seed_iter398.py", "/app/test_reports/pytest/pytest_iter398.xml"],
+  "action_items": [
+    "HIGH: Portal do Funcionário: add a second factor before exposing payroll data to an account whose CPF matches folha_funcionarios.cpf (CPF on the account is self-declared).",
+    "FichaDocumentos: let the classify option buttons wrap (maxWidth:'100%', flexShrink:1, text wrap) so they don't overflow at 390px.",
+    "agenda-pagamentos: keep the summary values on one line (numberOfLines={1} + adjustsFontSizeToFit).",
+    "agenda-pagamentos: show a specific no-access message on 403 instead of the generic error.",
+    "Optional: agenda should include overdue pending bills from earlier months and bills paid this month that were due earlier; WhatsApp folder handling for de_mim files."
+  ],
+  "critical_code_review_comments": [
+    "Function enforcement order is right: a custom function's areas take priority over per-role permissions (_areas_do_membro); _barreira_funcao runs in office_ctx; editing a function updates members' role; deleting one unsets funcao_id.",
+    "server.py is ~34.5k lines (way over the 700-line guideline). New features keep landing in the monolith.",
+    "Portal PDFs open with ?token=<JWT> in the URL. This is the existing pattern, but the JWT can leak into browser history and proxy logs."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter398_funcoes_portal_agenda.py (new)", "/app/backend/tests/ui_seed_iter398.py (new)"],
+  "success_rate": {"backend": "100% (17/17 new + 20/20 iter397 regression + sim OK)", "frontend": "100% of requested flows work; 2 layout bugs at 390px"},
+  "seed_data_creation": "TEST_ owner/apoio via ui_setup_iter336_apoio.py; TEST_ client, whatsapp doc, forn pagamento and folha empresa/func/competência via ui_seed_iter398.py. All cleaned (seed clean + setup clean).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python tests/ui_setup_iter336_apoio.py setup, then python tests/ui_seed_iter398.py seed (web token = localStorage inss_facil_token JSON string). Run pytest -n 0 tests/test_iter398_funcoes_portal_agenda.py. Clean with ui_seed_iter398.py clean, then ui_setup_iter336_apoio.py clean. The users.cpf unique index is cpf_unico, so tests use a random valid CPF.",
+  "rca_of_issue": "Classification overflow: the FichaDocumentos s.op style (flexGrow:1, no maxWidth/shrink) inside a flexWrap row lets long single-line labels push past the card width."
+}

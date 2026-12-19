@@ -1,9 +1,11 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { API_URL, api, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
+import * as DocumentPicker from "expo-document-picker";
 import { msgErro } from "@/src/utils/erro";
 
 const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -18,6 +20,14 @@ export default function Fornecedores() {
   const [form, setForm] = useState<any>(null);
   const [pag, setPag] = useState<any>(null);
   const [previa, setPrevia] = useState<any>(null);
+  const [nota, setNota] = useState<any>(null);  // nota do fornecedor no pagamento (conferência do extrato)
+  const anexar = async () => { const r = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/xml", "application/xml", "image/*"], copyToCacheDirectory: true }); if (!r.canceled && r.assets?.[0]) { const a = r.assets[0]; setNota({ ...nota, arquivo: { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" } }); } };
+  const salvarNota = () => run(async () => {
+    const t = await getToken();
+    const r = await uploadForm(`${API_URL}/api/office/fornecedores/pagamentos/${nota.pag_id}/nota`, { headers: { Authorization: `Bearer ${t}` }, fields: { numero: nota.numero.trim() }, files: nota.arquivo ? { file: nota.arquivo } : {} });
+    if (!r.ok) throw new Error(await r.text());
+    setNota(null); return "Nota do fornecedor guardada. O pagamento sai da lista de pendências da conferência.";
+  });
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => { api<any>("/office/fornecedores").then(setD).catch((e) => setD({ erro: msgErro(e) })); }, []);
@@ -39,7 +49,7 @@ export default function Fornecedores() {
   const pagar = () => run(async () => { const r = await api<any>(`/office/fornecedores/pagamentos/${previa.pag_id}/pagar`, { method: "POST", body: JSON.stringify({ codigo: previa.codigo }) }); setPrevia(null); const c = r.comprovante_enviado ? " Comprovante enviado ao fornecedor por e-mail." : " Comprovante guardado em Pagos."; return (r.proximo ? `Pago. O próximo mês já está lançado (vence ${br(r.proximo)}).` : "Pago pela Conta Digital.") + c; });
   return (
     <View style={s.root}>
-      <ScreenHeader title="Fornecedores" />
+      <ScreenHeader title="Fornecedores" acao={{ texto: "Agenda", icone: "calendar-clock", onPress: () => router.push("/agenda-pagamentos" as any), testID: "forn-agenda" }} />
       <ScrollView contentContainerStyle={s.scroll} testID="fornecedores" keyboardShouldPersistTaps="handled">
         {msg?.t ? <Text style={[s.p, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]} testID="forn-msg">{msg.t}</Text> : null}
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : d.erro ? <Text style={s.err}>{d.erro}</Text> : (<>
@@ -57,6 +67,8 @@ export default function Fornecedores() {
             {d.pagos.map((p: any) => (
               <View key={p.pag_id} style={s.item} testID={`forn-pago-${p.pag_id}`}>
                 <View style={{ flex: 1 }}><Text style={s.t}>{p.fornecedor} · {brl(p.valor)}</Text><Text style={s.p}>{p.descricao} · pago {p.pago_em ? br(p.pago_em) : ""}{p.enviado ? " · comprovante enviado" : ""}</Text></View>
+                <Pressable testID={`forn-nota-${p.pag_id}`} onPress={() => setNota({ pag_id: p.pag_id, numero: p.nota || "" })} style={s.chip} accessibilityRole="button"><Text style={s.chipT}>{p.nota ? `NF ${p.nota}` : "Nota"}</Text></Pressable>
+                {p.nota_arquivo ? <Pressable testID={`forn-nota-ver-${p.pag_id}`} onPress={async () => Linking.openURL(`${API_URL}/api/office/fornecedores/pagamentos/${p.pag_id}/nota?token=${encodeURIComponent((await getToken()) || "")}`)} style={s.chip} accessibilityRole="button"><Text style={s.chipT}>Ver nota</Text></Pressable> : null}
                 {p.comprovante_url ? <Pressable testID={`forn-comp-${p.pag_id}`} onPress={() => Linking.openURL(p.comprovante_url)} style={s.chip} accessibilityRole="button"><Text style={s.chipT}>Comprovante</Text></Pressable> : null}
                 {p.comprovante_url ? <Pressable testID={`forn-comp-enviar-${p.pag_id}`} disabled={busy} onPress={() => run(async () => { await api(`/office/fornecedores/pagamentos/${p.pag_id}/comprovante/enviar`, { method: "POST" }); return "Comprovante enviado ao fornecedor por e-mail."; })} style={s.chip} accessibilityRole="button"><Text style={s.chipT}>Enviar</Text></Pressable> : null}
               </View>
@@ -76,7 +88,7 @@ export default function Fornecedores() {
           ))}
         </>)}
       </ScrollView>
-      <Modal visible={!!form || !!pag || !!previa} transparent animationType="fade" onRequestClose={() => { setForm(null); setPag(null); setPrevia(null); }}>
+      <Modal visible={!!form || !!pag || !!previa || !!nota} transparent animationType="fade" onRequestClose={() => { setForm(null); setPag(null); setPrevia(null); setNota(null); }}>
         <View style={s.fundo}><ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }} keyboardShouldPersistTaps="handled"><View style={s.modal}>
           {form ? (<View style={{ gap: spacing.sm }} testID="forn-form">
             <Text style={s.h}>{form.forn_id ? "Editar fornecedor" : "Novo fornecedor"}</Text>
@@ -103,6 +115,12 @@ export default function Fornecedores() {
             <Text style={[s.p, { color: colors.warning }]}>O dinheiro sai agora da Conta Digital.</Text>
             <Pressable testID="forn-confirmar-pagar" disabled={busy} onPress={pagar} style={[s.bt, { backgroundColor: colors.error }]}><Text style={s.btT}>{busy ? "Pagando…" : "Confirmar e pagar"}</Text></Pressable>
             <Pressable onPress={() => setPrevia(null)} style={s.link}><Text style={s.linkT}>Voltar</Text></Pressable>
+          </View>) : nota ? (<View style={{ gap: spacing.sm }} testID="forn-nota-form">
+            <Text style={s.h}>Nota fiscal do fornecedor</Text>
+            <TextInput testID="forn-nota-numero" value={nota.numero} onChangeText={(v) => setNota({ ...nota, numero: v })} placeholder="Número da nota" placeholderTextColor={colors.muted} style={s.input} />
+            <Pressable testID="forn-nota-anexar" onPress={anexar} style={s.chip}><Text style={s.chipT}>{nota.arquivo ? `Anexado: ${nota.arquivo.name}` : "Anexar PDF, XML ou foto (opcional)"}</Text></Pressable>
+            <Pressable testID="forn-nota-salvar" disabled={busy || !nota.numero.trim()} onPress={salvarNota} style={[s.bt, !nota.numero.trim() && { opacity: 0.5 }]}><Text style={s.btT}>Salvar nota</Text></Pressable>
+            <Pressable onPress={() => setNota(null)} style={s.link}><Text style={s.linkT}>Cancelar</Text></Pressable>
           </View>) : null}
         </View></ScrollView></View>
       </Modal>

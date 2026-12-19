@@ -58,6 +58,9 @@ import { definirAlvo } from "@/src/utils/servicoAlvo";
 import { GuiaEtapas } from "@/src/components/office/GuiaEtapas";
 import { gravarGuia, lerGuia } from "@/src/utils/guia";
 import { FuncoesServicos } from "@/src/components/office/FuncoesServicos";
+import { AREA_DA_ABA } from "@/src/utils/areasFuncao";
+import { AtalhosFinanceiro } from "@/src/components/office/AtalhosFinanceiro";
+import { PortalPedidos } from "@/src/components/folha/PortalPedidos";
 
 const ROLES = ["advogado", "apoio", "compliance", "contabil"] as const;
 const ERR: Record<string, string> = {
@@ -95,9 +98,6 @@ const FISCAL_SERVICOS: [string, string, string, string][] = [["resumo", "Resumo 
   ["acbr", "Consultas ACBr", "magnify", "CNPJ, CEP, situação de notas na SEFAZ e certificados"], ["fontes", "Fontes oficiais", "book-open-outline", "Leis, instruções e manuais usados nos cálculos"]];
 const SEL_KEY = "office_cliente_caso";  // cliente e caso escolhidos (voltam ao abrir de novo)
 const SUB_LABEL: Record<string, string> = { CRM: "CRM", Clientes: "Clientes", "Serviços": "Serviços", Carteira: "Visão geral", "Gestão": "Fluxo de caixa e gestão", Equipe: "Equipe", Publicacoes: "Publicações" };
-// serviços por função (dono marca em Equipe): aba -> serviço
-const AREA_DA_ABA: Record<string, string> = { "Serviços": "servicos", Pecas: "servicos", Tempo: "servicos", "Vínculos": "servicos", Acompanhamento: "servicos", Agenda: "agenda", CRM: "crm",
-  WhatsApp: "whatsapp", "Gestão": "financeiro", Fiscal: "fiscal", Relatorios: "relatorios", Publicacoes: "publicacoes" };
 // perfis prontos: o que cada pessoa adicionada pode fazer
 const ROLE_DESC: Record<string, string> = { advogado: "Casos, serviços, peças e pareceres (com OAB)", apoio: "Cadastra clientes, documentos e prazos; não apaga nem vê análises", compliance: "Consulta, auditoria e relatórios, sem editar", contabil: "Fiscal, folha, notas e financeiro" };
 const ROLE_LABEL: Record<string, string> = { proprietario: "Proprietário", advogado: "Advogado", apoio: "Apoio", compliance: "Compliance", contabil: "Contábil" };
@@ -365,7 +365,7 @@ export default function Escritorio() {
               {lastCode ? <Text style={styles.small} selectable testID="office-last-code">Código do último convite (vale 7 dias): {lastCode}</Text> : null}
             </>) : null}
           </View> : null}
-          {tab === "Equipe" && owner ? <FuncoesServicos /> : null}
+          {tab === "Equipe" && owner ? <><PortalPedidos /><FuncoesServicos /></> : null}
           {compraNoApp() && tab === "Conta" && cur ? <Pressable testID="office-open-plans" style={styles.planLink} onPress={() => router.push({ pathname: "/planos", params: { office: cur } } as any)} accessibilityRole="button">
             <View style={{ flex: 1 }}><Text style={styles.h}>Planos</Text><Text style={styles.small}>Básico, Intermediário, Pró e Volume, com franquia mensal</Text></View>
             <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />
@@ -409,6 +409,7 @@ export default function Escritorio() {
               <View style={{ flex: 1 }}><Text style={{ fontWeight: "800", color: colors.onSurface }}>Conta Digital</Text><Text style={{ color: colors.muted }}>Receba por Pix, boleto e cartão e transfira pela conta do espaço.</Text></View>
               <MaterialCommunityIcons name="chevron-right" size={24} color={colors.brandPrimary} />
             </Pressable>
+            <AtalhosFinanceiro />
             {/* os painéis fiscais ficam só na aba Fiscal (não repetir no Financeiro) */}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}-${empK}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
             {/* dez/2026: a Conta Digital é a principal; a conta Asaas própria fica numa faixa recolhida */}

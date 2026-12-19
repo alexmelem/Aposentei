@@ -104,5 +104,19 @@ def ler_evento(b: dict) -> Optional[dict]:
              or (m.get("documentMessage") or {}).get("fileName") or ("[áudio]" if m.get("audioMessage") else "[imagem]" if m.get("imageMessage")
              else "[documento]" if m.get("documentMessage") else "[mensagem]"))
     ts = d.get("messageTimestamp")
+    midia = None  # dez/2026: foto ou documento (comprovante, contrato…) vai para a pasta do cliente
+    for tipo in ("documentMessage", "imageMessage", "documentWithCaptionMessage"):
+        x = m.get(tipo)
+        if tipo == "documentWithCaptionMessage" and x:
+            x = ((x.get("message") or {}).get("documentMessage")) or None
+        if x:
+            midia = {"mime": str(x.get("mimetype") or ("image/jpeg" if tipo == "imageMessage" else "application/octet-stream")).split(";")[0],
+                     "nome": str(x.get("fileName") or x.get("title") or "")[:120], "base64": m.get("base64") or d.get("base64") or x.get("base64")}
+            break
     return {"phone": jid.split("@")[0].split(":")[0], "texto": str(texto)[:4000], "de_mim": bool(key.get("fromMe")), "id": str(key.get("id") or ""),
-            "nome": str(d.get("pushName") or "")[:120], "ts": int(ts) if str(ts or "").isdigit() else None}
+            "nome": str(d.get("pushName") or "")[:120], "ts": int(ts) if str(ts or "").isdigit() else None, "midia": midia, "raw": d if midia else None}
+
+
+async def midia(nome: str, raw: dict) -> dict:
+    """Arquivo de uma mensagem recebida (quando o evento não trouxe o conteúdo): {base64, mimetype}."""
+    return await _req("POST", f"/instances/{nome}/media", {"message": raw}, timeout=60)
