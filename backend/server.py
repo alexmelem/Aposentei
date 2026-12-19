@@ -34124,6 +34124,10 @@ async def conferencia_nf_pdf(mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ctx=Dep
               tab("Guias e impostos", ["Data", "Guia", "Valor", "Origem"], [[br(x["data"]), P(x["guia"]), b(x["valor"]), x["origem"]] for x in c["guias"]], [50, 220, 90, 120]),
               tab("Tarifas da Conta Digital", ["Data", "Descrição", "Valor", ""], [[br(x["data"]), P(x["descricao"]), b(x["valor"]), ""] for x in c["tarifas"]["itens"]], [50, 220, 90, 120]),
               ("texto", "Conferência automática pelo valor, cliente e mês. Confira as pendências antes de lançar na contabilidade.")]
+    g = (await _gastos_ano(ctx["office_id"], int(mes[:4])))["meses"][int(mes[5:]) - 1]
+    blocos.insert(2, tab("Gastos por categoria (pagos no mês)", ["Categoria", "Valor", "%"],
+                         [[GASTO_NOME[k], b(g[k]), f"{round(g[k] / g['gastos'] * 100)}%" if g["gastos"] else "0%"] for k in GASTO_CATS]
+                         + [["Total de gastos", b(g["gastos"]), ""], ["Recebido no Financeiro", b(g["receitas"]), ""], ["Resultado do mês (recebido − gastos)", b(g["resultado"]), ""]], [300, 120, 60]))
     return _pdf_resp(_fp.pdf(f"Conferência do extrato {mes}", {"razao": ctx["office"].get("name") or "", "cnpj": ctx["office"].get("cnpj")}, blocos), f"conferencia-{mes}.pdf")
 
 
@@ -34695,13 +34699,47 @@ async def contas_consumo(ctx=Depends(office_ctx)):
     return {"contas": await _contas_consumo(ctx["office_id"])}
 
 
+GASTO_CATS = ["fornecedores", "contas_consumo", "salarios", "impostos", "outras"]
+GASTO_NOME = {"fornecedores": "Fornecedores", "contas_consumo": "Luz, água e telefone", "salarios": "Salários", "impostos": "Impostos e guias", "outras": "Outras despesas"}
+
+
+class GastoMetasIn(BaseModel):
+    fornecedores: Optional[float] = Field(None, ge=0, le=100_000_000)
+    contas_consumo: Optional[float] = Field(None, ge=0, le=100_000_000)
+    salarios: Optional[float] = Field(None, ge=0, le=100_000_000)
+    impostos: Optional[float] = Field(None, ge=0, le=100_000_000)
+    outras: Optional[float] = Field(None, ge=0, le=100_000_000)
+
+
+async def _gasto_metas(oid: str) -> dict:
+    d = await db.gasto_metas.find_one({"office_id": oid}, {"_id": 0}) or {}
+    return {c: d.get(c) for c in GASTO_CATS}
+
+
+@api.put("/office/gastos/metas")
+async def gastos_metas_salvar(b: GastoMetasIn, ctx=Depends(office_ctx)):
+    """Limite mensal por categoria (vazio ou 0 = sem limite). Passou do limite no mês, o dono é avisado."""
+    _no_apoio(ctx)
+    if ctx.get("role") != "proprietario":
+        raise HTTPException(status_code=403, detail="Só o dono do escritório define as metas de gastos.")
+    m = {c: (round(v, 2) if v else None) for c, v in b.model_dump().items()}
+    await db.gasto_metas.update_one({"office_id": ctx["office_id"]}, {"$set": {**m, "por": ctx.get("user_id"), "em": now_utc()}, "$setOnInsert": {"office_id": ctx["office_id"]}}, upsert=True)
+    with suppress(Exception):  # limite já estourado ao salvar: avisa na hora (uma vez por mês e categoria)
+        await _gasto_metas_avisos(ctx["office_id"])
+    return {"metas": m}
+
+
 @api.get("/office/gastos")
 async def gastos(ano: int = Query(ge=2000, le=2100), ctx=Depends(office_ctx)):
-    """Quanto o escritório gasta por mês: fornecedores, contas de consumo, salários, impostos e guias, outras despesas (só o que foi pago)."""
+    """Quanto o escritório gasta por mês por categoria, quanto recebeu e o resultado (recebido menos pago), com as metas."""
     _no_apoio(ctx)
-    oid = ctx["office_id"]
-    cats = ["fornecedores", "contas_consumo", "salarios", "impostos", "outras"]
-    meses = [{"mes": f"{ano}-{m:02d}", **{c: 0.0 for c in cats}} for m in range(1, 13)]
+    return {**await _gastos_ano(ctx["office_id"], ano), "metas": await _gasto_metas(ctx["office_id"]), "pode_metas": ctx.get("role") == "proprietario"}
+
+
+async def _gastos_ano(oid: str, ano: int) -> dict:
+    """Só o que foi pago/recebido: fornecedores, contas de consumo, salários, impostos e guias, outras despesas; receitas do Financeiro."""
+    cats = GASTO_CATS
+    meses = [{"mes": f"{ano}-{m:02d}", **{c: 0.0 for c in cats}, "receitas": 0.0} for m in range(1, 13)]
     def somar(data: str, cat: str, v):
         if data and data[:4] == str(ano):
             mm = meses[int(data[5:7]) - 1]
@@ -34725,16 +34763,47 @@ async def gastos(ano: int = Query(ge=2000, le=2100), ctx=Depends(office_ctx)):
         somar(l["pago_em"], "salarios" if re.search(r"sal[aá]rio|folha de pagamento|pr[oó].?labore", cat + " " + l.get("descricao", ""), re.I)
               else "impostos" if imp.search(cat + " " + l.get("descricao", "")) else "contas_consumo" if re.search(r"luz|energia|agua|água|telefone|internet|gás|gas\b", cat + " " + l.get("descricao", ""), re.I)
               else "outras", l["valor"])
+    async for l in db.gestao_lanc.find({"office_id": oid, "tipo": "receber", "removido_em": None, "pago_em": {"$regex": f"^{ano}"}}, {"_id": 0, "valor": 1, "pago_em": 1}):
+        somar(l["pago_em"], "receitas", l["valor"])
+    for m in meses:
+        m["gastos"] = round(sum(m[c] for c in cats), 2)
+        m["resultado"] = round(m["receitas"] - m["gastos"], 2)
     tot = {c: round(sum(m[c] for m in meses), 2) for c in cats}
     hoje = datetime.now(TZ).date()
     nm = hoje.month if ano == hoje.year else 12
-    return {"ano": ano, "meses": meses, "totais": tot, "total": round(sum(tot.values()), 2), "media_mensal": round(sum(tot.values()) / max(1, nm), 2)}
+    rec = round(sum(m["receitas"] for m in meses), 2)
+    total = round(sum(tot.values()), 2)
+    return {"ano": ano, "meses": meses, "totais": tot, "total": total, "media_mensal": round(total / max(1, nm), 2),
+            "receitas": rec, "resultado": round(rec - total, 2), "margem": round((rec - total) / rec * 100, 1) if rec else None}
+
+
+async def _gasto_metas_avisos(so_oid: Optional[str] = None):
+    """Categoria do mês passou da meta: avisa o dono uma vez por mês e categoria."""
+    hoje = datetime.now(TZ).date()
+    async for mt in db.gasto_metas.find({"office_id": so_oid} if so_oid else {}, {"_id": 0}).limit(5000):
+        metas = {c: mt.get(c) for c in GASTO_CATS if mt.get(c)}
+        if not metas:
+            continue
+        oid = mt["office_id"]
+        m = (await _gastos_ano(oid, hoje.year))["meses"][hoje.month - 1]
+        for c, lim in metas.items():
+            if m[c] <= lim:
+                continue
+            try:
+                await db.cobranca_avisos.insert_one({"key": f"{oid}:meta:{c}:{m['mes']}", "office_id": oid, "etapa": "meta_gasto", "at": now_utc()})
+            except DuplicateKeyError:
+                continue
+            for u in await _baas_donos(oid):
+                await _notify(u, f"{GASTO_NOME[c]} passou da meta do mês", f"Já foram {_brl(m[c])} em {MES_NOME[hoje.month - 1]}, acima do limite de {_brl(lim)} ({_brl(m[c] - lim)} a mais).",
+                              "billing", "/gastos", "Ver gastos")
 
 
 async def _forn_avisos():
     """No dia do vencimento, avisa o dono que há pagamento de fornecedor para confirmar; e pede a foto da conta de consumo nova."""
     hoje = datetime.now(TZ).date().isoformat()
     await _consumo_lembretes()
+    with suppress(Exception):
+        await _gasto_metas_avisos()
     async for p in db.forn_pagamentos.find({"status": "pendente", "vencimento": {"$lte": hoje}, "avisado": False}, {"_id": 0}).limit(500):
         await db.forn_pagamentos.update_one({"pag_id": p["pag_id"]}, {"$set": {"avisado": True}})
         for u in await _baas_donos(p["office_id"]):

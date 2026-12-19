@@ -6,7 +6,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 const ITENS: [string, string, string, string][] = [
   ["/conferencia-nf", "file-compare", "Conferência do extrato com nota", "Recebimentos, fornecedores, salários, guias e tarifas do mês, com PDF para o contador"],
   ["/painel-vendas", "chart-timeline-variant", "Painel de vendas e notas", "Notas por mês, mais vendidos e andamento de cada venda"],
-  ["/gastos", "chart-donut", "Gastos por categoria", "Fornecedores, contas de consumo, salários e impostos pagos por mês"],
+  ["/gastos", "chart-donut", "Gastos e resultado", "Gastos por categoria, metas do mês e lucro: recebido menos pago"],
   ["/agenda-pagamentos", "calendar-clock", "Agenda de pagamentos", "Salários e fornecedores que saem da Conta Digital no mês"],
   ["/fornecedores", "truck-outline", "Fornecedores", "Cadastro, pagamentos e comprovantes"],
 ];

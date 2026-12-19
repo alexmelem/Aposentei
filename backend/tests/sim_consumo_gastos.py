@@ -6,7 +6,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 import server as S  # noqa: E402
 
 OID = "TESTSIM_gc"
-COLS = ("forn_pagamentos", "folha_pagamentos", "gestao_lanc", "cobranca_avisos")
+COLS = ("forn_pagamentos", "folha_pagamentos", "gestao_lanc", "cobranca_avisos", "gasto_metas")
 LUZ = "8" + "3" * 47
 
 
@@ -47,6 +47,27 @@ async def main():
             tot[k] = tot.get(k, 0) + v
     assert tot == {"fornecedores": 80.0, "contas_consumo": 150.0, "salarios": 2000.0, "impostos": 300.0, "outras": 1000.0}, tot
     print("gastos ok")
+    await db.gestao_lanc.insert_one({"office_id": OID, "lanc_id": "lc_TSgc6", "tipo": "receber", "descricao": "Honorários", "valor": 5000.0, "categoria": "honorarios", "pago_em": hoje.isoformat(), "removido_em": None, "vencimento": hoje.isoformat()})
+    g = await S.gastos(hoje.year, ctx)
+    m = g["meses"][hoje.month - 1]
+    assert m["receitas"] == 5000.0 and m["resultado"] == round(5000.0 - m["gastos"], 2), m
+    assert g["resultado"] == round(g["receitas"] - g["total"], 2)
+    print("resultado ok")
+    N.clear()
+    await S.gastos_metas_salvar(S.GastoMetasIn(outras=500, impostos=1000), ctx)  # já estourada: avisa na hora
+    try:
+        await S.gastos_metas_salvar(S.GastoMetasIn(outras=1), {**ctx, "role": "advogado"})
+        raise SystemExit("advogado salvou meta")
+    except S.HTTPException as e:
+        assert e.status_code == 403
+    await S._gasto_metas_avisos(OID)
+    await S._gasto_metas_avisos(OID)
+    assert N == ["Outras despesas passou da meta do mês"], N
+    assert (await S.gastos(hoje.year, ctx))["metas"]["outras"] == 500
+    print("metas ok")
+    r = await S.conferencia_nf_pdf(hoje.strftime("%Y-%m"), ctx)
+    assert r.body[:4] == b"%PDF"
+    print("pdf ok")
     for c in COLS:
         await db[c].delete_many({"office_id": OID})
     print("OK")

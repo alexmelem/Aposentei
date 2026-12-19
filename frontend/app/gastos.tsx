@@ -5,6 +5,8 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { MetasGastos } from "@/src/components/office/MetasGastos";
+import { ResultadoMes } from "@/src/components/office/ResultadoMes";
 
 const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -25,7 +27,7 @@ export default function Gastos() {
   const totBase = sel ? totM(sel) : d?.total || 0;
   return (
     <View style={s.root}>
-      <ScreenHeader title="Gastos por categoria" />
+      <ScreenHeader title="Gastos e resultado" />
       <ScrollView contentContainerStyle={s.scroll} testID="gastos">
         <View style={s.nav}>
           <Pressable testID="gastos-anterior" onPress={() => { setMes(null); setAno(ano - 1); }} style={s.navB} accessibilityLabel="Ano anterior"><MaterialCommunityIcons name="chevron-left" size={28} color={colors.onSurface} /></Pressable>
@@ -37,6 +39,8 @@ export default function Gastos() {
             <View style={s.box}><Text style={s.p}>Total pago no ano</Text><Text style={s.v} numberOfLines={1} adjustsFontSizeToFit testID="gastos-total">{brl(d.total)}</Text></View>
             <View style={s.box}><Text style={s.p}>Média por mês</Text><Text style={s.v} numberOfLines={1} adjustsFontSizeToFit>{brl(d.media_mensal)}</Text></View>
           </View>
+          <ResultadoMes d={d} mes={mes} />
+          <MetasGastos cats={CATS} metas={d.metas} mesAtual={d.meses[ano === new Date().getFullYear() ? new Date().getMonth() : 11]} pode={!!d.pode_metas} passado={ano < new Date().getFullYear()} onSalvo={(m) => setD({ ...d, metas: m })} />
           <View style={s.card} testID="gastos-meses">
             <Text style={s.h}>Por mês</Text>
             <View style={s.barras}>
