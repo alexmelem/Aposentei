@@ -61,9 +61,9 @@ export default function Fornecedores() {
   });
   // Lançar pela nota: lê a nota, acha (ou cadastra) o fornecedor e abre o pagamento já preenchido
   const abrirPagDaNota = (r: any, forn: any) => setPag({
-    forn_id: forn.forn_id, forma: r.linha ? "BOLETO" : forn.tem_pix ? "PIX" : "BOLETO", linha: r.linha || "",
+    forn_id: forn.forn_id, forma: r.linha || r.linha_invalida ? "BOLETO" : forn.tem_pix ? "PIX" : "BOLETO", linha: r.linha || "",
     descricao: `NF ${r.numero || ""}${r.emitente ? ` · ${r.emitente}` : ""}`.trim().slice(0, 160), valor: r.valor != null ? String(r.valor.toFixed(2)).replace(".", ",") : "",
-    venc: r.vencimento ? br(r.vencimento) : "", notaNum: r.numero || "", notaArq: r.arquivo, leitura: r,
+    venc: r.vencimento ? br(r.vencimento) : "", notaNum: r.fonte === "xml" || !(r.linha || r.linha_invalida) ? r.numero || "" : "", notaArq: r.arquivo, leitura: r,  // boleto sozinho não conta como nota
   });
   const lancarPelaNota = async () => {
     const pk = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/xml", "application/xml", "image/*"], copyToCacheDirectory: true });
@@ -82,7 +82,7 @@ export default function Fornecedores() {
     } catch (e) { setMsg({ ok: false, t: msgErro(e, "Não consegui ler a nota. Lance o pagamento à mão.") }); }
     finally { setBusy(false); }
   };
-  const salvarPag = () => run(async () => {
+  const salvarPag = (pagarJa = false) => run(async () => {
     const venc = isoDe(pag.venc || "");
     if (!venc) throw new Error("Informe o vencimento no formato dd/mm/aaaa.");
     const novo = await api<any>(`/office/fornecedores/${pag.forn_id}/pagamentos`, { method: "POST", body: JSON.stringify({ descricao: pag.descricao, valor: num(pag.valor), vencimento: venc, recorrente: !!pag.recorrente, forma: pag.forma || "PIX", linha: pag.linha || "" }) });
@@ -92,7 +92,13 @@ export default function Fornecedores() {
       const r = await uploadForm(`${API_URL}/api/office/fornecedores/pagamentos/${novo.pag_id}/nota`, { headers: { Authorization: `Bearer ${t}` }, fields: { numero: pag.notaNum }, files: pag.notaArq ? { file: pag.notaArq } : {} });
       extra = r.ok ? ` Nota ${pag.notaNum} guardada no pagamento.` : " A nota não foi guardada; anexe em Pagos depois.";
     }
-    setPag(null); return "Pagamento lançado no Financeiro. No vencimento você recebe o aviso para confirmar." + extra;
+    setPag(null);
+    if (pagarJa && novo?.pag_id) {  // pagar pela leitura: já pede a confirmação do pagamento
+      try { setPrevia({ ...(await api<any>(`/office/fornecedores/pagamentos/${novo.pag_id}/previa`, { method: "POST" })), pag_id: novo.pag_id }); }
+      catch (e) { load(); return `Pagamento lançado e guardado em "Pagamentos a fazer", mas não deu para pagar agora: ${msgErro(e)}` + extra; }
+      return "Pagamento lançado. Confira os dados e confirme para pagar agora." + extra;
+    }
+    return "Pagamento lançado no Financeiro. No vencimento você recebe o aviso para confirmar." + extra;
   });
   const pedir = (p: any) => run(async () => { setPrevia({ ...(await api<any>(`/office/fornecedores/pagamentos/${p.pag_id}/previa`, { method: "POST" })), pag_id: p.pag_id }); return ""; });
   const pagar = () => run(async () => { const r = await api<any>(`/office/fornecedores/pagamentos/${previa.pag_id}/pagar`, { method: "POST", body: JSON.stringify({ codigo: previa.codigo }) }); setPrevia(null); const c = r.comprovante_enviado ? " Comprovante enviado ao fornecedor por e-mail." : " Comprovante guardado em Pagos."; return (r.proximo ? `Pago. O próximo mês já está lançado (vence ${br(r.proximo)}).` : "Pago pela Conta Digital.") + c; });
@@ -154,7 +160,8 @@ export default function Fornecedores() {
           </View>) : pag ? (<View style={{ gap: spacing.sm }} testID="forn-pag-form">
             <Text style={s.h}>Lançar pagamento</Text>
             {pag.leitura ? <Text testID="forn-pag-da-nota" style={[s.p, { color: colors.success, fontWeight: "700" }]}>Preenchido pela nota {pag.leitura.numero || ""} ({pag.leitura.fonte === "xml" ? "XML" : "lida com IA"}). Confira valor e vencimento.</Text> : null}
-            {pag.leitura?.ja_lancada ? <Text testID="forn-pag-duplicada" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>Atenção: esta nota já foi lançada para este fornecedor ({brl(pag.leitura.ja_lancada.valor)}, vence {br(pag.leitura.ja_lancada.vencimento)}). Só salve se for outro pagamento.</Text> : null}
+            {pag.leitura?.linha_invalida ? <Text testID="forn-pag-linha-invalida" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>A linha digitável lida na foto não confere. Digite a linha do boleto antes de pagar.</Text> : null}
+            {pag.leitura?.ja_lancada ? <Text testID="forn-pag-duplicada" style={[s.p, { color: colors.warning, fontWeight: "700" }]}>Atenção: esta nota ou boleto já foi lançado para este fornecedor ({brl(pag.leitura.ja_lancada.valor)}, vence {br(pag.leitura.ja_lancada.vencimento)}). Só salve se for outro pagamento.</Text> : null}
             {msg && !msg.ok ? <Text testID="forn-pag-erro" style={[s.p, { color: colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
             <TextInput testID="forn-pag-desc" value={pag.descricao} onChangeText={(v) => setPag({ ...pag, descricao: v })} placeholder="Descrição" placeholderTextColor={colors.muted} style={s.input} />
             <TextInput testID="forn-pag-valor" value={pag.valor} onChangeText={(v) => setPag({ ...pag, valor: v })} keyboardType="decimal-pad" placeholder="Valor (R$)" placeholderTextColor={colors.muted} style={s.input} />
@@ -162,7 +169,8 @@ export default function Fornecedores() {
             <View style={s.row}>{[["PIX", "Pix"], ["BOLETO", "Boleto"]].map(([k, t]) => <Pressable key={k} testID={`forn-pag-forma-${k}`} onPress={() => setPag({ ...pag, forma: k })} style={[s.chip, pag.forma === k && s.chipOn]}><Text style={[s.chipT, pag.forma === k && s.chipTOn]}>{t}</Text></Pressable>)}</View>
             {pag.forma === "BOLETO" ? <TextInput testID="forn-pag-linha" value={pag.linha || ""} onChangeText={(v) => setPag({ ...pag, linha: v })} keyboardType="number-pad" placeholder="Linha digitável do boleto" placeholderTextColor={colors.muted} style={s.input} /> : null}
             <View style={s.lin}><Text style={[s.p, { flex: 1 }]}>Repetir todo mês (recorrente)</Text><Switch testID="forn-pag-recorrente" value={!!pag.recorrente} onValueChange={(v) => setPag({ ...pag, recorrente: v })} /></View>
-            <Pressable testID="forn-pag-salvar" disabled={busy} onPress={salvarPag} style={s.bt}><Text style={s.btT}>Lançar</Text></Pressable>
+            <Pressable testID="forn-pag-salvar" disabled={busy} onPress={() => salvarPag(false)} style={s.bt}><Text style={s.btT}>Lançar</Text></Pressable>
+            {pag.leitura && (pag.forma !== "BOLETO" || (pag.linha || "").replace(/\D/g, "").length >= 44) ? <Pressable testID="forn-pag-pagar-agora" disabled={busy} onPress={() => salvarPag(true)} style={[s.bt, { backgroundColor: colors.surface, borderWidth: 2, borderColor: colors.brandPrimary }]}><Text style={[s.btT, { color: colors.brandPrimary }]}>Lançar e pagar agora</Text></Pressable> : null}
             <Pressable onPress={() => setPag(null)} style={s.link}><Text style={s.linkT}>Cancelar</Text></Pressable>
           </View>) : previa ? (<View style={{ gap: spacing.sm }} testID="forn-confirmar">
             <Text style={s.h}>Confirme o pagamento</Text>

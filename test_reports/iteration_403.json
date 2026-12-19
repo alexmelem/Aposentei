@@ -1,0 +1,32 @@
+{
+  "summary": "Retest of the 2 medium bugs from iter402 in /fornecedores 'Lançar e pagar agora'. Both are FIXED and verified in the UI at 390x844, checking network requests and the DB. Bug 1: when /previa fails ('Abra a Conta Digital primeiro.'), forn-msg now shows 'Pagamento lançado e guardado em \"Pagamentos a fazer\", mas não deu para pagar agora: Abra a Conta Digital primeiro.' and the pending list reloads at once (pending count went 0→1→2→3 across 3 launches, no page reload). Bug 2: for a boleto photo with a bad DV, forn-pag-linha-invalida shows and forma defaults to BOLETO even though the supplier has Pix. forn-pag-linha starts empty and forn-pag-pagar-agora stays hidden at 0 and 40 digits, then appears with the 47-digit line. Boleto photos (valid and invalid) create the payment with no nota: no /nota request was sent and the DB record has no nota field. The XML invoice still saves nota 555 (a /nota request was sent, the DB has nota.numero=555, and the message ends with 'Nota 555 guardada no pagamento.'). Regression test_iter402_boleto_resumo_nfwa.py: 12/12 passed. One new minor side effect: because boleto photos no longer save a nota, the duplicate warning (ja_lancada / forn-pag-duplicada) never fires when the same boleto is launched twice.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/fornecedores/nota/ler", "issue": "ja_lancada only matches on nota.numero. Boleto photos no longer save a nota, so launching the same boleto photo twice gives no forn-pag-duplicada warning (reproduced: 2 identical BOLETO payments with the same linha were created). Fix: when r.linha is present, also look for an existing payment with the same linha (status not cancelado/pago)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/fornecedores", "issues": ["The partial-failure message ('...mas não deu para pagar agora: ...') is shown in the success color (green, msg.ok=true). Consider a warning color, since the payment was not paid."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter402_boleto_resumo_nfwa.py", "/app/backend/tests/ui_iter403_files.py", "/app/test_reports/pytest/iter403.xml"],
+  "action_items": [
+    "Optional: in forn_nota_lancar_ler, detect duplicate boletos by linha (not only nota.numero) so forn-pag-duplicada still warns for boleto photos.",
+    "Optional: show the 'lançado mas não pago' message in a warning color. Minor: in the salvarPag catch branch, load() runs twice (once in the catch and again in run()), which is harmless."
+  ],
+  "critical_code_review_comments": [
+    "fornecedores.tsx:64-66 abrirPagDaNota: forma = BOLETO when linha or linha_invalida. notaNum is set only for xml, or when the read has no boleto line. Correct.",
+    "fornecedores.tsx:96-99: the /previa error is caught inside salvarPag, load() is called and the payment is kept. Correct."
+  ],
+  "updated_files": ["/app/backend/tests/ui_iter403_files.py (new UI helper: boleto PNG/XML files plus a TEST supplier)"],
+  "success_rate": {"backend": "100% (12/12 regression)", "frontend": "100% (3/3 flows: invalid boleto, valid boleto, XML)"},
+  "seed_data_creation": "iter336 setup plus iter399 seed, the TEST_FornBol UI403 supplier and 3 TEST payments (fp_64fbcb8356, fp_26afed8dab, fp_a9e9b7c76f). All cleaned by id at the end. Office 'Alex' was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run python ui_iter403_files.py setup after iter336/iter399 setup. It writes /tmp/i403_ok.png, /tmp/i403_bad.png and /tmp/i403_nf.xml, and creates a supplier with CNPJ 11.222.333/0001-81 and Pix (ids in /tmp/i403.json). Upload with page.expect_file_chooser on forn-lancar-nota. In preview, /previa always returns 'Abra a Conta Digital primeiro.'. Payments created this way must be deleted by pag_id."
+}

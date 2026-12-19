@@ -6648,6 +6648,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _conferencia_envio_mensal()
             with suppress(Exception):
+                await _resumo_semanal()
+            with suppress(Exception):
                 await _forn_avisos()
             with suppress(Exception):
                 await _baas_acertos()
@@ -34224,7 +34226,7 @@ class ConfEnvioIn(BaseModel):
 async def conf_envio_ver(ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     c = ctx["office"].get("conf_contador") or {}
-    return {"email": c.get("email") or "", "ativo": bool(c.get("ativo")), "ultimo": c.get("ultimo")}
+    return {"email": c.get("email") or "", "ativo": bool(c.get("ativo")), "ultimo": c.get("ultimo"), "resumo_semanal": (ctx["office"].get("resumo_semanal") or {}).get("ativo") is not False}
 
 
 @api.put("/office/conferencia-nf/envio")
@@ -34347,6 +34349,15 @@ async def _ler_nota(data: bytes) -> dict:
         fonte = "ia"
     if r.get("numero"):
         r["numero"] = r["numero"].lstrip("0") or r["numero"]
+    if r.get("linha"):  # boleto: confere a linha lida e completa valor e vencimento
+        bi = _boleto_info(r["linha"])
+        if bi and not bi["valida"]:
+            r.update({"linha": None, "linha_invalida": True})
+        elif bi:
+            r["valor"] = r.get("valor") or bi["valor"]
+            r["vencimento"] = bi["vencimento"] or r.get("vencimento")
+            if bi["valor"] and r.get("valor") and abs(bi["valor"] - float(r["valor"])) > 0.05:
+                r["valor"] = bi["valor"]  # o valor do código de barras é o que o banco cobra
     return {**r, "fonte": fonte}
 
 
@@ -34374,8 +34385,9 @@ async def forn_nota_lancar_ler(file: UploadFile = File(...), ctx=Depends(office_
                 forn = {"forn_id": f["forn_id"], "nome": f["nome"], "tem_pix": bool(f.get("pix_chave"))}
                 break
     dup = None
-    if forn and r.get("numero"):  # mesma nota já lançada para este fornecedor
-        dup = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "forn_id": forn["forn_id"], "nota.numero": r["numero"], "status": {"$ne": "cancelado"}},
+    ou = ([{"nota.numero": r["numero"]}] if r.get("numero") else []) + ([{"linha": r["linha"]}] if r.get("linha") else [])
+    if forn and ou:  # mesma nota ou mesmo boleto já lançado para este fornecedor
+        dup = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "forn_id": forn["forn_id"], "$or": ou, "status": {"$ne": "cancelado"}},
                                                {"_id": 0, "pag_id": 1, "status": 1, "vencimento": 1, "valor": 1})
     return {**r, "fornecedor": forn, "ja_lancada": dup}
 
@@ -34436,7 +34448,8 @@ async def _nf_automatica(t: dict):
                      valor=round(float(t["valor"]), 2), descricao=(desc if len(desc) >= 5 else f"Serviço: {desc}")[:2000], codigo_servico=cfg["codigo_servico"], aliquota=cfg.get("aliquota"),
                      confirmar=True, referencia=f"auto-{t['asaas_id']}"[:50], client_id=t["client_id"])
         res = await _nf_emitir(b, ctx)
-        await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t["asaas_id"]}, {"$set": {"nf_id": res["nf_id"], "nf_auto.status": "emitida", "nf_auto.nf_id": res["nf_id"]}})
+        await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t["asaas_id"]}, {"$set": {"nf_id": res["nf_id"], "nf_auto.status": "emitida", "nf_auto.nf_id": res["nf_id"],
+                                                                                          "nf_espera_ate": now_utc() + timedelta(minutes=30)}})  # o recibo espera a nota para sair junto
         await _baas_avisar_donos(oid, "Nota emitida sozinha", f"NFS-e de {_brl(t['valor'])} para {b.tomador_nome}, pela cobrança paga.")
     except Exception as e:
         txt = (e.detail.get("texto") if isinstance(getattr(e, "detail", None), dict) else str(getattr(e, "detail", e)))[:300]
@@ -34444,6 +34457,156 @@ async def _nf_automatica(t: dict):
         await db.baas_transacoes.update_one({"office_id": oid, "asaas_id": t.get("asaas_id")}, {"$set": {"nf_auto.status": "falhou", "nf_auto.motivo": txt}})
         with suppress(Exception):
             await _baas_avisar_donos(oid, "Nota automática falhou", f"{t.get('contraparte') or 'Cliente'} ({_brl(t.get('valor') or 0)}): {txt}")
+
+
+# ---- dez/2026: nota fiscal ao cliente pelo WhatsApp (junto com o recibo ou logo depois, quando a prefeitura autoriza)
+async def _ctx_dono(oid: str) -> dict:
+    off = await db.offices.find_one({"office_id": oid}, {"_id": 0}) or {"office_id": oid}
+    dono = (await _baas_donos(oid) or [None])[0]
+    return {"office_id": oid, "role": "proprietario", "user_id": dono, "office": off, "isento": False, "areas": None, "cobra_office_id": await _office_cobranca(oid, [oid])}
+
+
+async def _nf_link_pronta(t: dict) -> Optional[str]:
+    """Link seguro (90 dias) do PDF da nota quando ela já está autorizada; consulta a ACBr no máximo a cada 5 minutos."""
+    n = await db.nfse_notas.find_one({"office_id": t["office_id"], "nf_id": t["nf_id"]}, {"_id": 0})
+    if not n:
+        return None
+    if n.get("status") in ("processando", "pendente") and n.get("acbr_id") and not (n.get("consulta_em") and _aware(n["consulta_em"]) > now_utc() - timedelta(minutes=5)):
+        await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"consulta_em": now_utc()}})
+        with suppress(Exception):
+            x = await _nf_uso(await _ctx_dono(t["office_id"]), "GET", f"/nfse/{n['acbr_id']}", motivo="consulta")
+            st = x.get("status") or n["status"]
+            await db.nfse_notas.update_one({"nf_id": n["nf_id"]}, {"$set": {"status": "autorizada" if st in ("concluido", "autorizado") else st, "numero": x.get("numero") or n.get("numero"), "mensagens": _nf._msgs_doc(x)}})
+            n["status"] = "autorizada" if st in ("concluido", "autorizado") else st
+    if n.get("status") not in ("autorizada", "autorizado", "concluido"):
+        return None
+    lk = await db.nf_links.find_one({"office_id": t["office_id"], "nf_id": n["nf_id"], "expira": {"$gt": now_utc() + timedelta(days=7)}}, {"_id": 0, "token": 1})
+    tok = lk["token"] if lk else pysecrets.token_urlsafe(24)
+    if not lk:
+        await db.nf_links.insert_one({"token": tok, "office_id": t["office_id"], "nf_id": n["nf_id"], "expira": now_utc() + timedelta(days=90), "em": now_utc()})
+    return f"{PUBLIC_BASE['url'] or ''}/api/nfse/doc/{tok}" if PUBLIC_BASE["url"] else None
+
+
+@api.get("/nfse/doc/{token}")
+async def nf_doc_publico(token: str):
+    """PDF da nota fiscal para o cliente (link do WhatsApp)."""
+    lk = await db.nf_links.find_one({"token": token}, {"_id": 0}) if len(token) >= 20 else None
+    if not lk or _aware(lk["expira"]) < now_utc():
+        raise HTTPException(status_code=404, detail="link_expirado")
+    n = await db.nfse_notas.find_one({"office_id": lk["office_id"], "nf_id": lk["nf_id"]}, {"_id": 0, "status": 1})
+    if not n or n.get("status") == "cancelada":
+        raise HTTPException(status_code=404, detail="link_expirado")
+    if n.get("status") in ("autorizado", "concluido"):
+        await db.nfse_notas.update_one({"nf_id": lk["nf_id"]}, {"$set": {"status": "autorizada"}})
+    return await nf_arquivo(lk["nf_id"], "pdf", await _ctx_dono(lk["office_id"]))
+
+
+async def _nf_whatsapp_depois():
+    """Nota autorizada depois que o recibo já saiu: manda só a nota (uma vez); desiste depois de 2 dias."""
+    for _ in range(30):
+        t = await db.baas_transacoes.find_one_and_update(
+            {"tipo": "COBRANCA", "nf_auto.status": "emitida", "nf_whats": None, "recibo_status": {"$in": ["enviado", "falhou"]},
+             "$or": [{"nf_tentar_em": None}, {"nf_tentar_em": {"$lte": now_utc()}}]},
+            {"$set": {"nf_tentar_em": now_utc() + timedelta(minutes=10)}}, projection={"_id": 0})
+        if not t:
+            return
+        if t.get("pago_em") and _aware(t["pago_em"]) < now_utc() - timedelta(days=2):
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"nf_whats": {"status": "desistiu", "em": now_utc()}}})
+            continue
+        link = await _nf_link_pronta(t)
+        if not link:
+            continue
+        o, cli, fone = await _cob_cliente_fone(t)
+        if not fone:
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"nf_whats": {"status": "sem_whatsapp", "em": now_utc()}}})
+            continue
+        nome = (cli.get("name") or "").split(" ")[0]
+        ok = await _wa_mandar(t["office_id"], fone, f"Olá{', ' + nome if nome else ''}! Segue a nota fiscal do seu pagamento de {_brl(t['valor'])} — {o.get('name') or 'escritório'}:\n{link}",
+                              t["client_id"], "nota_fiscal")
+        await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"nf_whats": {"status": "enviado" if ok else "falhou", "em": now_utc()}}})
+
+
+# ---- dez/2026: boleto lido da foto (linha digitável conferida) e resumo semanal ao dono
+def _boleto_info(linha: str) -> Optional[dict]:
+    """Linha digitável de boleto bancário (47 dígitos): confere o dígito do código de barras e tira valor e vencimento."""
+    l = _so_digitos(linha)
+    if len(l) != 47:
+        return None
+    barras = l[0:4] + l[32] + l[33:47] + l[4:9] + l[10:20] + l[21:31]
+    base = barras[:4] + barras[5:]
+    soma, peso = 0, 2
+    for c in reversed(base):
+        soma += int(c) * peso
+        peso = 2 if peso == 9 else peso + 1
+    dv = 11 - soma % 11
+    if (1 if dv in (0, 10, 11) else dv) != int(barras[4]):
+        return {"valida": False}
+    fator, valor = int(l[33:37]), int(l[37:47]) / 100
+    venc = None
+    if fator >= 1000:
+        hoje = datetime.now(TZ).date()
+        cands = [date(1997, 10, 7) + timedelta(days=fator), date(2025, 2, 22) + timedelta(days=fator - 1000)]
+        venc = min(cands, key=lambda d: abs((d - hoje).days)).isoformat()
+    return {"valida": True, "valor": valor or None, "vencimento": venc}
+
+
+async def _resumo_semanal():
+    """Segunda-feira, 8h–11h: ao dono, recebidos dos últimos 7 dias, o que vence nos próximos 7 e as pendências da conferência."""
+    agora = datetime.now(TZ)
+    if agora.weekday() != 0 or not 8 <= agora.hour < 11 or not PUBLIC_BASE["url"]:
+        return
+    semana = agora.strftime("%G-W%V")
+    ini, fim7 = now_utc() - timedelta(days=7), (agora.date() + timedelta(days=7)).isoformat()
+    hoje = agora.date().isoformat()
+    ativos = {x["office_id"] async for x in db.baas_transacoes.find({"em": {"$gte": now_utc() - timedelta(days=60)}}, {"_id": 0, "office_id": 1})}
+    ativos |= {x["office_id"] async for x in db.forn_pagamentos.find({"status": "pendente"}, {"_id": 0, "office_id": 1})}
+    ativos |= {x["office_id"] async for x in db.gestao_lanc.find({"tipo": "pagar", "pago_em": None, "removido_em": None, "vencimento": {"$lte": fim7}}, {"_id": 0, "office_id": 1}).limit(5000)}
+    for oid in ativos:
+        off = await db.offices.find_one({"office_id": oid, "active": True}, {"_id": 0})
+        if not off or (off.get("resumo_semanal") or {}).get("ativo") is False:
+            continue
+        chave = f"{oid}:resumo_semanal:{semana}"
+        try:
+            await db.cobranca_avisos.insert_one({"key": chave, "office_id": oid, "etapa": "resumo_semanal", "at": now_utc()})
+        except DuplicateKeyError:
+            continue
+        try:
+            rec = [x async for x in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "status": {"$in": list(PAGO_ASAAS)}, "pago_em": {"$gte": ini}}, {"_id": 0, "valor": 1})]
+            forn = [x async for x in db.forn_pagamentos.find({"office_id": oid, "status": {"$in": ["pendente", "falhou"]}, "vencimento": {"$lte": fim7}}, {"_id": 0, "valor": 1, "vencimento": 1, "fornecedor": 1})]
+            lanc = [x async for x in db.gestao_lanc.find({"office_id": oid, "tipo": "pagar", "removido_em": None, "pago_em": None, "origem": {"$ne": "fornecedor"}, "vencimento": {"$lte": fim7}}, {"_id": 0, "valor": 1, "vencimento": 1})]
+            vencidos = [x async for x in db.baas_transacoes.find({"office_id": oid, "tipo": "COBRANCA", "status": "OVERDUE"}, {"_id": 0, "valor": 1})]
+            cx = {"office_id": oid, "role": "proprietario", "office": off}
+            cf = await _conferencia(cx, agora.strftime("%Y-%m"), com_tarifas=False)
+            if agora.day <= 7:  # começo do mês: o mês que fechou também conta
+                cf["pendencias"] += (await _conferencia(cx, (agora.replace(day=1) - timedelta(days=1)).strftime("%Y-%m"), com_tarifas=False))["pendencias"]
+            soma = lambda xs: sum(float(x.get("valor") or 0) for x in xs)  # noqa: E731
+            atras = [x for x in forn + lanc if x["vencimento"] < hoje]
+            linhas = [f"Recebido nos últimos 7 dias: {_brl(soma(rec))} ({len(rec)} pagamento(s))",
+                      f"A pagar até {fim7[8:]}/{fim7[5:7]}: {_brl(soma(forn + lanc))} ({len(forn + lanc)} conta(s)){f' · {len(atras)} atrasada(s)' if atras else ''}",
+                      f"Clientes com cobrança vencida: {len(vencidos)} ({_brl(soma(vencidos))})",
+                      f"Pendências da conferência com nota: {cf['pendencias']}"]
+            html = "".join(f"<li>{_esc(x)}</li>" for x in linhas)
+            for u in await _baas_donos(oid):
+                await _notify(u, "Resumo da semana", " · ".join(linhas), "info", "/conferencia-nf", "Abrir")
+                us = await db.users.find_one({"user_id": u}, {"_id": 0, "email": 1})
+                if us and us.get("email"):
+                    await send_email(to=us["email"], subject=f"Resumo da semana — {off.get('name')}",
+                                     html=f"<p>Bom dia! O resumo de <b>{_esc(off.get('name') or '')}</b>:</p><ul>{html}</ul><p><a href='{PUBLIC_BASE['url']}/conferencia-nf'>Abrir no Aposentei!</a></p>"
+                                          "<p style='font-size:12px;color:#888'>Para não receber mais, desligue em Conferência com nota > Resumo semanal.</p>")
+        except Exception as e:  # libera a semana para tentar de novo no próximo ciclo
+            logger.warning("resumo semanal %s: %s", oid, e)
+            await db.cobranca_avisos.update_one({"key": chave}, {"$set": {"key": f"{chave}:falhou:{now_utc().timestamp():.0f}"}})
+
+
+class ResumoSemanalIn(BaseModel):
+    ativo: bool
+
+
+@api.put("/office/resumo-semanal")
+async def resumo_semanal_salvar(b: ResumoSemanalIn, ctx=Depends(office_ctx)):
+    _office_owner(ctx)
+    await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": {"resumo_semanal.ativo": b.ativo}})
+    return {"ok": True}
 
 
 async def _forn_avisos():
@@ -34463,6 +34626,8 @@ async def _folha_forn_indices():
         await db.forn_pagamentos.create_index("comprovante.token", sparse=True)
         await db.portal_pedidos.create_index([("func_id", ASCENDING), ("user_id", ASCENDING)], unique=True)
         await db.conf_links.create_index("token", unique=True)
+        await db.nf_links.create_index("token", unique=True)
+        await db.nf_links.create_index("expira", expireAfterSeconds=0)
         await db.conf_links.create_index("expira", expireAfterSeconds=0)
 
 
@@ -34751,7 +34916,8 @@ async def _cob_avisos_whatsapp():
     agora = datetime.now(TZ)
     if 8 <= agora.hour < 21:
         for _ in range(100):
-            t = await db.baas_transacoes.find_one_and_update({"tipo": "COBRANCA", "recibo_status": "pendente", "client_id": {"$ne": None}},
+            t = await db.baas_transacoes.find_one_and_update({"tipo": "COBRANCA", "recibo_status": "pendente", "client_id": {"$ne": None},
+                                                              "$or": [{"nf_espera_ate": None}, {"nf_espera_ate": {"$lte": now_utc()}}, {"nf_whats": {"$ne": None}}]},
                                                              {"$set": {"recibo_status": "enviando", "recibo_em": now_utc()}}, projection={"_id": 0})
             if not t:
                 break
@@ -34765,8 +34931,15 @@ async def _cob_avisos_whatsapp():
                    f"{t.get('descricao') or 'Cobrança'}\nValor: {_brl(t['valor'])}\nPago em: {pago}")
             if t.get("recibo_url") or t.get("link"):
                 txt += f"\n\nComprovante: {t.get('recibo_url') or t.get('link')}"
+            nfl = await _nf_link_pronta(t) if t.get("nf_id") else None
+            if nfl:
+                txt += f"\nNota fiscal: {nfl}"
             ok = await _wa_mandar(t["office_id"], fone, txt, t["client_id"], "recibo_pagamento")
+            if ok and nfl:
+                await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"nf_whats": {"status": "enviado", "em": now_utc(), "junto": True}}})
             await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"recibo_status": "enviado" if ok else "falhou"}})
+        with suppress(Exception):
+            await _nf_whatsapp_depois()
     if not 9 <= agora.hour < 20:
         return
     venc = (agora.date() - timedelta(days=3)).isoformat()

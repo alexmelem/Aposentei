@@ -31,6 +31,8 @@ export function AutomacoesConferencia({ mes }: { mes: string }) {
         <Text style={s.p}>Todo dia 5, o contador recebe por e-mail o link do PDF com a conferência do mês anterior.{env.ultimo ? ` Último envio: ${env.ultimo.mes.slice(5)}/${env.ultimo.mes.slice(0, 4)} para ${env.ultimo.para}.` : ""}</Text>
         <TextInput testID="conf-envio-email" value={env.email} onChangeText={(v) => setEnv({ ...env, email: v })} placeholder="E-mail do contador" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" style={s.input} />
         <View style={s.lin}><Text style={[s.p, { flex: 1 }]}>Enviar todo mês</Text><Switch testID="conf-envio-ativo" value={!!env.ativo} disabled={busy} onValueChange={salvarEnv} /></View>
+        <View style={s.lin}><Text style={[s.p, { flex: 1 }]}>Resumo semanal para mim (toda segunda: recebidos, a pagar e pendências)</Text><Switch testID="resumo-semanal-ativo" value={!!env.resumo_semanal} disabled={busy}
+          onValueChange={(v) => run("env", async () => { await api("/office/resumo-semanal", { method: "PUT", body: JSON.stringify({ ativo: v }) }); return v ? "Resumo semanal ligado." : "Resumo semanal desligado."; })} /></View>
         <Pressable testID="conf-envio-agora" disabled={busy || !env.email.includes("@")} onPress={enviarAgora} style={[s.bt, !env.email.includes("@") && { opacity: 0.5 }]} accessibilityRole="button"><Text style={s.btT}>Enviar este mês agora</Text></Pressable>
         {aviso("env")}
       </View> : null}

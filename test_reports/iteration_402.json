@@ -1,0 +1,47 @@
+{
+  "summary": "iter402 tested Nota no WhatsApp, Pagar pela leitura (boleto from a photo) and Resumo semanal. sim_boleto_resumo_nfwa.py printed OK. New pytest file: 12/12 passed. It covers a boleto PNG with a valid linha (linha, valor and vencimento filled from the line, supplier matched by CNPJ), a boleto PNG with a bad DV (linha=None, linha_invalida=true), the XML regression, apoio getting 403, GET /nfse/doc/{token} returning 404 for invalid or short tokens, and the resumo-semanal toggle (on by default, PUT persisted and seen again by GET, apoio 403, no token 401/403, empty body 422). In the iter400+401 regression, 30 of 31 tests passed. The one failure is a test-isolation problem, not an app bug: run in parallel, an iter400 test attaches a nota to the seed TEST_pgui1 payment, which breaks the iter401 test_resumo_dono assertion. Frontend: the /conferencia-nf switch (resumo-semanal-ativo, inside conf-envio) toggles off and on, shows 'Resumo semanal desligado.' / 'ligado.' and the change persists. /fornecedores: 'Lançar pela nota' with XML (Pix supplier) and with boleto photos (valid and invalid) opens the pag form already filled. forn-pag-pagar-agora shows for Pix and for Boleto with a 47-digit line, and is hidden for Boleto with an empty line. Pressing it creates the payment, attaches the nota and calls /previa. In preview /previa returns 'Abra a Conta Digital primeiro.', which is expected. Problem: that message appears only on the page (forn-msg) because the modal has already closed, not inside the modal, and the 'Pagamentos a fazer' list is not reloaded, so the new payment does not show until the page is reloaded. forn-pag-linha-invalida shows for a bad DV, but the form then defaults to Pix and still offers 'Lançar e pagar agora'.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_resumo_semanal (scheduler)", "issue": "The dedupe key (cobranca_avisos {oid}:resumo_semanal:{week}) is inserted BEFORE the summary is built and sent, and every error is swallowed by suppress(Exception). Any failure (DB error, _conferencia error, send_email exception) silently loses that week's summary with no retry and no log."},
+      {"endpoint": "_resumo_semanal (scheduler)", "issue": "Offices are picked only from baas_transacoes created in the last 60 days or forn_pagamentos still pendente. An office whose only open item is gestao_lanc 'pagar' or an old OVERDUE cobrança gets no summary. The two lookups also scan whole collections on every scheduler cycle on Monday 8-11h; distinct('office_id', filter) would be cheaper."},
+      {"endpoint": "_resumo_semanal (scheduler)", "issue": "'Pendências da conferência' uses only the current month. On Mondays between the 1st and the 7th this is an almost empty month, and the previous month's pendências (the ones the accountant needs) are left out. Consider adding the previous month, as /office/conferencia-nf/resumo already does."},
+      {"endpoint": "_ler_nota / _boleto_info", "issue": "Only 47-digit bank boletos are validated. A 48-digit convênio/arrecadação line (starts with 8) or a 44-digit barcode returns bi=None, so the AI line is kept without any check and the pay-now button is enabled for it. Add a mod10/mod11 check for convênio lines, or flag them as not validated."},
+      {"endpoint": "_nf_whatsapp_depois", "issue": "Only notes with nf_auto.status 'emitida' (automatic NFS-e) are sent later. A nota issued by hand and linked to a cobrança (nf_id set) is never sent by WhatsApp after the recibo. Possibly intended; please confirm."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "fornecedores.tsx salvarPag(true) (Lançar e pagar agora)", "issue": "When /previa fails (for example 'Abra a Conta Digital primeiro.'), run() catches the error and skips load(). The payment and its nota were already created (POST /pagamentos and /nota succeeded), but 'Pagamentos a fazer' still shows 'Nenhum pagamento pendente' or the old list until the page is reloaded. The success text 'Pagamento lançado...' is also replaced by the error, so the user may think nothing was saved and launch the same payment again. The error also appears only in forn-msg on the page, not inside the modal, because setPag(null) runs before the /previa call. Fix: catch /previa errors inside salvarPag, always call load(), and show 'Pagamento lançado, mas não deu para pagar agora: <msg>'.", "testID": "forn-pag-pagar-agora", "priority": "MEDIUM"},
+      {"component": "fornecedores.tsx abrirPagDaNota (linha_invalida)", "issue": "When the AI line is invalid, r.linha is null, so forma defaults to PIX (the supplier has Pix) and 'Lançar e pagar agora' is shown. The warning says to type the boleto line, but one tap pays the boleto amount to the Pix key instead. When leitura.linha_invalida is true, forma should be BOLETO (empty line) so the button stays hidden until a 44+ digit line is typed.", "testID": "forn-pag-linha-invalida", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/conferencia-nf and /fornecedores", "issues": ["The native Switch (resumo-semanal-ativo, forn-pag-recorrente) renders 40x20 on web, below the 44pt minimum touch target. Add hitSlop or a larger pressable row."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter402_boleto_resumo_nfwa.py", "/app/backend/tests/sim_boleto_resumo_nfwa.py", "/app/test_reports/pytest/iter402.xml"],
+  "action_items": [
+    "fornecedores.tsx salvarPag(true): handle a /previa error separately. Keep the payment, call load(), and show a message saying the payment was saved but could not be paid now, with the reason (ideally inside the modal or as a clear success+warning).",
+    "fornecedores.tsx abrirPagDaNota: when r.linha_invalida is true, use forma 'BOLETO' so 'Lançar e pagar agora' stays hidden until a valid line is typed.",
+    "_resumo_semanal: write the dedupe key only after a successful send, or delete it on failure, and log exceptions instead of swallowing them. Consider distinct() for the office lookup and include the previous month's pendências early in the month.",
+    "_boleto_info: validate 48-digit convênio lines and 44-digit barcodes, or at least do not offer pay-now for an unvalidated line.",
+    "Tests: iter400 and iter401 share the seed payment TEST_pgui1. When run together, iter400 attaches a nota to it and iter401 test_resumo_dono fails. Make each test use its own seed record."
+  ],
+  "critical_code_review_comments": [
+    "_boleto_info is correct: the barcode is rebuilt from the linha, the mod11 general DV is checked, and the 2025 factor reset (22/02/2025 = 1000) picks the date closest to today. Field mod10 DVs are not checked, but the general DV covers the barcode.",
+    "In _ler_nota the barcode value overrides the AI value when they differ by more than 0.05, which is correct. The vencimento from the linha takes priority.",
+    "nf_doc_publico returns 404 for tokens shorter than 20 characters, unknown, expired or cancelled, without revealing anything.",
+    "Recibo + nota: the recibo waits up to 30 min (nf_espera_ate) so the nota can go in the same message. nf_whats stops a second send, and _nf_whatsapp_depois gives up after 2 days. The ACBr status is checked at most every 5 minutes.",
+    "For a boleto photo, the boleto's 'Nº do documento' is saved as the NF number in the payment's nota (salvarPag uploads notaNum plus the file). The Conferência will then show this supplier payment as having a nota even though only a boleto (not a fiscal document) was attached.",
+    "server.py is over 35k lines, far beyond the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter402_boleto_resumo_nfwa.py (new)"],
+  "success_rate": {"backend": "100% (12/12 new + sim OK; regression 30/31, 1 test-isolation failure)", "frontend": "~80% (toggle OK; pagar-agora flow reaches /previa; the prévia error is shown outside the modal and the list goes stale; linha_invalida defaults to Pix)"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio.py and ui_seed_iter399.py setup. Created TEST supplier fn_7cf8b03992 and payments fp_f35a19208f and fp_efea8b1d8d through the UI. Everything was cleaned (seed clean, then setup clean, then the leftover gestao_lanc/forn_pagamentos/fornecedores of TEST office of_3830110c8a66 were deleted). Office 'Alex' was not touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Boleto PNGs are generated with PIL by boleto_png(linha_valida()) in test_iter402. The AI (vision) reads the 47-digit line correctly. On web, DocumentPicker works with page.expect_file_chooser on forn-lancar-nota. /previa always returns 'Abra a Conta Digital primeiro.' in preview, because the TEST office has no approved Conta Digital.",
+  "rca_of_issue": "Stale list: run() calls load() only on success. salvarPag(true) creates the payment, then awaits /previa, which throws, so load() is never reached and the success message is lost."
+}
