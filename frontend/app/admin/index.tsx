@@ -283,7 +283,13 @@ export default function AdminHome() {
       {tab === "resumo" ? (
         <ResumoNegocio bottom={insets.bottom} abrir={(t) => selectTab(t as Tab)} />
       ) : tab === "escritorios" ? (
-        <EscritoriosPanel bottom={insets.bottom} />
+        <View style={{ flex: 1 }}>
+          <Pressable testID="admin-escritorios-empresas" onPress={() => router.push("/admin/empresas" as any)} accessibilityRole="button"
+            style={{ minHeight: 48, marginHorizontal: 16, marginTop: 8, paddingHorizontal: 16, borderRadius: 10, backgroundColor: colors.brandPrimary, justifyContent: "center" }}>
+            <Text style={{ color: colors.onBrandPrimary, fontWeight: "800" }}>Gestão das empresas: saúde, risco, implantação e avisos ›</Text>
+          </Pressable>
+          <EscritoriosPanel bottom={insets.bottom} />
+        </View>
       ) : tab === "financeiro" ? (
         <FinancePanel bottom={insets.bottom} />
       ) : tab === "duvidas" ? (
@@ -309,6 +315,7 @@ export default function AdminHome() {
           <AcbrCreditos />
           <IaSaldoCard />
           <Text style={styles.secao}>Assinaturas e cobrança</Text>
+          <Item testID="admin-open-empresas" icon="domain" label="Gestão das empresas: saúde, risco, implantação, avisos e acompanhamento" onPress={() => router.push("/admin/empresas" as any)} />
           <Item testID="admin-open-conta-digital" icon="bank-outline" label="Conta Digital: contas, saldos, bloqueio, conferência e taxas" onPress={() => router.push("/admin/conta-digital" as any)} />
           <Item testID="admin-open-canais" icon="chart-box-outline" label="Cadastros e pagamentos por canal (site, web, Android, iPhone)" onPress={() => router.push("/admin/canais" as any)} />
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />

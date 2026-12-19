@@ -1,0 +1,49 @@
+{
+  "summary": "Tested docs per benefit (prev-docs), the INSS deadline (Tema 1066) with the Calendar entry, the 5 admin tools for managing companies, and the EC 143/2026 notes, through the backend (27/27 pytest pass) and the 390px web UI. Everything listed works, with one exception. Bug: the 'Pedir documentos' button sends the request without the benefit's own documents (certidão de óbito, prova de união, docs dos dependentes, docs rurais, magistério, laudo PcD, CAT, atestado, certidão de nascimento, carta do INSS, protocolo, carta de concessão). When only those are selected the backend answers 422 PD-01 'Escolha o que pedir ao cliente.'; when a basic doc is mixed in, only the basic doc goes out. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/clients/{cid}/pedido-docs (used by prev-docs-pedir)", "issue": "Benefit-specific kinds from PREV_DOCS are not in pedido_docs.PERFIL['escritorio'], so pedido_docs.itens() (which filters by opcoes(kind)) drops them. Reproduced: kinds=[certidao_obito, prova_uniao, cnis] -> message lists only 'Extrato do INSS (CNIS)'; kinds=[certidao_obito, prova_uniao, docs_dependentes] -> 422 PD-01. Only ppp/ltcat/laudos (already in PERFIL) get through.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_prazos_inss_vencidos", "issue": "Does not filter deleted cases (deleted_at) or suspended offices, so it can still notify about a deleted case. It only notifies p['por'] (the user who entered the date), not the case's responsible person."},
+      {"endpoint": "GET /api/admin/empresas/gestao", "issue": "N+1: about 6 sequential DB queries per company (up to 500). POST /aviso recomputes the whole list. Will get slow as the base grows; consider aggregation or asyncio.gather."},
+      {"endpoint": "POST /api/admin/empresas/aviso", "issue": "No confirmation step or rate limit for publico=todas; the email option sends to every owner in a loop. Not tested with email=true, as instructed."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PrevDocs pedir", "issue": "Shows 'Pedido enviado...' even when backend silently drops kinds; with only own docs selected shows 'Escolha o que pedir ao cliente.' (backend bug above)", "testID": "prev-docs-pedir", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Calendar: Prazo do INSS", "issue": "The Calendar entry is created and shows up in /escritorio > Calendário, but the row shows only the title. The obs text with the mandado de segurança suggestion does not appear in the Calendar list.", "affected_testIDs": ["agenda-escritorio"]}
+    ],
+    "design_issues": [
+      {"screen": "PrevDocs", "issues": ["Document chips are 40px tall, below the 44px touch-target minimum (s.chip minHeight 40)", "'venceu' is computed with new Date().toISOString() (UTC), but the backend uses America/Sao_Paulo. After 21:00 BRT the 'prazo passou' message can appear one day early.", "decidido() has no catch, so an error is an unhandled rejection with no message"]},
+      {"screen": "admin/empresas", "issues": ["The 'Implantação' filter uses implantacao_pct < 100, while the aviso audience 'Implantação abaixo de 60%' and the backend use < 60, which is inconsistent", "The 'contato' filter uses a UTC 'hoje' while the KPI contatos_hoje uses the backend timezone", "The aviso success message and emp-msg use muted color (no success color)", "The entry point is hard to find: it sits under Configurações > Ajustes do app > 'Assinaturas e cobrança'"]},
+      {"screen": "cumprimento-sentenca", "issues": ["EC 143 note cites 'art. 195, §§ 21 e 25' for atrasados from DER while PrevDocs cites §21 only; align the citations"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_prev_docs_prazo_empresas.py", "/app/test_reports/pytest/iter396.xml"],
+  "action_items": [
+    "HIGH: make pedido-docs accept the PREV_DOCS kinds. For example, in pedido_docs.itens() fall back to PASSOS[k] when k is not in the profile options, or have _pdoc_opcoes include every kind in PASSOS for the escritorio profile. Then re-test prev-docs-pedir with pensao_morte (certidao_obito, prova_uniao, docs_dependentes).",
+    "In PrevDocs.pedir, compare the requested kinds with what the backend accepted, or have the backend return 422 for unknown kinds instead of dropping them silently",
+    "Show the mandado de segurança suggestion (obs) on the 'Prazo do INSS' Calendar row, or add a label or link to the MS balão",
+    "Raise PrevDocs chip minHeight to 44, compute dates in local time (not UTC), and add a catch to decidido()",
+    "Align the admin/empresas 'Implantação' filter threshold with the aviso audience (60%)",
+    "_prazos_inss_vencidos: skip deleted cases and suspended offices"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 33.9k lines, far above the 700-line guideline; the new features add more to it",
+    "_emp_linha runs its queries sequentially per office (N+1)",
+    "The prev-docs, protocolo and empresas endpoints have correct authorization: apoio gets 403 (_no_apoio), another office gets 404, non-admin gets 403, no auth gets 401",
+    "PrevDocs silently returns null when loading fails (no error state)"
+  ],
+  "updated_files": ["/app/backend/tests/test_prev_docs_prazo_empresas.py (new)"],
+  "success_rate": {"backend": "100% (27/27) for the requested endpoints; the pedido-docs integration with PREV_DOCS kinds is broken", "frontend": "~90%: all requested testIDs render and work except prev-docs-pedir (backend bug)"},
+  "seed_data_creation": "iter336 setup (TEST_ owner, apoio, other office), plus TEST_T1 client and case, plus a temporary empresa 'QA_TEST_T1 Empresa' (of_qat1..., named so it is not excluded by the ^TEST filter) with a TEST_ owner member, used to test acompanhamento and aviso (email=false). There were 0 real empresas at the time, so no real user was notified. Everything was deleted by id: agenda, doc_pedidos, empresa, member, notifications, admin_avisos, then 'ui_setup_iter336_apoio.py clean'.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python3 tests/ui_setup_iter336_apoio.py setup' before test_prev_docs_prazo_empresas.py (pytest -n 0). The admin panel item admin-open-empresas sits under admin-group-mais > ajustes, and the admin first sees the choose-profile screen ('Equipe de Suporte Administrativo'). Only send avisos when /admin/empresas/gestao has no real empresas.",
+  "rca_of_issue": "prev-docs returns kinds from PREV_DOCS, and their labels exist in pedido_docs.PASSOS. But POST pedido-docs builds itens through _pdoc.itens(kinds, proc, _pdoc_opcoes(ctx)), and opcoes() only lists PERFIL[kind] (escritorio: cnis, ctps, rg_cpf, residencia, ppp, ltcat, laudos, procuracao, procuracao_ecac) plus the office's own templates. Any other kind is filtered out by 'if k in por'. Repro: POST /api/office/clients/{cid}/pedido-docs {kinds:[certidao_obito,prova_uniao,cnis]} -> the message lists only the CNIS."
+}

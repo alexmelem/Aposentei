@@ -118,6 +118,12 @@ export default function CumprimentoSentenca() {
     <View style={s.root}>
       <ScreenHeader title="Cumprimento de sentença" />
       <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" testID="cumprimento">
+        <View style={[s.card, { borderColor: colors.warning, borderWidth: 2 }]} testID="cumprimento-ec143">
+          <Text style={[s.p, { fontWeight: "800", color: colors.onSurface }]}>Atenção: Emenda Constitucional 143/2026 (em vigor desde 13/12/2026)</Text>
+          <Text style={s.p}>• Precatórios e RPVs contra a União e o INSS podem passar pelo incidente de conformidade no CNJ (CF, art. 100, §§ 5º-A a 5º-C; EC 143, art. 3º), que suspende a apresentação ou o pagamento até a conclusão. Confira cálculo, título e dados do credor antes de requisitar.</Text>
+          <Text style={s.p}>• Precatórios de elevado valor passam pela câmara de conciliação com deságio mínimo publicado até 1º de março (art. 100, §§ 5º-D e 5º-E); os honorários contratuais destacados só entram com a adesão do titular.</Text>
+          <Text style={s.p}>• Benefícios previdenciários e assistenciais: os atrasados contam da data do requerimento administrativo (CF, art. 195, §§ 21 e 25).</Text>
+        </View>
         <View style={[s.card, s.dica]}>
           <MaterialCommunityIcons name="lightbulb-on-outline" size={22} color={colors.warning} />
           <Text style={[s.p, { flex: 1 }]}>A leitura de cada documento usa IA e gasta 1 crédito. O cálculo é do motor do app: uso livre, quantas vezes quiser. Critérios: Manual de Cálculos da Justiça Federal (Res. CJF 784/2022), EC 113/2021 e CPC (arts. 523 e 534).</Text>

@@ -13,6 +13,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
+import { PrevDocs } from "@/src/components/servico/PrevDocs";
 import { DocLampada } from "@/src/components/DocLampada";
 import { Dica } from "@/src/components/ui/Dica";
 import { GuiaDocs, GuiaUso } from "@/src/components/servico/GuiaUso";
@@ -97,6 +98,7 @@ export default function EspacoServico() {
               ))}
             </View>
           </View>) : null}
+          {especie && alvo ? <PrevDocs caso={alvo} especie={especie} via={slug === "peca-judicial-previdenciaria" ? "jud" : slug === "recurso-administrativo-previdenciario" ? "rec" : "adm"} /> : null}
           {travado ? (
             <View style={[s.card, { borderColor: colors.error, borderWidth: 2 }]} testID="espaco-prontidao">
               <Text style={s.h2}>Antes de montar a peça, complete o caso</Text>

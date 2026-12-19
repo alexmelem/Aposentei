@@ -6642,6 +6642,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _cob_avisos_whatsapp()
             with suppress(Exception):
+                await _prazos_inss_vencidos()
+            with suppress(Exception):
                 await _baas_acertos()
             with suppress(Exception):
                 await _caepi_atualizar()
@@ -17367,6 +17369,32 @@ PREV_FALTA = {
 }
 
 
+# documentos próprios de cada balão (kinds do pedido de documentos ao cliente)
+_DOC_BASE = ["rg_cpf", "residencia", "cnis", "ctps", "procuracao"]
+PREV_DOCS = {
+    "apos_idade": [], "apos_idade_rural": ["docs_rurais"], "apos_hibrida": ["docs_rurais"], "apos_tempo": [], "apos_especial": ["ppp", "ltcat"],
+    "apos_professor": ["magisterio"], "apos_pcd": ["laudo_deficiencia"], "pensao_morte": ["certidao_obito", "prova_uniao", "docs_dependentes"],
+    "aux_incapacidade": ["laudos", "atestado_afastamento"], "apos_incapacidade": ["laudos"], "aux_acidente": ["laudos", "cat"],
+    "sal_maternidade": ["certidao_nascimento"], "revisao": ["carta_concessao"], "averbacao": ["ppp", "docs_rurais"],
+    "restabelecimento": ["laudos", "carta_inss"], "mandado_seguranca": ["protocolo_inss"],
+}
+# prazos do acordo no STF (RE 1.171.152, Tema 1066) para o INSS decidir, em dias
+PRAZO_INSS = {"apos_idade": 90, "apos_idade_rural": 90, "apos_hibrida": 90, "apos_tempo": 90, "apos_especial": 90, "apos_professor": 90, "apos_pcd": 90,
+              "pensao_morte": 60, "aux_incapacidade": 45, "apos_incapacidade": 45, "aux_acidente": 60, "sal_maternidade": 30, "revisao": 90, "averbacao": 90, "bpc": 90}
+_EC143_JUD = ("EC 143/2026 (CF, art. 195, §24): documento ou fato decisivo apresentado só em juízo, sem análise do INSS, suspende o processo por até 60 dias para "
+              "reanálise administrativa. Leve ao INSS todos os documentos antes de ajuizar.")
+_EC143_DER = "EC 143/2026 (CF, art. 195, §§ 21 e 25): os atrasados começam na data do requerimento administrativo (DER), inclusive para RPV e precatório."
+_EC143_PERICIA = ("EC 143/2026 (CF, art. 195, §§22 e 23): a perícia judicial usa os mesmos instrumentos e quesitos da via administrativa, e a decisão que afastar "
+                  "o laudo do INSS precisa de fundamentação técnica expressa: aponte as falhas técnicas do laudo administrativo.")
+_INCAP = {"aux_incapacidade", "apos_incapacidade", "aux_acidente", "restabelecimento", "apos_pcd"}
+
+
+def _prev_ressalvas(especie: str, via: str) -> list:
+    if via != "jud":
+        return []
+    return [_EC143_JUD, _EC143_DER] + ([_EC143_PERICIA] if especie in _INCAP else [])
+
+
 async def _prev_prontidao(office_id: str, user_id: str, case_id: str, chave: str) -> dict:
     dc = {"chave": f"o:{office_id}", "caso_id": case_id, "office_id": office_id, "user_id": user_id}
     per = await _per_carregar(dc)
@@ -18369,6 +18397,83 @@ async def peca_prontidao(case_id: str, especie: str = Query(..., max_length=40),
     return await _prev_prontidao(ctx["office_id"], ctx["user_id"], case_id, especie)
 
 
+@api.get("/office/cases/{case_id}/prev-docs")
+async def peca_prev_docs(case_id: str, especie: str = Query(..., max_length=40), via: str = Query("adm", pattern=r"^(adm|jud|rec)$"), ctx=Depends(office_ctx)):
+    """Documentos próprios do balão (para listar e pedir ao cliente) e as ressalvas da EC 143/2026 na via judicial."""
+    _no_apoio(ctx)
+    c = await _case_of(case_id, ctx)
+    if especie not in PREV_DOCS:
+        raise HTTPException(status_code=422, detail={"codigo": "PV-02", "texto": "Serviço previdenciário desconhecido."})
+    kinds = PREV_DOCS[especie] + (["carta_inss"] if via in ("jud", "rec") and "carta_inss" not in PREV_DOCS[especie] else []) + _DOC_BASE
+    return {"client_id": c.get("client_id"), "docs": [{"kind": k, "nome": _pdoc.PASSOS[k][0], "proprio": k not in _DOC_BASE} for k in kinds],
+            "ressalvas": _prev_ressalvas(especie, via), "prazo_inss_dias": PRAZO_INSS.get(especie), "protocolo": c.get("inss_protocolo")}
+
+
+class ProtocoloInssIn(BaseModel):
+    data: date
+    especie: str = Field(max_length=40)
+    numero: str = Field("", max_length=40)
+
+
+@api.put("/office/cases/{case_id}/protocolo-inss")
+async def caso_protocolo_inss(case_id: str, b: ProtocoloInssIn, ctx=Depends(office_ctx)):
+    """Data do pedido no INSS: conta o prazo do Tema 1066 e marca no Calendário o dia em que vence (sugerindo o mandado de segurança)."""
+    _no_apoio(ctx)
+    c = await _case_of(case_id, ctx)
+    if b.especie not in PRAZO_INSS:
+        raise HTTPException(status_code=422, detail={"codigo": "PV-03", "texto": "Este pedido não tem prazo do INSS a acompanhar."})
+    hoje = datetime.now(TZ).date()
+    if b.data > hoje or b.data < hoje - timedelta(days=3650):
+        raise HTTPException(status_code=422, detail={"codigo": "PV-04", "texto": "Informe a data em que o pedido foi feito no INSS."})
+    dias = PRAZO_INSS[b.especie]
+    vence = b.data + timedelta(days=dias)
+    antigo = c.get("inss_protocolo") or {}
+    if antigo.get("ag_id"):
+        await db.office_agenda.update_one({"office_id": ctx["office_id"], "ag_id": antigo["ag_id"]}, {"$set": {"removido_em": now_utc()}})
+    cli = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": c.get("client_id")}, {"_id": 0, "name": 1}) or {}
+    ag_id = f"ag_{uuid.uuid4().hex[:10]}"
+    await db.office_agenda.insert_one({"ag_id": ag_id, "office_id": ctx["office_id"], "titulo": f"Prazo do INSS vence ({dias} dias){' — ' + cli['name'] if cli.get('name') else ''}",
+                                       "data": vence.isoformat(), "hora": "09:00", "duracao_min": 15, "client_id": c.get("client_id"), "local": "",
+                                       "obs": f"Pedido no INSS em {b.data:%d/%m/%Y}{' (protocolo ' + b.numero + ')' if b.numero else ''}. Se o INSS não decidir até hoje, "
+                                              "cabe mandado de segurança pela demora (balão 'Mandado de segurança pela demora do INSS').",
+                                       "status": "marcado", "responsavel": ctx["user_id"], "tipo": "outro", "tipo_outro": "Prazo do INSS", "pessoa_nome": None,
+                                       "por": ctx["user_id"], "criado_em": now_utc(), "removido_em": None, "case_id": case_id, "origem": "prazo_inss"})
+    prot = {"data": b.data.isoformat(), "especie": b.especie, "numero": b.numero.strip(), "prazo_dias": dias, "vence": vence.isoformat(), "ag_id": ag_id,
+            "avisado_em": None, "decidido": False, "por": ctx["user_id"]}
+    await db.office_cases.update_one({"case_id": case_id, "office_id": ctx["office_id"]}, {"$set": {"inss_protocolo": prot}})
+    return prot
+
+
+@api.post("/office/cases/{case_id}/protocolo-inss/decidido")
+async def caso_protocolo_decidido(case_id: str, ctx=Depends(office_ctx)):
+    """O INSS decidiu: para de acompanhar o prazo e tira o aviso do Calendário."""
+    _no_apoio(ctx)
+    c = await _case_of(case_id, ctx)
+    p = c.get("inss_protocolo") or {}
+    if p.get("ag_id"):
+        await db.office_agenda.update_one({"office_id": ctx["office_id"], "ag_id": p["ag_id"], "data": {"$gt": datetime.now(TZ).date().isoformat()}}, {"$set": {"removido_em": now_utc()}})
+    await db.office_cases.update_one({"case_id": case_id, "office_id": ctx["office_id"]}, {"$set": {"inss_protocolo.decidido": True}})
+    return {"ok": True}
+
+
+async def _prazos_inss_vencidos():
+    """Uma vez por dia: avisa quem cuida do caso que o INSS passou do prazo e sugere o mandado de segurança."""
+    hoje = datetime.now(TZ).date().isoformat()
+    async for c in db.office_cases.find({"inss_protocolo.vence": {"$lte": hoje}, "inss_protocolo.decidido": False, "inss_protocolo.avisado_em": None, "deleted_at": None},
+                                 {"_id": 0, "case_id": 1, "office_id": 1, "title": 1, "inss_protocolo": 1}).limit(500):
+        r = await db.office_cases.update_one({"case_id": c["case_id"], "inss_protocolo.avisado_em": None}, {"$set": {"inss_protocolo.avisado_em": now_utc()}})
+        if not r.modified_count:
+            continue
+        p = c["inss_protocolo"]
+        await _notify(p.get("por"), "INSS passou do prazo de análise",
+                      f"{c.get('title') or 'Caso'}: pedido de {p['data'][8:10]}/{p['data'][5:7]}/{p['data'][:4]} sem decisão em {p['prazo_dias']} dias. Considere o mandado de segurança.",
+                      "case", f"/espaco-servico/{JUD_SLUG_MS}?caso={c['case_id']}&especie=mandado_seguranca&servico=Mandado%20de%20seguran%C3%A7a%20pela%20demora%20do%20INSS",
+                      "Abrir mandado de segurança")
+
+
+JUD_SLUG_MS = "peca-judicial-previdenciaria"
+
+
 @api.post("/office/cases/{case_id}/pecas")
 async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
@@ -18381,6 +18486,12 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         if body.especie_chave not in PREV_EXIGE:
             raise HTTPException(status_code=422, detail={"codigo": "PV-02", "texto": "Serviço previdenciário desconhecido."})
         pr = await _prev_prontidao(ctx["office_id"], ctx["user_id"], case_id, body.especie_chave)
+        if body.especie_chave in PREV_DOCS:  # documentos próprios do benefício e ressalvas da EC 143 entram na orientação da peça
+            via = "jud" if body.slug == "peca-judicial-previdenciaria" else "adm"
+            extra = "Documentos próprios deste pedido a listar como anexos: " + ", ".join(_pdoc.PASSOS[k][0] for k in PREV_DOCS[body.especie_chave]) + "." if PREV_DOCS[body.especie_chave] else ""
+            extra += (" Ressalvas obrigatórias: " + " ".join(_prev_ressalvas(body.especie_chave, via))) if via == "jud" else ""
+            if extra:
+                body.observacoes = (body.observacoes + "\n" + extra).strip()[:2000]
         if not pr["pronto"]:  # bloqueado até completar o Tempo e a Média (ou enviar o CNIS)
             raise HTTPException(status_code=422, detail={"codigo": "PV-01", "texto": " ".join(f["texto"] for f in pr["faltas"]), "faltas": pr["faltas"]})
     await _peca_liberada(ctx)
@@ -32303,7 +32414,90 @@ async def admin_escritorio_ativo(oid: str, b: AdmAtivoIn, admin=Depends(require_
     return await admin_escritorio(oid, admin)
 
 
-@api.get("/office/conta-digital")
+# ---------------------------------------------------------------- Ferramentas da equipe para gerir empresas (dez/2026)
+# 1) saúde da carteira, 2) risco de cancelamento, 3) implantação, 4) aviso segmentado, 5) acompanhamento (anotações e próximo contato).
+async def _emp_linha(o: dict, sub: dict, agora: datetime) -> dict:
+    oid = o["office_id"]
+    ult = await db.consumos.find_one({"office_id": oid, "status": "debitado"}, {"_id": 0, "at": 1}, sort=[("at", DESCENDING)])
+    uso30 = await db.consumos.count_documents({"office_id": oid, "status": "debitado", "at": {"$gte": now_utc() - timedelta(days=30)}})
+    sal = (await _cob.saldo(db, oid))["total"]
+    equipe = await db.office_members.count_documents({"office_id": oid, "status": "ativo"})
+    impl = {"Equipe convidada": equipe > 1, "Funcionários ou clientes cadastrados": bool(await db.office_clients.find_one({"office_id": oid}, {"_id": 1})),
+            "Financeiro em uso": bool(await db.gestao_lanc.find_one({"office_id": oid, "removido_em": None}, {"_id": 1})),
+            "WhatsApp conectado": bool(o.get("wa")), "Conta Digital aberta": bool(await db.baas_contas.find_one({"office_id": oid, "enc": {"$ne": None}}, {"_id": 1}))}
+    venc_fin = await db.gestao_lanc.count_documents({"office_id": oid, "tipo": "receber", "pago_em": None, "removido_em": None, "vencimento": {"$lt": agora.date().isoformat()}})
+    dias_sem = (now_utc() - _aware(ult["at"])).days if ult else None
+    motivos, pontos = [], 100
+    if sub.get("pago_ate") and _aware(sub["pago_ate"]) < now_utc():
+        motivos.append("Assinatura atrasada"); pontos -= 35
+    if not sub:
+        motivos.append("Sem assinatura"); pontos -= 20
+    if dias_sem is None or dias_sem > 30:
+        motivos.append("Sem uso há mais de 30 dias" if dias_sem else "Nunca usou um serviço"); pontos -= 30
+    if sal <= 0:
+        motivos.append("Créditos zerados"); pontos -= 10
+    feitos = sum(impl.values())
+    if feitos < 3:
+        motivos.append(f"Implantação incompleta ({feitos}/5)"); pontos -= 15
+    a = o.get("acomp") or {}
+    return {"office_id": oid, "nome": o.get("name") or "—", "plano": sub.get("plano"), "assinatura": "atrasada" if "Assinatura atrasada" in motivos else sub.get("status"), "creditos": sal, "uso_30_dias": uso30,
+            "dias_sem_uso": dias_sem, "saude": max(0, pontos), "risco": pontos < 60, "motivos": motivos, "implantacao": impl, "implantacao_pct": feitos * 20,
+            "financeiro_vencidos": venc_fin, "acompanhamento": {"nota": a.get("nota") or "", "proximo_contato": a.get("proximo_contato"), "por": a.get("por_nome"),
+                                                                "em": _aware(a["em"]).isoformat() if a.get("em") else None}}
+
+
+@api.get("/admin/empresas/gestao")
+async def admin_empresas_gestao(admin=Depends(require_admin)):
+    """Carteira das empresas: saúde, risco de cancelamento, implantação, financeiro e acompanhamento da equipe."""
+    offs = await db.offices.find({"kind": "empresa", "suspenso": {"$ne": True}, "name": {"$not": {"$regex": "^TEST"}}}, {"_id": 0, "office_id": 1, "name": 1, "wa": 1, "acomp": 1}).to_list(500)
+    subs = {x["office_id"]: x async for x in db.subscriptions.find({"office_id": {"$in": [o["office_id"] for o in offs]}}, {"_id": 0, "office_id": 1, "plano": 1, "status": 1, "pago_ate": 1})}
+    agora = datetime.now(TZ)
+    lista = [await _emp_linha(o, subs.get(o["office_id"]) or {}, agora) for o in offs]
+    lista.sort(key=lambda x: x["saude"])
+    hoje = agora.date().isoformat()
+    return {"empresas": lista, "total": len(lista), "em_risco": sum(1 for x in lista if x["risco"]), "saude_media": round(sum(x["saude"] for x in lista) / len(lista)) if lista else 0,
+            "implantacao_media": round(sum(x["implantacao_pct"] for x in lista) / len(lista)) if lista else 0,
+            "contatos_hoje": sum(1 for x in lista if (x["acompanhamento"]["proximo_contato"] or "9") <= hoje)}
+
+
+class AdmAcompIn(BaseModel):
+    nota: str = Field("", max_length=1000)
+    proximo_contato: Optional[date] = None
+
+
+@api.put("/admin/empresas/{oid}/acompanhamento")
+async def admin_empresa_acomp(oid: str, b: AdmAcompIn, admin=Depends(require_admin)):
+    """Anotação da equipe e data do próximo contato com a empresa."""
+    r = await db.offices.update_one({"office_id": oid, "kind": "empresa"}, {"$set": {"acomp": {"nota": b.nota.strip(), "proximo_contato": b.proximo_contato.isoformat() if b.proximo_contato else None,
+                                                                                         "por": admin["user_id"], "por_nome": admin.get("name") or admin.get("email"), "em": now_utc()}}})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+class AdmAvisoEmpIn(BaseModel):
+    titulo: str = Field(min_length=3, max_length=80)
+    texto: str = Field(min_length=5, max_length=400)
+    publico: str = Field(pattern=r"^(todas|risco|implantacao|sem_uso)$")
+    email: bool = False
+
+
+@api.post("/admin/empresas/aviso")
+async def admin_empresas_aviso(b: AdmAvisoEmpIn, admin=Depends(require_admin)):
+    """Aviso no app (e, se marcado, por e-mail) para os donos das empresas do grupo escolhido."""
+    g = (await admin_empresas_gestao(admin))["empresas"]
+    alvo = [x for x in g if b.publico == "todas" or (b.publico == "risco" and x["risco"]) or (b.publico == "implantacao" and x["implantacao_pct"] < 60)
+            or (b.publico == "sem_uso" and (x["dias_sem_uso"] is None or x["dias_sem_uso"] > 30))]
+    n = 0
+    for x in alvo:
+        for m in await db.office_members.find({"office_id": x["office_id"], "role": "proprietario", "status": "ativo"}, {"_id": 0, "user_id": 1, "email": 1}).to_list(5):
+            await _notify(m["user_id"], b.titulo.strip(), b.texto.strip(), "system", "/escritorio", "Abrir")
+            if b.email and m.get("email"):
+                with suppress(Exception):
+                    await send_email(to=m["email"], subject=b.titulo.strip(), html=f"<p>{html_lib.escape(b.texto.strip())}</p><p>Equipe Aposentei!</p>")
+            n += 1
+    await db.admin_avisos.insert_one({"titulo": b.titulo, "texto": b.texto, "publico": b.publico, "email": b.email, "empresas": len(alvo), "destinatarios": n, "por": admin["user_id"], "em": now_utc()})
+    return {"empresas": len(alvo), "destinatarios": n}
 async def baas_ver(atualizar: bool = False, ctx=Depends(office_ctx)):
     """Situação da Conta Digital: aprovação, pendências de documentos e saldo (o saldo só para o dono)."""
     _baas_pode_ver(ctx)

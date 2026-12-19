@@ -38,6 +38,22 @@ PASSOS.update({
     "alvara": ("Alvará de funcionamento", ["Baixe o alvará no site da prefeitura ou fotografe o documento.", "Envie aqui."], True),
 })
 
+# dez/2026: documentos próprios de cada benefício previdenciário (balões do advogado)
+PASSOS.update({
+    "certidao_obito": ("Certidão de óbito", ["Fotografe ou baixe a certidão de óbito de quem faleceu (cartório ou site do registro civil).", "Envie aqui."], True),
+    "prova_uniao": ("Prova de casamento ou união estável", ["Envie a certidão de casamento ou, na união estável, ao menos 2 provas: conta conjunta, comprovante do mesmo endereço, filhos em comum, plano de saúde ou declaração de IR.", "Envie os arquivos aqui."], True),
+    "docs_dependentes": ("Documentos dos dependentes", ["Envie RG/CPF ou certidão de nascimento de cada filho ou dependente.", "Envie aqui."], True),
+    "docs_rurais": ("Provas do trabalho rural", ["Junte o que tiver: notas do produtor, ITR, contrato de arrendamento, declaração do sindicato, certidões com a profissão de lavrador.", "Envie os arquivos aqui."], True),
+    "magisterio": ("Declaração do tempo de magistério", ["Peça à escola ou à secretaria de educação a declaração de que deu aulas na educação básica, com os períodos.", "Envie aqui."], True),
+    "laudo_deficiencia": ("Laudos da deficiência", ["Junte laudos e relatórios que mostrem a deficiência, o início e o grau (CID e limitações do dia a dia).", "Envie aqui."], True),
+    "cat": ("CAT ou boletim do acidente", ["Envie a Comunicação de Acidente de Trabalho (CAT) ou o boletim de ocorrência do acidente.", "Envie aqui."], True),
+    "atestado_afastamento": ("Atestado de afastamento", ["Envie o atestado médico com o período de afastamento e o CID.", "Envie aqui."], True),
+    "certidao_nascimento": ("Certidão de nascimento ou termo de adoção", ["Envie a certidão de nascimento do bebê ou o termo de guarda/adoção.", "Envie aqui."], True),
+    "carta_inss": ("Carta ou decisão do INSS", ["No Meu INSS, abra \"Consultar pedidos\", escolha o pedido e baixe a carta de decisão (indeferimento ou concessão).", "Envie o PDF aqui."], True),
+    "protocolo_inss": ("Comprovante do pedido no INSS", ["No Meu INSS, abra \"Consultar pedidos\" e baixe o comprovante com o número do protocolo e a data.", "Envie aqui."], True),
+    "carta_concessao": ("Carta de concessão do benefício", ["No Meu INSS, baixe a carta de concessão e o histórico de créditos do benefício.", "Envie aqui."], True),
+})
+
 # o que cada perfil costuma pedir (o espaço pode editar o texto e criar modelos próprios)
 PERFIL = {
     "escritorio": ["cnis", "ctps", "rg_cpf", "residencia", "ppp", "ltcat", "laudos", "procuracao", "procuracao_ecac"],
@@ -65,6 +81,9 @@ def novo_token() -> str:
 
 def itens(kinds: list, procurador: str, ops: list) -> list:
     por = {o["kind"]: o for o in ops}
+    for k in kinds:  # documentos próprios dos balões previdenciários que não estão na lista padrão do perfil
+        if k not in por and k in PASSOS:
+            por[k] = {"rotulo": PASSOS[k][0], "passos": PASSOS[k][1], "arquivo": PASSOS[k][2]}
     return [{"kind": k, "rotulo": por[k]["rotulo"], "passos": [p.replace("{procurador}", procurador or "informado pelo escritório") for p in por[k]["passos"]],
              "arquivo": por[k]["arquivo"], "feito": False} for k in kinds if k in por]
 
