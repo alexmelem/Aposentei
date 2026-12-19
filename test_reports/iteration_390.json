@@ -1,0 +1,52 @@
+{
+  "summary": "Tested the admin platform fee, the Conta Digital charge from Financeiro (with automatic baixa when paid) and the cumprimento de sentença petition (DOCX). Backend: 18/18 HTTP tests pass. The in-process test (server._baas MOCKED, no Asaas call) passes 11/11 checks. Frontend: admin fee card, Financeiro charge UI (form, error, seeded cobrança, automatic baixa label) and cs-peticao all work. Found 1 HIGH and 4 MEDIUM bugs. HIGH: a receivable with no client can never be charged from the UI because there is no name field. MEDIUM: the 'Enviar link' button crashes on the web; an empty fee input saves 0%; a cancelled charge stays shown with no way to charge again; a late webhook for an old charge overwrites the new charge's status. DATA DEFECT found and fixed: app_settings.baas.wallet_mestre='master-wallet' was a fake value left in the real database by the main agent's /tmp/baas_lanc.py. Removed with $unset. The platform fee was restored to 2.0. No deprecated Expo packages in the reviewed files.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "app_settings.baas (data)", "issue": "The main agent's in-process script /tmp/baas_lanc.py mocked GET /wallets and cached wallet_mestre='master-wallet' in the real database. It never cleaned it up. Every real charge would have sent split walletId 'master-wallet' to Asaas, which is invalid. FIXED by testing agent with $unset wallet_mestre. The real wallet is fetched again on the next charge.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/baas/webhooks", "issue": "The webhook finds the transaction by payment id, then writes cobranca.status on the lanc_id without checking that lanc.cobranca.asaas_id equals that payment id. After a CANCELLED charge is replaced by a new one, a late event for the old payment overwrites the new charge's status. A late RECEIVED for the old payment would also mark the lanc as paid. Match on {'lanc_id': ..., 'cobranca.asaas_id': pay.id}."},
+      {"endpoint": "PATCH /api/office/gestao/lancamentos/{lid}", "issue": "Marking a lanc 'Recebido' by hand or deleting it does not cancel an open Asaas charge, so the client can still pay it (double collection). 'Desfazer' after an automatic baixa keeps baixa='conta_digital'. If the lanc is later marked paid by hand, it still shows 'Baixa automática'. Clear baixa when pago is set to false."},
+      {"endpoint": "POST /api/office/gestao/lancamentos/{lid}/cobrar", "issue": "CD-18 (name/CPF) is checked before CD-09/CD-11 (account). An office with no Conta Digital sees 'Informe o nome e o CPF...' instead of 'Abra a Conta Digital primeiro'."},
+      {"endpoint": "GET /api/office/conta-digital", "issue": "_aware(c['criado_em']) raises KeyError if a CRIANDO account has no criado_em (only legacy or seeded data). Use c.get with a fallback."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CobrarLanc", "issue": "There is no 'nome' input, and the request sends only {forma, cpfCnpj}. A receivable with no client always fails with CD-18 'Informe o nome e o CPF ou CNPJ', even after a valid CPF is typed. Reproduced in the UI.", "testID": "gest-cob-doc", "priority": "HIGH"},
+      {"component": "CobrarLanc", "issue": "'Enviar link' calls Share.share without try/catch. On a web browser without navigator.share this throws 'Share is not supported in this browser' (Expo red screen in dev, CobrarLanc.tsx:31). Use the existing src/utils/compartilhar.ts, which falls back to the clipboard.", "testID": "gest-cob-compartilhar", "priority": "MEDIUM"},
+      {"component": "CobrarLanc", "issue": "A charge with status CANCELLED, DELETED or REFUNDED is still shown as 'aguardando pagamento', and the 'Cobrar' button never comes back. The backend does allow a new charge in that case.", "testID": "gest-cobranca", "priority": "MEDIUM"},
+      {"component": "TaxaContaDigital", "issue": "Number('') === 0, so clearing the input and saving silently sets the platform fee to 0%. Reject an empty value. Also, a failed save shows a generic message and ignores the 422 detail.", "testID": "admin-baas-taxa-input", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Financeiro (390px)", "issues": ["The gest-cob-doc placeholder 'CPF/CNPJ do pagador (se o cliente não tiver no cadastro)' is cut off. Shorten it or put the hint in a helper text.", "'Cobrar pela Conta Digital' appears on every open receivable even when the office has no Conta Digital. Consider hiding it, or linking to opening the account."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter390_taxa_cobrar_peticao.py", "/app/backend/tests/inproc_iter390_lanc_cobrar.py", "/app/backend/tests/ui_seed_iter390.py", "/app/test_reports/pytest/pytest_iter390.xml"],
+  "action_items": [
+    "HIGH: add a 'Nome do pagador' input to CobrarLanc (shown when the lanc has no client or the client has no CPF/CNPJ) and send nome in the body.",
+    "CobrarLanc: replace Share.share with compartilhar() from src/utils/compartilhar.ts.",
+    "CobrarLanc: when cobranca.status is CANCELLED, DELETED or REFUNDED, show 'cancelada' and offer 'Cobrar de novo'.",
+    "TaxaContaDigital: block saving an empty value and show the API error detail.",
+    "Webhook: only update the lanc when lanc.cobranca.asaas_id matches payment.id.",
+    "Optional: cancel the Asaas charge (or warn) when the lanc is marked paid by hand or deleted, and clear 'baixa' on Desfazer.",
+    "Never leave mocked values in app_settings from in-process tests. Clean up with $unset of wallet_mestre only; do not delete the whole doc, because it now holds the admin taxa_pct."
+  ],
+  "critical_code_review_comments": [
+    "server.py is over 32k lines. The new BaaS, Financeiro and cumprimento code adds to it; split into modules.",
+    "/peticao and /pdf send the JWT in the query string (?token=) through Linking.openURL. The token leaks into history and proxy logs. Consider a short-lived ticket, like caixa-pdf/link.",
+    "_cump_peticao is a good pure function. The DOCX has the correct arts. 534/535 for previdenciário and fazenda, and arts. 513/523/524 plus SISBAJUD for cível. It has TOTAL DA EXECUÇÃO, the ANEXO with one line per parcela, and the TOTAL row."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_baas_conta_digital_inproc.py (cleanup now $unsets only wallet_mestre instead of deleting the whole baas settings doc; the CRIANDO seed now has criado_em, a stale test)",
+    "DB: app_settings.baas $unset wallet_mestre='master-wallet' (test pollution)"
+  ],
+  "success_rate": {"backend": "100% (18/18 HTTP + 11/11 in-process checks)", "frontend": "~80% (all requested elements render and work; CobrarLanc has the no-client and share crash bugs)"},
+  "seed_data_creation": "TEST_ offices via ui_setup_iter387_modelos.py and ui_setup_iter375.py, plus ui_seed_iter390.py lancs and cumprimento. All cleaned. Platform fee restored to 2.0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "PRODUCTION ASAAS KEY: never call cobrar with an APPROVED account and a valid CPF over HTTP. Use inproc_iter390_lanc_cobrar.py (mocks S._baas and restores taxa and wallet_mestre). Admin login: POST /api/auth/login returns 'session_token'. On the web, set localStorage inss_facil_token=JSON.stringify(token). Financeiro: /escritorio?aba=Gest%C3%A3o. Setup: python ui_setup_iter387_modelos.py setup, then python ui_seed_iter390.py setup; afterwards run clean on both. test_baas_http.py needs a fresh ui_setup_baas.py setup (the old /tmp tokens expired). test_baas_conta_digital_inproc split assert expects taxa 2.0.",
+  "rca_of_issue": "CD-18 in the UI: gest_lanc_cobrar takes nome = b.nome or client.name. CobrarLanc never sends nome, so a lanc with no client gives nome='' (shorter than 3 characters) and always returns 422 CD-18. wallet_mestre pollution: _baas_wallet_mestre caches the first /wallets result in app_settings. The mocked _baas in /tmp/baas_lanc.py returned 'master-wallet', and that value was persisted."
+}

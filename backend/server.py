@@ -25055,7 +25055,7 @@ async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, c
     q = {"office_id": ctx["office_id"], "removido_em": None, **_eid_q(await _eid_ativa(ctx)), **({"client_id": client_id} if client_id else {})}
     rows = await db.gestao_lanc.find({**q, "$or": [{"vencimento": {"$gte": ini, "$lte": fim}}, {"pago_em": {"$gte": ini, "$lte": fim}}, {"pago_em": None, "vencimento": {"$lt": ini}}]}, {"_id": 0}).sort("vencimento", 1).to_list(2000)
     clis = {c["client_id"]: c["name"] async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": [r["client_id"] for r in rows if r.get("client_id")]}}), {"_id": 0, "client_id": 1, "name": 1})}
-    out = [{**{k: r.get(k) for k in ("lanc_id", "tipo", "descricao", "valor", "vencimento", "pago_em", "categoria", "client_id", "origem")}, "cliente_nome": clis.get(r.get("client_id")) or "",
+    out = [{**{k: r.get(k) for k in ("lanc_id", "tipo", "descricao", "valor", "vencimento", "pago_em", "categoria", "client_id", "origem", "cobranca", "baixa")}, "cliente_nome": clis.get(r.get("client_id")) or "",
             "situacao": "pago" if r.get("pago_em") else "atrasado" if r["vencimento"] < hoje else "aberto"} for r in rows]
     soma = lambda t, f: round(sum(x["valor"] for x in out if x["tipo"] == t and f(x)), 2)
     pago_mes = lambda x: bool(x["pago_em"]) and ini <= x["pago_em"] <= fim
@@ -25081,9 +25081,19 @@ class LancPatch(BaseModel):
 async def gest_lanc_editar(lid: str, b: LancPatch, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     upd = {"removido_em": now_utc()} if b.remover else {"pago_em": datetime.now(TZ).date().isoformat() if b.pago else None} if b.pago is not None else {}
-    r = await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": lid, "removido_em": None}, {"$set": upd}) if upd else None
-    if r is not None and not r.matched_count:
+    if b.pago is False:
+        upd["baixa"] = None
+    antes = await db.gestao_lanc.find_one_and_update({"office_id": ctx["office_id"], "lanc_id": lid, "removido_em": None}, {"$set": upd}, projection={"_id": 0, "cobranca": 1}) if upd else {}
+    if antes is None:
         raise HTTPException(status_code=404, detail="not_found")
+    cb = (antes or {}).get("cobranca") or {}
+    if (b.remover or b.pago) and cb.get("asaas_id") and cb.get("status") in ("PENDING", "OVERDUE", "AWAITING_RISK_ANALYSIS"):
+        # baixa manual ou exclusão: cancela a cobrança aberta no Asaas para o cliente não pagar duas vezes
+        with suppress(Exception):
+            c = await _baas_conta(ctx["office_id"])
+            await _baas("DELETE", f"/payments/{cb['asaas_id']}", _baas_key(c))
+            await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": lid}, {"$set": {"cobranca.status": "DELETED"}})
+            await db.baas_transacoes.update_one({"asaas_id": cb["asaas_id"]}, {"$set": {"status": "CANCELLED"}})
     return {"ok": True}
 
 
@@ -31795,6 +31805,69 @@ def _cump_rel(d: dict) -> dict:
             "aviso": "Memória de cálculo elaborada pelo motor do app com índices oficiais do Banco Central, a partir dos parâmetros conferidos pelo advogado. Revise antes de juntar ao processo."}
 
 
+def _cump_peticao(d: dict, escritorio: str) -> tuple:
+    """Petição de cumprimento de sentença (motor do app, sem IA) com o valor calculado e a memória de cálculo anexa, em Word editável."""
+    r, p, dd, b = d["resultado"], d["parametros"] or {}, d.get("dados") or {}, _brl
+    tipo = p.get("tipo") or "previdenciario"
+    dt = lambda x: f"{x[8:10]}/{x[5:7]}/{x[0:4]}" if x else "[data]"  # noqa: E731
+    proc, autor = p.get("processo") or dd.get("processo") or "[nº do processo]", p.get("autor") or dd.get("autor") or "[nome do exequente]"
+    reu = dd.get("reu") or ("INSTITUTO NACIONAL DO SEGURO SOCIAL – INSS" if tipo == "previdenciario" else "[nome do executado]")
+    t = r["totais"]
+    juizo = "EXCELENTÍSSIMO(A) SENHOR(A) JUIZ(A) FEDERAL DA ___ VARA FEDERAL DE [cidade/UF]" if tipo != "civel" else "EXCELENTÍSSIMO(A) SENHOR(A) JUIZ(A) DE DIREITO DA ___ VARA CÍVEL DA COMARCA DE [cidade/UF]"
+    fazenda = tipo in ("previdenciario", "fazenda")
+    par = [juizo, "", f"Processo nº {proc}", "",
+           f"{autor}, já qualificado(a) nos autos da ação movida em face de {reu}, por seu(sua) advogado(a), vem, respeitosamente, com fundamento "
+           + ("nos arts. 534 e 535 do Código de Processo Civil" if fazenda else "nos arts. 513, 523 e 524 do Código de Processo Civil")
+           + ", requerer o", "", "CUMPRIMENTO DE SENTENÇA" + (" CONTRA A FAZENDA PÚBLICA" if fazenda else ""), "", "I – DO TÍTULO EXECUTIVO",
+           f"A sentença proferida em {dt(p.get('sentenca'))}" + (f", transitada em julgado em {dt(p.get('transito'))}," if p.get("transito") else "")
+           + f" condenou o(a) executado(a) {('a pagar as parcelas atrasadas do benefício' + (' ' + dd['beneficio'] if dd.get('beneficio') else '')) if tipo == 'previdenciario' else 'ao pagamento da quantia fixada'}, com correção monetária, juros de mora e honorários advocatícios"
+           + (f" de {float(p.get('honorarios_pct') or 0):g}%" if p.get("honorarios_base") != "nenhum" and p.get("honorarios_pct") else "") + ".",
+           "Tratando-se de título judicial líquido mediante simples cálculo aritmético, apresenta-se o demonstrativo discriminado e atualizado do crédito (CPC, art. 524 e art. 534), anexo a esta petição.",
+           "", "II – DO VALOR DEVIDO",
+           f"Conforme a memória de cálculo anexa, atualizada até {dt(r.get('data_calculo'))}, o crédito é composto por:",
+           f"• Principal (diferenças devidas e não pagas): {b(t['diferenca'])};", f"• Correção monetária: {b(t['corrigido'] - t['diferenca'])};",
+           f"• Juros de mora: {b(t['juros'])};"] + ([f"• Selic a partir de 12/2021 (EC 113/2021, art. 3º): {b(t['selic'])};"] if t["selic"] else []) + [
+           f"• Principal atualizado: {b(t['total'])};", f"• Honorários de sucumbência: {b(r['honorarios'])};"] + (
+           [f"• Multa de 10% (art. 523, § 1º, do CPC): {b(r['multa_523'])};"] if r.get("multa_523") else []) + (
+           [f"• Honorários de 10% da fase de cumprimento (art. 523, § 1º, do CPC): {b(r['honorarios_523'])};"] if r.get("honorarios_523") else []) + [
+           f"TOTAL DA EXECUÇÃO: {b(r['total_geral'])}.", "", "Critérios de atualização aplicados:"] + [f"• {c}" for c in r["criterios"][:-1]] + ["", "III – DOS PEDIDOS", "Diante do exposto, requer:"]
+    if fazenda:
+        par += [f"a) a intimação do(a) executado(a), na pessoa de seu representante judicial, para, querendo, impugnar a execução no prazo de 30 (trinta) dias (CPC, art. 535);",
+                "b) não havendo impugnação, ou rejeitada esta, a expedição de requisição de pagamento (RPV ou precatório, conforme o valor) em favor do(a) exequente (CPC, art. 535, § 3º; CF, art. 100);",
+                "c) a expedição de requisição autônoma dos honorários de sucumbência em favor do(a) advogado(a) (Lei 8.906/1994, art. 23; Súmula Vinculante 47);",
+                "d) o destaque dos honorários contratuais, conforme contrato anexo (Lei 8.906/1994, art. 22, § 4º)."]
+    else:
+        par += ["a) a intimação do(a) executado(a) para pagar o débito no prazo de 15 (quinze) dias, sob pena de multa de 10% e honorários de 10% (CPC, art. 523, caput e § 1º);",
+                "b) não havendo pagamento, a penhora de bens, inclusive de dinheiro por meio do SISBAJUD, e a prática dos atos de expropriação (CPC, arts. 523, § 3º, 835 e 854);",
+                "c) a inclusão do nome do(a) executado(a) em cadastros de inadimplentes, se necessário (CPC, art. 782, § 3º)."]
+    par += ["", f"Dá-se à execução o valor de {b(r['total_geral'])}.", "", "Nestes termos, pede deferimento.", "", "[cidade], [data].", "", "[Advogado(a)] – OAB/[UF] nº [número]", escritorio or "",
+            "", "ANEXO – MEMÓRIA DE CÁLCULO", f"Data do cálculo: {dt(r.get('data_calculo'))}. Citação: {dt(p.get('citacao'))}. Sentença: {dt(p.get('sentenca'))}.",
+            "Competência | Devido | Pago | Diferença | Índice/fator | Corrigido | Juros | Selic | Total"]
+    par += [f"{x['competencia']} | {b(x['devido'])} | {b(x['pago'])} | {b(x['diferenca'])} | {x['indice']} {x['fator']:.6f} | {b(x['corrigido'])} | {x['juros_pct']:.2f}% {b(x['juros'])} | {x['selic_pct']:.2f}% {b(x['selic'])} | {b(x['total'])}"
+            for x in r["linhas"]]
+    par += [f"TOTAL | | | {b(t['diferenca'])} | | {b(t['corrigido'])} | {b(t['juros'])} | {b(t['selic'])} | {b(t['total'])}", "",
+            "Memória gerada pelo motor do app com índices oficiais do Banco Central (séries SGS). A versão em PDF pode ser juntada como documento separado."]
+    return "Cumprimento de sentença" + (" contra a Fazenda Pública" if fazenda else ""), par
+
+
+@api.get("/office/cumprimentos/{cid}/peticao")
+async def cump_peticao(cid: str, ctx=Depends(office_ctx)):
+    """Petição de cumprimento de sentença em Word, com o valor calculado e a memória anexa (uso livre: motor do app)."""
+    _cump_ctx(ctx)
+    d = await _cump_get(cid, ctx)
+    if not d.get("resultado"):
+        raise HTTPException(status_code=409, detail={"codigo": "CS-09", "texto": "Calcule antes de montar a petição."})
+    o = ctx.get("office") or {}
+    titulo, par = _cump_peticao(d, o.get("name") or "")
+    marca = None
+    with suppress(Exception):
+        logo, cor, ativa = await _marca(o)
+        if ativa:
+            marca = {"logo": logo, "cor": cor, "nome": o.get("name") or ""}
+    docx = await run_in_threadpool(_render_docx, titulo, par, "", marca)
+    return Response(content=docx, media_type=DOCX_MIME, headers={"Content-Disposition": f'attachment; filename="peticao_cumprimento_{cid}.docx"'})
+
+
 @api.get("/office/cumprimentos/{cid}/pdf")
 async def cump_pdf(cid: str, ctx=Depends(office_ctx)):
     _cump_ctx(ctx)
@@ -31904,6 +31977,23 @@ class BaasAbrirIn(BaseModel):
     birthDate: Optional[date] = None
     companyType: Optional[str] = Field(None, pattern=r"^(MEI|LIMITED|INDIVIDUAL|ASSOCIATION)$")
     aceite: bool = False
+
+
+class BaasTaxaIn(BaseModel):
+    taxa_pct: float = Field(ge=0, le=20)
+
+
+@api.get("/admin/baas")
+async def admin_baas(admin=Depends(require_admin)):
+    return {"taxa_pct": await _baas_taxa(), "contas": await db.baas_contas.count_documents({"enc": {"$ne": None}}),
+            "aprovadas": await db.baas_contas.count_documents({"status": "APPROVED"})}
+
+
+@api.put("/admin/baas")
+async def admin_baas_taxa(b: BaasTaxaIn, admin=Depends(require_admin)):
+    """Percentual da plataforma (split) em cada cobrança nova da Conta Digital; as já emitidas não mudam."""
+    await db.app_settings.update_one({"key": "baas"}, {"$set": {"taxa_pct": round(b.taxa_pct, 2), "taxa_por": admin["user_id"], "taxa_em": now_utc()}}, upsert=True)
+    return await admin_baas(admin)
 
 
 @api.get("/office/conta-digital")
@@ -32018,6 +32108,10 @@ async def _baas_aprovada(ctx: dict) -> dict:
 @api.post("/office/conta-digital/cobrancas")
 async def baas_cobrar(b: BaasCobrancaIn, ctx=Depends(office_ctx)):
     """Cobrança na subconta (Pix, boleto ou link de cartão) com a taxa da plataforma pelo split."""
+    return await _baas_cobranca(b, ctx, None)
+
+
+async def _baas_cobranca(b: BaasCobrancaIn, ctx: dict, lanc_id: Optional[str]) -> dict:
     _baas_pode_ver(ctx)
     c = await _baas_aprovada(ctx)
     if b.vencimento < datetime.now(TZ).date():
@@ -32042,8 +32136,44 @@ async def baas_cobrar(b: BaasCobrancaIn, ctx=Depends(office_ctx)):
             extra["boleto"] = {"linha": (await _baas("GET", f"/payments/{pg['id']}/identificationField", k)).get("identificationField"), "pdf": pg.get("bankSlipUrl")}
     await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "COBRANCA", "asaas_id": pg["id"], "forma": b.forma, "valor": round(b.valor, 2),
                                          "status": pg.get("status"), "descricao": b.descricao.strip(), "contraparte": b.nome.strip(), "vencimento": b.vencimento.isoformat(),
-                                         "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, "client_id": b.client_id, "por": ctx["user_id"], "em": now_utc()})
-    return {"id": pg["id"], "status": pg.get("status"), "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, **extra}
+                                         "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, "client_id": b.client_id, "lanc_id": lanc_id, "por": ctx["user_id"], "em": now_utc()})
+    out = {"id": pg["id"], "status": pg.get("status"), "link": pg.get("invoiceUrl"), "taxa_pct": taxa if wm else 0, **extra}
+    if lanc_id:
+        await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": lanc_id}, {"$set": {"cobranca": {
+            "asaas_id": pg["id"], "forma": b.forma, "link": pg.get("invoiceUrl"), "status": pg.get("status"), "em": now_utc().isoformat(),
+            **({"copia_cola": extra["pix"]["copia_cola"]} if extra.get("pix") else {}), **({"linha": extra["boleto"]["linha"], "pdf": extra["boleto"]["pdf"]} if extra.get("boleto") else {})}}})
+    return out
+
+
+class LancCobrarIn(BaseModel):
+    forma: str = Field(pattern=r"^(PIX|BOLETO|CREDIT_CARD)$")
+    nome: str = Field("", max_length=120)
+    cpfCnpj: str = Field("", max_length=18)
+    email: str = Field("", max_length=120)
+
+
+@api.post("/office/gestao/lancamentos/{lid}/cobrar")
+async def gest_lanc_cobrar(lid: str, b: LancCobrarIn, ctx=Depends(office_ctx)):
+    """Gera a cobrança da Conta Digital a partir de uma conta a receber; quando o Asaas avisar o pagamento, a conta é baixada sozinha."""
+    _no_apoio(ctx)
+    lc = await db.gestao_lanc.find_one({"office_id": ctx["office_id"], "lanc_id": lid, "removido_em": None}, {"_id": 0})
+    if not lc:
+        raise HTTPException(status_code=404, detail="not_found")
+    if lc["tipo"] != "receber" or lc.get("pago_em"):
+        raise HTTPException(status_code=409, detail={"codigo": "CD-17", "texto": "Só dá para cobrar uma conta a receber que ainda está em aberto."})
+    if (lc.get("cobranca") or {}).get("asaas_id") and (lc["cobranca"].get("status") or "") not in ("CANCELLED", "DELETED", "REFUNDED"):
+        raise HTTPException(status_code=409, detail={"codigo": "CD-19", "texto": "Esta conta já tem cobrança enviada. Use o mesmo Pix, boleto ou link."})
+    await _baas_aprovada(ctx)
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": lc["client_id"]}), {"_id": 0, "name": 1, "cpf": 1, "cnpj": 1, "email": 1}) if lc.get("client_id") else None
+    nome = b.nome.strip() or (cli or {}).get("name") or ""
+    doc = _so_digitos(b.cpfCnpj) or _so_digitos((cli or {}).get("cnpj")) or _so_digitos((cli or {}).get("cpf"))
+    if len(nome) < 3 or len(doc) not in (11, 14):
+        raise HTTPException(status_code=422, detail={"codigo": "CD-18", "texto": "Informe o nome e o CPF ou CNPJ de quem vai pagar."})
+    hoje = datetime.now(TZ).date()
+    venc = max(date.fromisoformat(lc["vencimento"]), hoje + timedelta(days=1))  # vencida: a cobrança sai para amanhã
+    corpo = BaasCobrancaIn(nome=nome, cpfCnpj=doc, email=b.email.strip() or (cli or {}).get("email") or "", forma=b.forma, valor=float(lc["valor"]), vencimento=venc,
+                           descricao=(lc.get("descricao") or "")[:300], client_id=lc.get("client_id"))
+    return await _baas_cobranca(corpo, ctx, lid)
 
 
 class BaasTransfIn(BaseModel):
@@ -32133,7 +32263,13 @@ async def baas_webhook(req: Request):
         return {"received": True, "duplicate": True}
     pay, tr, acc = p.get("payment") or {}, p.get("transfer") or {}, p.get("accountStatus") or {}
     if pay.get("id"):
-        await db.baas_transacoes.update_one({"asaas_id": pay["id"]}, {"$set": {"status": pay.get("status"), "atualizado_em": now_utc()}})
+        t = await db.baas_transacoes.find_one_and_update({"asaas_id": pay["id"]}, {"$set": {"status": pay.get("status"), "atualizado_em": now_utc()}}, projection={"_id": 0})
+        if t and t.get("lanc_id"):  # só a cobrança atual da conta: aviso atrasado de uma cobrança substituída não mexe na nova
+            alvo = {"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": pay["id"]}
+            if pay.get("status") in PAGO_ASAAS:  # pago: baixa a conta a receber do Financeiro na data do pagamento
+                dia = str(pay.get("paymentDate") or pay.get("clientPaymentDate") or datetime.now(TZ).date().isoformat())[:10]
+                await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital"}})
+            await db.gestao_lanc.update_one(alvo, {"$set": {"cobranca.status": pay.get("status")}})
     elif tr.get("id"):
         await db.baas_transacoes.update_one({"asaas_id": tr["id"]}, {"$set": {"status": tr.get("status"), "atualizado_em": now_utc()}})
     if ev.startswith("ACCOUNT_STATUS_") and acc.get("id"):

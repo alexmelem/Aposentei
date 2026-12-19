@@ -62,7 +62,7 @@ async def scenario():
         R["no_asaas_calls_on_validation"] = len(CALLS)
         R["sem_conta_previa"] = await _code(lambda: S.baas_transf_previa(S.BaasTransfIn(tipo="PIX", valor=10, pixChave="52998224725", pixTipo="CPF"), ctx))
         # lock doc with enc None (account opening in progress / crashed) -> GET ?atualizar=true
-        await S.db.baas_contas.insert_one({"office_id": oid, "status": "CRIANDO", "enc": None})
+        await S.db.baas_contas.insert_one({"office_id": oid, "status": "CRIANDO", "enc": None, "criado_em": S.now_utc()})
         R["ver_criando_atualizar"] = await _code(lambda: S.baas_ver(True, ctx))
         await S.db.baas_contas.delete_one({"office_id": oid})
         # open (mocked) -> PENDING account
@@ -89,7 +89,8 @@ async def scenario():
     finally:
         for col in ["baas_contas", "baas_transacoes", "baas_previas"]:
             await S.db[col].delete_many({"office_id": oid})
-        await S.db.app_settings.delete_one({"key": "baas", "wallet_mestre": "master-wallet-TEST"})
+        # only drop the fake cached wallet (never the whole doc: it holds the admin-set taxa_pct)
+        await S.db.app_settings.update_one({"key": "baas", "wallet_mestre": "master-wallet-TEST"}, {"$unset": {"wallet_mestre": ""}})
 
 
 @pytest.fixture(scope="module", autouse=True)

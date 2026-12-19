@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocalSearchParams } from "expo-router";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -110,6 +110,7 @@ export default function CumprimentoSentenca() {
     } catch (e: any) { setErr(msgErro(e, e?.message)); } finally { setBusy(null); }
   };
   const pdf = async () => baixarPdf(`${API_URL}/api/office/cumprimentos/${d.cump_id}/pdf?token=${encodeURIComponent((await getToken()) || "")}`, "Memória de cálculo");
+  const peticao = async () => Linking.openURL(`${API_URL}/api/office/cumprimentos/${d.cump_id}/peticao?token=${encodeURIComponent((await getToken()) || "")}`);
   const set = (k: string) => (v: any) => setF({ ...f, [k]: v });
   const enviados = (d?.documentos || []).length;
 
@@ -216,6 +217,7 @@ export default function CumprimentoSentenca() {
                 ))}
               {res.faltam_indices?.length ? <Text style={[s.p, { color: colors.warning }]}>Índices ainda sem dado oficial (contados como zero): {res.faltam_indices.join(", ")}.</Text> : null}
               <PrimaryButton testID="cs-pdf" title="Memória de cálculo em PDF" onPress={pdf} />
+              <PrimaryButton testID="cs-peticao" title="Petição de cumprimento (Word, com a memória anexa)" variant="outline" onPress={peticao} />
             </View>
             <View style={s.card} testID="cs-tabela">
               <Text style={s.h}>Mês a mês ({res.linhas.length} parcelas)</Text>

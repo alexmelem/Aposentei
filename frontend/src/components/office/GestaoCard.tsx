@@ -1,3 +1,4 @@
+import { CobrarLanc } from "./CobrarLanc";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
@@ -66,6 +67,7 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
             <Text style={[cs.p, l.situacao === "atrasado" && { color: colors.error }]}>{money(l.valor)} · vence {br(l.vencimento)} · {l.situacao === "pago" ? `pago em ${br(l.pago_em)}` : l.situacao}</Text>
           </View>
           <Pressable testID="gest-lanc-pago" onPress={() => mudar(l.lanc_id, { pago: !l.pago_em })} style={[cs.chip, !l.pago_em && cs.chipOn]}><Text style={[cs.chipT, !l.pago_em && cs.chipTOn]}>{l.pago_em ? "Desfazer" : l.tipo === "receber" ? "Recebido" : "Pago"}</Text></Pressable>
+          <CobrarLanc l={l} onMudou={load} />
           <Pressable testID="gest-lanc-remover" onPress={() => (apagar === l.lanc_id ? mudar(l.lanc_id, { remover: true }) : setApagar(l.lanc_id))} style={cs.chip}><Text style={[cs.chipT, { color: colors.error }]}>{apagar === l.lanc_id ? "Confirmar exclusão" : "Excluir"}</Text></Pressable>
         </View>
       ))}
