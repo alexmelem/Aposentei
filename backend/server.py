@@ -25055,6 +25055,44 @@ async def _gest_lanc(ctx: dict, b: LancIn, origem: str = "manual", extra: Option
     return lid
 
 
+@api.get("/office/gestao/inadimplencia")
+async def gest_inadimplencia(ctx=Depends(office_ctx)):
+    """Painel do início: quem está com conta vencida (por cliente) e quanto falta receber no mês."""
+    _no_apoio(ctx)
+    agora = datetime.now(TZ)
+    hoje, ini, fim = agora.date().isoformat(), f"{agora:%Y-%m}-01", f"{agora:%Y-%m}-31"
+    q = {"office_id": ctx["office_id"], "tipo": "receber", "removido_em": None, **_eid_q(await _eid_ativa(ctx))}
+    rows = await db.gestao_lanc.find({**q, "$or": [{"pago_em": None, "vencimento": {"$lte": fim}}, {"pago_em": {"$gte": ini, "$lte": fim}}]},
+                                     {"_id": 0, "lanc_id": 1, "valor": 1, "vencimento": 1, "pago_em": 1, "client_id": 1, "descricao": 1, "cobranca": 1}).to_list(5000)
+    venc = [r for r in rows if not r.get("pago_em") and r["vencimento"] < hoje]
+    mes_aberto = [r for r in rows if not r.get("pago_em") and r["vencimento"] >= ini]
+    ids = list({r["client_id"] for r in venc if r.get("client_id")})
+    clis = {c["client_id"]: c async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": ids}}), {"_id": 0, "client_id": 1, "name": 1, "whatsapp": 1, "contact": 1})}
+    aids = [(r.get("cobranca") or {}).get("asaas_id") for r in venc if (r.get("cobranca") or {}).get("asaas_id")]
+    reenv = {t["asaas_id"]: t.get("vencida_status") async for t in db.baas_transacoes.find({"asaas_id": {"$in": aids}}, {"_id": 0, "asaas_id": 1, "vencida_status": 1})}
+    por = {}
+    for r in venc:
+        k = r.get("client_id") if r.get("client_id") in clis else None
+        p = por.setdefault(k, {"client_id": k, "nome": (clis.get(k) or {}).get("name") or "Sem cliente vinculado", "whatsapp": bool((clis.get(k) or {}).get("whatsapp") or (clis.get(k) or {}).get("contact")),
+                               "total": 0.0, "contas": 0, "mais_antiga": r["vencimento"], "com_cobranca": 0, "reenviadas": 0})
+        p["total"] = round(p["total"] + float(r.get("valor") or 0), 2)
+        p["contas"] += 1
+        p["mais_antiga"] = min(p["mais_antiga"], r["vencimento"])
+        aid = (r.get("cobranca") or {}).get("asaas_id")
+        if aid:
+            p["com_cobranca"] += 1
+            p["reenviadas"] += reenv.get(aid) == "enviado"
+    lista = sorted(por.values(), key=lambda p: (-p["total"], p["mais_antiga"]))
+    for p in lista:
+        p["dias"] = (agora.date() - date.fromisoformat(p["mais_antiga"])).days
+    recebido = round(sum(float(r.get("valor") or 0) for r in rows if r.get("pago_em") and ini <= r["pago_em"] <= fim), 2)
+    falta_mes = round(sum(float(r.get("valor") or 0) for r in mes_aberto), 2)
+    return {"mes": f"{agora:%Y-%m}", "recebido_mes": recebido, "falta_receber_mes": falta_mes,
+            "vencido_mes": round(sum(float(r.get("valor") or 0) for r in mes_aberto if r["vencimento"] < hoje), 2),
+            "a_vencer_mes": round(sum(float(r.get("valor") or 0) for r in mes_aberto if r["vencimento"] >= hoje), 2),
+            "vencido_total": round(sum(p["total"] for p in lista), 2), "inadimplentes": sum(1 for p in lista if p["client_id"]), "clientes": lista[:50]}
+
+
 @api.get("/office/gestao/financeiro")
 async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, ctx=Depends(office_ctx)):
     """Contas a receber e a pagar, fluxo de caixa do mês (realizado e previsto) e saldo. Mensalidades/honorários do CRM entram com o cliente."""

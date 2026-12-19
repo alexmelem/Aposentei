@@ -5,6 +5,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
 import { Esqueleto } from "@/src/components/ui/Esqueleto";
+import { Inadimplencia } from "./Inadimplencia";
 
 type Props = { nome?: string; escritorio?: string; clients: any[]; cases: any[]; wide: boolean; podeRelatorio: boolean; onVerClientes: () => void; onVerAgenda: () => void };
 type Pend = { ag_id: string; titulo: string; data: string; hora: string; tipo: string; cliente: string; faltam?: number; urgencia?: "alta" | "media" | "baixa" };
@@ -28,7 +29,7 @@ const ATALHOS: Record<string, [string, string, string, string?][]> = {
 };
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
-export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda, kind = "escritorio", onIr }: Props & { kind?: string; onIr?: (aba: string, fiscal?: string) => void }) {
+export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelatorio, onVerClientes, onVerAgenda, kind = "escritorio", onIr, onAbrirCliente }: Props & { kind?: string; onIr?: (aba: string, fiscal?: string) => void; onAbrirCliente?: (id: string) => void }) {
   const [pend, setPend] = useState<{ hoje: Pend[]; amanha: Pend[]; semana?: Pend[] } | null>(null);
   const [erro, setErro] = useState("");
   const [gerando, setGerando] = useState(false);
@@ -96,6 +97,7 @@ export function PainelInicio({ nome, escritorio, clients, cases, wide, podeRelat
         )}
         <Pressable onPress={onVerAgenda} style={s.link} testID="office-pend-agenda" accessibilityRole="button"><Text style={s.linkT}>Abrir o calendário ›</Text></Pressable>
       </View>
+      {podeRelatorio && onAbrirCliente && onIr ? <><Secao t="Recebimentos e inadimplência" /><Inadimplencia onAbrirCliente={onAbrirCliente} onVerFinanceiro={() => onIr("Gestão")} /></> : null}
       <Secao t="Prazos dos próximos 7 dias" />
       <View style={s.card} testID="office-semana">
         {!pend ? <ActivityIndicator color={colors.brandPrimary} /> : (pend.semana || []).length ? (pend.semana || []).map((x) => (
