@@ -24,6 +24,7 @@ import { CreditosPill } from "@/src/components/office/CreditosPill";
 import { ContadorCreditos } from "@/src/components/office/ContadorCreditos";
 import { EmpresasGrupo } from "@/src/components/office/EmpresasGrupo";
 import { CasosCliente } from "@/src/components/office/CasosCliente";
+import { Recolhivel } from "@/src/components/servico/Recolhivel";
 import { FinanceiroAsaas } from "@/src/components/office/FinanceiroAsaas";
 import { CrmAutomacoes } from "@/src/components/office/crm/CrmAutomacoes";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
@@ -86,7 +87,7 @@ const AREAS: Record<string, [string, string, Aba[]][]> = {
   empresa: [A("Início"), A("Clientes"), A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
 };
 // Peças e análises: todas as peças, recursos, pareceres e análises, um por cartão
-const FAMILIAS_PECAS = ["defesa_e_parecer", "pecas_judiciais", "proprios-prev", "proprios-cont"];
+const FAMILIAS_PECAS = ["prev-adm", "prev-jud", "defesa_e_parecer", "pecas_judiciais", "proprios-prev", "proprios-cont"];
 const FISCAL_SERVICOS: [string, string, string, string][] = [["resumo", "Resumo fiscal", "chart-box-outline", "Notas emitidas, impostos do mês e pendências"], ["nfe", "Emitir NF-e", "file-document-edit-outline", "Nota de produto e cupom (NFC-e), com preencher igual à última"],
   ["nfse", "Notas e guias (NFS-e, DAS)", "receipt-text-outline", "Nota de serviço, cancelamento, DAS do Simples e guias"], ["esocial", "eSocial", "account-hard-hat-outline", "Eventos de folha, admissões, afastamentos e retornos"],
   ["fgts", "FGTS Digital", "bank-outline", "Guias do FGTS, conferência e prazos"], ["integra", "Integra Contador", "cloud-sync-outline", "Situação fiscal, DAS, parcelamentos, declarações e caixa postal da Receita"],
@@ -149,7 +150,6 @@ export default function Escritorio() {
   const [tourDestaque, setTourDestaque] = useState<string | null>(null);  // passo do tour fora das áreas (Adicionais)  // Acesso rápido: últimas 5 funções usadas
   const [novoCli, setNovoCli] = useState(false);
   const [voltarServicos, setVoltarServicos] = useState(false);
-  const [cliNovo, setCliNovo] = useState<string | null>(null);
   const [cliNovoNome, setCliNovoNome] = useState("");  // cliente recém-cadastrado pelo passo 1 de Serviços  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
   const [outro, setOutro] = useState(false);
   const { perfil: perfilParam, servico: servicoParam, aba: abaParam, tour: tourParam, tipo: tipoParam, fiscal: fiscalParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string; tour?: string; tipo?: string; fiscal?: string }>();
@@ -229,7 +229,7 @@ export default function Escritorio() {
       <PrimaryButton testID="office-client-add" title="Adicionar cliente" variant="outline" loading={busy} disabled={cli.name.trim().length < 2}
         onPress={() => run(() => api("/office/clients", { method: "POST", body: JSON.stringify(cli), ...oh(cur) }), guia === 1 ? "Cliente cadastrado. Etapa 2: escolha o serviço que ele precisa." : "Cliente adicionado.", (r: any) => { setCliNovoNome(cli.name); setCli({ name: "", contact: "" }); setNovoCli(false);
           if (guia === 1 && r?.client_id) { guiaPara(2); setCliAtivo(r.client_id); setTab("Serviços"); return; }  // guia: segue sozinho
-          if (voltarServicos) { setVoltarServicos(false); setCliNovo(r?.client_id || null); setTab("Serviços"); } })} />
+          if (voltarServicos) { setVoltarServicos(false); if (r?.client_id) escolherCliente(r.client_id); setTab("Serviços"); } })} />
       {foco ? <Pressable testID="clientes-form-cancelar" onPress={() => { setNovoCli(false); setVoltarServicos(false); }} style={{ minHeight: 44, justifyContent: "center", alignItems: "center" }} accessibilityRole="button"><Text style={styles.small}>Cancelar</Text></Pressable> : null}
     </>
   );
@@ -267,10 +267,10 @@ export default function Escritorio() {
       ) : null}
       <ScrollView ref={rolagem as any} contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
         {d && !faltaEspaco ? <CreditosPill /> : null}
-        {d && !faltaEspaco && clients.length && ["Tempo", "Vínculos", "Agenda", "Acompanhamento", "Relatorios"].includes(tab) ? (
+        {d && !faltaEspaco && (clients.length > 0 || ["Serviços", "Pecas", "Tempo", "Vínculos"].includes(tab)) && ["Tempo", "Vínculos", "Serviços", "Pecas", "Agenda", "Acompanhamento", "Relatorios"].includes(tab) ? (
           <View style={styles.faixaCli} testID="faixa-cliente">
             <MaterialCommunityIcons name="account-circle-outline" size={20} color={colors.brandPrimary} />
-            <Text style={[styles.small, { flex: 1, color: colors.onSurface, fontWeight: "700" }]} numberOfLines={1}>Cliente: {clients.find((c) => c.client_id === cliAtivo)?.name || "nenhum escolhido"}</Text>
+            <Text style={[styles.small, { flex: 1, color: colors.onSurface, fontWeight: "700" }]} numberOfLines={2}>Cliente: {clients.find((c) => c.client_id === cliAtivo)?.name || "nenhum escolhido"}{cliAtivo && ["Tempo", "Vínculos", "Serviços", "Pecas"].includes(tab) ? ` · Caso: ${cases.find((c) => c.case_id === casoSel && c.client_id === cliAtivo)?.title || "nenhum aberto"}` : ""}</Text>
             <Pressable onPress={() => setTrocarCli(!trocarCli)} style={styles.faixaBtn} testID="faixa-cliente-trocar" accessibilityRole="button" accessibilityState={{ expanded: trocarCli }}><Text style={styles.faixaBtnT}>{trocarCli ? "Fechar" : "Trocar"}</Text></Pressable>
           </View>
         ) : null}
@@ -281,13 +281,16 @@ export default function Escritorio() {
                 <Text style={[styles.small, { fontWeight: "700", color: cliAtivo === c.client_id ? colors.onBrandPrimary : colors.onSurface }]} numberOfLines={1}>{c.name}</Text>
               </Pressable>
             ))}
+            <Pressable onPress={() => { setTrocarCli(false); setVoltarServicos(true); setFichaCli(null); setNovoCli(true); setTab("Clientes"); }} style={[styles.faixaChip, { borderColor: colors.brandPrimary }]} testID="faixa-cli-novo" accessibilityRole="button">
+              <Text style={[styles.small, { fontWeight: "800", color: colors.brandPrimary }]}>+ Cadastrar cliente</Text>
+            </Pressable>
           </ScrollView>
         ) : null}
-        {d && !faltaEspaco && cliAtivo && ["Tempo", "Vínculos", "Serviços", "Pecas"].includes(tab) && casosDoCli.length > 1 ? (
+        {d && !faltaEspaco && cliAtivo && ["Tempo", "Vínculos", "Serviços", "Pecas"].includes(tab) && casosDoCli.length > 1 && trocarCli ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs, alignItems: "center" }} testID="faixa-caso-lista">
             <Text style={styles.small}>Caso:</Text>
             {casosDoCli.map((c) => (
-              <Pressable key={c.case_id} onPress={() => escolherCaso(c.case_id)} style={[styles.faixaChip, casoSel === c.case_id && { backgroundColor: colors.brandPrimary }]} testID={`faixa-caso-${c.case_id}`} accessibilityRole="button" accessibilityState={{ selected: casoSel === c.case_id }}>
+              <Pressable key={c.case_id} onPress={() => { escolherCaso(c.case_id); setTrocarCli(false); }} style={[styles.faixaChip, casoSel === c.case_id && { backgroundColor: colors.brandPrimary }]} testID={`faixa-caso-${c.case_id}`} accessibilityRole="button" accessibilityState={{ selected: casoSel === c.case_id }}>
                 <Text style={[styles.small, { fontWeight: "700", color: casoSel === c.case_id ? colors.onBrandPrimary : colors.onSurface }]} numberOfLines={1}>{c.title}</Text>
               </Pressable>
             ))}
@@ -303,7 +306,7 @@ export default function Escritorio() {
         {d && !faltaEspaco && guia > 0 ? <GuiaEtapas etapa={guia} onIr={irEtapa} onSair={() => guiaPara(0)}
           onProxima={() => { if (guia >= 5) { guiaPara(0); setMsg({ ok: true, t: "Guia concluído. Você pode reabrir em Estou começando." }); } else { guiaPara(guia + 1); irEtapa(guia + 1); } }} /> : null}
         {d && !faltaEspaco && tourParam === "1" ? <TourEscritorio uid={eu?.user_id} forcar kind={d.office?.kind || "escritorio"} onAba={(a, f, al) => { setFichaCli(null); setTourDestaque(a === "__adicionais" ? a : null); if (al) { definirAlvo(al); setAlvoK((k) => k + 1); } if (f) setFiscalSel(f); if ((TABS as readonly string[]).includes(a)) setTab(a as Aba); }} /> : null}
-        {mine && mine.length && !outro && !faltaEspaco && tab === "Conta" ? (
+        {mine && mine.length > 0 && !outro && !faltaEspaco && tab === "Conta" ? (
           <EspacoSeletor recarregar={rk} sujo={!!(cli.name || caseTitle || inv.email)} onTrocou={(id) => { setCli({ name: "", contact: "" }); setCaseTitle(""); setTab("Carteira"); setCur(id); }} onAbrirOutro={() => setOutro(true)} />
         ) : null}
         {encerrado ? (
@@ -367,14 +370,14 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} casoInicial={casoSel} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }}
+          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${cliAtivo || ""}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} cliente={cliAtivo} caso={casoSel} onEscolherCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }}
             onAbrirCasos={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} /> : null}
           {tab === "Acompanhamento" ? <LinhaDoTempo cid={cliAtivo} onEscolher={() => setTrocarCli(true)} onIr={(a, caso) => { if (caso) escolherCaso(caso); setFichaCli(a === "Clientes" ? cliAtivo : null); setTab((TABS as readonly string[]).includes(a) ? (a as Aba) : "Clientes"); }} /> : null}
           {tab === "Relatorios" ? <RelatoriosCliente cid={cliAtivo} onEscolher={() => setTrocarCli(true)} /> : null}
           {tab === "RelEscritorio" ? <RelatoriosEscritorio kind={d.office?.kind || "escritorio"} onIr={(a) => setTab(a as Aba)} /> : null}
-          {tab === "Pecas" && cur ? <CasosTrilha soFamilias={FAMILIAS_PECAS} apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} key={`pc-${cliAtivo || ""}-${casoSel || ""}`} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name} casoAtivo={casoSel} onCliente={escolherCliente} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /> : null}
+          {tab === "Pecas" && cur ? <CasosTrilha soFamilias={FAMILIAS_PECAS} apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} key={`pc-${cliAtivo || ""}-${casoSel || ""}`} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name} casoAtivo={casoSel} onCliente={escolherCliente} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? <ContadorCreditos /> : null}
-          {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => rolagem.current?.scrollTo({ y: Math.max(trilhaY.current - spacing.md, 0), animated: true })} key={`ct-${tipoParam || ""}-${cliNovo || ""}-${cliAtivo || ""}-${casoSel || ""}`} casoAtivo={casoSel} onCliente={escolherCliente} tipoInicial={tipoParam} clienteNovo={cliNovo || cliAtivo} clienteNovoNome={cliNovo ? cliNovoNome : clients.find((c) => c.client_id === cliAtivo)?.name} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
+          {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} key={`ct-${tipoParam || ""}-${cliAtivo || ""}-${casoSel || ""}`} casoAtivo={casoSel} onCliente={escolherCliente} tipoInicial={tipoParam} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name || cliNovoNome} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
           {tab === "Carteira" ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }} testID="inicio-botoes">
               <Pressable testID="inicio-escolher-cliente" onPress={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} style={[styles.iniBtn, { backgroundColor: colors.brandPrimary }]} accessibilityRole="button">
@@ -400,9 +403,10 @@ export default function Escritorio() {
               <View style={{ flex: 1 }}><Text style={{ fontWeight: "800", color: colors.onSurface }}>Conta Digital</Text><Text style={{ color: colors.muted }}>Receba por Pix, boleto e cartão e transfira pela conta do espaço.</Text></View>
               <MaterialCommunityIcons name="chevron-right" size={24} color={colors.brandPrimary} />
             </Pressable>
-            <FinanceiroAsaas owner={owner} />
             {/* os painéis fiscais ficam só na aba Fiscal (não repetir no Financeiro) */}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}-${empK}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
+            {/* dez/2026: a Conta Digital é a principal; a conta Asaas própria fica numa faixa recolhida */}
+            <Recolhivel testID="gestao-asaas-propria" titulo="Integrar a conta Asaas própria do escritório" resumo="Opcional: ligue a sua conta Asaas para ver o saldo e cobrar clientes por ela."><FinanceiroAsaas owner={owner} /></Recolhivel>
           </> : null}
           {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
             {/* uma tela por serviço: o usuário escolhe o serviço fiscal e a tela foca nele */}

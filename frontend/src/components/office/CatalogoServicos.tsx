@@ -8,13 +8,16 @@ import { cs } from "./crm/estilo";
 import { CatalogoIntegracoes } from "./CatalogoIntegracoes";
 import { definirAlvo } from "@/src/utils/servicoAlvo";
 import { api } from "@/src/utils/api";
+import { BALOES_ADM, BALOES_JUD, type BalaoPrev } from "@/src/catalogoPrevidenciario";
+
+const balao = (b: BalaoPrev): ItemServico => ({ slug: b.slug, nome: b.nome, resumo: b.resumo, at: null, rota: `/espaco-servico/${b.base}`, tipo: "prev", especie: b.especie, base: b.base });
 
 const PERFIL: Record<string, PerfilAposentei> = { escritorio: "escritorio_advogado", contabil: "contador", empresa: "empresa" };
 // tipo de cada família de serviços (todos os perfis têm acesso a todos)
 export const TIPOS = [{ id: "prev", titulo: "Previdenciários", icone: "account-clock-outline" }, { id: "cont", titulo: "Contábeis", icone: "calculator-variant-outline" }, { id: "adm", titulo: "Administrativos", icone: "briefcase-outline" }] as const;
 const TIPO_FAMILIA: Record<string, string> = { vinculos_e_tempo: "prev", regras_e_revisao: "prev", beneficios_e_planejamento: "prev", defesa_e_parecer: "prev", pecas_judiciais: "prev", rotina_e_escritorio: "cont", folha_e_fiscalizacao: "cont" };
 const ADM_SLUGS = new Set(["crm-clientes-e-casos", "rotina-administrativa-e-gestao", "acompanhamento-protocolos-e-retornos", "atualizacao-periodica-dados-bases"]);  // rotina do escritório
-export type ItemServico = { slug: string; nome: string; resumo: string; at: Atalho | null; rota?: string; tipo: string; aba?: string; fiscal?: string };
+export type ItemServico = { slug: string; nome: string; resumo: string; at: Atalho | null; rota?: string; tipo: string; aba?: string; fiscal?: string; especie?: string; base?: string };
 // serviços que abrem telas próprias (antes ficavam em "Ferramentas")
 const PROPRIOS: ItemServico[] = [
   { slug: "cumprimento-sentenca", nome: "Cálculo de cumprimento de sentença", resumo: "A IA lê a sentença e os documentos do processo; o motor calcula o valor atualizado pelo Manual da JF e pelo CPC, com memória em PDF. 1 crédito por documento lido; o cálculo é uso livre.", at: null, rota: "/cumprimento-sentenca", tipo: "prev" },
@@ -81,12 +84,17 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
     api<{ itens: { slug: string; creditos: number }[] }>(`/catalogo?perfil=${kind === "empresa" ? "empresa" : "escritorio"}`)
       .then((r) => {
         const base: Record<string, number> = Object.fromEntries(r.itens.map((i) => [i.slug, i.creditos]));
-        setCred({ ...base, ...Object.fromEntries(Object.entries(EQUIV).filter(([, b]) => base[b] !== undefined).map(([a, b]) => [a, base[b]])) });
+        const eq: Record<string, number> = { ...base, ...Object.fromEntries(Object.entries(EQUIV).filter(([, b]) => base[b] !== undefined).map(([a, b]) => [a, base[b]])) };
+        [...BALOES_ADM, ...BALOES_JUD].forEach((x) => { if (eq[x.base] !== undefined) eq[x.slug] = eq[x.base]; });
+        setCred(eq);
       }).catch(() => {});
   }, [kind]);
   const atalhos = useMemo(() => atalhosDoPerfil((["escritorio", "contabil", "empresa"].includes(kind) ? kind : "escritorio") as PerfilEspaco, busca), [kind, busca]);
   const t = busca.trim().toLowerCase();
+  const filtra = (xs: BalaoPrev[]) => (kind === "escritorio" ? xs : []).filter((x) => !t || x.nome.toLowerCase().includes(t)).map(balao);
   const familias = [
+    { id: "prev-adm", titulo: "Requerimentos administrativos (INSS)", tipo: "prev", itens: filtra(BALOES_ADM) },
+    { id: "prev-jud", titulo: "Ações judiciais previdenciárias", tipo: "prev", itens: filtra(BALOES_JUD) },
     ...GRUPOS_FINALIDADE.map((g) => ({ id: g.id as string, titulo: g.titulo, tipo: TIPO_FAMILIA[g.id] || "prev", itens: servicos.filter((x) => x.grupo === g.id && !ADM_SLUGS.has(x.slug)).map((x) => ({ slug: x.slug, nome: x.nome, resumo: x.resumoDemanda, at: null, tipo: TIPO_FAMILIA[g.id] || "prev" } as ItemServico)) })),
     { id: "rotina-adm", titulo: "Rotina do escritório", tipo: "adm", itens: servicos.filter((x) => ADM_SLUGS.has(x.slug)).map((x) => ({ slug: x.slug, nome: x.nome, resumo: x.resumoDemanda, at: null, tipo: "adm" } as ItemServico)) },
     ...FAMILIAS_EXTRAS.map((f) => ({ id: f.id as string, titulo: f.titulo, tipo: TIPO_FAMILIA[f.id] || "prev", itens: atalhos.filter((a) => a.familia === f.id).map((a) => ({ slug: a.slug, nome: a.nome, resumo: a.resumo, at: a, tipo: TIPO_FAMILIA[f.id] || "prev" } as ItemServico)) })),

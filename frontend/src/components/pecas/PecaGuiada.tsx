@@ -27,6 +27,7 @@ type Props = { slug: string; gerar: string; listar: string; arquivo: (id: string
 function msgErro(m: string) {
   if (m.includes("G2")) { const f = m.match(/"texto":\s*"([^"]+)"/); return f ? f[1] : "Envie os documentos obrigatórios antes de gerar."; }
   if (m.includes("G6")) return "A IA escreveu trechos proibidos (promessa, julgado ou norma fora da base) e o documento não foi entregue. Tente de novo.";
+  if (m.includes("PV-01") || m.includes("PV-02")) { const f = m.match(/"texto":\s*"([^"]+)"/); return f ? f[1] : "Complete o Tempo de contribuição e a Média do caso antes de montar."; }
   if (m.includes("Q-01")) return "Responda todas as perguntas antes de montar.";
   if (m.includes("GR-01")) return "O segundo grau vem depois do recurso de primeiro grau.";
   if (m.includes("GR-03")) return "O segundo grau já está contratado.";

@@ -19,7 +19,7 @@ type Dados = {
   importados?: number;
   dib: string; correcao: { media: number; media_100: number; media_80: number; completa: boolean; meses_sem_indice: string[]; fonte: string; linhas: { competencia: string; fator: number; corrigido: number }[] } | null;
   elegibilidade: Record<string, { cumpre: boolean; texto: string }>;
-  itens: It[]; regra: string; regras: Record<string, string>; originais_ids: string[]; vinculos: Vin[];
+  itens: It[]; regra: string; regra_indicada?: string | null; regra_auto?: boolean; regra_indicada_motivo?: string; regras: Record<string, string>; originais_ids: string[]; vinculos: Vin[];
   resumo: { linhas: Lin[]; media: number; media_100: number; media_80: number; regra_texto: string; competencias: number; com_contribuicao: number; na_media: number; acima_teto: number; abaixo_minimo: number; restituivel: number; alertas: string[] };
   lacunas: { total: number; amostra: { competencia: string; empresa: string; minimo: number | null }[]; sem_tabela: number };
   lote?: { competencias: number; anos: { ano: number; valor: number; minimo: number | null }[] }; colado?: { linhas: number; erros: number[] }; preenchidos?: number;
@@ -168,7 +168,14 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       <Text style={s.h}>Como deseja informar os salários de contribuição?</Text>
       {op(aba, (t) => { setAba(t as "mes" | "lote"); setPainel(t === "lote" ? "lote" : ""); }, [["mes", "Por competência (mês a mês)"], ["lote", "Lançar em lote / colar planilha ou CNIS"]], "sal-aba")}
       {pen ? null : <><Text style={s.lab}>Regra da aposentadoria ou do pedido</Text>
-      {op(d.regra, (t) => salvar(d.itens, t), REGRA_CURTA.map(([k, t]) => [k, `${d.elegibilidade?.[k]?.cumpre ? "✓" : "○"} ${t}`] as [string, string]), "sal-regra")}
+      {d.regra_indicada && !d.regra_escolhida ? (
+        <View style={[s.banner, { gap: 6 }]} testID="sal-regra-indicada">
+          <Text style={s.lab}>★ Regra da média indicada pelo sistema: {REGRA_CURTA.find(([k]) => k === d.regra_indicada)?.[1] || d.regra_indicada}</Text>
+          <Text style={s.p}>{d.regra_indicada_motivo}{d.regra_auto ? " Ela já está aplicada abaixo." : " Você escolheu outra regra."}</Text>
+          {!d.regra_auto && d.regra !== d.regra_indicada ? <Pressable onPress={() => rodar(api<Dados>(`${url}/regra-auto`, { method: "POST" }))} disabled={busy} testID="sal-regra-voltar" accessibilityRole="button" style={[s.ac, { alignSelf: "flex-start" }]}><Text style={s.acT}>Usar a regra indicada</Text></Pressable> : null}
+        </View>
+      ) : null}
+      {op(d.regra, (t) => salvar(d.itens, t), REGRA_CURTA.map(([k, t]) => [k, `${k === d.regra_indicada ? "★" : d.elegibilidade?.[k]?.cumpre ? "✓" : "○"} ${t}`] as [string, string]), "sal-regra")}
       {d.elegibilidade?.[d.regra] ? (
         <Text style={[s.info, d.elegibilidade[d.regra].cumpre ? s.eleOk : s.eleNao]} testID="sal-elegibilidade">
           {d.elegibilidade[d.regra].cumpre ? "✓ " : "⚠ "}{d.elegibilidade[d.regra].texto}{d.elegibilidade[d.regra].cumpre ? "" : ". A média é mostrada, mas esta regra ainda não pode ser usada."}

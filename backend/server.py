@@ -17350,6 +17350,31 @@ class PecaIn(BaseModel):
     respostas: dict = Field(default_factory=dict)
     notas: dict = Field(default_factory=dict)  # observação do segurado em cada pergunta
     observacoes: str = Field("", max_length=2000)  # observações ou adições ao comando
+    especie_chave: Optional[str] = Field(None, max_length=40)  # balão específico (ex.: apos_idade): exige o Tempo e a Média do caso
+
+
+# dez/2026: o que cada balão de serviço previdenciário exige do caso antes de montar a peça
+PREV_EXIGE = {
+    "apos_idade": ("tempo", "media"), "apos_idade_rural": ("tempo",), "apos_hibrida": ("tempo", "media"), "apos_tempo": ("tempo", "media"),
+    "apos_especial": ("tempo", "media"), "apos_professor": ("tempo", "media"), "apos_pcd": ("tempo", "media"), "pensao_morte": ("pensao", "media"),
+    "aux_incapacidade": ("tempo", "media"), "apos_incapacidade": ("tempo", "media"), "aux_acidente": ("tempo", "media"), "sal_maternidade": ("tempo",),
+    "revisao": ("tempo", "media"), "averbacao": ("tempo",), "restabelecimento": ("tempo", "media"), "mandado_seguranca": (),
+}
+PREV_FALTA = {
+    "tempo": ("Tempo", "Preencha o Tempo de contribuição (data de nascimento, sexo e os períodos) ou envie o CNIS na tela do Tempo."),
+    "media": ("Vínculos", "Lance os salários de contribuição em Média e rendimentos ou envie o CNIS para a leitura."),
+    "pensao": ("Tempo", "Marque a pensão por morte no Tempo de contribuição com a data do óbito e os dados de quem faleceu."),
+}
+
+
+async def _prev_prontidao(office_id: str, user_id: str, case_id: str, chave: str) -> dict:
+    dc = {"chave": f"o:{office_id}", "caso_id": case_id, "office_id": office_id, "user_id": user_id}
+    per = await _per_carregar(dc)
+    sal = await _sal_carregar(dc)
+    ok = {"tempo": bool(per.get("nascimento") and per.get("sexo") in ("F", "M") and (per.get("periodos") or per.get("tempo_direto_dias"))),
+          "media": bool(sal.get("itens")), "pensao": bool((per.get("pensao") or {}).get("ativo") and (per.get("pensao") or {}).get("obito"))}
+    faltas = [{"item": k, "aba": PREV_FALTA[k][0], "texto": PREV_FALTA[k][1]} for k in PREV_EXIGE.get(chave, ()) if not ok[k]]
+    return {"pronto": not faltas, "faltas": faltas, "tempo_ok": ok["tempo"], "media_ok": ok["media"]}
 
 
 async def _peca_fatos(user_id: str, relato: str) -> tuple:
@@ -18334,15 +18359,31 @@ async def relatorio_simplificado_enviar(rel_id: str, ctx=Depends(office_ctx)):
     return {"enviado_para": email}
 
 
+@api.get("/office/cases/{case_id}/prontidao")
+async def peca_prontidao(case_id: str, especie: str = Query(..., max_length=40), ctx=Depends(office_ctx)):
+    """O caso já tem o que o balão do serviço exige (Tempo, Média, pensão)?"""
+    _no_apoio(ctx)
+    await _case_of(case_id, ctx)
+    if especie not in PREV_EXIGE:
+        raise HTTPException(status_code=422, detail={"codigo": "PV-02", "texto": "Serviço previdenciário desconhecido."})
+    return await _prev_prontidao(ctx["office_id"], ctx["user_id"], case_id, especie)
+
+
 @api.post("/office/cases/{case_id}/pecas")
 async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     """Escritório: com o crédito do serviço consumido nas últimas 24 h; fatos do caso compartilhado pelo cliente (se houver) e do relato."""
     _no_apoio(ctx)
-    await _peca_liberada(ctx)
     tipo = _pc.SLUG_TIPO.get(body.slug)
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_peca")
     await _case_of(case_id, ctx)
+    if body.especie_chave:
+        if body.especie_chave not in PREV_EXIGE:
+            raise HTTPException(status_code=422, detail={"codigo": "PV-02", "texto": "Serviço previdenciário desconhecido."})
+        pr = await _prev_prontidao(ctx["office_id"], ctx["user_id"], case_id, body.especie_chave)
+        if not pr["pronto"]:  # bloqueado até completar o Tempo e a Média (ou enviar o CNIS)
+            raise HTTPException(status_code=422, detail={"codigo": "PV-01", "texto": " ".join(f["texto"] for f in pr["faltas"]), "faltas": pr["faltas"]})
+    await _peca_liberada(ctx)
     if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": "debitado", "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_consumido")
     if await db.pecas.count_documents({"office_id": ctx["office_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
@@ -28749,19 +28790,39 @@ async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] =
         ob = date.fromisoformat(pn["obito"])
         calc = [x for x in itens if (_sal.comp(x["competencia"]) or (9999, 0)) < (ob.year, ob.month)]
     dib = d.get("dib") or ""
-    corr = None
-    if dib:
-        corr = _sal.corrigir(_sal.resumo(calc, pers, d.get("regra") or "ec103", hoje), date.fromisoformat(dib), await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190))
-    res_ = _sal.resumo(calc, pers, d.get("regra") or "ec103", hoje)
-    per = {**per, "_dii": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103"), "_acid": _sal_ate_dii(per, itens, pers, d.get("regra") or "ec103", "acidente_data"),
-           "_obito": _sal_ate_dii({**per, "incapacidade": {"inicio": pn["obito"]}}, itens, pers, d.get("regra") or "ec103") if pn.get("ativo") and pn.get("obito") else None}
-    return {"dib": dib, "correcao": corr, "pensao": pn, "regra_escolhida": per.get("regra_escolhida") or "",
-            "tempo_ok": bool(per.get("nascimento") and per.get("sexo") in ("F", "M") and (pers or per.get("tempo_direto_dias"))), "beneficios": _sal_beneficios({**per, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, res_, corr, dib, hoje),
-            "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento") or "", "uniao_anos": d.get("uniao_anos"), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": d.get("regra") or "ec103", "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
+    inpc, igp = (await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190)) if dib else (None, None)
+
+    async def calcular(regra):
+        r = _sal.resumo(calc, pers, regra, hoje)
+        c = _sal.corrigir(r, date.fromisoformat(dib), inpc, igp) if dib else None
+        pr = {**per, "_dii": _sal_ate_dii(per, itens, pers, regra), "_acid": _sal_ate_dii(per, itens, pers, regra, "acidente_data"),
+              "_obito": _sal_ate_dii({**per, "incapacidade": {"inicio": pn["obito"]}}, itens, pers, regra) if pn.get("ativo") and pn.get("obito") else None}
+        return r, c, pr, _sal_beneficios({**pr, "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento"), "uniao_anos": d.get("uniao_anos")}, r, c, dib, hoje)
+    regra = d.get("regra") or "ec103"
+    res_, corr, per, ben = await calcular(regra)
+    # dez/2026: a regra da média é indicada pelo sistema (a da melhor RMI); vale sozinha até alguém escolher outra no Tempo ou aqui
+    indicada = None if pn.get("ativo") else _sal_regra_media(ben)  # pensão: a média é a do instituidor, sem escolha de regra
+    auto = not d.get("regra_manual") and not per.get("regra_escolhida") and not pn.get("ativo")
+    if auto and indicada and indicada != regra:
+        regra = indicada
+        res_, corr, per, ben = await calcular(regra)
+    return {"dib": dib, "correcao": corr, "pensao": pn, "regra_escolhida": per.get("regra_escolhida") or "", "regra_indicada": indicada, "regra_auto": auto,
+            "regra_indicada_motivo": f"A melhor regra hoje é \"{ben.get('melhor')}\" (maior valor entre as que o cliente já cumpre)." if ben.get("melhor") else "",
+            "tempo_ok": bool(per.get("nascimento") and per.get("sexo") in ("F", "M") and (pers or per.get("tempo_direto_dias"))), "beneficios": ben,
+            "dependentes": d.get("dependentes") or 1, "conjuge_nascimento": d.get("conjuge_nascimento") or "", "uniao_anos": d.get("uniao_anos"), "elegibilidade": _sal_elegibilidade(per), "itens": itens, "regra": regra, "regras": _sal.REGRAS, "originais_ids": [o["sid"] for o in d.get("originais") or []],
             "resumo": res_ if not corr else {**res_,
                       "alertas": [x for x in res_["alertas"] if not x.startswith("Valores nominais")] + [f"Salários corrigidos até a DIB ({'/'.join(reversed(dib.split('-')))}): {corr['fonte']}."]}, "lacunas": {"total": len(lac), "amostra": lac[:12], "sem_tabela": len([x for x in lac if not x["minimo"]])},
             "vinculos": [{"pid": p["pid"], "empresa": p.get("empresa") or "", "inicio": p["inicio"], "fim": p["fim"], "desconsiderar": bool(p.get("desconsiderar"))} for p in pers],
             **(extra or {})}
+
+
+def _sal_regra_media(ben: dict) -> Optional[str]:
+    """Regra da média que corresponde à melhor regra de benefício (100% após a Reforma; 80% maiores no direito adquirido e na deficiência; mínimo no rural)."""
+    b = next((x for x in ben.get("itens") or [] if x.get("melhor")), None)
+    if not b:
+        return None
+    n = b["regra"].lower()
+    return "pcd" if "deficiência" in n else "rural" if n.startswith("rural") else "direito_adquirido" if b.get("adquirido") else "ec103"
 
 
 def _sal_beneficios(per: dict, res: dict, corr: Optional[dict], dib: str, hoje) -> dict:
@@ -29108,8 +29169,20 @@ async def caso_salarios_salvar(caso_id: str, b: SalariosIn, user=Depends(get_use
     dc = await _caso_dono(caso_id, user)
     atual = await _sal_carregar(dc)
     itens = [x.model_dump() for x in b.itens]
+    ant = await _sal_saida(dc, atual)
+    manual = b.regra != (ant.get("regra_indicada") or ant.get("regra"))  # escolheu outra que não a indicada: passa a valer a escolha; voltou à indicada: automática de novo
     await _sal_gravar(dc, atual, itens, b.regra)
-    return await _sal_saida(dc, {**atual, "itens": itens, "regra": b.regra})
+    if manual != bool(atual.get("regra_manual")):
+        await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"$set": {"regra_manual": manual}})
+    return await _sal_saida(dc, {**atual, "itens": itens, "regra": b.regra, "regra_manual": manual})
+
+
+@api.post("/casos/{caso_id}/salarios/regra-auto")
+async def caso_salarios_regra_auto(caso_id: str, user=Depends(get_user)):
+    """Volta a usar a regra da média indicada pelo sistema."""
+    dc = await _caso_dono(caso_id, user)
+    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"regra_manual": False, "updated_at": now_utc()}})
+    return await _sal_saida(dc)
 
 
 def _mesmo_vinculo(x: dict, empresa: str, vinculo: str) -> bool:

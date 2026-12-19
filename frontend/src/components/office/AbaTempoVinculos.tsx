@@ -1,52 +1,26 @@
-import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { PeriodosContribuicao } from "@/src/components/PeriodosContribuicao";
 import { SalariosContribuicao } from "@/src/components/SalariosContribuicao";
 
-/** Tempo de contribuição e Média e rendimentos: escolhe o cliente, depois o caso; a calculadora vem primeiro, a importação dos documentos fica embaixo. */
-export function AbaTempoVinculos({ tipo, casos, clientes, casoInicial, onAbrirCasos, onIrMedia, onIrTempo }: {
-  tipo: "tempo" | "vinculos"; casos: any[]; clientes: any[]; casoInicial?: string | null; onAbrirCasos: () => void; onIrMedia?: (caso: string) => void; onIrTempo?: (caso: string) => void;
+/** Tempo de contribuição e Média e rendimentos do cliente e do caso escolhidos na faixa superior (a escolha fica só lá). */
+export function AbaTempoVinculos({ tipo, casos, clientes, cliente, caso, onAbrirCasos, onIrMedia, onIrTempo, onEscolherCliente }: {
+  tipo: "tempo" | "vinculos"; casos: any[]; clientes: any[]; cliente?: string | null; caso?: string | null; onAbrirCasos: () => void; onIrMedia?: (caso: string) => void; onIrTempo?: (caso: string) => void; onEscolherCliente: () => void;
 }) {
   const ativos = casos.filter((c) => !["encerrado", "arquivado"].includes(c.status));
-  const ini = ativos.find((c) => c.case_id === casoInicial);
-  const [cliSel, setCli] = useState<string>(ini?.client_id || "");
-  const [sel, setSel] = useState<string>(ini?.case_id || "");
-  const cli = cliSel || clientes[0]?.client_id || "";  // sempre um cliente escolhido (não existe "todos")
-  const doCli = ativos.filter((c) => c.client_id === cli);
-  const atual = doCli.find((c) => c.case_id === sel)?.case_id || doCli[0]?.case_id || "";
+  const atual = (cliente && ativos.find((c) => c.case_id === caso && c.client_id === cliente)?.case_id) || "";
   const tid = `aba-${tipo}`;
-  const chip = (on: boolean) => [s.chip, on && s.chipOn];
   return (
     <View style={{ gap: spacing.md }} testID={tid}>
-      <View style={s.card}>
-        <Text style={s.h}>{tipo === "tempo" ? "Tempo de contribuição" : "Média e rendimentos"}</Text>
-        <Text style={s.p}>{tipo === "tempo" ? "Escolha o cliente e o caso: vínculos, idade, regras e a regra indicada ficam aqui." : "Escolha o cliente e o caso: salários mês a mês, média e o valor do benefício (RMI)."}</Text>
-        <Text style={s.lab}>Cliente</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
-          {clientes.map((c) => (
-            <Pressable key={c.client_id} onPress={() => { setCli(c.client_id); setSel(""); }} style={chip(cli === c.client_id)} testID={`${tid}-cli-${c.client_id}`} accessibilityRole="button" accessibilityState={{ selected: cli === c.client_id }} aria-selected={cli === c.client_id}>
-              <Text style={[s.chipT, cli === c.client_id && s.chipTOn]} numberOfLines={1}>{c.name}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-        <Text style={s.lab}>Caso</Text>
-        {doCli.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
-            {doCli.map((c) => (
-              <Pressable key={c.case_id} onPress={() => setSel(c.case_id)} style={chip(atual === c.case_id)} testID={`${tid}-item-${c.case_id}`} accessibilityRole="button" accessibilityState={{ selected: atual === c.case_id }} aria-selected={atual === c.case_id}>
-                <Text style={[s.chipT, atual === c.case_id && s.chipTOn]} numberOfLines={1}>{c.title}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        ) : (
-          <>
-            <Text style={s.p} testID={`${tid}-vazio`}>{clientes.length ? "Este cliente ainda não tem caso." : "Cadastre um cliente e abra um caso para começar."}</Text>
-            <Pressable onPress={onAbrirCasos} style={s.bt} testID={`${tid}-abrir`} accessibilityRole="button"><Text style={s.btT}>Abrir um caso</Text></Pressable>
-          </>
-        )}
-      </View>
-      {atual ? (tipo === "tempo" ? <PeriodosContribuicao key={atual} casoId={atual} comResumo onAbrirMedia={() => onIrMedia?.(atual)} /> : <SalariosContribuicao key={atual} casoId={atual} onAbrirTempo={onIrTempo ? () => onIrTempo(atual) : undefined} />) : null}
+      {!atual ? (
+        <View style={s.card}>
+          <Text style={s.h}>{tipo === "tempo" ? "Tempo de contribuição" : "Média e rendimentos"}</Text>
+          <Text style={s.p} testID={`${tid}-vazio`}>{!clientes.length ? "Cadastre um cliente e abra um caso para começar." : !cliente ? "Escolha o cliente na faixa acima." : "Este cliente ainda não tem caso aberto."}</Text>
+          {clientes.length && !cliente ? <Pressable onPress={onEscolherCliente} style={s.bt} testID={`${tid}-escolher`} accessibilityRole="button"><Text style={s.btT}>Escolher o cliente</Text></Pressable>
+            : <Pressable onPress={onAbrirCasos} style={s.bt} testID={`${tid}-abrir`} accessibilityRole="button"><Text style={s.btT}>{clientes.length ? "Abrir um caso" : "Cadastrar cliente"}</Text></Pressable>}
+        </View>
+      ) : tipo === "tempo" ? <PeriodosContribuicao key={atual} casoId={atual} comResumo onAbrirMedia={() => onIrMedia?.(atual)} />
+        : <SalariosContribuicao key={atual} casoId={atual} onAbrirTempo={onIrTempo ? () => onIrTempo(atual) : undefined} />}
     </View>
   );
 }

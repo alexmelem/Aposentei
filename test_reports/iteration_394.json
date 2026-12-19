@@ -1,0 +1,48 @@
+{
+  "summary": "Iter394 (backend + frontend, mobile 390x844): prontidão dos balões previdenciários, PV-01/PV-02, regra da média indicada (auto/manual/regra-auto), faixa superior Cliente·Caso em Tempo/Vínculos/Serviços/Peças, catálogo prev-adm/prev-jud, bloqueio na página do serviço e ordem do Financeiro. Backend: 12/13 passam (prontidao 200/422 PV-02/404 outro escritório/403 apoio/401 sem login; POST pecas PV-01 e PV-02; GET salarios regra_indicada/regra_auto/motivo; PUT outra regra -> regra_auto false; POST regra-auto -> volta). A falha: com pensão por morte ativa, regra_auto fica false para sempre e regra-auto não muda nada. Frontend: quase tudo funciona (Gestão na ordem pedida e faixa Asaas recolhida que abre o fin-asaas; faixa com 'Cliente: X · Caso: Y'; faixa-caso-lista só com a lista aberta e 2+ casos; Tempo/Média sem chips; aba-tempo-escolher; trocar o cliente troca o caso; Serviços sem office-cliente-busca; o serviço pendente abre ao escolher na faixa; 15+15 balões no topo de Serviços>Previdenciários e de Peças; a página do balão tem título, espaco-prontidao, espaco-falta-* e espaco-ir-*, sem os botões de usar e da peça; sal-regra-indicada ★ e sal-regra-voltar funcionam). Bugs: chave/slug duplicado adm-apos_tempo (LogBox vermelho na web); depois de '+ Cadastrar cliente' a aba Serviços continua presa ao cliente novo mesmo trocando na faixa; '0' solto quando o escritório não tem clientes (quebra no nativo). Pacotes descontinuados: nenhum.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/casos/{id}/salarios + POST /api/casos/{id}/salarios/regra-auto", "issue": "Com a pensão ativa (periodos.pensao.ativo + obito), _sal_saida sempre devolve auto=false (o 'not pn.get(\"ativo\")'), com regra=ec103 e regra_indicada=direito_adquirido. A tela mostra 'Você escolheu outra regra.' e o botão sal-regra-voltar, mas o POST regra-auto não muda nada (continua auto=false e ec103). O usuário não escolheu nada e o botão não tem efeito. Teste: TestPensao::test_pensao_prontidao_e_regra."},
+      {"endpoint": "PUT /api/casos/{id}/salarios", "issue": "manual = bool(atual.regra_manual) or b.regra != efetiva: depois de virar manual, escolher de novo a regra indicada continua manual. O banner diz 'Você escolheu outra regra' mesmo com regra == regra_indicada (o botão voltar fica escondido). Pequena incoerência de texto."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "catalogoPrevidenciario.ts BALOES_ADM", "issue": "O slug 'adm-apos_tempo' está repetido ('Requerimento de aposentadoria por tempo de contribuição' e 'Recurso ao CRPS (indeferimento)', os dois com adm('apos_tempo', ...)). Efeitos: aviso do React 'two children with the same key adm-apos_tempo' (toast vermelho do LogBox na web em Serviços e Peças), testID duplicado (*-servico-adm-apos_tempo: 15 balões, mas só 14 IDs únicos), o realce do pendente (destaque=slug) acende os dois e o mapa de créditos eq[x.slug]=eq[x.base] faz o balão de requerimento mostrar o custo do recurso. Correção: dar slug próprio ao recurso (ex.: 'adm-recurso_crps' ou `rec-${especie}`). Ref.: /app/frontend/src/catalogoPrevidenciario.ts:27", "testID": "office-servico-adm-apos_tempo", "priority": "HIGH"},
+      {"component": "escritorio.tsx + Cadastrar cliente na faixa -> Serviços", "issue": "Depois de faixa-cli-novo -> Adicionar cliente, voltamos a Serviços com setCliNovo(id), mas o cliAtivo não muda: a faixa mostra 'Cliente: nenhum escolhido' e a trilha mostra 'Para TEST_Eva Nova'. Pior: o cliNovo nunca é limpo e o CasosTrilha recebe clienteNovo={cliNovo || cliAtivo}. Ao escolher outro cliente na faixa (Bruno), a faixa mostra Bruno, mas a trilha continua 'Para TEST_Eva Nova' e o serviço abriria no cliente errado. Correção: no after do formCli (voltarServicos), chamar escolherCliente(r.client_id); em escolherCliente, fazer setCliNovo(null) (ou passar só cliAtivo ao CasosTrilha). Ref.: /app/frontend/app/escritorio.tsx:233 e :381", "testID": "faixa-cli-novo / office-casos-trilha", "priority": "HIGH"},
+      {"component": "escritorio.tsx faixa-cliente", "issue": "`{d && !faltaEspaco && clients.length && [...].includes(tab) ? ...}`: com 0 clientes, a expressão vale 0 e esse número fica solto dentro do ScrollView. Na web aparece um '0'; no nativo dá o erro 'Text strings must be rendered within a <Text>'. Use clients.length > 0. O mesmo padrão existe em `mine && mine.length && !outro ...`. Ref.: /app/frontend/app/escritorio.tsx:271 e :310", "testID": "faixa-cliente", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "espaco-ir-tempo / espaco-ir-media", "issue": "router.push('/escritorio', {aba}) empilha uma segunda instância de /escritorio (o DOM fica com 2 faixa-cliente). Funciona e mantém o cliente e o caso, mas o Voltar passa por telas repetidas. Considere router.navigate ou dismissTo. Ref.: /app/frontend/app/espaco-servico/[slug].tsx:105", "affected_testIDs": ["espaco-ir-tempo", "espaco-ir-media"]},
+      {"flow": "espaco-servico prontidão", "issue": "checar() usa o param 'caso', e não o casoId escolhido nos chips espaco-caso-*. Se o usuário troca o caso na página, o aviso de prontidão continua sendo do caso original (o backend ainda bloqueia com PV-01). Se a prontidão falhar (por exemplo, 403 para o apoio), pront=null, travado=false e os botões aparecem.", "affected_testIDs": ["espaco-prontidao"]}
+    ],
+    "design_issues": [
+      {"screen": "Faixa superior", "issues": ["Ao escolher um caso em faixa-caso-lista, a lista fica aberta (o botão continua 'Fechar'); ao escolher um cliente, ela fecha. O comportamento é diferente nos dois casos."]}
+    ],
+    "react_native_issues": [
+      {"component": "raw-number-in-view", "issue": "Um 0 numérico é renderizado fora de um Text quando clients.length === 0 (o nativo quebra). Ref.: /app/frontend/app/escritorio.tsx:271"},
+      {"component": "duplicate-key", "issue": "Chave React duplicada 'adm-apos_tempo' no carrossel de balões. Ref.: /app/frontend/src/catalogoPrevidenciario.ts:27"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter394_prev_baloes_regra_media.py", "/app/test_reports/pytest/iter394.xml"],
+  "action_items": [
+    "HIGH: dar slug único ao balão 'Recurso ao CRPS (indeferimento)' em catalogoPrevidenciario.ts:27 (hoje repete adm-apos_tempo)",
+    "HIGH: escritorio.tsx: depois de cadastrar o cliente por faixa-cli-novo, chamar escolherCliente(novoId) e limpar o cliNovo ao trocar o cliente na faixa, para a trilha de Serviços não ficar presa ao cliente recém-cadastrado",
+    "MEDIUM: escritorio.tsx:271 (e :310): trocar `clients.length &&` por `clients.length > 0 &&` (e `mine.length > 0`)",
+    "MEDIUM: com pensão ativa, ou deixar a regra automática valer, ou esconder o 'Você escolheu outra regra' e o sal-regra-voltar (hoje o regra-auto não tem efeito)",
+    "LOW: espaco-servico: checar a prontidão com o casoId escolhido; nos botões espaco-ir-*, usar navigate em vez de push",
+    "LOW: fechar a faixa ao escolher o caso"
+  ],
+  "critical_code_review_comments": [
+    "_peca_liberada (402 peca_exige_assinatura) vem antes do PV-01. Sem assinatura ativa, a pessoa recebe 402 e não as faltas. Para testar o PV-01, o teste grava uma assinatura do escritório TEST_.",
+    "PUT salarios: depois de manual=true, nunca volta para auto sozinho, mesmo escolhendo a regra indicada (só pelo regra-auto)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter394_prev_baloes_regra_media.py"],
+  "success_rate": {"backend": "92% (12/13)", "frontend": "~88% (todos os fluxos pedidos funcionam; 3 bugs: slug duplicado, cliente preso depois do cadastro, 0 solto)"},
+  "seed_data_creation": "Escritório TEST_i336 com ui_setup_iter336_apoio.py setup, mais clientes e casos TEST_ e uma assinatura de teste. Tudo removido com o 'clean' (conferido: 0 restantes).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Rode ui_setup_iter336_apoio.py setup antes. O teste do PV-01 precisa de assinatura ativa (fixture assinatura grava em db.subscriptions; o clean apaga). Na web, o token vai em localStorage inss_facil_token = JSON.stringify(token); abas por URL: /escritorio?aba=Tempo|V%C3%ADnculos|Servi%C3%A7os|Pecas|Gest%C3%A3o. Balões: [data-testid$='-servico-adm-<especie>'] / '-servico-jud-<especie>'.",
+  "rca_of_issue": "Cliente preso: o CasosTrilha recebe clienteNovo={cliNovo || cliAtivo}; o cliNovo é definido no cadastro vindo da faixa e nunca é limpo, e o escolherCliente só mexe no cliAtivo. Slug duplicado: o helper adm() monta o slug só com a espécie, e o recurso CRPS reutiliza a espécie apos_tempo."
+}

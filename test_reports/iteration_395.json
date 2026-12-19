@@ -1,0 +1,39 @@
+{
+  "summary": "Retest of the iter394 fixes. Backend: 21/21 pytest pass (iter394 + new iter395 file). Frontend tested in a 390x844 web preview. Six of the seven fixes work. (1) The 15 ADM and 15 JUD balloon testIDs are unique, rec-apos_tempo exists, and there is no duplicate-key warning. (2) After faixa-cli-novo and saving, the strip shows the new client and Serviços says 'Para <novo>'. Switching client in the strip switches Serviços too. (3) No stray '0' with zero clients in Serviços, Tempo or Pecas. (4) With an active pension, regra_indicada is null and neither sal-regra-indicada nor sal-regra-voltar appears. (5) PUT choosing the indicated rule again sets regra_auto back to true, both in the API and in the UI, where the 'voltar' button disappears. (6) PV-01 returns 422 without a subscription, ahead of the 402. On the /pecas/job route the job ends with estado=erro, status 422, PV-01. (7) Partial: choosing a case in faixa-caso-lista closes the list, and prontidão follows the case param. However, espaco-ir-* still stacks screens: after router.navigate('/escritorio') there are 2 faixa-cliente elements in the DOM and the back button returns to espaco-servico. Quick regression OK: gestao-conta-digital comes first (y=162) and gestao-asaas-propria is collapsed (y=1342, no inputs); Tempo/Média have no client/case chips of their own; Serviços has no client step. No deprecated Expo packages.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/cases/{id}/pecas/job", "issue": "PV-01 does not come back synchronously. The job is created (200) and only the job state carries status 422 PV-01. In the front end, PecaGuiada.msgErro has no PV-01 mapping, so if the prontidão check is bypassed (for example a race after editing the case) the user sees the generic 'Não foi possível montar a minuta agora.'"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico espaco-ir-tempo/espaco-ir-media", "issue": "router.navigate in expo-router 58 behaves like push: a second /escritorio instance stays mounted (2 [data-testid=faixa-cliente] in the DOM) and back returns to espaco-servico. The screens stack on every round trip.", "testID": "espaco-ir-tempo", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Serviços (zero clients)", "issues": ["The copy says 'Escolha o cliente na faixa acima', but with clients.length === 0 the faixa-cliente strip is hidden. It only appears ('+ Cadastrar cliente') after tapping a balloon. Show the strip with '+ Cadastrar cliente' directly when there are no clients, or change the copy."]}
+    ],
+    "react_native_issues": [
+      {"component": "espaco-servico case chooser", "issue": "`{!ehPeca && casos.length && pg.trava?.pode ? ...}` renders the number 0 as a child of a View when casos is empty. It does not show on web, but on native it throws 'Text strings must be rendered within a <Text>'. Reference: /app/frontend/app/espaco-servico/[slug].tsx:90"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_iter395_prev_retest.py", "/app/backend/tests/test_iter394_prev_baloes_regra_media.py", "/app/backend/tests/ui_setup_iter395.py", "/app/backend/tests/ui_clean_iter395.py", "/app/test_reports/pytest/pytest_iter395.xml"],
+  "action_items": [
+    "MEDIUM: espaco-servico/[slug].tsx:90 change `casos.length &&` to `casos.length > 0 &&` (native crash risk)",
+    "LOW: espaco-ir-*: use router.dismissTo({pathname:'/escritorio', params:{aba}}) (or back()+setParams) so the screens don't stack. navigate in expo-router 58 still pushes.",
+    "LOW: PecaGuiada.msgErro: map PV-01/PV-02 (use detail.texto)",
+    "LOW: zero clients in Serviços: show the strip with '+ Cadastrar cliente', or change the copy 'faixa acima'"
+  ],
+  "critical_code_review_comments": [
+    "caso_salarios_salvar compares against regra_indicada, but auto also depends on per.regra_escolhida (Tempo). If a rule was chosen in Tempo, choosing the indicated rule in Média does not bring back auto. This is expected, but the banner is hidden too (d.regra_escolhida), which is consistent.",
+    "escritorio.tsx is 506 lines with very long JSX lines (370+ chars). It is hard to maintain."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter395_prev_retest.py", "/app/backend/tests/ui_setup_iter395.py", "/app/backend/tests/ui_clean_iter395.py"],
+  "success_rate": {"backend": "100% (21/21)", "frontend": "~93% (6 of the 7 fixes OK; espaco-ir-* still stacks)"},
+  "seed_data_creation": "Only via ui_setup_iter336_apoio.py (TEST_ office) plus TEST_ clients/cases. Everything was removed with ui_clean_iter395.py and the iter336 clean.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Order: ui_setup_iter336_apoio.py setup -> pytest -n 0 test_iter394* test_iter395* -> ui_setup_iter395.py (client with 2 cases; 'prep on|off' completes Tempo/Média of c1 with/without pension) -> UI -> ui_clean_iter395.py -> iter336 clean. Each browser_automation call is a new context, so the selection in AsyncStorage does not persist across calls. To check screen stacking: count [data-testid=faixa-cliente] after espaco-ir-*.",
+  "rca_of_issue": "Stacking: expo-router >=4 changed navigate() to push a new screen when the params differ; it does not pop back to an existing route. dismissTo() does that."
+}

@@ -29,7 +29,9 @@ type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean }
 /** Escritório, contábil e empresa: o serviço consome crédito; consumido, mostra o documento exigido e abre a ferramenta. */
 export default function EspacoServico() {
   const router = useRouter();
-  const { slug = "", cliente, caso } = useLocalSearchParams<{ slug: string; cliente?: string; caso?: string }>();
+  const { slug = "", cliente, caso, especie, servico } = useLocalSearchParams<{ slug: string; cliente?: string; caso?: string; especie?: string; servico?: string }>();
+  const [pront, setPront] = useState<any>(null);  // balão específico: o caso já tem o Tempo e a Média que o serviço exige?
+  const travado = !!(especie && pront && !pront.pronto);
   const [doCliente, setDoCliente] = useState<any>(null);  // dados do CNIS lido na ficha do cliente
   useEffect(() => { if (cliente) api<any>(`/office/clients/${cliente}/calculo-dados`).then(setDoCliente).catch(() => setDoCliente(false)); }, [cliente]);
   const [pg, setPg] = useState<any>(null);
@@ -40,6 +42,9 @@ export default function EspacoServico() {
   const [outro, setOutro] = useState(false);
   const [casos, setCasos] = useState<any[]>([]);
   const [casoId, setCasoId] = useState<string | null>(null);
+  const alvo = casoId || caso || null;
+  const checar = useCallback(() => { if (especie && alvo) api<any>(`/office/cases/${alvo}/prontidao?especie=${especie}`).then(setPront).catch(() => setPront(null)); }, [especie, alvo]);
+  useFocusEffect(checar);
   const [versao, setVersao] = useState(0);
   const [transfs, setTransfs] = useState<any[]>([]);
   const [transf, setTransf] = useState<string | null>(null);
@@ -77,12 +82,12 @@ export default function EspacoServico() {
         <OfficialBanner testID="espaco-servico-official" />
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço indisponível neste espaço.</Text> : (<>
           <View style={s.card} testID="espaco-servico-resumo">
-            <Text style={s.h1}>{pg.nome}</Text>
+            <Text style={s.h1}>{servico || pg.nome}</Text>
             {pg.descricao ? <Text style={s.lead} testID="espaco-servico-descricao">{pg.descricao}</Text> : null}
             <Text style={s.lead} testID="espaco-servico-custo">{pg.isento ? "Conta interna: sem consumo de crédito." : pg.ilimitado ? (pg.limite_mes && pg.usos_mes >= pg.limite_mes ? (pg.usos_extras ? `Créditos do mês usados: este serviço sai dos ${pg.usos_extras} créditos adicionais.` : "Os créditos de IA do mês acabaram. Compre um pacote de créditos adicionais no painel.") : `Incluído na sua assinatura · usa ${pg.creditos} crédito(s) · ${pg.usos_mes} de ${pg.limite_mes} usados no mês.`) : pg.teste_gratis ? "Teste grátis: o primeiro uso deste serviço não tem custo." : `${pg.creditos} crédito(s) por uso · saldo ${pg.saldo}`}</Text>
             <Dica termos={["Crédito", "Leitura de documento"]} testID="espaco-servico-gl" />
           </View>
-          {!ehPeca && casos.length && pg.trava?.pode ? (<View style={{ gap: spacing.xs }} testID="espaco-caso">
+          {!ehPeca && casos.length > 0 && pg.trava?.pode ? (<View style={{ gap: spacing.xs }} testID="espaco-caso">
             <Text style={s.h2}>Cliente / caso</Text>
             <Text style={s.small}>Escolha o caso: os documentos, as leituras e o relatório ficam guardados nele.</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
@@ -92,9 +97,23 @@ export default function EspacoServico() {
               ))}
             </View>
           </View>) : null}
+          {travado ? (
+            <View style={[s.card, { borderColor: colors.error, borderWidth: 2 }]} testID="espaco-prontidao">
+              <Text style={s.h2}>Antes de montar a peça, complete o caso</Text>
+              {pront.faltas.map((f: any) => (
+                <View key={f.item} style={{ gap: spacing.xs }} testID={`espaco-falta-${f.item}`}>
+                  <Text style={s.lead}>⚠ {f.texto}</Text>
+                  <Pressable testID={`espaco-ir-${f.item}`} onPress={() => { const r: any = router; if (r.canDismiss?.() && r.dismissTo) r.dismissTo({ pathname: "/escritorio", params: { aba: f.aba } }); else router.replace({ pathname: "/escritorio", params: { aba: f.aba } } as any); }} style={s.link} accessibilityRole="button">
+                    <Text style={s.linkT}>{f.aba === "Tempo" ? "Ir ao Tempo de contribuição ›" : "Ir à Média e rendimentos ›"}</Text>
+                  </Pressable>
+                </View>
+              ))}
+              <Pressable testID="espaco-prontidao-conferir" onPress={checar} style={s.link} accessibilityRole="button"><Text style={s.linkT}>Já completei: conferir de novo</Text></Pressable>
+            </View>
+          ) : null}
           {pg.bloqueado ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-bloqueado">Uso dos serviços bloqueado por atraso no pagamento. Você continua vendo e baixando o que já fez.</Text> : null}
           {pg.trava?.simplificado ? <Text style={[s.lead, { color: colors.warning }]} testID="espaco-servico-simplificado">{pg.trava.texto}</Text> : null}
-          {slug === "folha-pagamento" ? <Text style={s.lead} testID="espaco-folha-preco">Adicional de R$ 49,90 por mês na Assinatura: empresas e funcionários sem limite, sem contar uso do plano.</Text> : !pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
+          {travado ? null : slug === "folha-pagamento" ? <Text style={s.lead} testID="espaco-folha-preco">Adicional de R$ 49,90 por mês na Assinatura: empresas e funcionários sem limite, sem contar uso do plano.</Text> : !pg.trava?.pode ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-trava">{pg.trava?.texto}</Text> : naFerramenta ? (
             <Text style={s.lead} testID="espaco-servico-na-ferramenta">O crédito é consumido quando o resultado é gerado, abaixo.</Text>
           ) : (feito || (recente && !outro)) ? (<>
             <View style={s.ok}><MaterialCommunityIcons name="check-circle" size={22} color={colors.success} /><Text style={s.okT} testID="espaco-servico-ok">{pg.isento ? "Liberado sem custo." : feito ? "Crédito consumido." : "Já liberado nas últimas 24 horas."}</Text></View>
@@ -116,9 +135,9 @@ export default function EspacoServico() {
               </View>
             ))}
           </>) : null}
-          {ehPeca && (feito || (recente && !outro) || pg.isento) ? (<>
-            <Text style={s.h2}>Caso</Text>
-            {!casos.length ? <Text style={s.small}>Crie um caso em Escritório &gt; Casos para guardar o resultado.</Text> : (
+          {ehPeca && !travado && (feito || (recente && !outro) || pg.isento) ? (<>
+            {especie && caso ? null : <Text style={s.h2}>Caso</Text>}
+            {especie && caso ? null : !casos.length ? <Text style={s.small}>Crie um caso em Escritório &gt; Casos para guardar o resultado.</Text> : (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
                 {casos.slice(0, 12).map((c) => (
                   <Pressable key={c.case_id} testID={`peca-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.title}</Text></Pressable>
@@ -133,7 +152,7 @@ export default function EspacoServico() {
                 ))}
               </View>
             </>) : null}
-            {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={transf ? { transf_id: transf } : undefined} pedeRelato={!transf} revisar simplificado={!!pg.trava?.simplificado} testID="espaco-peca" /> : null}
+            {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={{ ...(transf ? { transf_id: transf } : {}), ...(especie ? { especie_chave: especie, especie: servico } : {}) }} pedeRelato={!transf} revisar simplificado={!!pg.trava?.simplificado} testID="espaco-peca" /> : null}
           </>) : null}
           {doCliente ? (
             <View style={s.ok} testID="espaco-do-cliente">
