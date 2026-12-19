@@ -40,6 +40,9 @@ export function EscolhaInicio({ wide }: { wide?: boolean }) {
         <MaterialCommunityIcons name={manter ? "checkbox-marked" : "checkbox-blank-outline"} size={26} color={manter ? colors.brandPrimary : colors.muted} />
         <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>Ir direto ao Escritório nas próximas vezes (muda em Conta)</Text>
       </Pressable>
+      <Pressable testID="inicio-gestao-app" onPress={() => router.push("/admin" as any)} style={s.gestao} accessibilityRole="link" accessibilityLabel="Gestão do app">
+        <Text style={s.gestaoT}>Gestão do app</Text>
+      </Pressable>
     </View>
   );
 }
@@ -51,4 +54,6 @@ const s = StyleSheet.create({
   t: { fontSize: 22, fontWeight: "800", color: colors.onSurface },
   d: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   manter: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48 },
+  gestao: { alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm },
+  gestaoT: { fontSize: fontSize.xs, color: colors.muted },
 });

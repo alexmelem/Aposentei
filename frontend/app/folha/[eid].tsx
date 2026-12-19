@@ -1,3 +1,4 @@
+import { FolhaPagAuto } from "@/src/components/folha/FolhaPagAuto";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -18,6 +19,8 @@ const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimu
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
 const CAMPOS: [string, string][] = [["he50", "HE 50% (h)"], ["he100", "HE 100% (h)"], ["faltas_dias", "Faltas (dias)"], ["noturno_horas", "Noturno (h)"], ["outros_proventos", "Outros proventos R$"], ["outros_descontos", "Outros descontos R$"]];
 const PROX: Record<string, [string, string]> = { aberta: ["conferida", "Marcar como conferida"], conferida: ["fechada", "Fechar a folha"], fechada: ["guias_pagas", "Marcar guias pagas"] };
+// tipo da chave Pix pelo formato digitado
+const tipoPix = (c: string) => { const t = c.trim(); if (!t) return null; if (t.includes("@")) return "EMAIL"; const d = t.replace(/\D/g, ""); if (/^[0-9a-f-]{32,36}$/i.test(t) && t.includes("-")) return "EVP"; if (d.length === 14) return "CNPJ"; if (d.length === 11 && !/^\(?\d{2}\)?\s?9/.test(t)) return "CPF"; if (d.length >= 10) return "PHONE"; return "EVP"; };
 const VAZIO = { nome: "", cpf: "", cargo: "", admissao: "", salario: "", dependentes: "0", vt: false, email: "", ferias_quitadas_ate: "" };
 const DOCS: [string, string][] = [["holerites", "Holerites"], ["resumo", "Resumo da folha"], ["guias", "Guias e valores"], ["receita", "Receita Federal (DCTFWeb e DARF)"], ["contabil", "Lançamentos contábeis (Diário)"], ["contabil_csv", "Arquivo contábil (CSV)"]];
 const dmy = (v: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split("-").reverse().join("/") : v || "");
@@ -75,7 +78,8 @@ export default function FolhaEmpresa() {
   const usarAnterior = () => { const n: Record<string, any> = { ...lanc }; Object.entries(d?.sugestao || {}).forEach(([fid, v]: any) => { n[fid] = { ...v, ...(lanc[fid] || {}) }; }); setLanc(n); setMsg({ ok: true, t: "Valores do mês anterior preenchidos. Confira e salve." }); };
   const salvarFunc = () => run(async () => {
     const b = { ...novo, email: novo.email?.trim() || null, ferias_quitadas_ate: ymd(novo.ferias_quitadas_ate || ""), salario: Number(String(novo.salario).replace(/\./g, "").replace(",", ".")), dependentes: Number(novo.dependentes) || 0, cpf: novo.cpf || null, cargo: novo.cargo || null,
-      admissao: /^\d{2}\/\d{2}\/\d{4}$/.test(novo.admissao) ? novo.admissao.split("/").reverse().join("-") : novo.admissao };
+      admissao: /^\d{2}\/\d{2}\/\d{4}$/.test(novo.admissao) ? novo.admissao.split("/").reverse().join("-") : novo.admissao,
+      pix_chave: novo.pix_chave?.trim() || null, pix_tipo: tipoPix(novo.pix_chave || "") };
     await api(`/folha/empresas/${eid}/funcionarios${novo.func_id ? `/${novo.func_id}` : ""}`, { method: novo.func_id ? "PUT" : "POST", body: JSON.stringify(b) });
     setNovo(null);
   }, "Funcionário salvo.");
@@ -103,6 +107,7 @@ export default function FolhaEmpresa() {
           <Pressable testID="folha-comp-prox" onPress={() => mover(1)} style={s.chip} accessibilityLabel="Próximo mês"><Text style={s.chipT}>›</Text></Pressable>
         </View>
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
+          <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
           <View style={s.card} testID="folha-status">
             <Text style={[s.t, { color: (colors as any)[stC] }]}>Situação: {stT}</Text>
             {calc ? (
@@ -168,7 +173,7 @@ export default function FolhaEmpresa() {
           {aberta ? <Text style={s.small}>Planilha: colunas nome, cpf, cargo, admissao, salario, dependentes, vt, he50, he100, faltas, noturno, outros_proventos, outros_descontos.</Text> : null}
           {novo ? (
             <View style={s.card} testID="folha-func-form">
-              {[["nome", "Nome"], ["cpf", "CPF"], ["cargo", "Cargo"], ["admissao", "Admissão (dd/mm/aaaa)"], ["salario", "Salário (R$)"], ["dependentes", "Dependentes para IR"], ["email", "E-mail (recebe o holerite)"], ["ferias_quitadas_ate", "Férias concedidas até o período que termina em (dd/mm/aaaa, opcional)"]].map(([k, t]) => (
+              {[["nome", "Nome"], ["cpf", "CPF"], ["cargo", "Cargo"], ["admissao", "Admissão (dd/mm/aaaa)"], ["salario", "Salário (R$)"], ["dependentes", "Dependentes para IR"], ["email", "E-mail (recebe o holerite)"], ["pix_chave", "Chave Pix para receber o salário (CPF, e-mail, celular ou aleatória)"], ["ferias_quitadas_ate", "Férias concedidas até o período que termina em (dd/mm/aaaa, opcional)"]].map(([k, t]) => (
                 <View key={k}><Text style={s.lbl}>{t}</Text><TextInput testID={`folha-func-${k}`} value={String(novo[k] ?? "")} onChangeText={(v) => setNovo({ ...novo, [k]: v })} style={s.input}
                   keyboardType={["salario", "dependentes", "cpf"].includes(k) ? "numeric" : k === "email" ? "email-address" : "default"} autoCapitalize={k === "email" ? "none" : "sentences"} /></View>
               ))}

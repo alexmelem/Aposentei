@@ -3,7 +3,7 @@ import { OfficialBanner } from "@/src/components/OfficialNotice";
 import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Redirect, useFocusEffect, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useNavigation, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { PainelPerfil } from "@/src/components/home/PainelPerfil";
 import { Vantagens } from "@/src/components/home/Vantagens";
@@ -37,6 +37,11 @@ export default function Home() {
     // quem marcou "Ir direto ao Escritório" abre o escritório uma vez por sessão, sem escolher de novo
     if (prof && !sessaoInicio.redirecionou) AsyncStorage.getItem(chaveDireto((user as any)?.user_id)).then((d) => { sessaoInicio.redirecionou = true; if (d === "1") { sessaoInicio.escolheu = true; router.push("/escritorio" as any); } }).catch(() => {});
   }, [user, prof, router]));
+  const nav = useNavigation();
+  const telaEscolha = !!user && !!prof && !escolheu;  // dez/2026: a página da escolha (Escritório ou Estou começando) não mostra o menu
+  useFocusEffect(useCallback(() => {
+    nav.setOptions({ tabBarStyle: telaEscolha ? { display: "none" } : { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, minHeight: 64 } } as any);
+  }, [nav, telaEscolha]));
 
   if (!user && (pv === null || pv === "consumidor" || pv === "anterior")) return <Redirect href={"/perfil-inicial" as any} />;  // dez/2026: o perfil consumidor saiu da apresentação
   if (user && pi === "cliente") return <ClienteInicio />;  // cliente de escritório: acesso simples (documentos e andamento)

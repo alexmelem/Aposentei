@@ -6644,6 +6644,10 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _prazos_inss_vencidos()
             with suppress(Exception):
+                await _folha_pagar_auto()
+            with suppress(Exception):
+                await _forn_avisos()
+            with suppress(Exception):
                 await _baas_acertos()
             with suppress(Exception):
                 await _caepi_atualizar()
@@ -22116,6 +22120,8 @@ class FolhaFuncIn(BaseModel):
     periculosidade: bool = False
     ativo: bool = True
     email: Optional[str] = Field(default=None, max_length=160)  # recebe o próprio holerite
+    pix_tipo: Optional[str] = Field(default=None, pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")  # dez/2026: conta para receber o salário pela Conta Digital
+    pix_chave: Optional[str] = Field(default=None, max_length=120)
     ferias_quitadas_ate: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")  # fim do último período aquisitivo já concedido
 
 
@@ -32118,7 +32124,7 @@ BAAS_EVENTOS = ["ACCOUNT_STATUS_BANK_ACCOUNT_INFO_APPROVED", "ACCOUNT_STATUS_BAN
                 "ACCOUNT_STATUS_COMMERCIAL_INFO_REJECTED", "ACCOUNT_STATUS_DOCUMENT_APPROVED", "ACCOUNT_STATUS_DOCUMENT_REJECTED",
                 "ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED", "ACCOUNT_STATUS_GENERAL_APPROVAL_REJECTED", "PAYMENT_CREATED", "PAYMENT_RECEIVED",
                 "PAYMENT_CONFIRMED", "PAYMENT_OVERDUE", "PAYMENT_REFUNDED", "TRANSFER_DONE", "TRANSFER_FAILED", "TRANSFER_CANCELLED"]
-BAAS_TAXA_PADRAO = 2.0
+BAAS_TAXA_PADRAO = 0.5
 BAAS_AVISO = "Serviços financeiros e conta de pagamento fornecidos por Asaas Gestão Financeira Instituição de Pagamento S.A."
 
 
@@ -32822,6 +32828,8 @@ MES_NOME = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho",
 
 @app.on_event("startup")
 async def _baas_indices():
+    with suppress(Exception):  # dez/2026: taxa da plataforma passa a 0,5% (uma vez; depois vale o que a equipe ajustar no painel)
+        await db.app_settings.update_one({"key": "baas", "taxa_05_aplicada": {"$ne": True}}, {"$set": {"taxa_pct": 0.5, "taxa_05_aplicada": True}}, upsert=True)
     with suppress(Exception):
         await db.baas_contas.create_index("office_id", unique=True)
         await db.baas_eventos.create_index("event_id", unique=True)
@@ -33293,6 +33301,236 @@ async def admin_baas_conciliar(admin=Depends(require_admin)):
     _BAAS_TAREFAS.add(t)
     t.add_done_callback(_BAAS_TAREFAS.discard)
     return {"contas": len(contas)}
+
+
+# ---------------------------------------------------------------- Pagamento automático da folha e fornecedores (dez/2026)
+class FolhaPagAutoIn(BaseModel):
+    ativo: bool
+    dia: int = Field(5, ge=1, le=28)
+    confirmo: bool = False  # o dono confirma que os Pix sairão sozinhos
+
+
+@api.put("/folha/empresas/{eid}/pagamento-auto")
+async def folha_pag_auto(eid: str, b: FolhaPagAutoIn, ctx=Depends(office_ctx)):
+    """Liga o pagamento automático: no dia escolhido, o líquido de cada funcionário da folha fechada do mês anterior vai por Pix pela Conta Digital."""
+    _baas_dono(ctx)
+    await _folha_emp(ctx, eid)
+    if b.ativo:
+        await _baas_aprovada(ctx)
+        if not b.confirmo:
+            raise HTTPException(status_code=422, detail={"codigo": "FP-01", "texto": "Confirme que os salários sairão sozinhos da Conta Digital no dia escolhido."})
+    await db.folha_empresas.update_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"$set": {"pagamento_auto": {"ativo": b.ativo, "dia": b.dia, "por": ctx["user_id"], "em": now_utc().isoformat()}}})
+    return {"ativo": b.ativo, "dia": b.dia}
+
+
+@api.get("/folha/empresas/{eid}/pagamentos/{comp}")
+async def folha_pagamentos(eid: str, comp: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await _folha_emp(ctx, eid)
+    return await db.folha_pagamentos.find({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": comp}, {"_id": 0}).sort("nome", 1).to_list(2000)
+
+
+async def _folha_pagar_auto():
+    """10h–17h: no dia marcado, paga por Pix o líquido de cada funcionário (folha fechada do mês anterior). Um Pix por funcionário e mês (índice único)."""
+    agora = datetime.now(TZ)
+    if not 10 <= agora.hour < 17:
+        return
+    ini = agora.replace(day=1)
+    comp = (ini - timedelta(days=1)).strftime("%Y-%m")
+    async for e in db.folha_empresas.find({"pagamento_auto.ativo": True, "pagamento_auto.dia": {"$lte": agora.day}}, {"_id": 0}):
+        oid, eid = e["office_id"], e["empresa_id"]
+        c = await db.folha_competencias.find_one({"office_id": oid, "empresa_id": eid, "competencia": comp, "status": {"$in": ["fechada", "guias_pagas"]}}, {"_id": 0, "resultado": 1})
+        conta = await _baas_conta(oid)
+        if not c or not (c.get("resultado") or {}).get("linhas") or not conta or conta.get("status") != "APPROVED" or conta.get("bloqueada"):
+            continue
+        k = _baas_key(conta)
+        funcs = {f["func_id"]: f async for f in db.folha_funcionarios.find({"office_id": oid, "empresa_id": eid}, {"_id": 0, "func_id": 1, "pix_tipo": 1, "pix_chave": 1})}
+        feitos = []
+        for ln in c["resultado"]["linhas"]:
+            f = funcs.get(ln["func_id"]) or {}
+            valor = round(float(ln.get("liquido") or 0), 2)
+            if valor <= 0:
+                continue
+            reg = {"office_id": oid, "empresa_id": eid, "competencia": comp, "func_id": ln["func_id"], "nome": ln.get("nome"), "valor": valor, "em": now_utc()}
+            if not f.get("pix_chave"):
+                with suppress(DuplicateKeyError):
+                    await db.folha_pagamentos.insert_one({**reg, "func_id": f"{ln['func_id']}#sempix{agora:%d}", "status": "sem_pix", "motivo": "Funcionário sem chave Pix cadastrada."})
+                continue
+            try:
+                await db.folha_pagamentos.insert_one({**reg, "status": "enviando", "chave": f["pix_chave"]})
+            except DuplicateKeyError:
+                continue  # já pago (ou tentado) neste mês
+            try:
+                saldo = float((await _baas("GET", "/finance/balance", k)).get("balance") or 0)
+                if saldo < valor:
+                    raise HTTPException(status_code=409, detail={"texto": f"Saldo de {_brl(saldo)} menor que o salário de {_brl(valor)}."})
+                t = await _baas("POST", "/transfers", k, {"value": valor, "operationType": "PIX", "pixAddressKey": f["pix_chave"], "pixAddressKeyType": f["pix_tipo"] or "CPF",
+                                                         "description": f"Salário {comp[5:]}/{comp[:4]}"})
+                await db.baas_transacoes.insert_one({"office_id": oid, "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": "PIX", "valor": valor, "status": t.get("status"),
+                                                     "descricao": f"Salário {comp[5:]}/{comp[:4]}", "contraparte": ln.get("nome"), "automatico": True, "por": "folha", "em": now_utc()})
+                await db.folha_pagamentos.update_one({"office_id": oid, "empresa_id": eid, "competencia": comp, "func_id": ln["func_id"]}, {"$set": {"status": "enviado", "asaas_id": t.get("id")}})
+                feitos.append(valor)
+            except HTTPException as ex:
+                txt = (ex.detail or {}).get("texto") if isinstance(ex.detail, dict) else str(ex.detail)
+                # falha: libera para tentar de novo amanhã (ex.: faltou saldo), com o motivo guardado
+                await db.folha_pagamentos.update_one({"office_id": oid, "empresa_id": eid, "competencia": comp, "func_id": ln["func_id"]},
+                                                     {"$set": {"status": "falhou", "motivo": txt, "func_id": f"{ln['func_id']}#falha{agora:%d}"}})
+                await _baas_avisar_donos(oid, "Salário não pago", f"{ln.get('nome')}: {txt}")
+        if feitos:
+            await _baas_avisar_donos(oid, "Folha paga pela Conta Digital", f"{len(feitos)} salário(s) de {comp[5:]}/{comp[:4]} enviados por Pix, total {_brl(sum(feitos))}.")
+
+
+class FornecedorIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=160)
+    documento: str = Field("", max_length=18)
+    email: str = Field("", max_length=160)
+    telefone: str = Field("", max_length=20)
+    pix_tipo: Optional[str] = Field(None, pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")
+    pix_chave: str = Field("", max_length=120)
+    produtos: List[dict] = Field(default_factory=list, max_length=100)  # [{nome, valor}]
+
+
+def _forn_limpo(b: FornecedorIn) -> dict:
+    prods = [{"nome": str(x.get("nome") or "").strip()[:120], "valor": round(float(x.get("valor") or 0), 2)} for x in b.produtos if str(x.get("nome") or "").strip()]
+    return {"nome": b.nome.strip(), "documento": _so_digitos(b.documento), "email": b.email.strip(), "telefone": _so_digitos(b.telefone), "pix_tipo": b.pix_tipo,
+            "pix_chave": b.pix_chave.strip(), "produtos": prods}
+
+
+@api.get("/office/fornecedores")
+async def forn_listar(ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    fs = await db.fornecedores.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0}).sort("nome", 1).to_list(1000)
+    ps = await db.forn_pagamentos.find({"office_id": ctx["office_id"], "status": {"$in": ["pendente", "falhou"]}}, {"_id": 0}).sort("vencimento", 1).to_list(1000)
+    return {"fornecedores": fs, "pagamentos": [{**p, "em": None} for p in ps]}
+
+
+@api.post("/office/fornecedores")
+async def forn_criar(b: FornecedorIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    f = {"forn_id": f"fn_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], **_forn_limpo(b), "removido_em": None, "criado_em": now_utc()}
+    await db.fornecedores.insert_one(dict(f))
+    f.pop("_id", None)
+    return {k: v for k, v in f.items() if k != "criado_em"}
+
+
+@api.put("/office/fornecedores/{fid}")
+async def forn_editar(fid: str, b: FornecedorIn, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    r = await db.fornecedores.update_one({"office_id": ctx["office_id"], "forn_id": fid, "removido_em": None}, {"$set": _forn_limpo(b)})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+@api.delete("/office/fornecedores/{fid}")
+async def forn_remover(fid: str, ctx=Depends(office_ctx)):
+    _no_apoio(ctx)
+    await db.fornecedores.update_one({"office_id": ctx["office_id"], "forn_id": fid}, {"$set": {"removido_em": now_utc()}})
+    await db.forn_pagamentos.update_many({"office_id": ctx["office_id"], "forn_id": fid, "status": "pendente"}, {"$set": {"status": "cancelado"}})
+    return {"ok": True}
+
+
+class FornPagIn(BaseModel):
+    descricao: str = Field(min_length=2, max_length=160)
+    valor: float = Field(gt=0, le=1_000_000)
+    vencimento: date
+    recorrente: bool = False  # mensal: ao pagar, o próximo mês é criado sozinho
+    forma: str = Field("PIX", pattern=r"^(PIX|BOLETO)$")
+    linha: str = Field("", max_length=60)  # linha digitável quando for boleto
+
+
+async def _forn_pag_criar(oid: str, forn: dict, d: dict, venc: str, por: str) -> dict:
+    p = {"pag_id": f"fp_{uuid.uuid4().hex[:10]}", "office_id": oid, "forn_id": forn["forn_id"], "fornecedor": forn["nome"], "descricao": d["descricao"], "valor": d["valor"],
+         "vencimento": venc, "recorrente": d["recorrente"], "forma": d["forma"], "linha": d.get("linha") or "", "status": "pendente", "por": por, "em": now_utc(), "avisado": False}
+    lid = f"lc_{uuid.uuid4().hex[:12]}"
+    await db.gestao_lanc.insert_one({"lanc_id": lid, "office_id": oid, "eid": "principal", "tipo": "pagar", "descricao": f"{forn['nome']}: {d['descricao']}"[:200], "valor": d["valor"],
+                                     "vencimento": venc, "categoria": "fornecedores", "client_id": None, "pago_em": None, "origem": "fornecedor", "por": por, "criado_em": now_utc(),
+                                     "removido_em": None, "avisos": []})
+    p["lanc_id"] = lid
+    await db.forn_pagamentos.insert_one(dict(p))
+    p.pop("_id", None)
+    return p
+
+
+@api.post("/office/fornecedores/{fid}/pagamentos")
+async def forn_pag_novo(fid: str, b: FornPagIn, ctx=Depends(office_ctx)):
+    """Pagamento eventual ou recorrente (mensal): vira conta a pagar no Financeiro e é pago pela Conta Digital com a confirmação do dono."""
+    _no_apoio(ctx)
+    forn = await db.fornecedores.find_one({"office_id": ctx["office_id"], "forn_id": fid, "removido_em": None}, {"_id": 0})
+    if not forn:
+        raise HTTPException(status_code=404, detail="not_found")
+    if b.forma == "PIX" and not forn.get("pix_chave"):
+        raise HTTPException(status_code=422, detail={"codigo": "FN-01", "texto": "Cadastre a chave Pix do fornecedor ou escolha boleto."})
+    if b.forma == "BOLETO" and len(_so_digitos(b.linha)) < 44:
+        raise HTTPException(status_code=422, detail={"codigo": "FN-02", "texto": "Informe a linha digitável do boleto."})
+    p = await _forn_pag_criar(ctx["office_id"], forn, {**b.model_dump(), "linha": _so_digitos(b.linha)}, b.vencimento.isoformat(), ctx["user_id"])
+    return {k: v for k, v in p.items() if k != "em"}
+
+
+@api.post("/office/fornecedores/pagamentos/{pid}/previa")
+async def forn_pag_previa(pid: str, ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    await _baas_aprovada(ctx)
+    p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid, "status": {"$in": ["pendente", "falhou"]}}, {"_id": 0})
+    if not p:
+        raise HTTPException(status_code=404, detail={"codigo": "FN-03", "texto": "Pagamento não encontrado ou já feito."})
+    forn = await db.fornecedores.find_one({"office_id": ctx["office_id"], "forn_id": p["forn_id"]}, {"_id": 0}) or {}
+    destino = f"{_brl(p['valor'])} para {p['fornecedor']}" + (f" pela chave Pix {forn.get('pix_chave')}" if p["forma"] == "PIX" else " pelo boleto informado")
+    cod = pysecrets.token_urlsafe(16)
+    await db.baas_previas.insert_one({"codigo": cod, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "corpo": {"pag_id": pid}, "destino": destino, "tipo": "FORNECEDOR",
+                                      "expira": now_utc() + timedelta(minutes=5), "usada": False})
+    return {"codigo": cod, "resumo": destino}
+
+
+@api.post("/office/fornecedores/pagamentos/{pid}/pagar")
+async def forn_pag_pagar(pid: str, b: BaasConfirmaIn, ctx=Depends(office_ctx)):
+    _baas_dono(ctx)
+    c = await _baas_aprovada(ctx)
+    pv = await db.baas_previas.find_one_and_update({"codigo": b.codigo, "office_id": ctx["office_id"], "user_id": ctx["user_id"], "tipo": "FORNECEDOR", "corpo.pag_id": pid,
+                                                    "usada": False, "expira": {"$gt": now_utc()}}, {"$set": {"usada": True, "usada_em": now_utc()}})
+    if not pv:
+        raise HTTPException(status_code=410, detail={"codigo": "CD-16", "texto": "A confirmação expirou ou já foi usada. Confirme de novo."})
+    p = await db.forn_pagamentos.find_one_and_update({"office_id": ctx["office_id"], "pag_id": pid, "status": {"$in": ["pendente", "falhou"]}}, {"$set": {"status": "pagando"}}, projection={"_id": 0})
+    if not p:
+        raise HTTPException(status_code=409, detail={"codigo": "FN-03", "texto": "Pagamento já feito."})
+    forn = await db.fornecedores.find_one({"office_id": ctx["office_id"], "forn_id": p["forn_id"]}, {"_id": 0}) or {}
+    k = _baas_key(c)
+    try:
+        if p["forma"] == "PIX":
+            t = await _baas("POST", "/transfers", k, {"value": p["valor"], "operationType": "PIX", "pixAddressKey": forn.get("pix_chave"), "pixAddressKeyType": forn.get("pix_tipo") or "CPF",
+                                                     "description": p["descricao"][:100]})
+        else:
+            t = await _baas("POST", "/bill", k, {"identificationField": p["linha"], "description": p["descricao"][:100]})
+    except HTTPException:
+        await db.forn_pagamentos.update_one({"pag_id": pid}, {"$set": {"status": "falhou"}})
+        raise
+    hoje = datetime.now(TZ).date().isoformat()
+    await db.baas_transacoes.insert_one({"office_id": ctx["office_id"], "tipo": "TRANSFERENCIA", "asaas_id": t.get("id"), "forma": p["forma"], "valor": p["valor"], "status": t.get("status"),
+                                         "descricao": p["descricao"], "contraparte": p["fornecedor"], "por": ctx["user_id"], "em": now_utc()})
+    await db.forn_pagamentos.update_one({"pag_id": pid}, {"$set": {"status": "pago", "pago_em": hoje, "asaas_id": t.get("id")}})
+    await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": p.get("lanc_id"), "pago_em": None}, {"$set": {"pago_em": hoje, "baixa": "conta_digital"}})
+    prox = None
+    if p.get("recorrente"):  # mensal: já deixa o próximo mês pronto
+        v = date.fromisoformat(p["vencimento"])
+        a, m = (v.year + (v.month == 12), v.month % 12 + 1)
+        prox = (await _forn_pag_criar(ctx["office_id"], forn or {"forn_id": p["forn_id"], "nome": p["fornecedor"]}, p, date(a, m, min(v.day, 28)).isoformat(), ctx["user_id"]))["vencimento"]
+    return {"ok": True, "proximo": prox}
+
+
+async def _forn_avisos():
+    """No dia do vencimento, avisa o dono que há pagamento de fornecedor para confirmar."""
+    hoje = datetime.now(TZ).date().isoformat()
+    async for p in db.forn_pagamentos.find({"status": "pendente", "vencimento": {"$lte": hoje}, "avisado": False}, {"_id": 0}).limit(500):
+        await db.forn_pagamentos.update_one({"pag_id": p["pag_id"]}, {"$set": {"avisado": True}})
+        for u in await _baas_donos(p["office_id"]):
+            await _notify(u, "Pagamento de fornecedor para confirmar", f"{p['fornecedor']}: {p['descricao']} de {_brl(p['valor'])}, vence {p['vencimento'][8:10]}/{p['vencimento'][5:7]}.",
+                          "billing", "/fornecedores", "Confirmar pagamento")
+
+
+@app.on_event("startup")
+async def _folha_forn_indices():
+    with suppress(Exception):
+        await db.folha_pagamentos.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("competencia", ASCENDING), ("func_id", ASCENDING)], unique=True)
 
 
 # ---------------------------------------------------------------- Cobrança dos clientes cadastrados (dez/2026)

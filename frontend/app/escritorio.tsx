@@ -453,6 +453,8 @@ export default function Escritorio() {
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
         </>) : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <><Secao t="Plano e uso" /><PainelEspaco key={rk} /></> : null}
+        {tab === "Carteira" ? <Pressable testID="office-gestao-app" onPress={() => router.push("/admin" as any)} accessibilityRole="link" accessibilityLabel="Gestão do app"
+          style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, marginTop: spacing.md }}><Text style={{ fontSize: fontSize.xs, color: colors.muted }}>Gestão do app</Text></Pressable> : null}
       </ScrollView>
       </View>
       {d && !faltaEspaco && !lado ? barra : null}
