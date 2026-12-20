@@ -75,6 +75,8 @@ def conferir(modelo: int, f: dict) -> list:
 def ler_xml(texto: str) -> dict:
     """Lê uma NF-e (XML) e devolve sugestões de destinatário e itens."""
     try:
+        if "<!DOCTYPE" in (texto if isinstance(texto, str) else texto.decode("utf-8", "ignore")).upper() or "<!ENTITY" in str(texto).upper():
+            raise ValueError("xml com DTD")  # NF-e não usa DTD: recusa entidades (proteção contra XML malicioso)
         raiz = ET.fromstring(texto.encode("utf-8") if isinstance(texto, str) else texto)
     except ET.ParseError:
         raise ValueError("xml_invalido")
@@ -92,6 +94,10 @@ def ler_xml(texto: str) -> dict:
                             "logradouro": txt(end, "xLgr"), "numero": txt(end, "nro"), "bairro": txt(end, "xBairro"), "codigo_municipio": txt(end, "cMun"),
                             "municipio": txt(end, "xMun"), "uf": txt(end, "UF"), "cep": txt(end, "CEP")} if dest is not None else {},
            "natureza": txt(acha(inf, "ide"), "natOp"), "itens": []}
+    emit, ide, tot, dup = acha(inf, "emit"), acha(inf, "ide"), acha(inf, "ICMSTot"), acha(inf, "dup")
+    sug["nota"] = {"chave": (inf.get("Id") or "").replace("NFe", ""), "numero": txt(ide, "nNF"), "emissao": (txt(ide, "dhEmi") or txt(ide, "dEmi"))[:10],
+                   "emitente": {"nome": txt(emit, "xNome"), "documento": txt(emit, "CNPJ") or txt(emit, "CPF")},
+                   "total": float(txt(tot, "vNF") or 0), "vencimento": txt(dup, "dVenc") if dup is not None else ""}
     for det in (x for x in inf.iter() if x.tag.split("}")[-1] == "det"):
         p = acha(det, "prod")
         sug["itens"].append({"codigo": txt(p, "cProd"), "descricao": txt(p, "xProd"), "ncm": txt(p, "NCM"), "cfop": txt(p, "CFOP"), "unidade": txt(p, "uCom") or "UN",

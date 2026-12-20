@@ -11,6 +11,7 @@ import { NfseCard } from "./NfseCard";
 import { RelatorioCaixa } from "./RelatorioCaixa";
 import { Conciliacao } from "./Conciliacao";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
+import { MovsItem, NotaXmlEntrada } from "./NotaXmlEntrada";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
 const iso = (br: string) => { const m = br.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -84,6 +85,7 @@ function NotasRecebidas() {
   const salvar = async () => { try { await api("/office/gestao/notas-recebidas", { method: "POST", body: JSON.stringify({ fornecedor: f.fornecedor, numero: f.numero, valor: num(f.valor), emissao: iso(f.emissao), vencimento: iso(f.venc) }) }); setF({ fornecedor: "", numero: "", valor: "", emissao: hojeBr(), venc: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
   return (
     <View style={{ gap: spacing.md }} testID="gest-nr">
+      <NotaXmlEntrada onMudou={load} />
       <View style={cs.card}>
         <Text style={cs.label}>Lançar nota de fornecedor</Text>
         <In testID="gest-nr-forn" value={f.fornecedor} onChangeText={(t: string) => setF({ ...f, fornecedor: t })} placeholder="Fornecedor" />
@@ -125,6 +127,7 @@ function Estoque({ venda }: { venda?: boolean }) {
         <In testID="gest-est-nome" value={f.nome} onChangeText={(t: string) => setF({ ...f, nome: t })} placeholder="Produto" />
         <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-est-un" value={f.unidade} onChangeText={(t: string) => setF({ ...f, unidade: t })} placeholder="Unidade" /></View><View style={{ flex: 1 }}><In testID="gest-est-min" value={f.minimo} onChangeText={(t: string) => setF({ ...f, minimo: t })} placeholder="Estoque mínimo" keyboardType="decimal-pad" /></View></View>
         <In testID="gest-est-preco" value={f.preco} onChangeText={(t: string) => setF({ ...f, preco: t })} placeholder="Preço de venda (opcional)" keyboardType="decimal-pad" />
+        <Text style={cs.p}>Entradas e saídas por nota fiscal acontecem sozinhas: a NF do fornecedor (XML em “Notas lançadas”) dá entrada, e a NF-e/NFC-e emitida com “Produtos do estoque” dá baixa (cancelada, volta ao estoque).</Text>
         <BotaoAcao testID="gest-est-criar" disabled={f.nome.length < 2} onPress={criar} icon="plus-circle-outline" title="Adicionar item" />
       </View>
       {err ? <Text style={cs.err}>{err}</Text> : null}
@@ -137,6 +140,7 @@ function Estoque({ venda }: { venda?: boolean }) {
             <Pressable testID="gest-est-saida" onPress={() => mov(i.item_id, "saida")} style={cs.chip}><Text style={cs.chipT}>− Saída</Text></Pressable>
             {i.preco ? <Pressable testID="gest-est-venda" onPress={() => mov(i.item_id, "saida", true)} style={[cs.chip, cs.chipOn]}><Text style={[cs.chipT, cs.chipTOn]}>Vender (lança a receber)</Text></Pressable> : null}
           </View>
+          <MovsItem iid={i.item_id} />
         </View>
       ))}
     </View>

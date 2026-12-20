@@ -25146,6 +25146,16 @@ async def acbr_executar(b: AcbrExecIn, ctx=Depends(office_ctx)):
     for x in novos:  # documentos criados passam a ser do espaço (consultas, PDF, cancelamento e eventos)
         await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(x["id"])}, {"$setOnInsert": {"op": b.op, "tipo": tipo, "por": ctx["user_id"], "em": now_utc(),
                                                                                                       **({"client_id": b.client_id} if emissao and b.client_id else {})}}, upsert=True)
+    if b.op in ("post:/nfe/{id}/cancelamento", "post:/nfce/{id}/cancelamento") and b.params.get("id"):
+        await _est_estorno_nfe(ctx, str(b.params["id"]))
+    for x in novos:  # consulta mostrou a nota rejeitada ou denegada: o estoque baixado volta; autorizada sem baixa ainda: baixa agora
+        st_ = str(x.get("status") or "").lower()
+        if any(t_ in st_ for t_ in ("rejeit", "deneg")):
+            await _est_estorno_nfe(ctx, str(x["id"]))
+        elif st_ in ("autorizado", "concluido"):
+            dd_ = await db.acbr_docs.find_one({"office_id": ctx["office_id"], "id": str(x["id"]), "form": {"$exists": True}, "estoque_baixado": {"$ne": True}}, {"_id": 0})
+            if dd_:
+                await _est_saida_nfe(ctx, str(x["id"]), int(dd_.get("modelo") or 55), dd_.get("numero"), (dd_.get("form") or {}).get("itens") or [])
     # autorizado: PDF e XML vão sozinhos para a pasta do cliente da nota
     for x in novos:
         if str(x.get("status") or "").lower() in ("autorizado", "concluido"):
@@ -25189,9 +25199,13 @@ async def nfe_guiada(b: NfeGuiadaIn, ctx=Depends(office_ctx)):
     corpo = _nfeg.montar(b.modelo, ee, int(ee.get(f"prox_{b.modelo}") or 1), datetime.now(TZ).isoformat(timespec="seconds"), b.form, _nf.producao())
     out = await acbr_executar(AcbrExecIn(op="post:/nfe" if b.modelo == 55 else "post:/nfce", cnpj=e["cnpj"], corpo=corpo, confirmar=True, client_id=b.client_id), ctx)
     rid = (out.get("resposta") or {}).get("id") if isinstance(out.get("resposta"), dict) else None
+    baixados = 0
     if rid:
-        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(rid)}, {"$set": {"form": b.form, "modelo": b.modelo}})
-    return {**out, "total": total}
+        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(rid)}, {"$set": {"form": b.form, "modelo": b.modelo, "numero": corpo["infNFe"]["ide"]["nNF"]}})
+        st = str((out.get("resposta") or {}).get("status") or "").lower()
+        if not any(x in st for x in ("rejeit", "deneg", "erro")):  # nota aceita ou em processamento: o produto saiu do estoque
+            baixados = await _est_saida_nfe(ctx, str(rid), b.modelo, corpo["infNFe"]["ide"]["nNF"], b.form.get("itens") or [])
+    return {**out, "total": total, "estoque_baixados": baixados}
 
 
 @api.get("/office/acbr/autopreencher")
@@ -25643,6 +25657,133 @@ async def gest_mov(iid: str, b: MovIn, ctx=Depends(office_ctx)):
             await _notify(ctx["office"]["owner_user_id"], "Estoque no mínimo", f"{i['nome']}: restam {i['saldo']:g} {i.get('unidade') or 'un'}. Hora de repor.", "alerta", url="/escritorio")
     return {"saldo": i["saldo"], "baixo": baixo, "lanc_id": lanc}
 
+
+
+def _est_norm(t: str) -> str:
+    return " ".join(re.sub(r"[^\w ]", " ", (t or "").lower()).split())
+
+
+async def _est_casar(oid: str, itens: list, forn: str = "") -> list:
+    """Para cada item da nota, acha o produto do estoque: código do produto (item_id), código do fornecedor já usado antes ou o mesmo nome."""
+    est = await db.gestao_estoque.find({"office_id": oid, "removido_em": None}, {"_id": 0, "item_id": 1, "nome": 1, "forn_cods": 1}).to_list(2000)
+    por_id = {e["item_id"]: e for e in est}
+    por_nome = {_est_norm(e["nome"]): e for e in est}
+    por_forn = {c: e for e in est for c in (e.get("forn_cods") or [])}
+    out = []
+    for i in itens:
+        e = por_id.get(i.get("codigo") or "") or (por_forn.get(f"{forn}:{i.get('codigo')}") if forn and i.get("codigo") else None) or por_nome.get(_est_norm(i.get("descricao") or ""))
+        out.append(e["item_id"] if e else None)
+    return out
+
+
+async def _est_mov_nf(ctx: dict, iid: str, tipo: str, qtd: float, nf: dict, custo: Optional[float] = None) -> Optional[dict]:
+    """Movimento do estoque vindo de uma nota fiscal (entrada pela nota do fornecedor, saída pela nota emitida). A nota já existe: a saída pode deixar o saldo negativo."""
+    d = qtd if tipo == "entrada" else -qtd
+    i = await db.gestao_estoque.find_one_and_update({"office_id": ctx["office_id"], "item_id": iid, "removido_em": None},
+                                                    {"$inc": {"saldo": d}, **({"$set": {"custo": round(custo, 4)}} if custo else {})}, return_document=ReturnDocument.AFTER)
+    if not i:
+        return None
+    await db.gestao_mov.insert_one({"office_id": ctx["office_id"], "item_id": iid, "tipo": tipo, "qtd": qtd, "obs": nf.get("obs") or "", "venda": False, "nf": nf,
+                                    "por": ctx.get("user_id"), "em": now_utc()})
+    if tipo == "saida" and i.get("minimo", 0) > 0 and i["saldo"] <= i["minimo"] < i["saldo"] + qtd and ctx.get("office", {}).get("owner_user_id"):
+        with suppress(Exception):
+            await _notify(ctx["office"]["owner_user_id"], "Estoque no mínimo", f"{i['nome']}: restam {i['saldo']:g} {i.get('unidade') or 'un'}. Hora de repor.", "alerta", url="/escritorio")
+    return i
+
+
+async def _est_saida_nfe(ctx: dict, doc_id: str, modelo: int, numero, itens: list) -> int:
+    """Nota emitida (NF-e/NFC-e): baixa do estoque os produtos da nota, uma vez só por nota."""
+    if ((ctx.get("office") or {}).get("kind") or "") != "empresa":
+        return 0
+    r = await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(doc_id), "estoque_baixado": {"$ne": True}}, {"$set": {"estoque_baixado": True}})
+    if not r.modified_count:
+        return 0
+    n, baixas = 0, []
+    for i, iid in zip(itens, await _est_casar(ctx["office_id"], itens)):
+        q = float(i.get("quantidade") or 0)
+        if iid and q > 0 and await _est_mov_nf(ctx, iid, "saida", q, {"tipo": "NF-e" if modelo == 55 else "NFC-e", "numero": str(numero or ""), "doc_id": str(doc_id)}):
+            baixas.append({"item_id": iid, "qtd": q}); n += 1
+    await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(doc_id)}, {"$set": {"estoque_baixas": baixas}})
+    return n
+
+
+async def _est_estorno_nfe(ctx: dict, doc_id: str):
+    """Nota emitida cancelada: devolve ao estoque o que ela tinha baixado, uma vez só."""
+    d = await db.acbr_docs.find_one_and_update({"office_id": ctx["office_id"], "id": str(doc_id), "estoque_baixado": True, "estoque_estornado": {"$ne": True}},
+                                               {"$set": {"estoque_estornado": True}}, projection={"_id": 0})
+    for b in (d or {}).get("estoque_baixas") or []:
+        await _est_mov_nf(ctx, b["item_id"], "entrada", b["qtd"], {"tipo": "Cancelamento", "numero": str((d or {}).get("numero") or ""), "doc_id": str(doc_id)})
+
+
+class NotaXmlIn(BaseModel):
+    xml: str = Field(min_length=20, max_length=2_000_000)
+    confirmar: bool = False
+    vinculos: Dict[str, str] = Field(default_factory=dict)  # índice do item -> item_id do estoque, "novo" ou "ignorar"
+    vencimento: Optional[date] = None
+
+
+@api.post("/office/gestao/notas-recebidas/xml")
+async def gest_nota_rec_xml(b: NotaXmlIn, ctx=Depends(office_ctx)):
+    """Nota do fornecedor pelo XML: confere os itens com o estoque (prévia) e, ao confirmar, lança a conta a pagar e dá entrada no estoque."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    try:
+        x = _nfeg.ler_xml(b.xml)
+    except ValueError:
+        raise HTTPException(status_code=422, detail={"codigo": "GE-04", "texto": "Não consegui ler esse XML. Envie o arquivo .xml da NF-e do fornecedor."})
+    nota, itens = x["nota"], x["itens"]
+    forn_doc = _so_digitos(nota["emitente"]["documento"])
+    forn_nome = nota["emitente"]["nome"] or "Fornecedor"
+    if not nota["numero"] or not itens:
+        raise HTTPException(status_code=422, detail={"codigo": "GE-05", "texto": "O XML não tem número ou itens da nota."})
+    dup = await db.gestao_notas_rec.find_one({"office_id": ctx["office_id"], "removido_em": None, "$or": [{"chave": nota["chave"]} if nota["chave"] else {"_x": 1},
+                                             {"fornecedor": forn_nome, "numero": nota["numero"]}]}, {"_id": 1})
+    if dup:
+        raise HTTPException(status_code=409, detail={"codigo": "GE-02", "texto": "Esta nota deste fornecedor já foi lançada."})
+    sug = await _est_casar(ctx["office_id"], itens, forn_doc)
+    if not b.confirmar:
+        nomes = {e["item_id"]: e["nome"] async for e in db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": [s_ for s_ in sug if s_]}}, {"_id": 0, "item_id": 1, "nome": 1})}
+        return {"nota": nota, "itens": [{**i, "sugestao": s_ or "novo", "sugestao_nome": nomes.get(s_ or "", "")} for i, s_ in zip(itens, sug)]}
+    def _dt(v):
+        with suppress(ValueError, TypeError):
+            return date.fromisoformat((v or "")[:10])
+        return None
+    emissao = _dt(nota.get("emissao")) or datetime.now(TZ).date()
+    venc = b.vencimento or _dt(nota.get("vencimento")) or emissao + timedelta(days=30)
+    total = nota["total"] or round(sum(i["quantidade"] * i["valor_unitario"] for i in itens), 2)
+    if not total > 0:
+        raise HTTPException(status_code=422, detail={"codigo": "GE-06", "texto": "A nota está sem valor."})
+    try:  # trava da nota: dois toques ao mesmo tempo não lançam em dobro
+        await db.gestao_nf_trava.insert_one({"_id": f"{ctx['office_id']}:{nota['chave'] or forn_doc + ':' + forn_nome + ':' + nota['numero']}", "em": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail={"codigo": "GE-02", "texto": "Esta nota deste fornecedor já foi lançada."})
+    nr_id = f"nr_{uuid.uuid4().hex[:10]}"
+    entradas = []
+    for n_, (i, s_) in enumerate(zip(itens, sug)):
+        v = b.vinculos.get(str(n_)) or s_ or "novo"
+        if v == "ignorar" or i["quantidade"] <= 0:
+            continue
+        if v == "novo":
+            v = f"it_{uuid.uuid4().hex[:10]}"
+            await db.gestao_estoque.insert_one({"item_id": v, "office_id": ctx["office_id"], "nome": (i["descricao"] or "Produto")[:120], "unidade": (i["unidade"] or "un").lower()[:10],
+                                                "minimo": 0.0, "custo": i["valor_unitario"], "preco": 0.0, "ncm": i.get("ncm") or "", "saldo": 0.0, "criado_em": now_utc(), "removido_em": None})
+        if forn_doc and i.get("codigo"):  # próxima nota deste fornecedor já casa sozinha
+            await db.gestao_estoque.update_one({"office_id": ctx["office_id"], "item_id": v}, {"$addToSet": {"forn_cods": f"{forn_doc}:{i['codigo']}"}})
+        if await _est_mov_nf(ctx, v, "entrada", i["quantidade"], {"tipo": "NF de entrada", "numero": nota["numero"], "nr_id": nr_id, "fornecedor": nota["emitente"]["nome"]}, i["valor_unitario"]):
+            entradas.append({"item_id": v, "qtd": i["quantidade"]})
+    lid = await _gest_lanc(ctx, LancIn(tipo="pagar", descricao=f"NF {nota['numero']} — {forn_nome}", valor=total, vencimento=venc, categoria="fornecedores"), "nota_recebida")
+    await db.gestao_notas_rec.insert_one({"nr_id": nr_id, "office_id": ctx["office_id"], "fornecedor": forn_nome, "fornecedor_doc": forn_doc,
+                                          "numero": nota["numero"], "chave": nota["chave"], "valor": total, "descricao": f"{len(itens)} item(ns) pelo XML",
+                                          "emissao": emissao.isoformat(), "vencimento": venc.isoformat(), "lanc_id": lid, "estoque": entradas, "criado_em": now_utc(), "removido_em": None})
+    return {"ok": True, "lanc_id": lid, "nr_id": nr_id, "entradas": len(entradas)}
+
+
+@api.get("/office/gestao/estoque/{iid}/movs")
+async def gest_movs(iid: str, ctx=Depends(office_ctx)):
+    """Histórico do produto: entradas e saídas, com a nota fiscal de cada uma."""
+    _so_empresa(ctx)
+    movs = await db.gestao_mov.find({"office_id": ctx["office_id"], "item_id": iid}, {"_id": 0, "office_id": 0}).sort("em", -1).to_list(100)
+    return {"movs": [{**m, "em": _aware(m["em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")} for m in movs]}
 
 class AtivIn(BaseModel):
     atividade: str = Field(pattern=r"^(servico|comercio|ambos)$")
