@@ -1,0 +1,50 @@
+{
+  "summary": "Iter418 (Etapa 3: offline PDV/OS, OS with parts going to the PDV, monthly report, PLR receipt). Backend: sim_etapa2.py and sim_pdv.py pass. New tests/test_iter418_os_pdv_plr.py: 8 of 10 pass. The 2 failures are real bugs: (1) when several PDV sales for the same OS (each with a different client_uuid) arrive at the same moment, the OS is charged 2-4 times; (2) an OS already paid at the register (faturada) can still be cancelled (200). Frontend (390x844): importing an OS into the PDV works (parts plus the service line, total R$105, OS leaves the list, status faturada). An offline PDV sale shows 'Venda guardada sem internet' and the banner shows '1 registro(s) na fila'. After going back online it was synced EXACTLY ONCE, but only after tapping sync-agora; it did NOT sync on its own on web. An OS created offline shows the 'Sem internet...' message and synced once, but only after a page reload. The new OS form works: parts search, add, minus, os-total, and '1.500' is read as 1500. The Relatório tab works: os-mes 12/2026 and back to 11/2026, faturado per employee R$105 and faturado_total. PLR: plr-recibo opens a 4-page PDF (one per employee, with a signature line) and plr-enviar shows the FC-01 message. Found: PDV number parsing bug, offline queue never flushing on the employee portal, and missing auto-sync on web.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/pdv/vendas (os_id)", "issue": "Race condition: the OS is never locked atomically. pdv_vender only checks find_one(status=realizada) and the update to faturada after saving does not check whether it actually changed anything (update_one result ignored). 4 sales sent at the same time with different client_uuid and the same os_id gave status [200,200,200,200]: 4 sales were saved, so the OS was charged 4 times and its stock taken out 4 times. Reproduced 3 of 3 runs (2x, 4x, 3x). Fix: before _pdv_gravar, claim the OS with find_one_and_update({os_id, status:'realizada'}, {$set:{status:'faturando'}}). If nothing comes back, return 409 OS-08. If the sale fails, roll back to realizada. This also closes the gap between PATCH liberar and the PDV.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PATCH /api/office/os/{id} acao=cancelar", "issue": "An OS with status 'faturada' (already paid at the register) can be cancelled and returns 200. The guard only blocks liberada/liberando. Add 'faturada' to the OS-05 check. Cancelling also removes the OS from the monthly ranking, so the employee's faturado number changes."},
+      {"endpoint": "POST /api/office/os", "issue": "The client_uuid duplicate check is a find_one followed by insert, with no unique index on (office_id, client_uuid). Two syncs at the same moment (two tabs or devices) could create the same OS twice."},
+      {"endpoint": "GET /api/office/os/relatorio", "issue": "For an OS charged at the PDV, faturado uses valor_cobrado = the whole sale total. Extra products added to that sale, and the discount, are therefore counted toward the employee's faturado."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/pdv.tsx line 16 local num() and src/components/pdv/CaixaPainel.tsx", "issue": "These still use Number(t.replace(/\\./g,'').replace(',','.')) instead of parseNum. Typing payment '20.00' gives 'Troco R$ 1.987,50'. Discount '2.5' becomes R$25, which is capped at the total, so the sale total becomes R$ 0,00. This can produce wrong change and wrong sales. Replace with parseNum from src/utils/numero.ts.", "testID": "pdv-pag-0-valor / pdv-desconto", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Employee portal offline 'ok da OS' (ServicosFuncionario.tsx)", "issue": "The ok is queued with enfileirar, but nothing ever calls sincronizar on the portal. useFila/SyncStatusBanner only runs on /pdv and /os, which employees cannot open. The employee's queued ok stays on the phone forever. Fix: mount SyncStatusBanner or useFila in portal-funcionario, or better, start the sync globally in the root _layout.", "affected_testIDs": ["portal-os-ok-*", "portal-os-msg"]},
+      {"flow": "Auto-sync when the connection comes back (web)", "issue": "NetInfo 12 on Chromium only listens to navigator.connection 'change' events, not window online/offline. With context.set_offline(True) the banner stayed '● Online' (it never showed 'Sem internet'). After going back online the queue was not sent after 15s; it only went out after tapping sync-agora or reloading the page. Fix: also listen to window 'online' events on web, retry every ~30s while the queue is not empty, and sync when the app returns to the foreground (AppState).", "affected_testIDs": ["sync-banner", "sync-agora"]},
+      {"flow": "After a sync the screen keeps old data", "issue": "After the offline OS synced, the /os list and Relatório were not reloaded: OS nº5 was missing until the filter or month changed. On PDV, an OS sold offline stays in pdv-os-prontas and can be imported again; the second sale later fails with OS-08 in the banner. Fix: call load/carregar after sincronizar succeeds (ouvintes callback), and hide the OS locally after an offline sale.", "affected_testIDs": ["os-*", "pdv-os-prontas"]}
+    ],
+    "design_issues": [
+      {"screen": "/os Relatório", "issues": ["Month buttons os-mes-ant/os-mes-prox are 30.7x44px: width is below the 44pt minimum. Add minWidth: 44."]},
+      {"screen": "/pdv and /os", "issues": ["Some buttons have no testID: 'Tirar a OS do caixa' (pdv-os-sel) and 'Cancelar' in os-form."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter418_os_pdv_plr.py", "/app/backend/tests/ui_setup_iter418.py", "/app/test_reports/pytest/pytest_iter418.xml"],
+  "action_items": [
+    "HIGH: claim the OS atomically in pdv_vender (status realizada->faturando via find_one_and_update), return 409 OS-08 if the claim fails, and roll back on error.",
+    "HIGH: in app/pdv.tsx and CaixaPainel.tsx replace the local num() with parseNum ('20.00' currently becomes 2000).",
+    "HIGH: start the offline-queue sync globally (root _layout) so the employee portal's queued 'ok' gets sent.",
+    "Auto-sync: add a window 'online' listener on web, a retry interval while the queue is not empty, and AppState foreground sync.",
+    "Reload screen data after the queue syncs; hide an OS that was sold offline from pdv-os-prontas.",
+    "Block cancelar for status 'faturada' (OS-05).",
+    "Optional: add a unique index on servico_os (office_id, client_uuid) with a partial filter; add minWidth 44 to the month buttons."
+  ],
+  "critical_code_review_comments": [
+    "filaOffline.sincronizar marks any non-network error as permanent, including HTTP 502/504 from the ingress or 409 PD-11 (a sale already being saved), so those are never retried. Treat 5xx and PD-11 as 'retry later'.",
+    "The PLR receipt opens with the JWT in the ?token= query string; the token can end up in browser history and proxy logs. This is an existing pattern; a short-lived signed link would be safer.",
+    "server.py is 37k lines (much more than 700); keep extracting modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter418_os_pdv_plr.py (new)", "/app/backend/tests/ui_setup_iter418.py (new)"],
+  "success_rate": {"backend": "80% (8/10 new tests; sim_etapa2 + sim_pdv pass)", "frontend": "~75% (OS import, offline enqueue, single sync, OS form, report, PLR work; auto-sync on web, portal sync and PDV number parsing fail)"},
+  "seed_data_creation": "ui_setup_iter415 + 417 + 418 setup, then all cleaned (clean418, clean417, clean415). The pytest fixture creates and removes its own TEST_i418 office.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter415.py setup && python tests/ui_setup_iter417.py setup && python tests/ui_setup_iter418.py setup (opens the PDV register, stock +10, OS o3 realizada with 2 parts). Web: localStorage inss_facil_token = JSON.stringify(token from /tmp/iter415.json toks.empresa.token). On web, context.set_offline does not change NetInfo; to flush the queue, tap sync-agora or reload. The queue is in localStorage 'fila_offline_v1'. Clean in order 418, 417, 415. Backend: pytest -n 0 tests/test_iter418_os_pdv_plr.py.",
+  "rca_of_issue": "Charging an OS twice: pdv_vender reads the OS status without locking it, and the final update_one(status=realizada) result is ignored, so sales running at the same time all go through. Web auto-sync: NetInfo web (12.0.1, nativeModule.web.js:182) only listens to connection.change when navigator.connection exists, so window online/offline events never reach useFila."
+}

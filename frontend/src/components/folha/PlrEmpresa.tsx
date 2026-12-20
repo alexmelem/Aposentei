@@ -6,6 +6,8 @@ import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
 import { ps } from "./estiloPonto";
 import { parseNum } from "@/src/utils/numero";
+import { Linking } from "react-native";
+import { API_URL, getToken } from "@/src/utils/api";
 
 const num = (t: string) => parseNum(t);
 const MODOS: [string, string][] = [["percentual", "% do lucro"], ["total", "Valor total"], ["igual", "Valor igual"], ["individual", "Valor por pessoa"]];
@@ -75,7 +77,19 @@ export function PlrEmpresa({ eid }: { eid: string }) {
         </View>
       ) : null}
       {msg ? <Text style={msg.ok ? ps.ok : ps.err} testID="plr-msg">{msg.t}</Text> : null}
-      {hist?.pagamentos?.map((p: any) => <Text key={p.data} style={ps.p} testID="plr-hist">{p.data.split("-").reverse().join("/")}: {money(p.valor)} para {p.linhas.length} funcionário(s) · IR {money(p.ir)}</Text>)}
+      {hist?.pagamentos?.map((p: any) => (
+        <View key={p.data} style={{ gap: 4 }} testID="plr-hist">
+          <Text style={ps.p}>{p.data.split("-").reverse().join("/")}: {money(p.valor)} para {p.linhas.length} funcionário(s) · IR {money(p.ir)}</Text>
+          <View style={ps.row}>
+            <Pressable testID={`plr-recibo-${p.data}`} onPress={async () => Linking.openURL(`${API_URL}/api/folha/empresas/${eid}/plr/${p.data}/recibo?token=${encodeURIComponent((await getToken()) || "")}`)} style={ps.chip}><Text style={ps.chipT}>Recibos em PDF</Text></Pressable>
+            <Pressable testID={`plr-enviar-${p.data}`} disabled={busy} onPress={async () => {
+              setBusy(true); setMsg(null);
+              try { const r = await api<any>(`/folha/empresas/${eid}/plr/${p.data}/enviar`, { method: "POST" }); setMsg({ ok: !r.falhou.length, t: `${r.enviados} recibo(s) enviado(s) pelo WhatsApp.${r.sem_telefone.length ? ` Sem WhatsApp no cadastro: ${r.sem_telefone.join(", ")}.` : ""}${r.falhou.length ? ` Não saiu para: ${r.falhou.join(", ")}.` : ""}` }); }
+              catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(false); }
+            }} style={ps.chip}><Text style={ps.chipT}>Enviar pelo WhatsApp</Text></Pressable>
+          </View>
+        </View>
+      ))}
     </View>
   );
 }

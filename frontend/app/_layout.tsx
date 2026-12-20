@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActivityIndicator, Alert, LogBox, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
+import { iniciarSyncGlobal } from "@/src/utils/filaOffline";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useEffect, useState } from "react";
 import * as Notifications from "expo-notifications";
@@ -59,6 +60,7 @@ function Gate() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const { width } = useWindowDimensions();
+  useEffect(() => iniciarSyncGlobal(), []);  // fila sem internet: envia sozinha quando a conexão volta (PDV, OS e ok do funcionário)
   useEffect(() => { if (pathname) track("screen_view", { screen_name: pathname.replace(/\/[a-z]{2,6}_[a-z0-9]{6,}/gi, "/:id").replace(/\/[0-9a-f-]{12,}/gi, "/:id") }); }, [pathname]);
 
   useEffect(() => {

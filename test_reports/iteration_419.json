@@ -1,0 +1,42 @@
+{
+  "summary": "Retest of Stage 3 after the iter418 fixes. Backend: 16/16 tests pass (new file test_iter419_retest_os_pdv.py has 6 tests; the iter418 suite has 10). One of the new tests sends 8 PDV sales for the same OS at the same time: exactly 1 returns 200, the other 7 return 409 OS-08, stock goes out once and the OS ends 'faturada'. It passed 3 runs in a row. Frontend (390x844): every listed retest item passes. In the PDV, '20.00' and '2.5' are read correctly (total 22,50, change 7,50; with 20.00 it says 2,50 is missing), and sangria is enabled with '20.00'. The queue now syncs from the root layout: an employee's 'ok' given offline was sent about 5 s after going online, without opening /pdv or /os. The web banner shows 'Sem internet' when offline. When an OS is sold offline it disappears from pdv-os-prontas right away; after the queue is sent, the PDV reloads (OS faturada, 2 sales, stock 10->8->6). An OS created offline appears in /os after sync. The month buttons are 48x44. pdv-os-tirar and os-form-cancelar exist and work. The queue keeps the item on 500/502 and on PD-11. NEW HIGH bug: app/os.tsx crashes ('Algo deu errado') when any OS has the new status 'faturando'. No deprecated Expo packages were found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/pdv/vendas", "issue": "If the sale fails after it claims the OS (realizada->faturando), only the OS status and the lock are rolled back. Stock movements and financial entries already written by _pdv_gravar stay, so a retry can take the stock out twice. If the process dies between the claim and the rollback, the OS stays in 'faturando' for good. Nothing can then act on it: cancelar returns OS-05, PDV returns OS-08, liberar returns OS-02."},
+      {"endpoint": "GET /api/portal-funcionario/{fid}/os", "issue": "The status filter is ['aberta','realizada','liberada'], so an OS paid at the PDV ('faturada') disappears from the employee's list of finished services. Add 'faturada'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/os.tsx ST map (lines 15-16, used at 72 and 124)", "issue": "ST has no 'faturando' key, so ST[o.status][0] throws a TypeError and the whole OS screen shows the error boundary. Reproduced by setting a TEST OS to 'faturando' and opening /os. This happens during a PDV sale, or permanently if a sale crashes mid-way. Fix: add faturando: ['Cobrando no caixa...', colors.muted] and fall back with (ST[o.status] || [o.status, colors.muted]).", "testID": "os-status-{os_id}", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Offline queue error classification", "issue": "Only errors whose message is 'HTTP 5xx' count as temporary. A 5xx that carries a JSON detail string (e.g. 503 {detail:'Servidor ocupado'}) gets the backend's text as the message and is marked as a permanent error. Verified with route interception. A 401 (expired token or logged out) is also marked permanent instead of retried. api() should expose res.status, e.g. err.status, and filaOffline should use it.", "affected_testIDs": ["sync-banner", "sync-descartar-{id}"]},
+      {"flow": "Offline queue scope", "issue": "Queued items do not record which user or office they belong to. If another user or office logs in on the same device, the queued sale or OS is posted with the new token and X-Office-Id, i.e. to the wrong office. Store office_id and user_id in each item and only send items that match the current session.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "/pdv and /os after sync", "issues": ["After the queue is sent, the 'Venda guardada sem internet ... vai para o servidor sozinha' card (pdv-venda-ok) and the os-msg 'Sem internet: a OS foi guardada' stay on screen and are now outdated.", "The 'Não entrou' banner shows raw JSON ({\"codigo\":\"PD-12\",\"texto\":...}). Format it with msgErro.", "The employee portal Serviços tab has no SyncStatusBanner, so the employee cannot see that an 'ok' is still waiting to be sent."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter419_retest_os_pdv.py", "/app/backend/tests/test_iter418_os_pdv_plr.py", "/app/test_reports/pytest/pytest_iter419.xml"],
+  "action_items": [
+    "HIGH: app/os.tsx: add the 'faturando' status to ST and a safe fallback for unknown statuses (the screen currently crashes).",
+    "MEDIUM: pdv_vender: on a failure after the claim, also undo or compensate the stock and lancamento writes, or make _pdv_gravar idempotent per venda. Add a way to recover an OS stuck in 'faturando' (e.g. release it if older than N minutes).",
+    "MEDIUM: filaOffline: decide what is temporary from the HTTP status (5xx and 401 are temporary), not from the message text. Tag each queue item with office_id and user_id.",
+    "LOW: portal_os: include 'faturada'. Clear the outdated offline messages after onSincronizou. Format queue errors with msgErro. Show the sync status in the employee Serviços tab."
+  ],
+  "critical_code_review_comments": [
+    "semRede() treats any error message containing 'internet', 'fetch' or 'timeout' as a network failure. A backend message containing those words would make the client queue instead of showing the error.",
+    "iniciarSyncGlobal runs sincronizar twice at start (the immediate call plus the first NetInfo event). This is harmless because of the 'enviando' guard but sends a duplicate request.",
+    "server.py is 37k lines, well over the size limit. It should be split into modules."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter419_retest_os_pdv.py (new)"],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "100% of the listed retest items. One new HIGH bug found (os.tsx crashes on status 'faturando')."},
+  "seed_data_creation": "Used ui_setup_iter415/417/418 setup, then ran clean 418->417->415 (verified that 0 docs remain). The pytest fixture creates a TEST_i419 office and removes it at teardown. The 'faturando' status was set temporarily on a TEST OS and restored.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter415.py setup && python tests/ui_setup_iter417.py setup && python tests/ui_setup_iter418.py setup. Tokens are in /tmp/iter415.json (toks.empresa.token, func.token); on web set localStorage inss_facil_token = JSON.stringify(token). The func user must accept the private-ack modal (private-ack-check, private-ack-terms, private-ack-confirm). context.set_offline(True/False) fires the web 'online' and 'offline' events and the queue auto-flushes. Use page.route on /api/office/pdv/vendas to simulate 5xx. Clean in order 418, 417, 415. Backend: pytest -n 0 tests/test_iter419_retest_os_pdv.py tests/test_iter418_os_pdv_plr.py.",
+  "rca_of_issue": "The OS screen crash comes from the iter418 fix: pdv_vender now sets the temporary status 'faturando', but the status-label map in app/os.tsx was not updated, and ST[o.status][0] is read without a fallback. To reproduce, put an OS in 'faturando' (DB, or open /os during a slow PDV sale) and open /os: the TypeError 'reading 1' triggers the error boundary."
+}

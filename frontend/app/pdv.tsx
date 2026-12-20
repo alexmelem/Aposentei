@@ -11,8 +11,11 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
+import { enfileirar, onSincronizou, semRede, SyncStatusBanner } from "@/src/utils/filaOffline";
+import { parseNum } from "@/src/utils/numero";
+import { useEffect } from "react";
 
-const num = (t: string) => Number(String(t).replace(/\./g, "").replace(",", ".")) || 0;
+const num = (t: string) => parseNum(t);
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const FORMAS: [string, string][] = [["dinheiro", "Dinheiro"], ["pix", "Pix"], ["credito", "Crédito"], ["debito", "Débito"], ["crediario", "Crediário"]];
 type Linha = { item_id: string; nome: string; preco: number; qtd: number; unidade: string };
@@ -33,13 +36,18 @@ export default function Pdv() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [fim, setFim] = useState<any>(null);
+  const [osProntas, setOsProntas] = useState<any[]>([]);
+  const [osSel, setOsSel] = useState<any>(null);  // OS concluída trazida para o caixa: serviço + peças
   const pend = useRef<string>(uid());  // código da venda em andamento: reenviar não duplica
   const carregar = useCallback(() => {
-    api<any>("/office/pdv/caixa").then((r) => setCaixa(r.caixa)).catch((e) => { setCaixa(null); setMsg({ ok: false, t: msgErro(e) }); });
+    api<any>("/office/pdv/caixa").then((r) => { setCaixa(r.caixa); AsyncStorage.setItem("pdv_caixa", JSON.stringify(r.caixa)).catch(() => {}); })
+      .catch((e) => (semRede(e) ? AsyncStorage.getItem("pdv_caixa").then((v) => setCaixa(v ? JSON.parse(v) : null)) : (setCaixa(null), setMsg({ ok: false, t: msgErro(e) }))));  // sem internet: segue com o caixa guardado
+    api<any>("/office/os?status=realizada").then((r) => setOsProntas(r.os || [])).catch(() => {});
     api<any>("/office/gestao/estoque").then((r) => { setCat(r.itens || []); AsyncStorage.setItem("pdv_catalogo", JSON.stringify(r.itens || [])).catch(() => {}); })
       .catch(() => AsyncStorage.getItem("pdv_catalogo").then((v) => v && setCat(JSON.parse(v))).catch(() => {}));  // sem internet: usa o catálogo guardado
   }, []);
   useFocusEffect(carregar);
+  useEffect(() => onSincronizou(carregar), [carregar]);  // fila enviada: atualiza caixa, catálogo e OS
   const add = (i: any) => {
     setFim(null); setMsg(null);
     setCart((c) => { const k = c.findIndex((x) => x.item_id === i.item_id); if (k >= 0) { const n = [...c]; n[k] = { ...n[k], qtd: n[k].qtd + 1 }; return n; } return [...c, { item_id: i.item_id, nome: i.nome, preco: Number(i.preco || 0), qtd: 1, unidade: i.unidade || "un" }]; });
@@ -52,7 +60,11 @@ export default function Pdv() {
     api<any>(`/office/pdv/produto?codigo=${encodeURIComponent(c)}`).then((r) => { add(r.item); setBusca(""); }).catch((e) => setMsg({ ok: false, t: msgErro(e) }));
   };
   const achados = useMemo(() => { const q = busca.trim().toLowerCase(); return q.length < 2 ? [] : cat.filter((i) => i.nome.toLowerCase().includes(q) || (i.sku || "").toLowerCase() === q).slice(0, 8); }, [busca, cat]);
-  const bruto = cart.reduce((t, l) => t + l.preco * l.qtd, 0);
+  const importarOs = (o: any) => {
+    setFim(null); setMsg(null); setOsSel(o);
+    setCart((o.pecas || []).map((p: any) => ({ item_id: p.item_id, nome: p.nome, preco: p.preco, qtd: p.qtd, unidade: "un" })));
+  };
+  const bruto = cart.reduce((t, l) => t + l.preco * l.qtd, 0) + (osSel ? Number(osSel.valor || 0) : 0);
   const desconto = Math.min(bruto, descPct ? Math.round(bruto * num(desc)) / 100 : num(desc));
   const total = Math.round((bruto - desconto) * 100) / 100;
   const pago = pags.reduce((t, p) => t + num(p.valor), 0);
@@ -65,10 +77,20 @@ export default function Pdv() {
     setBusy(true); setMsg(null);
     const pg = pags.filter((p) => num(p.valor) > 0).map((p) => ({ forma: p.forma, valor: num(p.valor) }));
     if (pags.length === 1 && !num(pags[0].valor)) pg.push({ forma: pags[0].forma, valor: total });  // vazio = total, só com uma forma de pagamento
+    const corpo = { client_uuid: pend.current, itens: cart.map((l) => ({ item_id: l.item_id, qtd: l.qtd })), desconto, pagamentos: pg, client_id: temCred ? cli?.client_id : null, os_id: osSel?.os_id || null };
+    const limpar = () => { setCart([]); setDesc(""); setPags([{ forma: "dinheiro", valor: "" }]); setCli(null); setOsSel(null); pend.current = uid(); };
     try {
-      const r = await api<any>("/office/pdv/vendas", { method: "POST", body: JSON.stringify({ client_uuid: pend.current, itens: cart.map((l) => ({ item_id: l.item_id, qtd: l.qtd })), desconto, pagamentos: pg, client_id: temCred ? cli?.client_id : null }) });
-      setFim(r); setCart([]); setDesc(""); setPags([{ forma: "dinheiro", valor: "" }]); setCli(null); pend.current = uid(); carregar();
-    } catch (e) { setMsg({ ok: false, t: msgErro(e, "A venda não foi registrada. Confira a internet e toque de novo: ela não será duplicada.") }); }
+      const r = await api<any>("/office/pdv/vendas", { method: "POST", body: JSON.stringify(corpo) });
+      setFim(r); limpar(); carregar();
+    } catch (e) {
+      if (semRede(e)) {  // sem internet: a venda fica no celular e vai sozinha quando a conexão voltar (o mesmo código não duplica)
+        await enfileirar("venda", "/office/pdv/vendas", corpo);
+        const linhas = [...cart.map((l) => `${l.qtd} x ${l.nome} — ${money(l.preco * l.qtd)}`), ...(osSel ? [`Serviço OS nº ${osSel.numero} — ${money(osSel.valor)}`] : [])];
+        setFim({ numero: "(offline)", total, troco, offline: true, comprovante: `Comprovante de venda (aguardando sincronizar)\n${linhas.join("\n")}\nTotal: ${money(total)}${troco ? `\nTroco: ${money(troco)}` : ""}` });
+        if (osSel) setOsProntas((l) => l.filter((x) => x.os_id !== osSel.os_id));  // não importa a mesma OS duas vezes
+        limpar();
+      } else setMsg({ ok: false, t: msgErro(e, "A venda não foi registrada. Toque de novo: ela não será duplicada.") });
+    }
     finally { setBusy(false); }
   };
   const abrirClientes = () => { if (!clientes.length) api<any>("/office/clients").then((r) => setClientes(r.clients || r.clientes || r || [])).catch(() => {}); };
@@ -77,10 +99,12 @@ export default function Pdv() {
     <View style={s.root}>
       <ScreenHeader title="PDV · Frente de caixa" acao={{ texto: "Vendas", icone: "receipt-text-outline", testID: "pdv-vendas-dia", onPress: () => router.push("/pdv-vendas" as any) }} />
       <KeyboardAwareScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" bottomOffset={24}>
+        <SyncStatusBanner />
         <CaixaPainel caixa={caixa} onMudou={(c) => setCaixa(c)} />
         {fim ? (
           <View style={[s.card, { borderColor: colors.success }]} testID="pdv-venda-ok">
-            <Text style={s.h}>Venda nº {fim.numero} registrada · {money(fim.total)}</Text>
+            <Text style={s.h}>{fim.offline ? "Venda guardada sem internet" : `Venda nº ${fim.numero} registrada`} · {money(fim.total)}</Text>
+            {fim.offline ? <Text style={s.warn}>Ela vai para o servidor sozinha quando a internet voltar (estoque, caixa e financeiro).</Text> : null}
             {fim.troco ? <Text style={[s.h, { color: colors.success }]} testID="pdv-troco-final">Troco: {money(fim.troco)}</Text> : null}
             {(fim.alertas || []).map((a: string) => <Text key={a} style={s.warn}>{a}</Text>)}
             <Pressable testID="pdv-compartilhar" onPress={() => Share.share({ message: fim.comprovante }).catch(() => {})} style={s.btn}>
@@ -89,6 +113,22 @@ export default function Pdv() {
           </View>
         ) : null}
         {caixa ? (<>
+          {osProntas.length && !osSel ? (
+            <View style={s.card} testID="pdv-os-prontas">
+              <Text style={s.h}>Importar OS concluída</Text>
+              {osProntas.map((o) => (
+                <Pressable key={o.os_id} testID={`pdv-os-${o.os_id}`} onPress={() => importarOs(o)} style={s.item}>
+                  <Text style={[s.t, { flex: 1 }]} numberOfLines={2}>Nº {o.numero} · {o.cliente} · {o.func_nome}</Text><Text style={s.p}>{money(Number(o.valor || 0) + Number(o.total_pecas || 0))}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+          {osSel ? (
+            <View style={[s.card, { borderColor: colors.brandPrimary }]} testID="pdv-os-sel">
+              <Text style={s.t}>OS nº {osSel.numero} · {osSel.cliente}: serviço {money(osSel.valor)} + peças no carrinho</Text>
+              <Pressable testID="pdv-os-tirar" onPress={() => { setOsSel(null); setCart([]); }} style={s.btn}><Text style={s.btnT}>Tirar a OS do caixa</Text></Pressable>
+            </View>
+          ) : null}
           <LeitorCodigo onLer={porCodigo} testID="pdv-leitor" />
           <TextInput testID="pdv-busca" style={s.in} value={busca} onChangeText={setBusca} onSubmitEditing={() => (achados.length === 1 ? (add(achados[0]), setBusca("")) : porCodigo(busca))}
             placeholder="Código de barras, SKU ou nome do produto" placeholderTextColor={colors.muted} autoFocus returnKeyType="search" blurOnSubmit={false} />
@@ -100,7 +140,8 @@ export default function Pdv() {
           {!cat.length ? <Pressable onPress={() => router.push("/escritorio" as any)}><Text style={s.p}>Nenhum produto no estoque ainda. Cadastre em Início → Financeiro → Estoque (com o código de barras).</Text></Pressable> : null}
           <View style={s.card} testID="pdv-carrinho">
             <Text style={s.h}>Carrinho</Text>
-            {!cart.length ? <Text style={s.p}>Leia um código ou busque o produto para começar.</Text> : cart.map((l, k) => (
+            {osSel && Number(osSel.valor) ? <Text style={s.t}>Serviço OS nº {osSel.numero} · {money(osSel.valor)}</Text> : null}
+            {!cart.length && !osSel ? <Text style={s.p}>Leia um código ou busque o produto para começar.</Text> : cart.map((l, k) => (
               <View key={l.item_id} style={s.linha} testID={`pdv-linha-${l.item_id}`}>
                 <View style={{ flex: 1, minWidth: 0 }}><Text style={s.t} numberOfLines={2}>{l.nome}</Text><Text style={s.p}>{money(l.preco)} / {l.unidade} · {money(l.preco * l.qtd)}</Text></View>
                 <Pressable testID={`pdv-menos-${l.item_id}`} onPress={() => qtd(k, -1)} style={s.qb} accessibilityLabel="Menos um"><Text style={s.qbT}>−</Text></Pressable>
@@ -108,7 +149,7 @@ export default function Pdv() {
                 <Pressable testID={`pdv-mais-${l.item_id}`} onPress={() => qtd(k, 1)} style={s.qb} accessibilityLabel="Mais um"><Text style={s.qbT}>+</Text></Pressable>
               </View>
             ))}
-            {cart.length ? (<>
+            {cart.length || osSel ? (<>
               <View style={s.row}>
                 <TextInput testID="pdv-desconto" style={[s.in, { flex: 1 }]} value={desc} onChangeText={setDesc} placeholder={descPct ? "Desconto (%)" : "Desconto (R$)"} keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
                 <Pressable testID="pdv-desc-tipo" onPress={() => setDescPct(!descPct)} style={s.btn}><Text style={s.btnT}>{descPct ? "%" : "R$"}</Text></Pressable>
@@ -116,7 +157,7 @@ export default function Pdv() {
               <Text style={s.total} testID="pdv-total">Total {money(total)}{desconto ? ` (desconto ${money(desconto)})` : ""}</Text>
             </>) : null}
           </View>
-          {cart.length ? (
+          {cart.length || osSel ? (
             <View style={s.card} testID="pdv-pagamento">
               <Text style={s.h}>Pagamento</Text>
               {pags.map((p, k) => (

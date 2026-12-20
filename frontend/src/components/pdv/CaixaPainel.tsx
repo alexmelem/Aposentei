@@ -4,8 +4,9 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
+import { parseNum } from "@/src/utils/numero";
 
-const num = (t: string) => Number(String(t).replace(/\./g, "").replace(",", ".")) || 0;
+const num = (t: string) => parseNum(t);
 
 /** Turno do caixa: abrir com o troco, sangria/suprimento e fechar conferindo dinheiro, Pix e cartão. */
 export function CaixaPainel({ caixa, onMudou }: { caixa: any; onMudou: (c: any) => void }) {

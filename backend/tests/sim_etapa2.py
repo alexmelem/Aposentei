@@ -50,12 +50,34 @@ try:
     assert sum(1 for x in rp if x.get("ok")) == 1 and t.DB.gestao_lanc.count_documents({"office_id": oid, "origem": "plr", "descricao": {"$regex": "^PLR 10/06/2025"}}) == 1, rp
     assert requests.post(f"{A}/folha/empresas/{e}/plr", headers=H, json={"modo": "igual", "valor": 100, "data_pagamento": "2025-12-28"}).json()["detail"]["codigo"] == "PL-04"  # virada do ano conta (10/03/2026)
     assert t.DB.gestao_lanc.find_one({"lanc_id": lib["lanc_id"], "valor": 300, "tipo": "receber"})
+    # recibo PLR em PDF
+    rr = requests.get(f"{A}/folha/empresas/{e}/plr/2026-03-10/recibo", headers=H)
+    assert rr.status_code == 200 and rr.content[:4] == b"%PDF", rr.status_code
+    assert requests.get(f"{A}/folha/empresas/{e}/plr/2026-01-01/recibo", headers=H).status_code == 404
+    # OS com peças → cobrada no PDV
+    it = requests.post(f"{A}/office/gestao/estoque", headers=H, json={"nome": "TEST Peça", "preco": 50}).json()["item_id"]
+    requests.post(f"{A}/office/gestao/estoque/{it}/mov", headers=H, json={"tipo": "entrada", "qtd": 5})
+    u = "TESTuuid" + t.uuid.uuid4().hex[:8]
+    o2 = requests.post(f"{A}/office/os", headers=H, json={"cliente": "TEST C2", "descricao": "Troca", "valor": 100, "func_id": f2, "pecas": [{"item_id": it, "qtd": 2}], "client_uuid": u}).json()
+    assert o2["total_pecas"] == 100, o2
+    assert requests.post(f"{A}/office/os", headers=H, json={"cliente": "TEST C2", "descricao": "Troca", "valor": 100, "func_id": f2, "client_uuid": u}).json()["os_id"] == o2["os_id"]  # offline reenviado
+    venda = {"client_uuid": t.uuid.uuid4().hex, "itens": [{"item_id": it, "qtd": 2}], "pagamentos": [{"forma": "pix", "valor": 200}], "os_id": o2["os_id"]}
+    assert requests.post(f"{A}/office/pdv/caixa/abrir", headers=H, json={"abertura": 0}).ok
+    assert requests.post(f"{A}/office/pdv/vendas", headers=H, json=venda).json()["detail"]["codigo"] == "OS-08"  # sem ok do funcionário
+    t.DB.servico_os.update_one({"os_id": o2["os_id"]}, {"$set": {"status": "realizada", "realizada_em": t.datetime.now(t.timezone.utc)}})
+    v = requests.post(f"{A}/office/pdv/vendas", headers=H, json=venda).json()
+    assert v["total"] == 200 and len(v["itens"]) == 2, v
+    assert t.DB.servico_os.find_one({"os_id": o2["os_id"]})["status"] == "faturada"
+    assert t.DB.gestao_estoque.find_one({"item_id": it})["saldo"] == 3
+    rel = requests.get(f"{A}/office/os/relatorio", headers=H).json()
+    assert rel["faturado_total"] == 500, rel  # OS1 300 liberada + OS2 200 no caixa
     print("etapa2 ok")
 finally:
-    for col in ("servico_os", "gestao_lanc", "folha_eventos", "folha_funcionarios", "folha_empresas"):
+    for col in ("servico_os", "gestao_lanc", "folha_eventos", "folha_funcionarios", "folha_empresas", "gestao_estoque", "gestao_mov", "pdv_caixas", "pdv_vendas"):
         t.DB[col].delete_many({"office_id": oid})
     t.DB.pdv_seq.delete_one({"_id": f"os:{oid}"})
-    t.DB.gestao_nf_trava.delete_many({"_id": {"$regex": f"^plr:{oid}:"}})
+    t.DB.gestao_nf_trava.delete_many({"_id": {"$regex": f"^(plr|pdv):{oid}:"}})
+    t.DB.pdv_seq.delete_one({"_id": oid})
     t.DB.subscriptions.delete_one({"office_id": oid, "TEST_i415": True})
     t.DB.offices.delete_one({"office_id": oid, "name": {"$regex": "^TEST_"}})
     t.DB.users.delete_one({"user_id": uid})

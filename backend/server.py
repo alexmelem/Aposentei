@@ -22645,6 +22645,9 @@ async def folha_doc_publico(token: str):
     if not lk or _aware_dt(lk["expira"]) < now_utc():
         raise HTTPException(status_code=404, detail="link_expirado")
     e = await db.folha_empresas.find_one({"office_id": lk["office_id"], "empresa_id": lk["empresa_id"]}, {"_id": 0})
+    if lk["tipo"] == "plr" and e:  # recibo da PLR enviado ao funcionário
+        await db.folha_links.update_one({"token": token}, {"$inc": {"aberturas": 1}, "$min": {"aberto_em": now_utc()}})
+        return _pdf_resp(await _plr_pdf(lk["office_id"], e, lk["competencia"], lk.get("func_id")), f"recibo-plr-{lk['competencia']}.pdf")
     if lk["tipo"] == "informe" and e:  # informe de rendimentos enviado ao funcionário
         f = await db.folha_funcionarios.find_one({"office_id": lk["office_id"], "func_id": lk.get("func_id")}, {"_id": 0})
         if not f:
@@ -25853,11 +25856,12 @@ class VendaPagIn(BaseModel):
 
 class VendaIn(BaseModel):
     client_uuid: str = Field(min_length=8, max_length=64)  # gerado no celular: reenviar a mesma venda não duplica
-    itens: List[VendaItemIn] = Field(min_length=1, max_length=300)
+    itens: List[VendaItemIn] = Field(default_factory=list, max_length=300)  # vazio só com OS (serviço sem peças)
     desconto: float = Field(0, ge=0)
     pagamentos: List[VendaPagIn] = Field(min_length=1, max_length=6)
     client_id: Optional[str] = Field(None, max_length=40)  # obrigatório no crediário
     vencimento_crediario: Optional[date] = None
+    os_id: Optional[str] = Field(None, max_length=40)  # OS realizada cobrada no caixa: entra o serviço; as peças vêm como itens
 
 
 async def _pdv_caixa(ctx: dict) -> Optional[dict]:
@@ -25964,15 +25968,24 @@ async def pdv_vender(b: VendaIn, ctx=Depends(office_ctx)):
     c = await _pdv_caixa(ctx)
     if not c:
         raise HTTPException(status_code=409, detail={"codigo": "PD-03", "texto": "Abra o caixa para vender."})
+    os_ = None
+    if b.os_id:
+        os_ = await db.servico_os.find_one({"office_id": ctx["office_id"], "os_id": b.os_id, "status": "realizada"}, {"_id": 0})
+        if not os_:
+            raise HTTPException(status_code=409, detail={"codigo": "OS-08", "texto": "Esta OS não está pronta para cobrar (precisa do ok do funcionário e não pode já ter sido cobrada)."})
     ids = [i.item_id for i in b.itens]
     cad = {i["item_id"]: i async for i in db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": ids}, "removido_em": None}, {"_id": 0})}
     if len(cad) != len(set(ids)):
         raise HTTPException(status_code=404, detail={"codigo": "PD-06", "texto": "Um dos produtos não existe mais no estoque."})
+    if not ids and not os_:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-12", "texto": "A venda está vazia."})
     itens = []
     for i in b.itens:
         p = cad[i.item_id]
         preco = round(float(p.get("preco") or 0), 2)  # preço sempre o do cadastro; abatimento só pelo desconto
         itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": round(preco * i.qtd, 2)})
+    if os_ and float(os_.get("valor") or 0) > 0:
+        itens.append({"item_id": None, "nome": f"Serviço OS nº {os_['numero']}: {os_['descricao'][:60]}", "unidade": "sv", "qtd": 1, "preco": round(float(os_["valor"]), 2), "subtotal": round(float(os_["valor"]), 2)})
     bruto = round(sum(i["subtotal"] for i in itens), 2)
     if b.desconto > bruto:
         raise HTTPException(status_code=422, detail={"codigo": "PD-07", "texto": "O desconto é maior que o valor da venda."})
@@ -25997,10 +26010,15 @@ async def pdv_vender(b: VendaIn, ctx=Depends(office_ctx)):
         await db.gestao_nf_trava.insert_one({"_id": trava, "em": now_utc()})
     except DuplicateKeyError:
         raise HTTPException(status_code=409, detail={"codigo": "PD-11", "texto": "Esta venda já está sendo registrada."})
+    if b.os_id and not await db.servico_os.find_one_and_update({"office_id": ctx["office_id"], "os_id": b.os_id, "status": "realizada"}, {"$set": {"status": "faturando"}}):
+        await db.gestao_nf_trava.delete_one({"_id": trava})  # outra venda já está cobrando esta OS
+        raise HTTPException(status_code=409, detail={"codigo": "OS-08", "texto": "Esta OS já está sendo cobrada em outro caixa."})
     try:
         return await _pdv_gravar(ctx, b, c, itens, bruto, total, pags, troco)
     except Exception:
         await db.gestao_nf_trava.delete_one({"_id": trava})  # falhou no meio: libera para o celular tentar de novo
+        if b.os_id:
+            await db.servico_os.update_one({"office_id": ctx["office_id"], "os_id": b.os_id, "status": "faturando"}, {"$set": {"status": "realizada"}})
         raise
 
 
@@ -26008,7 +26026,7 @@ async def _pdv_gravar(ctx: dict, b: VendaIn, c: dict, itens: list, bruto: float,
     n = await db.pdv_seq.find_one_and_update({"_id": ctx["office_id"]}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
     venda_id = f"vd_{uuid.uuid4().hex[:10]}"
     alertas = []
-    for i in itens:  # estoque: baixa com histórico (venda no balcão não trava por saldo)
+    for i in [x for x in itens if x["item_id"]]:  # estoque: baixa com histórico (venda no balcão não trava por saldo); serviço não tem estoque
         it = await _est_mov_nf(ctx, i["item_id"], "saida", i["qtd"], {"tipo": "Venda PDV", "numero": str(n["n"]), "venda_id": venda_id})
         if it and it["saldo"] < 0:
             alertas.append(f"{it['nome']} ficou com saldo {it['saldo']:g}: confira o estoque.")
@@ -26026,6 +26044,10 @@ async def _pdv_gravar(ctx: dict, b: VendaIn, c: dict, itens: list, bruto: float,
          "client_id": b.client_id, "itens": itens, "bruto": bruto, "desconto": round(b.desconto, 2), "total": total, "pagamentos": [p.model_dump() for p in b.pagamentos], "liquido": pags,
          "troco": troco, "lancamentos": lancs, "em": now_utc()}
     await db.pdv_vendas.insert_one(dict(v))
+    if b.os_id:  # conferida e paga no caixa
+        await db.servico_os.update_one({"office_id": ctx["office_id"], "os_id": b.os_id, "status": "faturando"},
+                                       {"$set": {"status": "faturada", "venda_id": venda_id, "liberada_em": now_utc()},
+                                        "$push": {"historico": {"em": now_utc().isoformat(), "o": f"Cobrada no caixa (venda nº {n['n']})", "por": ctx["user_id"]}}})
     v.pop("office_id")
     return {**v, "em": v["em"].isoformat(), "alertas": alertas, "comprovante": _pdv_comprovante(v, ctx["office"].get("name") or "")}
 
@@ -26112,6 +26134,64 @@ async def folha_plr(b: PlrIn, eid: str, ctx=Depends(office_ctx)):
     return {"ok": True, "linhas": linhas, "total": tot, "lanc_id": lid}
 
 
+def _plr_data(data: str):
+    with suppress(ValueError):
+        date.fromisoformat(data)
+        return
+    raise HTTPException(status_code=422, detail="data_invalida")
+
+
+async def _plr_pdf(oid: str, e: dict, data: str, fid: Optional[str] = None) -> bytes:
+    """Recibo da PLR (uma página por funcionário) com valor, IR exclusivo na fonte, líquido e campo de assinatura."""
+    q = {"office_id": oid, "empresa_id": e["empresa_id"], "tipo": "plr", "ref": data, **({"func_id": fid} if fid else {})}
+    evs = await db.folha_eventos.find(q, {"_id": 0}).to_list(2000)
+    if not evs:
+        raise HTTPException(status_code=404, detail={"codigo": "PL-07", "texto": "Nenhuma PLR lançada nesta data."})
+    fs = {f["func_id"]: f async for f in db.folha_funcionarios.find({"office_id": oid, "func_id": {"$in": [x["func_id"] for x in evs]}}, {"_id": 0})}
+    d_br = date.fromisoformat(data).strftime("%d/%m/%Y")
+    blocos = []
+    for n, ev in enumerate(sorted(evs, key=lambda x: (fs.get(x["func_id"]) or {}).get("nome") or "")):
+        f, v = fs.get(ev["func_id"]) or {}, ev["valores"]
+        if n:
+            blocos.append(("quebra",))
+        blocos += [("texto", f"<b>Recibo de Participação nos Lucros ou Resultados (PLR)</b> — pagamento de {d_br}"),
+                   ("texto", f"Empregador: {_esc(e.get('razao') or '')} · CNPJ {e.get('cnpj') or '—'}<br/>Empregado: {_esc(f.get('nome') or '')} · CPF {f.get('cpf') or '—'} · Cargo: {_esc(f.get('cargo') or '—')}"),
+                   ("tabela", "Valores", [["Descrição", "Valor"], ["Participação nos Lucros ou Resultados", _brl(v["valor"])], ["IRRF exclusivo na fonte (tabela da PLR)", "− " + _brl(v["ir"])],
+                                          ["Líquido a receber", _brl(v["liquido"])]], [360, 140]),
+                   ("texto", "Pagamento nos termos da Lei 10.101/2000: não integra o salário e não tem incidência de INSS nem de FGTS. O IR é tributado exclusivamente na fonte, pela tabela anual própria da PLR."),
+                   ("texto", f"Recebi a importância líquida acima.<br/><br/><br/>______________________________________________<br/>{_esc(f.get('nome') or '')} · Data: ____/____/______")]
+    return _fp.pdf(f"Recibo de PLR {d_br}", e, blocos)
+
+
+@api.get("/folha/empresas/{eid}/plr/{data}/recibo")
+async def folha_plr_recibo(eid: str, data: str, fid: Optional[str] = None, ctx=Depends(office_ctx)):
+    e = await _folha_emp(ctx, eid)
+    _plr_data(data)
+    return _pdf_resp(await _plr_pdf(ctx["office_id"], e, data, fid), f"recibo-plr-{data}.pdf")
+
+
+@api.post("/folha/empresas/{eid}/plr/{data}/enviar")
+async def folha_plr_enviar(eid: str, data: str, ctx=Depends(office_ctx)):
+    """Manda a cada funcionário, pelo WhatsApp da empresa, o link do próprio recibo da PLR para conferir e assinar (vale 60 dias)."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    _plr_data(data)
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1}) or {}
+    if not _wa_creds(o):
+        raise HTTPException(status_code=409, detail={"codigo": "FC-01", "texto": "Conecte o WhatsApp da empresa (menu WhatsApp) para enviar os recibos."})
+    res = {"enviados": 0, "sem_telefone": [], "falhou": []}
+    async for ev in db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "plr", "ref": data}, {"_id": 0}):
+        f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "func_id": ev["func_id"]}, {"_id": 0}) or {}
+        fone = _wa_fone(f.get("telefone") or "")
+        if len(fone) < 12:
+            res["sem_telefone"].append(f.get("nome")); continue
+        if res["enviados"] or res["falhou"]:
+            await asyncio.sleep(2)
+        link = await _folha_link(ctx, eid, data, "plr", f["func_id"], fone, f.get("nome"))
+        txt = f"Olá, {(f.get('nome') or '').split(' ')[0]}! Sua PLR de {date.fromisoformat(data):%d/%m/%Y} ({_brl(ev['valores']['liquido'])} líquido) — {e.get('razao')}. Recibo para conferir e assinar: {link}"
+        (res.__setitem__("enviados", res["enviados"] + 1) if await _wa_mandar(ctx["office_id"], fone, txt, None, "recibo_plr") else res["falhou"].append(f.get("nome")))
+    return res
+
 @api.get("/folha/empresas/{eid}/plr")
 async def folha_plr_hist(eid: str, ano: Optional[int] = None, ctx=Depends(office_ctx)):
     await _folha_emp(ctx, eid)
@@ -26134,6 +26214,8 @@ class OsIn(BaseModel):
     valor: float = Field(ge=0, le=10_000_000)
     func_id: str = Field(max_length=40)  # funcionário que vai realizar
     previsto: Optional[date] = None
+    pecas: List[VendaItemIn] = Field(default_factory=list, max_length=100)  # peças do estoque usadas no serviço (baixam na venda)
+    client_uuid: Optional[str] = Field(None, max_length=64)  # criada sem internet: reenviar não duplica
 
 
 class OsAcaoIn(BaseModel):
@@ -26174,13 +26256,26 @@ async def os_criar(b: OsIn, ctx=Depends(office_ctx)):
     """Contratação de serviço: indica o funcionário que vai realizar; ele dá o ok no app quando terminar e a empresa confere antes de cobrar."""
     _so_empresa(ctx)
     _no_apoio(ctx)
+    if b.client_uuid:
+        ja = await db.servico_os.find_one({"office_id": ctx["office_id"], "client_uuid": b.client_uuid}, {"_id": 0})
+        if ja:
+            return _os_out(ja)
     f = await _os_func(ctx, b.func_id)
     if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
         raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    cad = {i["item_id"]: i async for i in db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": [p.item_id for p in b.pecas]}, "removido_em": None}, {"_id": 0})}
+    if len(cad) != len({p.item_id for p in b.pecas}):
+        raise HTTPException(status_code=404, detail={"codigo": "PD-06", "texto": "Uma das peças não existe mais no estoque."})
+    pecas = [{"item_id": p.item_id, "nome": cad[p.item_id]["nome"], "qtd": p.qtd, "preco": round(float(cad[p.item_id].get("preco") or 0), 2),
+              "subtotal": round(p.qtd * float(cad[p.item_id].get("preco") or 0), 2)} for p in b.pecas]
     n = await db.pdv_seq.find_one_and_update({"_id": f"os:{ctx['office_id']}"}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
-    o = {"os_id": f"os_{uuid.uuid4().hex[:10]}", "numero": n["n"], "office_id": ctx["office_id"], **b.model_dump(exclude={"previsto"}), "previsto": b.previsto.isoformat() if b.previsto else None,
+    o = {"os_id": f"os_{uuid.uuid4().hex[:10]}", "numero": n["n"], "office_id": ctx["office_id"], **b.model_dump(exclude={"previsto", "pecas"}), "previsto": b.previsto.isoformat() if b.previsto else None,
+         "pecas": pecas, "total_pecas": round(sum(p["subtotal"] for p in pecas), 2),
          "func_nome": f.get("nome"), "status": "aberta", "historico": [{"em": now_utc().isoformat(), "o": "Aberta", "por": ctx["user_id"]}], "criada_em": now_utc()}
-    await db.servico_os.insert_one(dict(o))
+    try:
+        await db.servico_os.insert_one(dict(o))
+    except DuplicateKeyError:  # duas sincronizações ao mesmo tempo: devolve a OS que já entrou
+        return _os_out(await db.servico_os.find_one({"office_id": ctx["office_id"], "client_uuid": b.client_uuid}, {"_id": 0}))
     if f.get("portal_user_id"):
         with suppress(Exception):
             await _notify(f["portal_user_id"], "Novo serviço para você", f"OS nº {o['numero']}: {b.descricao[:80]} — {b.cliente}", "info", url="/portal-funcionario")
@@ -26201,12 +26296,14 @@ async def os_acao(os_id: str, b: OsAcaoIn, ctx=Depends(office_ctx)):
             raise HTTPException(status_code=409, detail={"codigo": "OS-02", "texto": "Só dá para liberar a cobrança depois do ok do funcionário."})
         if not await db.servico_os.find_one_and_update({"os_id": os_id, "status": "realizada"}, {"$set": {"status": "liberando"}}):
             raise HTTPException(status_code=409, detail={"codigo": "OS-02", "texto": "Esta OS já está sendo liberada."})  # toque duplo: cobra uma vez só
-        valor = o["valor"] if b.valor is None else b.valor
+        valor = (o["valor"] if b.valor is None else b.valor) + float(o.get("total_pecas") or 0)
+        for p in o.get("pecas") or []:  # peças saem do estoque com o número da OS
+            await _est_mov_nf(ctx, p["item_id"], "saida", p["qtd"], {"tipo": "OS", "numero": str(o["numero"]), "os_id": os_id})
         lid = None
         if valor > 0:
             lid = await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"OS nº {o['numero']} — {o['descricao']}"[:200], valor=valor, vencimento=b.vencimento or datetime.now(TZ).date(),
                                               categoria="servicos", client_id=o.get("client_id")), "os", {"os_id": os_id})
-        upd = {"status": "liberada", "valor": valor, "lanc_id": lid, "liberada_em": now_utc()}
+        upd = {"status": "liberada", "valor_cobrado": valor, "lanc_id": lid, "liberada_em": now_utc()}
         hist["o"] = "Conferida: cobrança liberada"
     elif b.acao == "devolver":
         if o["status"] != "realizada":
@@ -26220,7 +26317,7 @@ async def os_acao(os_id: str, b: OsAcaoIn, ctx=Depends(office_ctx)):
     else:
         if o["status"] == "cancelada":
             raise HTTPException(status_code=409, detail={"codigo": "OS-07", "texto": "Esta OS já está cancelada."})
-        if o["status"] in ("liberada", "liberando"):
+        if o["status"] in ("liberada", "liberando", "faturada", "faturando"):
             raise HTTPException(status_code=409, detail={"codigo": "OS-05", "texto": "A cobrança já foi liberada: cancele o lançamento no Financeiro."})
         upd, hist["o"] = {"status": "cancelada"}, "Cancelada"
     await db.servico_os.update_one({"os_id": os_id}, {"$set": upd, "$push": {"historico": hist}})
@@ -26242,20 +26339,23 @@ async def os_relatorio(mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"
     ini = datetime(y, mm, 1, tzinfo=TZ).astimezone(timezone.utc)
     fim = datetime(y + (mm == 12), mm % 12 + 1, 1, tzinfo=TZ).astimezone(timezone.utc)
     pend = await db.servico_os.find({"office_id": ctx["office_id"], "status": {"$in": ["aberta", "realizada"]}}, {"_id": 0}).sort("numero", 1).to_list(1000)
-    feitas = await db.servico_os.find({"office_id": ctx["office_id"], "status": {"$in": ["realizada", "liberada"]}, "realizada_em": {"$gte": ini, "$lt": fim}}, {"_id": 0}).to_list(5000)
+    feitas = await db.servico_os.find({"office_id": ctx["office_id"], "status": {"$in": ["realizada", "liberada", "faturada"]}, "realizada_em": {"$gte": ini, "$lt": fim}}, {"_id": 0}).to_list(5000)
     rk = {}
-    for o in feitas:
-        r = rk.setdefault(o["func_id"], {"func_id": o["func_id"], "nome": o.get("func_nome"), "servicos": 0, "valor": 0.0})
-        r["servicos"] += 1; r["valor"] = round(r["valor"] + float(o.get("valor") or 0), 2)
+    for o in feitas:  # faturado = cobrança liberada ou paga no caixa (serviço + peças)
+        r = rk.setdefault(o["func_id"], {"func_id": o["func_id"], "nome": o.get("func_nome"), "servicos": 0, "valor": 0.0, "faturado": 0.0})
+        r["servicos"] += 1; r["valor"] = round(r["valor"] + float(o.get("valor") or 0) + float(o.get("total_pecas") or 0), 2)
+        if o["status"] in ("liberada", "faturada"):
+            r["faturado"] = round(r["faturado"] + (float(o["valor_cobrado"]) if o.get("valor_cobrado") is not None else float(o.get("valor") or 0) + float(o.get("total_pecas") or 0)), 2)
     return {"mes": m, "pendentes": [_os_out(o) for o in pend], "aguardando_funcionario": sum(1 for o in pend if o["status"] == "aberta"),
-            "aguardando_conferencia": sum(1 for o in pend if o["status"] == "realizada"), "ranking": sorted(rk.values(), key=lambda r: (-r["servicos"], -r["valor"]))}
+            "aguardando_conferencia": sum(1 for o in pend if o["status"] == "realizada"), "ranking": sorted(rk.values(), key=lambda r: (-r["servicos"], -r["valor"])),
+            "faturado_total": round(sum(r["faturado"] for r in rk.values()), 2)}
 
 
 @api.get("/portal-funcionario/{fid}/os")
 async def portal_os(fid: str, user=Depends(get_user)):
     """Serviços indicados para o funcionário: abertos (para dar o ok) e os últimos realizados."""
     e, f = await _portal_func(user, fid)
-    rows = await db.servico_os.find({"office_id": f["office_id"], "func_id": fid, "status": {"$in": ["aberta", "realizada", "liberada"]}},
+    rows = await db.servico_os.find({"office_id": f["office_id"], "func_id": fid, "status": {"$in": ["aberta", "realizada", "liberada", "faturando", "faturada"]}},
                                     {"_id": 0, "office_id": 0, "valor": 0, "lanc_id": 0, "client_id": 0}).sort("numero", -1).to_list(100)
     return {"os": [{**_os_out(o), "historico": [{k: v for k, v in h.items() if k != "por"} for h in o.get("historico") or []]} for o in rows]}
 
@@ -36850,6 +36950,7 @@ async def _ponto_indices():
         await db.pdv_caixas.create_index([("office_id", ASCENDING), ("user_id", ASCENDING)], unique=True, partialFilterExpression={"status": "aberto"})  # um caixa aberto por pessoa
         await db.pdv_vendas.create_index([("office_id", ASCENDING), ("client_uuid", ASCENDING)], unique=True)
         await db.pdv_vendas.create_index([("office_id", ASCENDING), ("em", -1)])
+        await db.servico_os.create_index([("office_id", ASCENDING), ("client_uuid", ASCENDING)], unique=True, partialFilterExpression={"client_uuid": {"$type": "string"}})
         await db.ponto_ajustes.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("status", ASCENDING)])
         await db.ponto_dias.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)], unique=True)
         await db.ponto_banco.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("comp", ASCENDING)])

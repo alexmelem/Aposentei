@@ -4,6 +4,7 @@ import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { ps } from "./estiloPonto";
+import { enfileirar, semRede } from "@/src/utils/filaOffline";
 
 /** Serviços indicados para o funcionário: ele dá o ok quando terminar; a empresa confere antes de cobrar. */
 export function ServicosFuncionario({ fid }: { fid: string }) {
@@ -15,7 +16,10 @@ export function ServicosFuncionario({ fid }: { fid: string }) {
   const ok = async (o: any) => {
     setMsg(null);
     try { await api(`/portal-funcionario/${fid}/os/${o.os_id}/ok`, { method: "POST", body: JSON.stringify({ obs: obs[o.os_id] || "" }) }); setMsg({ ok: true, t: `OS nº ${o.numero} marcada como realizada. A empresa vai conferir.` }); load(); }
-    catch (e) { setMsg({ ok: false, t: msgErro(e) }); }
+    catch (e) {
+      if (semRede(e)) { await enfileirar("ok da OS", `/portal-funcionario/${fid}/os/${o.os_id}/ok`, { client_uuid: `ok_${o.os_id}`, obs: obs[o.os_id] || "" }); setD((x) => (x || []).map((y) => (y.os_id === o.os_id ? { ...y, status: "realizada" } : y))); setMsg({ ok: true, t: "Sem internet: o ok foi guardado e vai sozinho quando a conexão voltar." }); }
+      else setMsg({ ok: false, t: msgErro(e) });
+    }
   };
   if (!d) return msg ? <Text style={ps.err}>{msg.t}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   const abertas = d.filter((o) => o.status === "aberta");
@@ -34,7 +38,7 @@ export function ServicosFuncionario({ fid }: { fid: string }) {
       {d.filter((o) => o.status !== "aberta").slice(0, 20).map((o) => (
         <View key={o.os_id} style={ps.item}>
           <Text style={[ps.t, { flex: 1 }]}>Nº {o.numero} · {o.cliente}</Text>
-          <Text style={ps.p}>{o.status === "liberada" ? "Conferida" : "Aguardando conferência"}</Text>
+          <Text style={ps.p}>{["liberada", "faturada"].includes(o.status) ? "Conferida" : "Aguardando conferência"}</Text>
         </View>
       ))}
     </View>
