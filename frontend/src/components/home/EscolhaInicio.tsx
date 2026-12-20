@@ -1,3 +1,4 @@
+import { aoEspaco, noEspaco } from "@/src/utils/nomeEspaco";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -16,6 +17,7 @@ export function EscolhaInicio({ wide }: { wide?: boolean }) {
   const router = useRouter();
   const [manter, setManter] = useState(false);
   const { user } = useAuth() as any;
+  const pf = (user as any)?.perfil_inicial;
   const irEscritorio = async () => {
     sessaoInicio.escolheu = true;
     if (manter) await AsyncStorage.setItem(chaveDireto(user?.user_id), "1").catch(() => {});
@@ -32,13 +34,13 @@ export function EscolhaInicio({ wide }: { wide?: boolean }) {
         </Pressable>
         <Pressable testID="inicio-escritorio" onPress={irEscritorio} style={({ pressed }) => [s.card, s.cardOn, wide && { flex: 1 }, pressed && { opacity: 0.85 }]} accessibilityRole="button">
           <MaterialCommunityIcons name="briefcase-outline" size={36} color={colors.onBrandPrimary} />
-          <Text style={[s.t, { color: colors.onBrandPrimary }]}>Ir ao Escritório</Text>
-          <Text style={[s.d, { color: colors.onBrandPrimary }]}>Abre a página inicial do escritório, com clientes, serviços e atalhos.</Text>
+          <Text style={[s.t, { color: colors.onBrandPrimary }]}>Ir {aoEspaco(pf)}</Text>
+          <Text style={[s.d, { color: colors.onBrandPrimary }]}>Abre a página inicial: {pf === "empresa" ? "funcionários, financeiro, notas" : "clientes"}, serviços, serviços e atalhos.</Text>
         </Pressable>
       </View>
       <Pressable testID="inicio-manter" onPress={() => setManter(!manter)} style={s.manter} accessibilityRole="checkbox" accessibilityState={{ checked: manter }} aria-checked={manter}>
         <MaterialCommunityIcons name={manter ? "checkbox-marked" : "checkbox-blank-outline"} size={26} color={manter ? colors.brandPrimary : colors.muted} />
-        <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>Ir direto ao Escritório nas próximas vezes (muda em Conta)</Text>
+        <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>Ir direto {aoEspaco(pf)} nas próximas vezes (muda em Conta)</Text>
       </Pressable>
       <Pressable testID="inicio-gestao-app" onPress={() => router.push("/admin" as any)} style={s.gestao} accessibilityRole="link" accessibilityLabel="Gestão do app">
         <Text style={s.gestaoT}>Gestão do app</Text>

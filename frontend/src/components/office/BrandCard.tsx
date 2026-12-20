@@ -7,7 +7,8 @@ import { uploadForm } from "@/src/utils/upload";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 
 /** Marca nos PDFs: nome sempre; logo e cor só com a taxa de marca própria ativa. */
-export function BrandCard({ officeId, owner, onNome }: { officeId: string; owner: boolean; onNome?: () => void }) {
+export function BrandCard({ officeId, owner, onNome, kind }: { officeId: string; owner: boolean; onNome?: () => void; kind?: string }) {
+  const de = kind === "empresa" ? "da empresa" : kind === "contabil" ? "da contabilidade" : "do escritório";
   const h = { headers: { "X-Office-Id": officeId } };
   const [m, setM] = useState<any>(null);
   const [cor, setCor] = useState("");
@@ -26,7 +27,7 @@ export function BrandCard({ officeId, owner, onNome }: { officeId: string; owner
   const valida = /^#[0-9A-Fa-f]{6}$/.test(cor);
   const salvarNome = async () => {
     if ((nome.match(/\p{L}/gu) || []).length < 3) { setMsg("O nome precisa de pelo menos 3 letras."); return; }
-    try { await api("/office/marca", { method: "POST", body: JSON.stringify({ nome: nome.trim() }), ...h }); setMsg("Nome do escritório corrigido."); load(); onNome?.(); }
+    try { await api("/office/marca", { method: "POST", body: JSON.stringify({ nome: nome.trim() }), ...h }); setMsg("Nome salvo."); load(); onNome?.(); }
     catch (e: any) { let t = "Não foi possível salvar o nome."; try { t = JSON.parse(String(e?.message)).texto || t; } catch {} setMsg(t); }
   };
   const enviarLogo = async () => {
@@ -38,7 +39,7 @@ export function BrandCard({ officeId, owner, onNome }: { officeId: string; owner
       const res = await uploadForm(`${API_URL}/api/office/marca/logo`, { files: { file: { uri: a.uri, name: a.name, mimeType: a.mimeType || "image/png" } },
         headers: { Authorization: `Bearer ${await getToken()}`, "X-Office-Id": officeId } });
       const j = res.ok ? await res.json().catch(() => ({})) : null;
-      setMsg(res.ok ? (j?.cores_sugeridas?.length ? "Logo enviada. Confira o nome do escritório e escolha uma das cores sugeridas, tiradas do seu logo." : "Logo enviada.") : "Logo inválida (PNG ou JPG até 3 MB).");
+      setMsg(res.ok ? (j?.cores_sugeridas?.length ? `Logo enviada. Confira o nome ${de} e escolha uma das cores sugeridas, tiradas do seu logo.` : "Logo enviada.") : "Logo inválida (PNG ou JPG até 3 MB).");
       load();
     } catch { setMsg("Não foi possível enviar a logo."); } finally { setBusy(false); }
   };
@@ -50,9 +51,9 @@ export function BrandCard({ officeId, owner, onNome }: { officeId: string; owner
       <Text style={s.small}>O nome “{m.nome}” sai sempre no cabeçalho.{m.ativa ? " Marca própria ativa: logo e cor também saem." : " Logo e cor saem com a taxa de marca própria (R$ 149 por mês)."}</Text>
       {owner && m.ativa ? (<>
         <View style={{ gap: spacing.xs }} testID="brand-nome-box">
-          <Text style={s.small}>Nome do escritório no cabeçalho (corrija se precisar):</Text>
+          <Text style={s.small}>Nome {de} no cabeçalho (corrija se precisar):</Text>
           <View style={s.row}>
-            <TextInput testID="brand-nome" style={[s.input, { flex: 1, minWidth: 180 }]} value={nome} onChangeText={setNome} maxLength={120} placeholder="Nome do escritório" placeholderTextColor={colors.muted} />
+            <TextInput testID="brand-nome" style={[s.input, { flex: 1, minWidth: 180 }]} value={nome} onChangeText={setNome} maxLength={120} placeholder={`Nome ${de}`} placeholderTextColor={colors.muted} />
             <BotaoAcao testID="brand-nome-save" disabled={nome.trim() === (m.nome || "")} onPress={salvarNome} icon="content-save-outline" title="Salvar nome" />
           </View>
         </View>
@@ -79,7 +80,7 @@ export function BrandCard({ officeId, owner, onNome }: { officeId: string; owner
         <BotaoAcao testID="brand-color-save" onPress={() => salvarCor()} icon="content-save-outline" title="Salvar cor" />
         <BotaoAcao testID="brand-logo" loading={busy} onPress={enviarLogo} icon="paperclip" title={m.tem_logo ? "Trocar logo" : "Enviar logo"} />
       </>) : null}
-      {msg ? <Text testID="brand-msg" style={[s.small, { color: /^(Cor salva|Logo enviada|Nome do escritório corrigido)/.test(msg) ? colors.success : colors.error }]}>{msg}</Text> : null}
+      {msg ? <Text testID="brand-msg" style={[s.small, { color: /^(Cor salva|Logo enviada|Nome salvo)/.test(msg) ? colors.success : colors.error }]}>{msg}</Text> : null}
     </View>
   );
 }

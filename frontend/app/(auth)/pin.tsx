@@ -25,7 +25,7 @@ const LEAD: Record<Modo, string> = {
   pedir: "Enviamos um código para o e-mail cadastrado. Ele serve só para trocar o PIN, nunca para entrar.",
   confirmar: "Digite o código do e-mail e escolha o PIN novo.",
 };
-const PERFIS = [["consumidor", "Para mim ou família"], ["escritorio", "Advogado ou escritório"], ["contabil", "Contador"], ["empresa", "Empresa"]] as const;
+const PERFIS = [["consumidor", "Para mim ou família"], ["escritorio", "Advogado ou escritório"], ["contabil", "Contador"], ["empresa", "Empresa"], ["cliente", "Cliente de escritório"], ["funcionario", "Funcionário de empresa"]] as const;
 const ERROS: Record<string, string> = {
   cpf_invalido: "CPF inválido. Confira os números.", cpf_ja_cadastrado: "Já existe conta com este CPF. Entre com o PIN ou toque em “Esqueci o PIN”.",
   email_invalido: "E-mail inválido. Ele é opcional: deixe em branco se preferir.", email_em_uso: "Este e-mail já está em outra conta.",

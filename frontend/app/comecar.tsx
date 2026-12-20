@@ -1,3 +1,4 @@
+import { aoEspaco, noEspaco } from "@/src/utils/nomeEspaco";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -21,6 +22,7 @@ const PASSOS = (kind: string): Passo[] => [
 export default function Comecar() {
   const router = useRouter();
   const { user } = useAuth() as any;
+  const pf = (user as any)?.perfil_inicial;
   const passos = PASSOS(String(user?.perfil_inicial || "escritorio"));
   return (
     <View style={s.root}>
@@ -41,8 +43,8 @@ export default function Comecar() {
             <Pressable testID={`comecar-ir-${i + 1}`} onPress={() => router.push(p.ir)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>{p.acao}</Text></Pressable>
           </View>
         ))}
-        <Pressable testID="comecar-tour" onPress={() => router.push({ pathname: "/escritorio", params: { tour: "1" } } as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Ver o tour no Escritório</Text></Pressable>
-        <Pressable testID="comecar-escritorio" onPress={() => router.push("/escritorio" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Ir ao Escritório</Text></Pressable>
+        <Pressable testID="comecar-tour" onPress={() => router.push({ pathname: "/escritorio", params: { tour: "1" } } as any)} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Ver o tour {noEspaco(pf)}</Text></Pressable>
+        <Pressable testID="comecar-escritorio" onPress={() => router.push("/escritorio" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Ir {aoEspaco(pf)}</Text></Pressable>
       </ScrollView>
     </View>
   );

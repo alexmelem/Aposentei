@@ -1,0 +1,44 @@
+{
+  "summary": "Iter414 tested the Empresa profile ('Minha empresa', EmpresaTopo with rename and shortcuts), /perfil-inicial grouping (principais/derivados plus the new Sou funcionário option), /portal-funcionario company chooser and the advocacia regression. Backend: 11/11 pytest passed. Frontend (390x844 plus one 1920 check): all requested flows work. That includes a full UI sign-up as a funcionário (perfil-funcionario -> /pin -> Criar meu acesso). The new CPF was auto-linked to 2 companies and the chooser was shown. Remaining issues are UX and copy: the funcionário profile is missing from the /pin perfil chips, some screens still say 'Ir ao Escritório' for empresa, and words break mid-word in the shortcut tiles.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/marca", "issue": "Server counts letters (isalpha>=3) but EmpresaTopo enables Salvar based on trim().length>=3, so '123' looks valid and is then rejected with MA-01. The error is shown in the UI. Just an inconsistency."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "(auth)/pin.tsx PERFIS (line 28)", "issue": "PERFIS has no 'funcionario' (or 'cliente'). If you come from perfil-funcionario, the Criar meu acesso box shows 'Perfil da conta: Escolha o perfil' with a 'Trocar' link, and the chips list only Para mim/Advogado/Contador/Empresa. A funcionário may pick a wrong chip, which overwrites perfil_visitante. The account then gets the wrong profile and the profile 'não muda' text says it cannot be changed. It works if the user does not touch it: perfil_inicial was set to funcionario and the user landed on /portal-funcionario.", "testID": "pin-perfil-nome", "priority": "MEDIUM"},
+      {"component": "EmpresaTopo onSubmitEditing", "issue": "Pressing Enter in empresa-nome-input calls salvar() without the <3 check, so the disabled state of the Salvar button is bypassed. The server rejects it and empresa-nome-erro shows 'O nome precisa de pelo menos 3 letras.'", "testID": "empresa-nome-input", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "EmpresaTopo shortcuts (390px)", "issues": ["Tiles are 100px wide and words break mid-word: 'Funcionário|s e folha' and 'Fornecedor|es'. Use a smaller font, hyphenation or shorter labels (e.g. 'Folha', 'Fornec.'), or 2 columns on narrow screens."]},
+      {"screen": "Home (tabs)/index for perfil empresa", "issues": ["EscolhaInicio.tsx:36/41, (tabs)/index.tsx:77 'Ir ao Escritório', comecar.tsx:45 and IrDiretoEscritorio still say 'Escritório' for empresa/contabil. The user asked for 'Minha Empresa'. The bottom tab already says 'Empresa'."]},
+      {"screen": "/escritorio empresa Início (desktop 1920)", "issues": ["Widths don't match: EmpresaTopo is full width, the EmpresasGrupo ('Empresa ativa') card is about 720px and left-aligned, and Visão Geral is about 470px and centered."]},
+      {"screen": "/escritorio empresa Início", "issues": ["'Escolher cliente' is still the main button. It doesn't fit the company profile as well as the new shortcuts do."]},
+      {"screen": "Funcionário account", "issues": ["Bottom tabs show 'Meu caso', which a funcionário doesn't use. A new funcionário is also forced through /consentimento-ia (AI consent) before reaching the portal."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter414_empresa_portal.py", "/app/backend/tests/ui_setup_iter414_empresa_portal.py", "/app/test_reports/pytest/pytest_iter414.xml"],
+  "action_items": [
+    "Add 'funcionario' (and 'cliente') to PERFIS in app/(auth)/pin.tsx, or hide the perfil box when perfil_visitante is a derived profile, so the funcionário sign-up shows 'Funcionário' and not 'Escolha o perfil'.",
+    "Make the 'Ir ao Escritório' copy depend on the profile (Empresa/Contabilidade) in EscolhaInicio.tsx, (tabs)/index.tsx:77, comecar.tsx:45 and IrDiretoEscritorio.",
+    "Fix the mid-word breaks in the EmpresaTopo tile labels at 390px.",
+    "Add the length/letters guard to EmpresaTopo onSubmitEditing and use the same letter-count rule as the server.",
+    "Optional: deep-link the 'Ponto' shortcut to the ponto section of /folha (right now it opens the same screen as 'Funcionários e folha'); hide 'Meu caso' for perfil funcionario; even out card widths on desktop."
+  ],
+  "critical_code_review_comments": [
+    "portal-funcionario stores the chosen company in AsyncStorage 'portal_empresa' without scoping it to the user. On a shared device another user's ID is kept, but the find()/length===1 fallback avoids a wrong selection (checked: a stale ID reopens the chooser).",
+    "perfil-inicial visitor flow is correct: it sets perfil_visitante='funcionario' and apos_login='/portal-funcionario' and goes to /pin. After sign-up the perfil is applied automatically.",
+    "Advocacia regression OK: title 'Meu escritório', no empresa-topo, 'Relatórios do escritório', tab 'Escritório', BrandCard renders. The BrandCard name input only appears with paid marca ativa, by design."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter414_empresa_portal.py", "/app/backend/tests/ui_setup_iter414_empresa_portal.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "~92% (all requested flows pass; 1 medium + several low UX/copy issues)"},
+  "seed_data_creation": "Run 'python /app/backend/tests/ui_setup_iter414_empresa_portal.py setup', which creates a TEST_ empresa owner + office, 2 funcionário accounts (2 companies and 1 company) and the folha_empresas/folha_funcionarios records. Data goes to /tmp/iter414.json. Clean with '... clean'. All data from this run was cleaned, including the account created through the UI.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "On web the token is JSON-serialized: localStorage.setItem('inss_facil_token', JSON.stringify(tok)). New accounts hit the PrivateAppAck modal (POST /api/me/private-ack) and /consentimento-ia (set ia_consent_at or tap consentimento-ia-agora-nao). The portal auto-link needs the user name to match the folha record (same first and last name) or the same email/phone.",
+  "rca_of_issue": ""
+}

@@ -10,6 +10,7 @@ export default function TabsLayout() {
   const lado = width >= 1024;
   const { user } = useAuth();
   const prof = ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial);
+  const espaco = { empresa: "Empresa", contabil: "Contabilidade" }[(user as any)?.perfil_inicial as string] || "Escritório";  // nome da aba pelo perfil
   const cliente = (user as any)?.perfil_inicial === "cliente";  // acesso simples: Início, Documentos e Conta  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
   return (
     <Tabs
@@ -37,7 +38,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="meu-caso" options={{ title: "Meu caso", tabBarAccessibilityLabel: "Meu caso", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="file-document-outline" size={size + 2} color={color} />,
         ...(cliente ? { tabBarButton: () => null, tabBarItemStyle: { display: "none" } } : {}) }} />
       <Tabs.Screen name="documentos" options={{ title: "Documentos", tabBarAccessibilityLabel: "Documentos", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="folder-outline" size={size + 2} color={color} /> }} />
-      <Tabs.Screen name="espaco" options={{ title: "Escritório", tabBarAccessibilityLabel: "Escritório", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="briefcase-outline" size={size + 2} color={color} />,
+      <Tabs.Screen name="espaco" options={{ title: espaco, tabBarAccessibilityLabel: espaco, tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="briefcase-outline" size={size + 2} color={color} />,
         ...(prof ? {} : { tabBarButton: () => null, tabBarItemStyle: { display: "none" } }) }} />
       <Tabs.Screen name="profile" options={{ title: "Conta", tabBarAccessibilityLabel: "Conta", tabBarIcon: ({ color, size }) => <MaterialCommunityIcons name="account-outline" size={size + 2} color={color} /> }} />
       {/* aba oculta: href: null fazia o web voltar para a home ao abrir /ppp */}

@@ -9,12 +9,15 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { API_URL, api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
-const OPCOES = [
+const PRINCIPAIS = [
   { k: "escritorio", icon: "scale-balance", t: "Sou advogado ou escritório", d: "Casos de clientes, leitura de CNIS e PPP, recursos e peças" },
   { k: "contabil", icon: "calculator-variant-outline", t: "Sou contador ou contabilidade", d: "Folha, eSocial, retenções e compensações dos clientes" },
   { k: "empresa", icon: "office-building-outline", t: "Sou uma empresa", d: "Exposição, PPP, laudos e autos de infração da empresa" },
-  { k: "cliente", icon: "account-check-outline", t: "Sou cliente de um escritório", d: "Enviar documentos e acompanhar o caso que o escritório cuida" },
-  { k: "funcionario", icon: "account-hard-hat-outline", t: "Sou funcionário de uma empresa", d: "Bater o ponto e ver contracheques, férias, informes e PPP" },
+] as const;
+// derivados: dependem de um escritório ou de uma empresa já cadastrados
+const DERIVADOS = [
+  { k: "cliente", icon: "account-check-outline", t: "Sou cliente", d: "Enviar documentos e acompanhar o caso que o escritório cuida" },
+  { k: "funcionario", icon: "account-hard-hat-outline", t: "Sou funcionário", d: "Cadastre-se com o seu CPF: achamos a empresa onde você trabalha para bater o ponto e ver holerites" },
 ] as const;
 
 /** Primeiro acesso: a pessoa diz como vai usar o app. Profissional cria o espaço e escolhe a função (ou entra por convite). */
@@ -55,14 +58,20 @@ export default function PerfilInicial() {
       <Logo size={44} horizontal />
       <Text style={s.h1} accessibilityRole="header">Como você vai usar o Aposentei!?</Text>
       <Text style={s.lead}>{user?.perfil_inicial ? "Troque quando quiser, sem sair da conta: a sua assinatura vale em todos os perfis." : "Escolha uma opção. Você pode trocar de perfil quando quiser."}</Text>
-      {OPCOES.map((o) => (
-        <Pressable key={o.k} testID={`perfil-${o.k}`} disabled={!!busy} onPress={() => escolher(o.k)} accessibilityRole="button"
-          style={({ pressed }) => [s.card, pressed && { borderColor: colors.brandPrimary }]}>
-          {imgs[o.k] ? <Image source={{ uri: `${API_URL}${imgs[o.k]}` }} style={s.img} resizeMode="cover" testID={`perfil-${o.k}-imagem`} accessibilityIgnoresInvertColors />
-            : <View style={s.ic}><MaterialCommunityIcons name={o.icon as any} size={30} color={colors.brandPrimary} /></View>}
-          <View style={{ flex: 1 }}><Text style={s.t}>{o.t}</Text><Text style={s.d}>{o.d}</Text></View>
-          {busy === o.k ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />}
-        </Pressable>
+      {([["Perfis principais", "Para quem cuida do próprio trabalho: escritório, contabilidade ou empresa.", PRINCIPAIS], ["Acesso de clientes e funcionários", "Para quem é atendido por um escritório ou trabalha numa empresa cadastrada.", DERIVADOS]] as const).map(([titulo, sub, lista], gi) => (
+        <View key={titulo} style={[s.grupo, gi === 1 && s.grupo2]} testID={`perfil-grupo-${gi === 0 ? "principais" : "derivados"}`}>
+          <Text style={s.gt} accessibilityRole="header">{titulo}</Text>
+          <Text style={s.d}>{sub}</Text>
+          {lista.map((o) => (
+            <Pressable key={o.k} testID={`perfil-${o.k}`} disabled={!!busy} onPress={() => escolher(o.k)} accessibilityRole="button"
+              style={({ pressed }) => [s.card, gi === 1 && s.card2, pressed && { borderColor: colors.brandPrimary }]}>
+              {imgs[o.k] ? <Image source={{ uri: `${API_URL}${imgs[o.k]}` }} style={gi === 1 ? s.img2 : s.img} resizeMode="cover" testID={`perfil-${o.k}-imagem`} accessibilityIgnoresInvertColors />
+                : <View style={[s.ic, gi === 1 && s.ic2]}><MaterialCommunityIcons name={o.icon as any} size={gi === 1 ? 24 : 30} color={colors.brandPrimary} /></View>}
+              <View style={{ flex: 1 }}><Text style={gi === 1 ? s.t2 : s.t}>{o.t}</Text><Text style={s.d}>{o.d}</Text></View>
+              {busy === o.k ? <ActivityIndicator color={colors.brandPrimary} /> : <MaterialCommunityIcons name="chevron-right" size={26} color={colors.muted} />}
+            </Pressable>
+          ))}
+        </View>
       ))}
       <Pressable testID="perfil-convite" onPress={() => router.push({ pathname: "/escritorio", params: { convite: "1" } } as any)} style={s.link} accessibilityRole="button">
         <Text style={s.linkT}>Fui convidado para uma equipe</Text>
@@ -82,6 +91,13 @@ const s = StyleSheet.create({
   img: { width: 72, height: 72, borderRadius: radius.md, backgroundColor: colors.brandTertiary },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   d: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
+  grupo: { gap: spacing.sm },
+  grupo2: { marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider },
+  gt: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary, textTransform: "uppercase", letterSpacing: 0.5 },
+  card2: { minHeight: 72, backgroundColor: colors.surface },
+  ic2: { width: 44, height: 44, borderRadius: 22 },
+  img2: { width: 56, height: 56, borderRadius: radius.md, backgroundColor: colors.brandTertiary },
+  t2: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   link: { minHeight: 48, alignItems: "center", justifyContent: "center" },
   linkT: { fontSize: fontSize.base, fontWeight: "700", color: colors.brandPrimary, textDecorationLine: "underline" },
 });

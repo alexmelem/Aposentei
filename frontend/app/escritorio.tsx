@@ -9,6 +9,7 @@ import { Esqueleto } from "@/src/components/ui/Esqueleto";
 import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
 import { GestaoCard } from "@/src/components/office/GestaoCard";
 import { EmpresaVisao } from "@/src/components/office/EmpresaVisao";
+import { EmpresaTopo } from "@/src/components/office/EmpresaTopo";
 import { useAuth } from "@/src/utils/auth";
 import { PaginaCard } from "@/src/components/office/PaginaCard";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -373,7 +374,7 @@ export default function Escritorio() {
           </Pressable> : null}
           {tab === "Conta" && cur && ["proprietario", "contabil", "compliance"].includes(d.role) ? <BillingCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" && cur && owner ? <ExcluirEspaco officeId={cur} /> : null}
-          {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} onNome={load} /> : null}
+          {tab === "Conta" && cur && d.role !== "apoio" ? <BrandCard officeId={cur} owner={owner} onNome={load} kind={d.office?.kind} /> : null}
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
@@ -385,6 +386,7 @@ export default function Escritorio() {
           {tab === "Pecas" && cur ? <CasosTrilha soFamilias={FAMILIAS_PECAS} apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} key={`pc-${cliAtivo || ""}-${casoSel || ""}`} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name} casoAtivo={casoSel} onCliente={escolherCliente} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? <ContadorCreditos /> : null}
           {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} key={`ct-${tipoParam || ""}-${cliAtivo || ""}-${casoSel || ""}`} casoAtivo={casoSel} onCliente={escolherCliente} tipoInicial={tipoParam} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name || cliNovoNome} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
+          {tab === "Carteira" && d.office?.kind === "empresa" ? <EmpresaTopo nome={d.office.name} owner={owner} onNome={load} /> : null}
           {tab === "Carteira" ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }} testID="inicio-botoes">
               <Pressable testID="inicio-escolher-cliente" onPress={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} style={[styles.iniBtn, { backgroundColor: colors.brandPrimary }]} accessibilityRole="button">
@@ -393,7 +395,7 @@ export default function Escritorio() {
               </Pressable>
               {d.role !== "apoio" ? <Pressable testID="inicio-rel-escritorio" onPress={() => setTab("RelEscritorio")} style={styles.iniBtn} accessibilityRole="button">
                 <MaterialCommunityIcons name="file-chart-outline" size={20} color={colors.brandPrimary} />
-                <Text style={styles.iniBtnT} numberOfLines={1}>Relatórios do escritório</Text>
+                <Text style={styles.iniBtnT} numberOfLines={1}>{d.office?.kind === "empresa" ? "Relatórios da empresa" : d.office?.kind === "contabil" ? "Relatórios da contabilidade" : "Relatórios do escritório"}</Text>
               </Pressable> : null}
             </View>
           ) : null}

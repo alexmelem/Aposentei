@@ -1,4 +1,5 @@
-import { useCallback, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -19,10 +20,14 @@ export default function PortalFuncionario() {
   const [d, setD] = useState<any>(null);
   const [aba, setAba] = useState("ponto");
   const [vSel, setVSel] = useState<string | null>(null);
+  const [escolhendo, setEscolhendo] = useState(false);  // mais de uma empresa: o funcionário escolhe qual acessar
+  useEffect(() => { AsyncStorage.getItem("portal_empresa").then((x) => { if (x) setVSel(x); }).catch(() => {}); }, []);
+  const escolher = (fid: string) => { setVSel(fid); setEscolhendo(false); setAba("ponto"); AsyncStorage.setItem("portal_empresa", fid).catch(() => {}); };
   useFocusEffect(useCallback(() => { api<any>("/portal-funcionario").then(setD).catch((e) => setD({ erro: msgErro(e) })); }, []));
   const abrir = async (path: string) => Linking.openURL(`${API_URL}/api${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent((await getToken()) || "")}`);
   const vs = d?.vinculos || [];
-  const v = vs.find((x: any) => x.func_id === vSel) || vs.find((x: any) => x.ativo) || vs[0];
+  const v = vs.find((x: any) => x.func_id === vSel) || (vs.length === 1 ? vs[0] : null);
+  const pedirEscolha = vs.length > 1 && (escolhendo || !v);
   return (
     <View style={s.root}>
       <ScreenHeader title="Área do Funcionário" />
@@ -35,18 +40,26 @@ export default function PortalFuncionario() {
             <Text style={s.p}>Seu ponto e seus documentos aparecem aqui quando a empresa onde você trabalha cadastra você no Aposentei! com o seu CPF. Confira se o CPF da sua conta está certo em Conta &gt; Dados pessoais.</Text>
           </View>
         ) : (<>
-          {vs.length > 1 ? (
-            <View style={s.abas} testID="portal-empresas">
+          {pedirEscolha ? (
+            <View style={s.card} testID="portal-escolher-empresa">
+              <Text style={s.h}>Em qual empresa você quer entrar?</Text>
+              <Text style={s.p}>Encontramos o seu CPF em {vs.length} empresas. Escolha uma; você pode trocar depois.</Text>
               {vs.map((x: any) => (
-                <Pressable key={x.func_id} testID={`portal-empresa-${x.func_id}`} onPress={() => setVSel(x.func_id)} style={[s.chip, x.func_id === v.func_id && s.chipOn]} accessibilityRole="tab" accessibilityState={{ selected: x.func_id === v.func_id }}>
-                  <Text style={[s.chipT, x.func_id === v.func_id && s.chipTOn]} numberOfLines={1}>{x.empresa}</Text>
+                <Pressable key={x.func_id} testID={`portal-empresa-${x.func_id}`} onPress={() => escolher(x.func_id)} style={s.item} accessibilityRole="button">
+                  <MaterialCommunityIcons name="office-building-outline" size={26} color={colors.brandPrimary} />
+                  <View style={{ flex: 1 }}><Text style={s.t}>{x.empresa}</Text><Text style={s.p}>{x.cargo || "Funcionário"}{x.ativo ? "" : " · desligado"}</Text></View>
+                  <MaterialCommunityIcons name="chevron-right" size={24} color={colors.muted} />
                 </Pressable>
               ))}
             </View>
           ) : null}
-          <View style={s.card} testID={`portal-vinculo-${v.func_id}`}>
-            <Text style={s.h}>{v.empresa}</Text>
-            <Text style={s.p}>{v.cargo || "Funcionário"} · admissão {br(v.admissao)}{v.ativo ? "" : " · desligado"}</Text>
+          {!pedirEscolha && v ? (<>
+          <View style={[s.card, s.cardEmp]} testID={`portal-vinculo-${v.func_id}`}>
+            <View style={{ flex: 1 }}>
+              <Text style={s.h}>{v.empresa}</Text>
+              <Text style={s.p}>{v.cargo || "Funcionário"} · admissão {br(v.admissao)}{v.ativo ? "" : " · desligado"}</Text>
+            </View>
+            {vs.length > 1 ? <Pressable testID="portal-trocar-empresa" onPress={() => setEscolhendo(true)} style={s.trocar} accessibilityRole="button"><Text style={s.trocarT}>Trocar empresa</Text></Pressable> : null}
           </View>
           <View style={s.abas} accessibilityRole="tablist">
             {ABAS.filter(([k]) => k !== "ponto" || v.ativo).map(([k, t, ic]) => (
@@ -94,6 +107,7 @@ export default function PortalFuncionario() {
               {!v.informes.length ? <Text style={s.p}>Informe de rendimentos: aparece quando houver folha fechada no ano.</Text> : null}
             </View>
           ) : null}
+          </>) : null}
         </>)}
       </ScrollView>
     </View>
@@ -109,10 +123,9 @@ const s = StyleSheet.create({
   aba: { flex: 1, minWidth: 72, minHeight: 60, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", gap: 2, paddingHorizontal: 4 },
   abaOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
   abaT: { fontSize: 12, fontWeight: "800", color: colors.onSurface },
-  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, justifyContent: "center", backgroundColor: colors.surface, maxWidth: 260 },
-  chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
-  chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
-  chipTOn: { color: colors.onBrand },
+  cardEmp: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  trocar: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, justifyContent: "center" },
+  trocarT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },

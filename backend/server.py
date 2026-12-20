@@ -16050,7 +16050,7 @@ async def office_brand_set(body: MarcaIn, ctx=Depends(office_ctx)):
     if body.nome is not None:
         n = " ".join(body.nome.split())
         if sum(c.isalpha() for c in n) < 3:
-            raise HTTPException(status_code=422, detail={"codigo": "MA-01", "texto": "O nome do escritório precisa de pelo menos 3 letras."})
+            raise HTTPException(status_code=422, detail={"codigo": "MA-01", "texto": "O nome precisa de pelo menos 3 letras."})
         upd["name"] = n
     if upd:
         await db.offices.update_one({"office_id": ctx["office_id"]}, {"$set": upd})
