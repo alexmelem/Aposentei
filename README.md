@@ -1,200 +1,75 @@
-# expo
+# Aposentei!
 
-A small starter for a mobile app with a backend: **FastAPI with MongoDB**
-behind an **Expo + expo-router** app in strict TypeScript. The app runs as a
-web preview in the browser, in Expo Go on a phone, and as a native build.
-Nothing app-specific is built yet; it is a skeleton to build on.
+Aplicativo e site para previdência e gestão. Há três perfis profissionais autônomos, cada um com a sua assinatura:
 
-Versions are not written down here. Every package is at whatever
-`package.json` pins; open that file only when a version actually matters.
+| Perfil | Para quem | Destaques |
+|---|---|---|
+| **Aposentei! Jurídico** (`escritorio`) | Advogados e escritórios | CNIS e PPP, diagnóstico do caso, pedidos, recursos, peças e ações na Justiça, prazos do DJEN |
+| **Aposentei! Contador** (`contabil`) | Contadores e contabilidades | Folha, ponto, eSocial, enquadramento, compensações e retenções, serviços do trabalhador, leitura do CNIS |
+| **Aposentei! Empresa** (`empresa`) | Empresas | PDV e caixa, estoque/Kardex, Ordem de Serviço, NFC-e, folha, ponto, VA e PLR, PPP e autuações |
 
-## Layout
+Há também dois perfis derivados, gratuitos e ligados a um espaço: **cliente** (do escritório) e **funcionário** (da empresa; entra com CPF e PIN, com acesso a ponto, holerites, férias e documentos). A pessoa física (`consumidor`) segue com os serviços pessoais.
+
+## Regras de negócio principais
+
+- **Uma assinatura por perfil.** Cada espaço usa só a própria assinatura e os próprios créditos (`_office_cobranca` não empresta mais entre espaços).
+  - Desconto multiperfil do mesmo dono: o 1º perfil paga preço cheio, o 2º tem 10% e o 3º em diante 20%, pela ordem de criação do espaço (`_desconto_multiperfil`). Vale em pedidos novos e renovações.
+  - Planos: Básico, Intermediário e Pró. Ciclos mensal, semestral (−10%) e anual (−20%).
+- **Funções por perfil.** O padrão está em `backend/espacos.py` (matriz serviço × perfil mais `MODULOS`).
+  - A equipe interna liga e desliga funções por perfil em **Gestão do app › Funções por perfil** (`/admin/perfil-funcoes`; coleção `perfil_funcoes`; relido a cada 30 s).
+  - Um serviço fora do perfil é recusado com `TR-09`. Um módulo desligado também é recusado em `office_ctx`.
+  - Divisão aprovada (dez/2026):
+    - Peças e recursos judiciais só no Jurídico.
+    - DJEN só no Jurídico.
+    - A Empresa tem tempo especial por função, tese para auto de infração e simulação de desoneração.
+    - O Contador tem leitura do CNIS.
+- **Vitrine por perfil.** `GET /api/planos/perfis` (público) lista módulos, serviços, funções compartilhadas e preço "a partir de" de cada perfil. A tela de planos mostra isso antes de assinar.
+- **App instalado.** O header `X-Superficie: app` só libera PDV, caixa, OS e consulta de estoque para a Empresa. O resto dos perfis profissionais é usado pelo site.
+- **PDV.** Caixa com abertura, sangria e fechamento. Vendas com leitor de código (câmera, USB ou Bluetooth), crediário e integração com Financeiro e estoque. Funciona offline com fila (`src/utils/filaOffline.tsx`).
+  - Desfazer venda devolve o estoque, tira do caixa e do Financeiro e volta a OS para cobrar.
+  - NFC-e da venda via ACBr. Com nota emitida, "Cancelar NFC-e e venda" cancela na SEFAZ (até 30 min, motivo de 15 ou mais letras) e desfaz a venda.
+  - Impressão do cupom em 58 ou 80 mm. Bluetooth depende do app da impressora no Android ou de AirPrint no iPhone.
+- **Ordem de Serviço.** Tem funcionário responsável, aceite dele, conferência da empresa e cobrança no caixa. Aceita peças do estoque e tem relatórios por mês e por funcionário.
+- **Folha.** VA (desconto de até 20%), PLR (% do lucro proporcional ao salário ou valor fixo, com recibo em PDF), ponto com tolerância, falta ou abatimento e banco de horas.
+
+## Arquitetura
 
 ```
-expo/
-  backend/   FastAPI + motor (async MongoDB) + Pydantic v2 — python, /root/.venv
-  frontend/  Expo + expo-router (file-based routes under app/)
-  memory/    test_credentials.md — logins the testing subagent reads
-  tests/     backend pytest package
+backend/    FastAPI (async) + MongoDB (motor). Tudo sob /api.
+  server.py       rotas e regras (arquivo principal)
+  espacos.py      perfis, matriz de serviços, MODULOS e ajustes da equipe
+  cobranca.py     planos, ciclos, pedidos, créditos e renovação
+  folha.py, ponto.py, core/…  cálculos de folha, ponto, fiscal, preços etc.
+  tests/          pytest e simulações (sim_pdv.py, sim_etapa2.py)
+frontend/   Expo + expo-router (TypeScript)
+  app/            telas (pdv.tsx, os.tsx, planos.tsx, escritorio.tsx, admin/…)
+  src/components/ componentes (pdv/, planos/VitrinePerfis.tsx, home/, office/…)
+  src/utils/      api, nomePerfil.ts, filaOffline.tsx, cupom.ts, numero.ts…
+memory/     PRD.md (histórico), test_credentials.md, specs/
 ```
 
-## Running
+Integrações: Asaas (cobrança, Conta Digital e autorização externa), ACBr API (NF-e, NFC-e e NFS-e), Autentique (assinatura eletrônica), WhatsApp conectado da empresa, Resend (e-mail), IA (Claude/OpenAI; Gemini opcional) e armazenamento de objetos.
 
-Supervisor runs everything in the pod (see "Pod conventions"). By hand, from
-two terminals:
+## Rodando
+
+O supervisor do pod roda tudo:
 
 ```bash
-cd backend && uvicorn server:app --host 0.0.0.0 --port 8001 --reload   # http://localhost:8001
-cd frontend && yarn expo start --port 3000                             # web preview + Expo Go QR
+sudo supervisorctl restart backend expo
+cd /app && ./scripts/build_web.sh          # build web, obrigatório antes de entregar mudanças de frontend
+cd /app/backend && python tests/sim_pdv.py  # simulação do PDV
+cd /app/backend && python -m pytest -q -n 0 tests/test_iter421_perfil_funcoes.py
 ```
 
-## How the app reaches the backend
+- O app chama `EXPO_PUBLIC_BACKEND_URL + "/api/..."`. Nunca use localhost, porta ou caminho relativo.
+- Logs: `/var/log/supervisor/backend.err.log` e `/var/log/supervisor/expo.err.log`.
+- Logins de teste: `memory/test_credentials.md`.
 
-Every backend route lives under `/api`, because the backend mounts one
-`APIRouter(prefix="/api")`. The public preview URL sits in front of both
-servers: `/api/*` is forwarded to the backend on `8001`, everything else to
-Metro on `3000`.
+## Regras do ambiente
 
-The app reads that URL from `EXPO_PUBLIC_BACKEND_URL` in its `.env` (filled in
-by the platform) and calls `EXPO_PUBLIC_BACKEND_URL + "/api/..."`. The URL has
-to be absolute because the same bundle runs on a phone in Expo Go, where a
-relative `/api` has nothing to reach. So: never `localhost`, never a port,
-never a relative path. Only `EXPO_PUBLIC_*` names are visible to the app, and
-Metro bakes their values in at bundle time, so a `.env` change takes effect
-only after you restart the Metro program (`expo`).
-
-## Backend
-
-FastAPI, async throughout. The venv is `/root/.venv` (`python` on PATH);
-dependencies come from `backend/requirements.txt`.
-
-- **Entry point.** `backend/server.py` creates `app`, creates
-  `api_router = APIRouter(prefix="/api")`, registers routes **on the router**,
-  then calls `app.include_router(api_router)`. CORS is open. Never attach a
-  route to `app` directly; it lands outside `/api` and the phone cannot reach
-  it.
-- **The route pattern.** Copy the `status` route: a Pydantic model for the
-  body and one for the response (`StatusCheckCreate`, `StatusCheck`), an
-  `async def` handler decorated with
-  `@api_router.post("/status", response_model=StatusCheck)`, and an awaited
-  motor call inside. FastAPI validates the body before your handler runs; a bad
-  body gets an automatic `422` with `{"detail": [...]}`.
-- **Growing.** When `server.py` gets crowded, move models to `backend/models/`
-  and routes to `backend/routers/`, one module per resource, each exporting an
-  `APIRouter` that `server.py` mounts with `api_router.include_router(...)`.
-- **MongoDB.** `server.py` creates `client = AsyncIOMotorClient(MONGO_URL)` and
-  `db = client[DB_NAME]`; routers import `db` from there (or from
-  `backend/lib/db.py` once you split files). Collections are attributes:
-  `await db.status_checks.find({}, {"_id": 0}).sort("timestamp", -1).limit(limit).to_list(limit)`.
-  Every query's index goes in `INDEXES` next to `db`. Motor connects
-  lazily, so importing `server` never waits on Mongo.
-- **Ids.** Documents use a string `id` from `uuid4`, not `ObjectId`, which
-  cannot be turned into JSON. Keep the `uuid4` default-factory pattern and
-  leave `_id` out of every response.
-- **Config.** `backend/.env` holds `MONGO_URL` and `DB_NAME`, loaded with
-  `python-dotenv`. Mongo runs in the pod, so `MONGO_URL` is `localhost`. Add
-  new secrets here and read them with `os.environ`.
-- **Dates.** Store aware UTC (`datetime.now(timezone.utc)`, never `utcnow()`);
-  motor returns datetimes without a timezone, so attach one before comparing.
-- **Quick check.** `cd /app/backend && python -c 'import server'` catches
-  syntax and import errors without waiting for the supervisor log.
-
-## Frontend
-
-- The app is built with Expo, React Native and React, written in strict
-  TypeScript. The version is as per mentioned in `package.json`. Check there
-  if it matters. Metro, the dev server, listens on port `3000` and
-  does two jobs at once: it serves the web preview you see in the browser, and
-  it serves the manifest that Expo Go downloads when a phone scans the QR
-  code. The import alias `@/*` points at the root of the app folder, so
-  `@/src/theme` means `frontend/src/theme.ts`.
-- **Routing** is expo-router, file-based: every file under `app/` is a screen
-  (`app/profile/settings.tsx` is `/profile/settings`), `_layout.tsx` files
-  define navigators, typed routes are on. Non-screen code (components, hooks,
-  the API module, utilities) goes under `src/`. `app/index.tsx` is a
-  placeholder; replace it.
-- **Root layout.** `app/_layout.tsx` wraps the app in `ErrorBoundary` →
-  `QueryClientProvider` → `KeyboardProvider` → `<Stack>`. Keep those when you
-  rewrite it; add your route groups and login gating inside the `Stack`.
-- **Theme.** `src/theme.ts` holds the color tokens (keys match the `color`
-  block of `/app/design_guidelines.json`), `useTheme()` and `makeStyles()`.
-  Every color in a `.tsx` file comes from it; see `TEMPLATE.md` §5.
-- **Storage.** `import { storage } from "@/src/utils/storage"`: `getItem`,
-  `setItem`, `removeItem` for ordinary data; `secureGet`, `secureSet`,
-  `secureRemove` for tokens. Never import AsyncStorage, SecureStore, MMKV or
-  `expo-sqlite/kv-store` directly.
-- **Uploads.** `import { uploadForm } from "@/src/utils/upload"` for every
-  file upload: `uploadForm(url, { fields, files: { image: { uri, name, mimeType } } })`.
-  Never append `{ uri, name, type }` to a `FormData` yourself and never set
-  `Content-Type`; that passes in the web preview and throws
-  `Unsupported FormDataPart implementation` on a phone (see `TEMPLATE.md` §9).
-- **Data.** TanStack Query is wired (`src/query-client.ts`, provider in the
-  root layout). Use `useQuery` and `useMutation` against one typed API module
-  (`src/api.ts`, see `TEMPLATE.md` §4), not fetch inside `useEffect`. Nothing
-  generates types across the Python boundary: write a TypeScript interface
-  mirroring each Pydantic model and change both in the same edit.
-- **Error boundary.** `src/components/error-boundary.tsx` is mounted once at
-  the root; a render crash shows a reload screen instead of a blank app. Do not
-  add more.
-- **testIDs.** `constants/testIds/` is the registry (`auth.js` ships); one file
-  per feature, re-exported from `index.js`. React Native uses `testID`, with
-  kebab-case values by role.
-- **`app.json`** is yours: name, slug, scheme, icon/splash, plugins,
-  permissions. `ios.bundleIdentifier` and `android.package` are set by the
-  platform; leave them unless the user asks.
-- **Packages.** `yarn expo install <package>` for SDK-matched versions. Never
-  npm; avoid plain `yarn add` for Expo/RN packages. The `preinstall` guard
-  refuses `expo-av`, `expo-barcode-scanner`, `expo-background-fetch` and
-  `expo-file-system/legacy`.
-
-## TypeScript
-
-`tsconfig.json` extends `expo/tsconfig.base` with `strict: true`. In the pod:
-
-```bash
-cd /app/frontend && yarn tsc --noEmit
-```
-
-Metro only transpiles, so this is the only place type errors show up. Lint
-with `yarn lint` from the same directory (`expo lint`).
-
-## When the build is complete (tier 1)
-
-Run three checks once, in the same turn: a curl smoke over the key `/api`
-endpoints through `EXPO_PUBLIC_BACKEND_URL` (status plus one field, and one
-request that should fail); `yarn tsc --noEmit` from the app dir; and one
-happy-path walk through the core journey on the web preview at a phone
-viewport. All clean → restart Metro and finish. Any failure is a real bug: fix
-it, re-run that check, then hand over to the testing subagent. No typecheck,
-lint or smoke passes while still building; tier 1 runs exactly once.
-
-## Testing
-
-**Backend (pytest).** Specs in `tests/` at the template root as `test_*.py`.
-The ini lives in `backend/`, so pass it explicitly or its settings are skipped:
-
-```bash
-cd /app && pytest -c backend/pytest.ini tests
-```
-
-`backend/pytest.ini` sets `addopts = -n 2 --dist loadscope`, so tests already
-run in parallel; do not pass your own `-n`. Serial is `-n 0`, never
-`-p no:xdist` (it errors, because `addopts` still passes `-n`). Tests hit the
-live uvicorn process on `8001`, the same app the preview shows.
-
-**Frontend (web preview).** The testing subagent drives `http://localhost:3000`
-with Playwright at a phone viewport and writes
-`/app/test_reports/iteration_N.json`. It cannot open Expo Go, so native-only
-chrome (native tabs, SF Symbols, permission prompts) is checked by following
-`TEMPLATE.md` §6 to §8, not by screenshot. Give it every login through
-`memory/test_credentials.md`.
-
-## Pod conventions
-
-In the Emergent pod this template runs under supervisord; these override the
-local-run notes above.
-
-- Programs: `expo` (Metro, `/app/frontend`), `backend` (uvicorn,
-  `/app/backend`), `mongodb`. After changing
-  `.env` or `app.json`, or installing a dependency, restart and wait:
-
-  ```bash
-  sudo supervisorctl restart expo backend
-  for i in $(seq 60); do curl -sf http://localhost:8001/api/ >/dev/null && break; sleep 1; done
-  for i in $(seq 90); do curl -s -m 2 http://localhost:3000/status | grep -q 'packager-status:running' && break; sleep 2; done
-  ```
-
-- Status only after a restart you triggered: `sudo supervisorctl status expo
-  backend`. Logs: `/var/log/supervisor/expo.err.log`,
-  `expo.out.log`, `backend.err.log`, `backend.out.log`.
-- In a browser, open the preview URL. On a phone,
-  scan the Expo Go QR code. The backend answers on `8001` directly, or through
-  the preview URL under `/api`.
-- Mongo runs in the pod (`mongod --bind_ip_all`); `MONGO_URL` is `localhost`.
-- Both servers reload on code edits (Fast Refresh, uvicorn `--reload`), so
-  normal iteration needs no restart. You still restart after `.env`,
-  `app.json` or package changes, and always restart Metro before handing the
-  preview back to the user.
-- Protected, never edit (relative to the app dir): `metro.config.js`,
-  `scripts/**`, `tsconfig.json`, `eslint.config.js`, the platform keys in
-  `.env`, and `backend/pytest.ini`. Never create `eas.json`.
+- Nunca editar `metro.config.js`, `scripts/**`, `tsconfig.json`, `eslint.config.js`, `backend/pytest.ini` nem as chaves de plataforma dos `.env` (`MONGO_URL`, `EXPO_PACKAGER_*`).
+- Backend em `0.0.0.0:8001`; todas as rotas com prefixo `/api`.
+- Chaves só no backend (variáveis de ambiente). Nada secreto no app ou em `EXPO_PUBLIC_*`.
+- MongoDB: sem drop. Exclusão só pontual e filtrada (testes limpam apenas os registros `TEST_` criados).
+- Pacotes do app: `yarn expo install <pacote>`. Pacotes Python: instalar e atualizar `requirements.txt` com `pip freeze`.
+- Cores das telas vêm de `frontend/src/theme.ts`.

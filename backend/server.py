@@ -19745,6 +19745,26 @@ def _planos_resumo(kind: str) -> list:
     return _cob.ilimitados_para(kind)
 
 
+@api.get("/planos/perfis")
+async def planos_perfis():
+    """Vitrine pública: o que cada perfil (Aposentei! Jurídico, Contador e Empresa) inclui e quanto custa, antes de assinar.
+    Segue a divisão de funções ligada pela equipe (Gestão do app > Funções por perfil)."""
+    await _perfil_ajustes_carregar()
+    nomes = {"escritorio": ("Jurídico", "Para advogados e escritórios"), "contabil": ("Contador", "Para contadores e contabilidades"), "empresa": ("Empresa", "Para empresas")}
+    slugs = list(dict.fromkeys(x["slug"] for x in _esp.SERVICOS if x["perfil_catalogo"] != "consumidor"))
+    nome_de = {sl: (_esp.linha_qualquer(sl) or {}).get("nome", sl).split(" — ")[0] for sl in slugs}
+    lig = {k: {sl for sl in slugs if _esp.ligado(k, sl)} for k in _esp.PERFIS_PRO}
+    out = []
+    for k in _esp.PERFIS_PRO:
+        pl = _planos_resumo(k)
+        mensal = [c_["por_mes"] for x in pl for c_ in x["ciclos"] if c_["ciclo"] == "anual"]
+        out.append({"perfil": k, "nome": f"Aposentei! {nomes[k][0]}", "sufixo": nomes[k][0], "para": nomes[k][1], "a_partir_de": min(mensal) if mensal else None,
+                    "modulos": [m["nome"] for m in _esp.MODULOS if k in m["perfis"] and _esp.modulo_ligado(k, m)],
+                    "servicos": sorted([{"nome": nome_de[sl], "compartilhado": [o for o in _esp.PERFIS_PRO if o != k and sl in lig[o]]} for sl in lig[k]], key=lambda i: i["nome"]),
+                    "planos": [{"nome": x["nome"], "nivel": x.get("nivel"), "assentos": x["assentos"], "mensal": x.get("tabela_mensal")} for x in pl]})
+    return {"perfis": out, "desconto_multiperfil": list(MULTIPERFIL_PCT[1:])}
+
+
 @api.get("/catalogo")
 async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     """Consumidor vê preço e nunca crédito; escritório/empresa veem crédito e nunca preço de varejo; contábil é estrutura provisória.

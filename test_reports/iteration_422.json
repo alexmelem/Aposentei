@@ -1,0 +1,35 @@
+{
+  "summary": "Vitrine por Perfil tested. Backend: GET /api/planos/perfis works without login and returns all 3 profiles (escritorio/contabil/empresa) with nome, para, a_partir_de 55.92, modulos, servicos {nome, compartilhado} and planos (Básico 69.9/Intermediário 149.9/Pró 229.9), plus desconto_multiperfil [10,20]. The checks pass: Jurídico has no PDV, Empresa has 'PDV e caixa' and no 'Peça judicial previdenciária', and Contador has 'Leitura do CNIS'. The 'compartilhado' list matches in both directions and services are sorted with no repeats. Pytest: 8/8 pass. Frontend at 390px, logged in as a TEST_ escritorio owner: vitrine-perfis renders and the Jurídico tab starts selected with the label ' · seu perfil'. Switching tabs updates vitrine-nome, the modules and vitrine-servicos (29/28/17 services). 'Ver todos' expands and 'Ver menos' collapses; changing tabs resets it. The 10%/20% text shows. The ciclo toggle (mensal/semestral/anual) still changes prices (69,90 ↔ 55,92). No page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "VitrinePerfis tabs", "issue": "accessibilityState={{selected}} does not reach the web DOM as aria-selected (it read None on all tabs), so screen readers can't tell which tab is selected on web. Consider adding aria-selected or accessibilityState together with the selected prop.", "testID": "vitrine-perfil-*", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/planos (VitrinePerfis)", "issues": [
+        "At 390px the 'também no Contador e Empresa' tag sits on the same row as the service name. Long names get squeezed into 3–4 lines (e.g. 'Análise documental com objetivo declarado'). Put the tag on its own line under the name.",
+        "The vitrine sits above the plan comparison and the plans grid. With modules plus 8 services it is about 1.5 screens tall, which pushes the plans/ciclo toggle far down. Consider starting it collapsed or placing it after the plans.",
+        "Text mismatch: the planos-crm text and the comparison row 'Folha, peças e conversa com a IA' say Folha is in every plan. But the Jurídico vitrine doesn't list Folha, and Empresa/Contador don't list Peça judicial.",
+        "The 'Compare os planos' card had about 200px of blank space above the first table row during the screenshot (this existing ComparativoPlanos may lay out lazily). Worth a quick look."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter422_vitrine_perfis.py", "/app/test_reports/pytest/pytest_iter422.xml"],
+  "action_items": [
+    "LOW: Put the 'também no ...' tag under the service name so names wrap less at 390px",
+    "LOW: Make the planos-crm/comparison text about 'Folha, peças... em todos' match what each profile actually includes",
+    "LOW: Expose the selected tab state on web (aria-selected)"
+  ],
+  "critical_code_review_comments": [
+    "VitrinePerfis returns null on a fetch error with no retry; acceptable since the section is informational.",
+    "a_partir_de is the same (55.92) for all profiles because they share the same price table; fine as is."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter422_vitrine_perfis.py (new)"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created a TEST_i422 user and escritorio office for the UI test; both deleted by id afterwards (0 left).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest -n0 /app/backend/tests/test_iter422_vitrine_perfis.py. For UI: python /app/backend/tests/test_iter422_vitrine_perfis.py setup (writes /tmp/iter422.json with tok), inject with localStorage.setItem('inss_facil_token', JSON.stringify(tok)), open /planos, then run the same file with 'clean'."
+}

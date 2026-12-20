@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { VitrinePerfis } from "@/src/components/planos/VitrinePerfis";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -41,6 +42,7 @@ function PlanosTela() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [semEscritorio, setSemEscritorio] = useState(false);
+  const [kind, setKind] = useState<string | null>(null);
 
   useFocusEffect(useCallback(() => {
     (async () => {
@@ -51,7 +53,7 @@ function PlanosTela() {
         const h = { headers: { "X-Office-Id": id } };
         const [b, m] = await Promise.all([api<any>("/office/billing", h), api<any>("/office/members", h).catch(() => null)]);
         const ps = b.catalogo.ilimitados || [];
-        setPlanos(ps); setSub(b.assinatura || null); setOwner(m?.role === "proprietario");
+        setPlanos(ps); setSub(b.assinatura || null); setOwner(m?.role === "proprietario"); setKind(m?.office?.kind || null);
         setMarcaPreco(b.catalogo.marca_propria || 49.9); setIaPreco(b.catalogo.ia_preco ?? 49.9); setFolhaPreco(b.catalogo.folha ?? null); setPecaPreco(b.catalogo.peca ?? null); setTol(b.catalogo.tolerancia_dias_uteis || 5);
         const atual = ps.find((x: any) => x.plano === b.assinatura?.plano)?.plano;
         const pedido = nivel ? ps.find((x: any) => x.plano.endsWith(`_${nivel}`))?.plano : null;
@@ -97,10 +99,11 @@ function PlanosTela() {
     <View style={styles.root} testID="plans-screen">
       <ScreenHeader title="Escolha seu plano" onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))} />
       <ScrollView contentContainerStyle={[styles.scroll, { paddingTop: spacing.md, paddingHorizontal: wide ? spacing.xl : spacing.lg, maxWidth: wide ? 1100 : 640 }]}>
-        <Text style={styles.lead}>Assinatura: acesso a qualquer serviço do seu perfil, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
+        <Text style={styles.lead}>Assinatura do seu perfil: acesso a todos os serviços dele, sem cobrar por serviço. Quanto maior o ciclo, maior o desconto.</Text>
         <Text style={styles.muted} testID="planos-uso-justo">A mesma regra em todos os planos: o que usa só o motor do app (cálculos, tempo, média, simulações, tabelas) é de uso livre; o que usa IA ou um serviço externo integrado gasta crédito. Cada plano traz os créditos do mês; acabou, compre créditos avulsos (R$ 5,00 cada, com desconto a partir de 50; valem 12 meses).</Text>
-        <Text style={styles.muted} testID="planos-crm">Três planos: Básico, Intermediário e Pró. Folha de pagamento, peças e conversa com a IA estão em todos. Adicionais: usuário extra, White Label (sua marca) e créditos avulsos.</Text>
+        <Text style={styles.muted} testID="planos-crm">Três planos: Básico, Intermediário e Pró. Todos os serviços do seu perfil e a conversa com a IA estão em todos os planos. Adicionais: usuário extra, White Label (sua marca) e créditos avulsos.</Text>
         <CodigoIndicacao />
+        <VitrinePerfis atual={kind} />
         {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} adicional={marcaPreco} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
 
         {sub?.bloqueado ? <Text style={[styles.lead, { color: colors.error, fontWeight: "700" }]} testID="plans-bloqueado">Uso dos serviços bloqueado por atraso. Pague a cobrança em aberto para desbloquear na hora.</Text> : null}
