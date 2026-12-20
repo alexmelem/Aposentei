@@ -32353,7 +32353,27 @@ def _so_digitos(x: Optional[str]) -> str:
     return re.sub(r"\D", "", x or "")
 
 
+_SAIDAS_BAAS = ("/transfers", "/bill", "/pix/qrCodes/pay")  # saídas de saldo validadas pela Autorização Externa do Asaas
+
+
 async def _baas(method: str, path: str, key: str, body: Optional[dict] = None, params: Optional[dict] = None, base: Optional[str] = None) -> dict:
+    """Chamada ao Asaas. Saída de dinheiro é pré-registrada em baas_autorizacoes antes do envio: a Autorização Externa só aprova o que estiver lá."""
+    if method == "POST" and path in _SAIDAS_BAAS:
+        aid = f"aut_{uuid.uuid4().hex[:16]}"
+        corpo = body or {}
+        await db.baas_autorizacoes.insert_one({"aut_id": aid, "path": path, "valor": float(corpo.get("value") or 0) or None, "destino": corpo.get("pixAddressKey") or corpo.get("identificationField")
+                                               or corpo.get("payload"), "conta": _hashlib.sha256(key.encode()).hexdigest()[:16], "status": "enviando", "asaas_id": None, "criado_em": now_utc()})
+        try:
+            d = await _baas_http(method, path, key, body, params, base)
+        except HTTPException:
+            await db.baas_autorizacoes.update_one({"aut_id": aid}, {"$set": {"status": "falhou"}})
+            raise
+        await db.baas_autorizacoes.update_one({"aut_id": aid}, {"$set": {"status": "aguardando", "asaas_id": d.get("id"), "valor": d.get("value") or d.get("totalValue") or corpo.get("value")}})
+        return d
+    return await _baas_http(method, path, key, body, params, base)
+
+
+async def _baas_http(method: str, path: str, key: str, body: Optional[dict] = None, params: Optional[dict] = None, base: Optional[str] = None) -> dict:
     try:
         async with httpx.AsyncClient(timeout=30) as hc:
             r = await hc.request(method, (base or _asaas_base()) + path, json=body, params=params,
@@ -33013,6 +33033,40 @@ async def _baas_evento_pagamento(pay: dict, conta: str, oid: Optional[str] = Non
             await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital" if conta == "digital" else "asaas"}})
         await db.gestao_lanc.update_one(alvo, {"$set": {"cobranca.status": pay.get("status")}})
     return t
+
+
+@api.post("/webhooks/asaas/external-authorization")
+async def asaas_autorizacao_externa(req: Request):
+    """Autorização Externa do Asaas (validação de saque): sem login, responde sempre 200 em menos de 5 s.
+    APPROVED só se o token do cabeçalho confere e a operação (TRANSFER, BILL, PIX_QR_CODE) foi registrada pelo app com o mesmo valor."""
+    def nao(m: str):
+        logger.warning("autorizacao externa recusada: %s", m)
+        return {"status": "REFUSED", "refuseReason": m}
+    try:
+        tok = os.environ.get("ASAAS_EXTERNAL_AUTH_TOKEN") or ""
+        if not tok or not _hmac.compare_digest(req.headers.get("asaas-access-token") or "", tok):
+            return nao("Token de autenticação inválido")
+        b = await req.json()
+        tipo = str(b.get("type") or "")
+        obj = b.get({"TRANSFER": "transfer", "BILL": "bill", "PIX_QR_CODE": "pixQrCode"}.get(tipo, "")) or {}
+        if tipo not in ("TRANSFER", "BILL", "PIX_QR_CODE") or not obj.get("id"):
+            return nao(f"Operação {tipo or 'desconhecida'} não é feita pelo Aposentei!")
+        reg = await asyncio.wait_for(db.baas_autorizacoes.find_one({"asaas_id": obj["id"]}, {"_id": 0}), 3)
+        if not reg:  # o Asaas pode chamar antes de o app gravar o id: confere pelo valor e destino registrados há pouco
+            dest = (obj.get("bankAccount") or {}).get("pixAddressKey") or obj.get("identificationField") or (obj.get("pixQrCode") or {}).get("payload") if isinstance(obj, dict) else None
+            q = {"status": {"$in": ["enviando", "aguardando"]}, "valor": float(obj.get("value") or 0), "criado_em": {"$gte": now_utc() - timedelta(minutes=10)}, **({"destino": dest} if dest else {})}
+            reg = await asyncio.wait_for(db.baas_autorizacoes.find_one(q, {"_id": 0}, sort=[("criado_em", -1)]), 3)
+        if not reg:
+            return nao("Transação não encontrada no sistema")
+        if reg.get("status") == "aprovada" and reg.get("asaas_id") not in (None, obj["id"]):
+            return nao("Autorização já usada")
+        if reg.get("valor") is not None and abs(float(reg["valor"]) - float(obj.get("value") or 0)) > 0.009:
+            return nao("Divergência de valor na autorização")
+        await db.baas_autorizacoes.update_one({"aut_id": reg["aut_id"]}, {"$set": {"status": "aprovada", "asaas_id": obj["id"], "aprovada_em": now_utc(), "tipo": tipo}})
+        return {"status": "APPROVED"}
+    except Exception as e:  # qualquer falha interna recusa a saída de saldo
+        logger.error("autorizacao externa erro: %s", e)
+        return {"status": "REFUSED", "refuseReason": "Erro interno ao validar autorização"}
 
 
 @api.post("/baas/webhooks")
@@ -35229,11 +35283,19 @@ async def _cob_sincronizar():
 import ponto as _pt
 
 
-class JornadaIn(BaseModel):
+class TurnoIn(BaseModel):
     entrada: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
-    saida: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    saida: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")  # antes da entrada = vira o dia (turno noturno)
     intervalo: int = Field(default=60, ge=0, le=240)
-    dias: List[int] = Field(min_length=1, max_length=7)
+
+
+class JornadaIn(TurnoIn):
+    tipo: str = Field(default="semanal", pattern=r"^(semanal|ciclo|alternado)$")
+    dias: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4], max_length=7)  # semanal e alternado
+    trabalha: Optional[int] = Field(None, ge=1, le=14)  # ciclo: dias de trabalho (12x36 = 1)
+    folga: Optional[int] = Field(None, ge=1, le=14)  # ciclo: dias de folga (12x36 = 1)
+    inicio: Optional[str] = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")  # ciclo: 1º dia trabalhado; alternado: semana do 1º turno
+    turnos: List[TurnoIn] = Field(default_factory=list, max_length=4)  # alternado: troca a cada semana
 
 
 class FeriadoLocalIn(BaseModel):
@@ -35271,9 +35333,12 @@ def _pt_hora(dt: datetime) -> str:
 async def _pt_marcas(oid: str, fid: str, comp: str) -> tuple:
     """Batidas do mês + ajustes aprovados (horário incluído ou dia abonado)."""
     marcas, abonos = {}, set()
-    async for b in db.ponto_batidas.find({"office_id": oid, "func_id": fid, "data": {"$regex": f"^{comp}-"}, "anulada": {"$ne": True}}, {"_id": 0, "data": 1, "hora": 1}):
+    y, m = map(int, comp.split("-"))
+    ini = (date(y, m, 1) - timedelta(days=1)).isoformat()  # véspera do mês e 1º dia do seguinte: turno noturno que cruza a virada
+    fim = (date(y + (m == 12), m % 12 + 1, 1)).isoformat()
+    async for b in db.ponto_batidas.find({"office_id": oid, "func_id": fid, "data": {"$gte": ini, "$lte": fim}, "anulada": {"$ne": True}}, {"_id": 0, "data": 1, "hora": 1}):
         marcas.setdefault(b["data"], []).append(b["hora"])
-    async for a in db.ponto_ajustes.find({"office_id": oid, "func_id": fid, "data": {"$regex": f"^{comp}-"}, "status": "aprovado"}, {"_id": 0}):
+    async for a in db.ponto_ajustes.find({"office_id": oid, "func_id": fid, "data": {"$gte": ini, "$lte": fim}, "status": "aprovado"}, {"_id": 0}):
         if a.get("hora"):
             if a["hora"] not in marcas.get(a["data"], []):  # horário já batido não conta duas vezes
                 marcas.setdefault(a["data"], []).append(a["hora"])
@@ -35309,6 +35374,28 @@ def _pt_data_ok(d: str) -> date:
         return date.fromisoformat(d)
     except ValueError:
         raise HTTPException(status_code=422, detail={"codigo": "PO-08", "texto": "Essa data não existe. Confira o dia e o mês."})
+
+
+async def _pt_turno_atual(f: dict, loc: datetime) -> dict:
+    """Turno em andamento agora: junta as batidas de ontem e hoje como o espelho faz (turno noturno da véspera fica com a véspera).
+    Devolve o dia de referência, as batidas dele e as batidas do turno de hoje."""
+    j = {**_pt.JORNADA_PADRAO, **(f.get("jornada") or {})}
+    hoje, ontem = loc.date().isoformat(), (loc.date() - timedelta(days=1)).isoformat()
+    anteontem = (loc.date() - timedelta(days=2)).isoformat()  # noites seguidas: a saída da 1ª noite fica com anteontem
+    marcas = {}
+    async for b in db.ponto_batidas.find({"office_id": f["office_id"], "func_id": f["func_id"], "data": {"$in": [anteontem, ontem, hoje]}, "anulada": {"$ne": True}}, {"_id": 0, "data": 1, "hora": 1}):
+        marcas.setdefault(b["data"], []).append(b["hora"])
+    g = _pt.agrupar_noturno(j, marcas)
+    t = _pt.turno_do_dia(j, loc.date() - timedelta(days=1))
+    agora = loc.hour * 60 + loc.minute
+    if t and _pt.vira_dia(t) and g.get(ontem) and agora <= _pt._min(t["saida"]) + 360 and (any(h.endswith("+1") for h in g[ontem]) or len(g[ontem]) % 2 == 1):
+        return {"ref": ontem, "batidas": g[ontem], "hoje": g.get(hoje, []), "turno": t}
+    return {"ref": hoje, "batidas": g.get(hoje, []), "hoje": g.get(hoje, []), "turno": _pt.turno_do_dia(j, loc.date())}
+
+
+async def _pt_n_seq(f: dict, loc: datetime) -> int:
+    """Quantas batidas o turno atual já tem (entrada, almoço, saída), contando o turno noturno que começou ontem."""
+    return len((await _pt_turno_atual(f, loc))["batidas"])
 
 
 def _pt_feriados(e: dict, ano: int) -> dict:
@@ -35354,7 +35441,7 @@ async def ponto_bater(fid: str, lat: Optional[float] = Form(None), lng: Optional
         except Exception:  # selfie não subiu: libera a trava para tentar de novo na hora
             await db.folha_funcionarios.update_one({"office_id": f["office_id"], "func_id": fid}, {"$set": {"ponto_ult": None}})
             raise HTTPException(status_code=503, detail={"codigo": "PO-11", "texto": "Não consegui guardar a selfie agora. Tente de novo."})
-    n_dia = await db.ponto_batidas.count_documents({"office_id": f["office_id"], "func_id": fid, "data": loc.date().isoformat(), "anulada": {"$ne": True}})
+    n_dia = await _pt_n_seq(f, loc)
     doc = {"batida_id": bid, "office_id": f["office_id"], "empresa_id": f["empresa_id"], "func_id": fid, "func_nome": f.get("nome"), "cpf": f.get("cpf"),
            "em": agora, "data": loc.date().isoformat(), "hora": loc.strftime("%H:%M"), "segundos": loc.strftime("%S"), "nsr": seq["n"],
            "tipo": _pt.tipo_batida(n_dia), "lat": lat, "lng": lng, "precisao": precisao, "distancia_m": dist, "fora_do_local": fora,
@@ -35371,11 +35458,15 @@ async def ponto_bater(fid: str, lat: Optional[float] = Form(None), lng: Optional
 async def ponto_meu(fid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), user=Depends(get_user)):
     e, f = await _portal_func(user, fid)
     _pt_comp_ok(mes)
-    bats = await db.ponto_batidas.find({"office_id": f["office_id"], "func_id": fid, "data": {"$regex": f"^{mes}-"}}, {"_id": 0, "user_id": 0, "selfie": 0, "lat": 0, "lng": 0}).sort("em", 1).to_list(2000)
+    ontem = (datetime.now(TZ).date() - timedelta(days=1)).isoformat()  # comprovantes do turno noturno que começou ontem (mesmo no dia 1º)
+    bats = await db.ponto_batidas.find({"office_id": f["office_id"], "func_id": fid, "$or": [{"data": {"$regex": f"^{mes}-"}}, {"data": ontem}]},
+                                       {"_id": 0, "user_id": 0, "selfie": 0, "lat": 0, "lng": 0}).sort("em", 1).to_list(2000)
     hoje = datetime.now(TZ).date().isoformat()
-    n_hoje = await db.ponto_batidas.count_documents({"office_id": f["office_id"], "func_id": fid, "data": hoje, "anulada": {"$ne": True}})
+    atual = await _pt_turno_atual(f, datetime.now(TZ))
+    n_hoje = len(atual["batidas"])
     banco = (await _pt_banco(f["office_id"], fid)) if (e.get("ponto") or {}).get("banco_horas") else None
     return {"espelho": await _pt_espelho(f, mes), "batidas": [{**b, "em": _aware(b["em"]).isoformat()} for b in bats], "hoje": hoje, "proxima": _pt.tipo_batida(n_hoje), "banco": banco,
+            "atual": {"ref": atual["ref"], "batidas": atual["batidas"], "turno": f"{atual['turno']['entrada']}–{atual['turno']['saida']}" if atual["turno"] else None},
             "local": {"configurado": (e.get("ponto") or {}).get("lat") is not None, "raio_m": (e.get("ponto") or {}).get("raio_m", 200), "endereco": (e.get("ponto") or {}).get("endereco")}}
 
 
@@ -35442,15 +35533,18 @@ async def _ponto_lembretes():
         async for f in db.folha_funcionarios.find({"office_id": e["office_id"], "empresa_id": e["empresa_id"], "ativo": {"$ne": False}, "demissao": {"$in": [None, ""]},
                                                    "portal_user_id": {"$nin": [None, ""]}}, {"_id": 0}):
             j = {**_pt.JORNADA_PADRAO, **(f.get("jornada") or {})}
-            if agora.weekday() not in j["dias"] or (f.get("admissao") or "") > hoje:
+            t = _pt.turno_do_dia(j, agora.date())
+            if not t or (f.get("admissao") or "") > hoje:
                 continue
-            ent, sai = _pt._min(j["entrada"]), _pt._min(j["saida"])
+            ent, sai = _pt._min(t["entrada"]), _pt._min(t["saida"])
+            if sai <= ent:  # turno noturno: avisa só a entrada (a saída cai no dia seguinte)
+                sai = 10 ** 6
             if min_agora < ent + folga:
                 continue
             if await db.ponto_ajustes.count_documents({"office_id": e["office_id"], "func_id": f["func_id"], "data": hoje, "status": "aprovado", "hora": None}, limit=1) \
                     or hoje in await _pt_ferias(e["office_id"], f["func_id"]):
                 continue
-            n = await db.ponto_batidas.count_documents({"office_id": e["office_id"], "func_id": f["func_id"], "data": hoje, "anulada": {"$ne": True}})
+            n = len((await _pt_turno_atual({**f, "office_id": e["office_id"]}, agora.replace(hour=23, minute=59)))["hoje"])
             tipo = "entrada" if n == 0 and min_agora < sai else "saida" if n % 2 == 1 and min_agora >= sai + folga else None
             if not tipo:
                 continue
@@ -35460,8 +35554,8 @@ async def _ponto_lembretes():
                 continue
             try:
                 await _notify(f["portal_user_id"], "Você esqueceu de bater o ponto?" if tipo == "entrada" else "Não esqueça de registrar a saída",
-                              f"Sua entrada era às {j['entrada']} e ainda não há batida hoje em {e.get('razao') or 'sua empresa'}." if tipo == "entrada"
-                              else f"Sua saída era às {j['saida']} e o ponto de hoje ainda está aberto.", "info", "/portal-funcionario", "Bater o ponto")
+                              f"Sua entrada era às {t['entrada']} e ainda não há batida hoje em {e.get('razao') or 'sua empresa'}." if tipo == "entrada"
+                              else f"Sua saída era às {t['saida']} e o ponto de hoje ainda está aberto.", "info", "/portal-funcionario", "Bater o ponto")
             except Exception:  # não enviou: libera a marca para tentar na próxima volta (5 min)
                 await db.cobranca_avisos.delete_one({"key": f"ponto:{f['func_id']}:{hoje}:{tipo}"})
 
@@ -35470,12 +35564,25 @@ async def _ponto_lembretes():
 async def ponto_jornada(eid: str, fid: str, b: JornadaIn, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _folha_emp(ctx, eid)
-    if any(d not in range(7) for d in b.dias) or _pt.minutos_dia(b.model_dump()) <= 0:
-        raise HTTPException(status_code=422, detail={"codigo": "PO-07", "texto": "Confira a jornada: a saída deve ser depois da entrada e do intervalo."})
-    r = await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"$set": {"jornada": {**b.model_dump(), "dias": sorted(set(b.dias))}}})
+    j = {**b.model_dump(), "dias": sorted(set(b.dias))}
+    if any(d not in range(7) for d in b.dias) or any(_pt.minutos_dia(t) <= 0 for t in [j] + j["turnos"]):
+        raise HTTPException(status_code=422, detail={"codigo": "PO-07", "texto": "Confira a jornada: o turno precisa ser maior que o intervalo."})
+    if b.tipo in ("ciclo", "alternado"):
+        if not b.inicio:
+            raise HTTPException(status_code=422, detail={"codigo": "PO-17", "texto": "Informe a data de início da escala."})
+        _pt_data_ok(b.inicio)
+    if b.tipo == "ciclo" and not (b.trabalha and b.folga):
+        raise HTTPException(status_code=422, detail={"codigo": "PO-18", "texto": "Informe quantos dias trabalha e quantos folga (12x36 = 1 e 1)."})
+    if b.tipo == "alternado" and len(b.turnos) < 2:
+        raise HTTPException(status_code=422, detail={"codigo": "PO-19", "texto": "Cadastre pelo menos dois turnos para alternar."})
+    if b.tipo != "ciclo" and not j["dias"]:
+        raise HTTPException(status_code=422, detail={"codigo": "PO-20", "texto": "Marque os dias da semana de trabalho."})
+    if b.tipo == "alternado":
+        j.update({k: j["turnos"][0][k] for k in ("entrada", "saida", "intervalo")})
+    r = await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "empresa_id": eid, "func_id": fid}, {"$set": {"jornada": j}})
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
-    return {"ok": True, "minutos_dia": _pt.minutos_dia(b.model_dump())}
+    return {"ok": True, "minutos_dia": _pt.minutos_dia(j), "descricao": _pt.descricao(j)}
 
 
 @api.get("/folha/empresas/{eid}/ponto")
@@ -35689,8 +35796,7 @@ def _pt_espelho_pdf(e: dict, f: dict, mes: str, esp: dict) -> bytes:
          h(d["atraso"]) if d["atraso"] else "", d["situacao"] + (f" ({d['decisao']})" if d.get("decisao") else " (a avaliar)" if d.get("divergente") else "")] for d in esp["dias"]]
     t, fo = esp["totais"], esp["folha"]
     return _fp.pdf(f"Espelho de ponto {mes}", e, [
-        ("texto", f"<b>{_esc(f.get('nome') or '')}</b> · CPF {_esc(f.get('cpf') or '—')} · {_esc(f.get('cargo') or '')} · Jornada {j['entrada']}–{j['saida']}, intervalo {j['intervalo']} min, "
-                  f"{', '.join(_pt.SEMANA[x] for x in j['dias'])} · Mês {mes[5:]}/{mes[:4]}"),
+        ("texto", f"<b>{_esc(f.get('nome') or '')}</b> · CPF {_esc(f.get('cpf') or '—')} · {_esc(f.get('cargo') or '')} · Jornada: {_esc(esp['descricao'])} · Mês {mes[5:]}/{mes[:4]}"),
         ("tabela", "Espelho de ponto", rows, [55, 150, 50, 50, 50, 125]),
         ("tabela", "Totais do mês", [["Item", "Valor"], ["Horas trabalhadas", h(t["trabalhado"])], ["Horas extras 50%", f"{fo['he50']:.2f} h".replace(".", ",")],
                                       ["Horas extras 100% (domingos)", f"{fo['he100']:.2f} h".replace(".", ",")], ["Faltas", f"{fo['faltas_dias']} dia(s)"],
@@ -35991,6 +36097,8 @@ async def _ponto_indices():
         await db.ponto_ajustes.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("status", ASCENDING)])
         await db.ponto_dias.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)], unique=True)
         await db.ponto_banco.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("comp", ASCENDING)])
+        await db.baas_autorizacoes.create_index("asaas_id", sparse=True)
+        await db.baas_autorizacoes.create_index([("status", ASCENDING), ("valor", ASCENDING), ("criado_em", ASCENDING)])
         await db.rpas.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("data", ASCENDING)])
         await db.rpas.create_index("token", sparse=True)
 

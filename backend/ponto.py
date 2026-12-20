@@ -15,8 +15,10 @@ SEMANA = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 
 
 def _min(h: str) -> int:
-    a, b = h.split(":")
-    return int(a) * 60 + int(b)
+    """'HH:MM' em minutos; 'HH:MM+1' = batida do dia seguinte que fecha um turno noturno."""
+    extra = 1440 if h.endswith("+1") else 0
+    a, b = h.replace("+1", "").split(":")
+    return int(a) * 60 + int(b) + extra
 
 
 def hhmm(m: int) -> str:
@@ -25,7 +27,58 @@ def hhmm(m: int) -> str:
 
 
 def minutos_dia(j: dict) -> int:
-    return max(0, _min(j["saida"]) - _min(j["entrada"]) - int(j.get("intervalo") or 0))
+    """Minutos de um turno; saída antes da entrada = vira o dia (ex.: 19:00 às 07:00)."""
+    ent, sai = _min(j["entrada"]), _min(j["saida"])
+    return max(0, (sai if sai > ent else sai + 1440) - ent - int(j.get("intervalo") or 0))
+
+
+def vira_dia(t: dict) -> bool:
+    return _min(t["saida"]) <= _min(t["entrada"])
+
+
+def turno_do_dia(j: dict, dt: date):
+    """Turno previsto no dia ou None (folga). Tipos:
+    semanal: dias fixos da semana; ciclo: trabalha N dias e folga M a partir de 'inicio' (12x36 = 1x1, 6x1, 4x2...);
+    alternado: lista de turnos que troca a cada semana a partir de 'inicio' (ex.: manhã / tarde), nos dias da semana marcados."""
+    tipo = j.get("tipo") or "semanal"
+    if tipo == "ciclo":
+        ini = date.fromisoformat(j["inicio"])
+        n = (dt - ini).days
+        ciclo = int(j.get("trabalha") or 1) + int(j.get("folga") or 1)
+        return {k: j[k] for k in ("entrada", "saida", "intervalo")} if n >= 0 and n % ciclo < int(j.get("trabalha") or 1) else None
+    if dt.weekday() not in (j.get("dias") or []):
+        return None
+    if tipo == "alternado" and j.get("turnos"):
+        ini = date.fromisoformat(j["inicio"])
+        semana = ((dt - timedelta(days=dt.weekday())) - (ini - timedelta(days=ini.weekday()))).days // 7
+        return j["turnos"][semana % len(j["turnos"])]
+    return {k: j[k] for k in ("entrada", "saida", "intervalo")}
+
+
+def descricao(j: dict) -> str:
+    tipo = j.get("tipo") or "semanal"
+    if tipo == "ciclo":
+        nome = "12x36" if (j.get("trabalha"), j.get("folga")) == (1, 1) and minutos_dia(j) + int(j.get("intervalo") or 0) == 720 else f"{j.get('trabalha')}x{j.get('folga')}"
+        return f"Escala {nome}: {j['entrada']}–{j['saida']} desde {j['inicio'][8:]}/{j['inicio'][5:7]}/{j['inicio'][:4]}"
+    dias = ", ".join(SEMANA[x] for x in j.get("dias") or [])
+    if tipo == "alternado" and j.get("turnos"):
+        return "Turnos alternados por semana: " + " / ".join(f"{t['entrada']}–{t['saida']}" for t in j["turnos"]) + f" ({dias})"
+    return f"{j['entrada']}–{j['saida']}, intervalo {j.get('intervalo', 0)} min ({dias})"
+
+
+def agrupar_noturno(j: dict, marcas: dict) -> dict:
+    """Turno que vira o dia: batidas da madrugada que fecham o turno da véspera passam para a véspera como 'HH:MM+1'."""
+    out = {k: sorted(v, key=_min) for k, v in marcas.items()}
+    for iso in sorted(out):
+        dt = date.fromisoformat(iso)
+        ontem = (dt - timedelta(days=1)).isoformat()
+        t_ontem = turno_do_dia(j, dt - timedelta(days=1))
+        if not t_ontem or not vira_dia(t_ontem) or not out.get(ontem):
+            continue
+        limite = _min(t_ontem["saida"]) + 360  # até 6h depois da saída prevista
+        while out.get(iso) and _min(out[iso][0]) <= limite:
+            out[ontem] = out[ontem] + [out[iso].pop(0) + "+1"]
+    return {k: v for k, v in out.items() if v}
 
 
 def distancia_m(lat1, lng1, lat2, lng2) -> float:
@@ -93,6 +146,7 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
     Divergência do horário (extra, atraso, falta, batida faltando, almoço curto) vale como foi batida; só não conta se a empresa justificar. Tolerância por dia definida pela empresa (padrão 10 min, art. 58 §1º)."""
     j = {**JORNADA_PADRAO, **(jornada or {})}
     esp_dia = minutos_dia(j)
+    marcas = agrupar_noturno(j, marcas)
     tol = max(0, int(tolerancia if tolerancia is not None else TOLERANCIA))
     dec = decisoes or {}
     fer = feriados or {}
@@ -103,10 +157,11 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
         dt = date(y, m, d)
         iso = dt.isoformat()
         fora = iso < (admissao or "") or (demissao and iso > demissao)
-        hs = sorted(marcas.get(iso, []))
+        hs = sorted(marcas.get(iso, []), key=_min)
         ms = [_min(h) for h in hs]
         trab = sum(ms[i + 1] - ms[i] for i in range(0, len(ms) - 1, 2))
-        prev = 0 if (fora or iso in ferias or iso in abonos or iso in fer or dt.weekday() not in j["dias"]) else esp_dia
+        turno = turno_do_dia(j, dt)
+        prev = 0 if (fora or iso in ferias or iso in abonos or iso in fer or not turno) else minutos_dia(turno)
         st, ex50, ex100, atr, falta, div = "", 0, 0, 0, 0, False
         incompleto = len(ms) % 2 == 1
         almoco = ms[2] - ms[1] if len(ms) >= 4 else None
@@ -127,13 +182,13 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
         elif ms and not incompleto:
             dif = trab - prev
             if dif > tol:
-                ex100, ex50 = (dif, 0) if dt.weekday() == 6 else (0, dif)
+                ex100, ex50 = (dif, 0) if dt.weekday() == 6 and not turno else (0, dif)  # domingo fora da escala = 100%
                 st, div = "hora extra", True
             elif prev and -dif > tol:
                 st, atr, div = "atraso/saída antecipada", -dif, True
             else:
                 st = "ok"
-            if prev and almoco is not None and j.get("intervalo") and almoco + tol < int(j["intervalo"]):
+            if prev and almoco is not None and turno.get("intervalo") and almoco + tol < int(turno["intervalo"]):
                 st, div = (st + " · almoço curto") if st != "ok" else "almoço curto", True
         elif not prev:
             st = "folga"
@@ -145,7 +200,7 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
             tot["divergencias"] += 1
         if st == "batida faltando" and decisao != "justificado":
             tot["incompletos"] += 1
-        dias.append({"data": iso, "semana": SEMANA[dt.weekday()], "batidas": hs, "trabalhado": trab, "previsto": prev, "extra50": ex50, "extra100": ex100, "atraso": atr,
+        dias.append({"data": iso, "semana": SEMANA[dt.weekday()], "batidas": hs, "turno": f"{turno['entrada']}–{turno['saida']}" if turno else None, "trabalhado": trab, "previsto": prev, "extra50": ex50, "extra100": ex100, "atraso": atr,
                      "almoco": almoco, "situacao": st, "divergente": div, "decisao": decisao})
         tot["trabalhado"] += trab
         tot["previsto"] += prev if dt < hoje or ms else 0
@@ -155,7 +210,7 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
         tot["faltas"] += falta
         tot["feriados"] += 1 if iso in fer and not fora else 0
     folha = {"he50": round(tot["extra50"] / 60, 2), "he100": round(tot["extra100"] / 60, 2), "faltas_dias": tot["faltas"], "atrasos_horas": round(tot["atraso"] / 60, 2)}
-    return {"jornada": j, "minutos_dia": esp_dia, "tolerancia": tol, "feriados": {k: v for k, v in fer.items() if k.startswith(comp)}, "dias": dias, "totais": tot, "folha": folha}
+    return {"jornada": j, "descricao": descricao(j), "minutos_dia": esp_dia, "tolerancia": tol, "feriados": {k: v for k, v in fer.items() if k.startswith(comp)}, "dias": dias, "totais": tot, "folha": folha}
 
 
 def rpa(bruto: float, iss_pct: float = 0, iss_retido: bool = False, dependentes: int = 0) -> dict:

@@ -37,6 +37,13 @@ async def main():
     d20, d02 = ef["dias"][19], ef["dias"][1]
     assert d20["situacao"].startswith("feriado trabalhado") and d20["extra100"] == 240 and d02["situacao"].startswith("feriado: Finados") and d02["previsto"] == 0, (d20, d02)
     assert ef["totais"]["feriados"] == 3  # 02, 15, 20/11
+    jn = {"tipo": "ciclo", "entrada": "19:00", "saida": "07:00", "intervalo": 60, "trabalha": 1, "folga": 1, "inicio": "2026-11-01"}
+    en = P.espelho("2026-11", jn, {"2026-11-01": ["19:00", "23:00"], "2026-11-02": ["00:00", "07:05"], "2026-11-03": ["19:00", "23:00"], "2026-11-04": ["00:00", "09:00"]}, set(), set(), "2026-01-01", "", date(2026, 12, 1))
+    assert en["dias"][0]["situacao"] == "ok" and en["dias"][1]["situacao"] == "folga" and en["dias"][2]["extra50"] == 120 and en["dias"][4]["situacao"] == "falta", en["dias"][:5]
+    ja = {"tipo": "alternado", "dias": [0, 1, 2, 3, 4], "inicio": "2026-11-02", "entrada": "06:00", "saida": "14:00", "intervalo": 60,
+          "turnos": [{"entrada": "06:00", "saida": "14:00", "intervalo": 60}, {"entrada": "14:00", "saida": "22:00", "intervalo": 60}]}
+    assert P.turno_do_dia(ja, date(2026, 11, 10))["entrada"] == "14:00" and P.turno_do_dia(ja, date(2026, 11, 17))["entrada"] == "06:00" and P.turno_do_dia(ja, date(2026, 11, 8)) is None
+    print("escalas ok")
     assert [P.tipo_batida(i) for i in range(4)] == ["entrada", "saída para almoço", "volta do almoço", "saída"]
     print("espelho ok")
     r = P.rpa(10000, 5, True)
@@ -127,6 +134,15 @@ async def main():
     await S.ponto_local(EID, S.PontoLocalIn(lat=-23.55, lng=-46.63, tolerancia_min=10, feriados_locais=[S.FeriadoLocalIn(data="25/01", nome="Aniversário da cidade")]), ctx)
     fs = await S.ponto_feriados(EID, 2026, ctx)
     assert next(x for x in fs["feriados"] if x["data"] == "2026-01-25")["local"] is True
+    for ruim in ({"tipo": "ciclo", "entrada": "07:00", "saida": "19:00", "intervalo": 60, "dias": []},
+                 {"tipo": "alternado", "entrada": "06:00", "saida": "14:00", "inicio": "2026-11-02", "dias": [0], "turnos": [{"entrada": "06:00", "saida": "14:00"}]}):
+        try:
+            await S.ponto_jornada(EID, FID, S.JornadaIn(**ruim), ctx)
+            raise SystemExit("aceitou escala inválida")
+        except S.HTTPException as x:
+            assert x.status_code == 422
+    r = await S.ponto_jornada(EID, FID, S.JornadaIn(tipo="ciclo", entrada="19:00", saida="07:00", intervalo=60, trabalha=1, folga=1, inicio="2026-11-01", dias=[]), ctx)
+    assert r["minutos_dia"] == 660 and "12x36" in r["descricao"], r
     # lembrete de ponto esquecido: entrada 00:00 sem batida hoje (dia de semana qualquer)
     await db.folha_funcionarios.update_one({"func_id": FID}, {"$set": {"jornada": {"entrada": "00:00", "saida": "23:59", "intervalo": 0, "dias": [0, 1, 2, 3, 4, 5, 6]}}})
     await db.ponto_batidas.update_many({"func_id": FID, "data": S.datetime.now(S.TZ).date().isoformat()}, {"$set": {"anulada": True}})

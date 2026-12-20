@@ -201,7 +201,7 @@ export default function FolhaEmpresa() {
             const sv = sug[f.func_id] || {};
             return (
               <View key={f.func_id} style={s.card} testID={`folha-func-${f.func_id}`}>
-                <Pressable onPress={() => setAberto(aberto === f.func_id ? null : f.func_id)} accessibilityRole="button">
+                <Pressable testID={`folha-func-nome-${f.func_id}`} onPress={() => setAberto(aberto === f.func_id ? null : f.func_id)} accessibilityRole="button">
                   <Text style={s.t}>{f.nome}{f.demissao ? " (desligado)" : ""}{l?.afastado ? " · afastado pelo INSS" : ""}</Text>
                   <Text style={s.small}>{f.cargo || "—"} · salário {brl(f.salario)}{f.email ? ` · ${f.email}` : ""}</Text>
                   {l ? (

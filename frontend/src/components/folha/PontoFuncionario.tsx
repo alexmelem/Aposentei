@@ -11,6 +11,7 @@ import { dm, hhmm, MES, mesAtual, moverMes, ps } from "./estiloPonto";
 
 const ROTULO: Record<string, string> = { entrada: "Registrar entrada", "saída para almoço": "Saída para almoço", "volta do almoço": "Volta do almoço", "saída": "Registrar saída" };
 const ETAPAS = ["entrada", "saída para almoço", "volta do almoço", "saída"];
+const CURTO = ["Entrada", "Almoço", "Volta", "Saída"];
 
 /** Ponto do funcionário: só tocar e tirar a selfie. O celular registra a hora (do servidor) e a localização: entrada, almoço (saída e volta) e saída. */
 export function PontoFuncionario({ fid, abrir }: { fid: string; abrir: (p: string) => void }) {
@@ -60,17 +61,18 @@ export function PontoFuncionario({ fid, abrir }: { fid: string; abrir: (p: strin
   };
   if (!d) return <ActivityIndicator color={colors.brandPrimary} />;
   if (d.erro) return <Text style={ps.err}>{d.erro}</Text>;
-  const t = d.espelho.totais, f = d.espelho.folha, j = d.espelho.jornada;
-  const deHoje = (d.batidas || []).filter((b: any) => b.data === d.hoje);
+  const t = d.espelho.totais, f = d.espelho.folha;
+  const atual: string[] = d.atual?.batidas || [];  // turno em andamento (o noturno de ontem continua até a saída)
+  const deHoje = (d.batidas || []).filter((b: any) => b.data === d.hoje || b.data === d.atual?.ref);
   return (
     <View style={{ gap: spacing.md }} testID={`ponto-func-${fid}`}>
       <View style={ps.card}>
         <Text style={ps.h}>Ponto de hoje</Text>
-        <Text style={ps.p}>Jornada {j.entrada} às {j.saida} · almoço de {j.intervalo} min. Toque e tire a selfie: hora e local são registrados sozinhos.</Text>
+        <Text style={ps.p} testID="ponto-turno-hoje">{d.atual?.ref !== d.hoje ? "Turno de ontem" : "Hoje"}: {d.atual?.turno || "folga na sua escala"} · {d.espelho.descricao}. Toque e tire a selfie: hora e local são registrados sozinhos.</Text>
         <View style={ps.row} testID="ponto-etapas">
-          {ETAPAS.map((e, i) => { const b = deHoje[i]; return (
+          {ETAPAS.map((e, i) => { const b = atual[i]; return (
             <View key={e} style={[ps.tile, { minWidth: 0, flexBasis: "22%" }, b && { backgroundColor: colors.warningContainer }]}>
-              <Text style={ps.tileL} numberOfLines={1}>{e}</Text><Text style={ps.tileV}>{b ? b.hora : "--:--"}</Text>
+              <Text style={ps.tileL} numberOfLines={1}>{CURTO[i]}</Text><Text style={ps.tileV}>{b ? b.replace("+1", "") : "--:--"}</Text>
             </View>); })}
         </View>
         {aviso ? (

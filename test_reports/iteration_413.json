@@ -1,0 +1,37 @@
+{
+  "summary": "Iter413 retest of the iter412 escala bugs. Regression (each file in its own process, -n 0): test_ponto_escalas_iter412 28/28, test_ponto_iter410 14/14, test_ponto_feriados_iter411 24/24. New tests/test_ponto_escalas_iter413.py: 12 of 14 pass. FIXED and verified: (1) Month boundary. 12x36 night 31/10 19:00,23:00 + 01/11 00:00,07:00 now shows 31/10 = ['19:00','23:00','00:00+1','07:00+1'], 'ok', 660 min, atraso 0 (company and portal endpoints). November 01/11 = folga with no batidas and extra100 0, November totals 0. The year boundary 31/12→01/01/2027 (a holiday) also works, with no 'feriado trabalhado'. Batidas of the day before the month and of the 1st of the next month do not leak into a day shift's month. (2) Second consecutive night (semanal 22:00–06:00): _pt_n_seq returns 0 at 22:05, so the entrada is 'entrada', and the madrugada of night 1 stays at 4. (3) The entrada reminder for the 2nd night is sent once (no duplicate 5 min later), and the 3rd night also gets one. (4) Portal at 08:28 BRT with 12x36 night inicio 19/12 and batidas 19/12 19:00,23:00 + 20/12 00:00: atual = {ref 2026-12-19, batidas ['19:00','23:00','00:00+1'], turno '19:00–07:00'}, proxima = 'saída'. The UI (390x844) shows 'Turno de ontem: 19:00–07:00 · Escala 12x36…', the tiles show 19:00/23:00/00:00/--:--, the button says 'Registrar saída' and the 3 comprovantes are listed. atual for a day shift and for a folga day is also correct. (5) Description: 1x1 07:00–15:00 gives 'Escala 1x1', and 1x1 with 12h gives 'Escala 12x36' (backend and list). NOT FIXED / NEW: (a) Alternado form at 390px: Entrada/Saída/Pausa still do NOT fit one row. Pausa wraps to a second line at full width. (b) From the 3rd consecutive night on, the madrugada sequence is wrong. (c) Ajustes on the 1st of the next month are not loaded for the previous month's night shift.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_pt_turno_atual (POST /api/portal-funcionario/{fid}/ponto tipo, GET ponto proxima/atual)", "issue": "Third consecutive night on a schedule like semanal 22:00–06:00 Mon–Fri. _pt_turno_atual only loads ontem and hoje. At 01:00 on 09/12, ontem (08/12) holds the madrugada of night 1 (02:00, 03:00, 06:00 dated 08/12) plus the 22:05 entrada of night 2. Those are 4 batidas with no '+1' and an even count, so the condition fails, ref = hoje and n = 0. Night 2's next tap is then labelled 'entrada' instead of 'saída para almoço'. The portal tiles and button are wrong too, and so is the stored tipo in the comprovante. The espelho itself is correct because it loads the whole month. Test: TestNoitesSeguidas::test_madrugada_da_segunda_noite (expected 1, got 0). Fix: also load anteontem (D-2) in _pt_turno_atual so agrupar_noturno moves D-1's madrugada to D-2 before judging g[ontem]. Lembretes are not affected, because they only use g[hoje]."},
+      {"endpoint": "_pt_marcas (espelho, previous or next month)", "issue": "Batidas are now loaded for [véspera … 1º do mês seguinte], but ponto_ajustes are still filtered by ^{comp}-. Example: an approved ajuste 07:00 dated 01/11 that closes the 31/10 night shift is ignored in October, so 31/10 shows 'batida faltando' (test_ajuste_madrugada_dia1). In the other direction, an ajuste dated 31/10 (for example a missing 19:00 entrada) is not loaded in November, so the 01/11 madrugada batidas are not grouped into 31/10 and show up as a November extra. Fix: use the same ini/fim date range for ajustes as for batidas."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "JornadaForm alternado (390x844)", "issues": ["Entrada/Saída/Pausa do NOT fit one row inside the turno card. The row is 274px wide, but 3×minWidth 88 plus 2 gaps is about 280px, so 'Pausa (min)' wraps to its own full-width line. Measured: turno-0 entrada x=58 w=133, saida x=199 w=133, intervalo x=58 y=+80 w=274. Fix: minWidth about 72, or flexBasis 0 with no minWidth. Reference: /app/frontend/src/components/folha/JornadaForm.tsx:36", "PontoFuncionario tiles: the labels 'saída para almoço' and 'volta do almoço' are cut to 'saída …' / 'volta d…' (numberOfLines=1 at 390px). Consider the short labels 'almoço' and 'volta'. Reference: PontoFuncionario.tsx:74"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_ponto_escalas_iter413.py", "/app/backend/tests/ui_iter413_setup.py", "/app/test_reports/pytest/iter413_new.xml", "/app/test_reports/pytest/iter413_test_ponto_escalas_iter412.xml", "/app/test_reports/pytest/iter413_test_ponto_iter410.xml", "/app/test_reports/pytest/iter413_test_ponto_feriados_iter411.xml"],
+  "action_items": [
+    "_pt_turno_atual: load D-2, D-1 and D batidas so that from the 3rd consecutive night on the madrugada sequence continues the shift that started yesterday (test_madrugada_da_segunda_noite).",
+    "_pt_marcas: load approved ponto_ajustes with the same [véspera, 1º do mês seguinte] date range as the batidas (test_ajuste_madrugada_dia1).",
+    "JornadaForm.tsx:36: make the Entrada/Saída/Pausa row fit 390px (minWidth about 72 or flexBasis 0).",
+    "Optional: on the 1st of the month, PontoFuncionario's comprovante list misses yesterday's batidas, because ponto_meu's 'batidas' only covers ^mes-. Return atual's batida objects too."
+  ],
+  "critical_code_review_comments": [
+    "_pt_turno_atual ignores approved ajustes (only ponto_batidas). The sequence can disagree with the espelho after an ajuste. Minor.",
+    "agrupar_noturno has a fixed limit of saida+6h. Overtime after a night shift that ends later than 6h past saida is not grouped. Acceptable, but worth documenting.",
+    "Deprecated packages detected: none in the changed files (no expo-av/expo-barcode-scanner/expo-background-fetch)."
+  ],
+  "updated_files": ["/app/backend/tests/test_ponto_escalas_iter413.py (new)", "/app/backend/tests/ui_iter413_setup.py (new)"],
+  "success_rate": {"backend": "66/66 regression + 12/14 new (2 real bugs)", "frontend": "portal night-shift fix 100%; alternado one-row layout not fixed"},
+  "seed_data_creation": "ui_setup_iter336_apoio + ui_seed_ponto setup, TEST_ batidas pb_TEST*/pb_TESTui413*. All cleaned: ui_seed_ponto clean, ponto_dias/banco/ajustes for TEST_ponto_f1, cobranca_avisos ^ponto:TEST_ponto_f1, ui_setup_iter336_apoio clean. No notifications left.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run each ponto file in its own process with -n 0. test_ponto_escalas_iter413 TestAtual uses the real clock (skips after 13:00 BRT). For the portal UI, run tests/ui_iter413_setup.py setup and log in on /pin with CPF 99856982901 + PIN 0482, then go to /portal-funcionario. Owner web login: localStorage inss_facil_token = JSON.stringify(token from /tmp/iter336.json), then /folha/TEST_ponto_emp, folha-func-nome-TEST_ponto_f1, func-jornada-editar-TEST_ponto_f1.",
+  "rca_of_issue": "Night 3 sequence: _pt_turno_atual only looks at ontem and hoje. With nights on consecutive days, ontem contains both the end of the previous shift and the start of the current one, so the odd/'+1' check sees 4 batidas and wrongly picks hoje. Repro: semanal 22:00–06:00 Mon–Fri; batidas 07/12 22:00, 08/12 02:00, 03:00, 06:00, 22:05; _pt_n_seq at 09/12 01:00 → 0 (expected 1). Mitigation: include D-2."
+}

@@ -3,14 +3,14 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
-import { dmyToIso, isoToDmy, ps, SEMANA } from "./estiloPonto";
+import { dmyToIso, isoToDmy, ps } from "./estiloPonto";
+import { descreverJornada, JornadaForm } from "./JornadaForm";
 
 const TIPOS: [string, string][] = [["fisico", "Físico"], ["quimico", "Químico"], ["biologico", "Biológico"], ["ergonomico", "Ergonômico"], ["acidente", "Acidentes"]];
 const SN: [boolean | null, string][] = [[true, "Sim"], [false, "Não"], [null, "—"]];
 
 /** Por funcionário: jornada do ponto e PPP (setor, atividades e agentes do laudo). */
 export function FuncJornadaPpp({ eid, f, abrir, onChange }: { eid: string; f: any; abrir: (p: string) => void; onChange: () => void }) {
-  const j0 = f.jornada || { entrada: "08:00", saida: "17:00", intervalo: 60, dias: [0, 1, 2, 3, 4] };
   const [j, setJ] = useState<any>(null);
   const [p, setP] = useState<any>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
@@ -19,7 +19,6 @@ export function FuncJornadaPpp({ eid, f, abrir, onChange }: { eid: string; f: an
     setBusy(true); setMsg(null);
     try { await fn(); setMsg({ ok: true, t: ok }); onChange(); } catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(false); }
   };
-  const salvarJ = () => run(() => api(`/folha/empresas/${eid}/funcionarios/${f.func_id}/jornada`, { method: "PUT", body: JSON.stringify({ ...j, intervalo: Number(j.intervalo) || 0 }) }).then(() => setJ(null)), "Jornada salva.");
   const abrirPpp = () => { const x = f.ppp || {}; setP({ setor: x.setor || "", funcao: x.funcao || "", cbo: x.cbo || "", atividades: x.atividades || "", nit: x.nit || "", sexo: x.sexo || null, nascimento: isoToDmy(x.nascimento), agentes: x.agentes || [] }); };
   const salvarP = () => run(() => api(`/folha/empresas/${eid}/funcionarios/${f.func_id}/ppp`, { method: "PUT", body: JSON.stringify({
     ...p, nascimento: dmyToIso(p.nascimento || ""), funcao: p.funcao || null, cbo: p.cbo || null, nit: p.nit || null,
@@ -29,27 +28,11 @@ export function FuncJornadaPpp({ eid, f, abrir, onChange }: { eid: string; f: an
     <View style={{ gap: spacing.sm }} testID={`func-jornada-ppp-${f.func_id}`}>
       {!j ? (
         <View style={ps.between}>
-          <Text style={[ps.p, { flex: 1 }]}>Jornada do ponto: {j0.entrada}–{j0.saida}, intervalo {j0.intervalo} min, {j0.dias.map((x: number) => SEMANA[x]).join(", ")}{f.jornada ? "" : " (padrão)"}</Text>
-          <Pressable testID={`func-jornada-editar-${f.func_id}`} onPress={() => setJ({ ...j0, intervalo: String(j0.intervalo) })} style={ps.chip}><Text style={ps.chipT}>Jornada</Text></Pressable>
+          <Text style={[ps.p, { flex: 1 }]}>Jornada do ponto: {descreverJornada(f.jornada)}</Text>
+          <Pressable testID={`func-jornada-editar-${f.func_id}`} onPress={() => setJ(true)} style={ps.chip}><Text style={ps.chipT}>Jornada / escala</Text></Pressable>
         </View>
       ) : (
-        <View style={ps.card} testID={`func-jornada-form-${f.func_id}`}>
-          <View style={ps.row}>
-            {[["entrada", "Entrada"], ["saida", "Saída"], ["intervalo", "Intervalo (min)"]].map(([k, l]) => (
-              <View key={k} style={{ width: 110 }}><Text style={ps.lbl}>{l}</Text>
-                <TextInput testID={`func-jornada-${k}`} value={String(j[k])} onChangeText={(v) => setJ({ ...j, [k]: v })} style={ps.input} keyboardType="numbers-and-punctuation" /></View>
-            ))}
-          </View>
-          <View style={ps.row}>
-            {SEMANA.map((n, i) => { const on = j.dias.includes(i); return (
-              <Pressable key={n} testID={`func-jornada-dia-${i}`} onPress={() => setJ({ ...j, dias: on ? j.dias.filter((x: number) => x !== i) : [...j.dias, i] })} style={[ps.chip, on && ps.chipOn]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-                <Text style={[ps.chipT, on && ps.chipTOn]}>{n}</Text></Pressable>); })}
-          </View>
-          <View style={ps.row}>
-            <Pressable testID="func-jornada-salvar" onPress={salvarJ} disabled={busy} style={ps.btn}><Text style={ps.btnT}>Salvar jornada</Text></Pressable>
-            <Pressable onPress={() => setJ(null)} style={ps.ghost}><Text style={ps.ghostT}>Cancelar</Text></Pressable>
-          </View>
-        </View>
+        <JornadaForm j0={f.jornada} busy={busy} onCancelar={() => setJ(null)} onSalvar={(b) => run(() => api(`/folha/empresas/${eid}/funcionarios/${f.func_id}/jornada`, { method: "PUT", body: JSON.stringify(b) }).then(() => setJ(null)), "Jornada salva.")} />
       )}
       {!p ? (
         <View style={ps.row}>
