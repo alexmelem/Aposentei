@@ -15815,6 +15815,8 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
         if v["estado"] != "nao_verificavel" and not v["local"] and calib.get(c, {}).get("local"):
             v["local"] = {**calib[c]["local"], "fonte": "calibracao"}
     n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
+    if not ctx.get("isento"):  # auditoria dez/2026: leitura com IA gasta crédito (o mesmo arquivo não cobra de novo)
+        await _cobrar_leitura_ia({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, "leitura-ia", [(data, mime)])
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
     cq = await _consulta("leitura-cnis" if documento == "CNIS" else "leitura-ppp", ctx["user_id"], ctx["office_id"], case_id or None)
     arqs = await _consulta_guardar(cq, [(data, mime, file.filename, documento)])
@@ -17969,6 +17971,9 @@ async def peca_escritorio_questionario(case_id: str, body: PecaIn, ctx=Depends(o
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_questionario")
     await _case_of(case_id, ctx)
+    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "servico": body.slug, "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]},
+                                                                  "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
+        raise HTTPException(status_code=402, detail="servico_nao_consumido")  # auditoria dez/2026: o questionário usa IA, vem depois do crédito do serviço
     if await db.peca_questionarios.count_documents({"office_id": ctx["office_id"], "at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")  # IA com limite diário por espaço
     kinds_de = None
@@ -18721,7 +18726,7 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         if not pr["pronto"]:  # bloqueado até completar o Tempo e a Média (ou enviar o CNIS)
             raise HTTPException(status_code=422, detail={"codigo": "PV-01", "texto": " ".join(f["texto"] for f in pr["faltas"]), "faltas": pr["faltas"]})
     await _peca_liberada(ctx)
-    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": "debitado", "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
+    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]}, "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_consumido")
     if await db.pecas.count_documents({"office_id": ctx["office_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")  # um crédito não libera IA sem limite
@@ -19076,7 +19081,10 @@ async def peca_escritorio_exigencia(peca_id: str, texto: str = Form(""), file: O
         raise HTTPException(status_code=409, detail={"codigo": "EX-06", "texto": "Valide e protocole o recurso antes de responder a uma exigência."})
     c = await db.office_cases.find_one({"case_id": p.get("case_id"), "office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1}) if p.get("case_id") else None
     cl = await db.office_clients.find_one({"client_id": c["client_id"], "office_id": ctx["office_id"]}, {"_id": 0, "name": 1}) if c and c.get("client_id") else None
-    return await _exigencia(p, texto, file, (cl or {}).get("name") or "", True, ctx["office"].get("name") or "")
+    out = await _exigencia(p, texto, file, (cl or {}).get("name") or "", True, ctx["office"].get("name") or "")
+    if not ctx.get("isento"):  # leitura da exigência pela IA: 1 crédito por resposta
+        await _cobrar_leitura_ia({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, "exigencia", [(f"exig:{peca_id}:{uuid.uuid4().hex}".encode(), "")])
+    return out
 
 
 @api.get("/office/cases/{case_id}/pecas")
@@ -35487,6 +35495,12 @@ async def _ler_nota(data: bytes) -> dict:
     return {**r, "fonte": fonte}
 
 
+async def _cobrar_nota_ia(ctx: dict, r: dict, data: bytes):
+    """Nota em PDF ou foto é lida pela IA e gasta crédito; XML é lido pelo app, sem crédito."""
+    if r.get("fonte") != "xml" and not ctx.get("isento"):
+        await _cobrar_leitura_ia({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, "nota-fornecedor", [(data, "")])
+
+
 @api.post("/office/fornecedores/pagamentos/{pid}/nota/ler")
 async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
     """Lê a nota do fornecedor de um pagamento e confere o valor pago."""
@@ -35494,7 +35508,9 @@ async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(offi
     p = await db.forn_pagamentos.find_one({"office_id": ctx["office_id"], "pag_id": pid}, {"_id": 0, "valor": 1})
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
-    r = await _ler_nota(await file.read())
+    data = await file.read()
+    r = await _ler_nota(data)
+    await _cobrar_nota_ia(ctx, r, data)
     dif = r.get("valor") is not None and abs(float(r["valor"]) - float(p["valor"])) > 0.05
     return {**r, "valor_pago": p["valor"], "valor_confere": None if r.get("valor") is None else not dif}
 
@@ -35503,7 +35519,9 @@ async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(offi
 async def forn_nota_lancar_ler(file: UploadFile = File(...), ctx=Depends(office_ctx)):
     """Lançar pela nota: lê a nota e acha o fornecedor pelo CNPJ (ou sugere cadastrar), para abrir o pagamento já preenchido."""
     _no_apoio(ctx)
-    r = await _ler_nota(await file.read())
+    data = await file.read()
+    r = await _ler_nota(data)
+    await _cobrar_nota_ia(ctx, r, data)
     forn = None
     if r.get("cnpj"):
         async for f in db.fornecedores.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "forn_id": 1, "nome": 1, "documento": 1, "pix_chave": 1}):

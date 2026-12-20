@@ -44,7 +44,7 @@ export default function PerfilFuncoes() {
             {PERFIS.map((p) => {
               const st = l.perfis[p];
               const id = `${l.chave}:${p}`;
-              if (!st) return <View key={p} style={[s.chip, s.chipNa]}><Text style={s.naT}>{SUFIXO_PERFIL[p]} —</Text></View>;
+              if (!st) return <View key={p} style={[s.chip, s.chipNa]}><Text style={s.naT}>{SUFIXO_PERFIL[p]}: não existe</Text></View>;
               return (
                 <Pressable key={p} testID={`pf-${l.chave}-${p}`} disabled={!!busy} onPress={() => trocar(l, p)} accessibilityRole="switch" accessibilityState={{ checked: st.ligado }}
                   accessibilityLabel={`${l.nome} no ${nomePerfil(p)}`} style={[s.chip, st.ligado && s.chipOn]}>
@@ -56,7 +56,7 @@ export default function PerfilFuncoes() {
             })}
           </View>
         </View>
-      )) : <Text style={s.d}>Nada encontrado.</Text>}
+      )) : <Text style={s.d}>{busca.trim() ? "Nada encontrado." : "Nenhuma função."}</Text>}
     </View>
   );
 
@@ -89,7 +89,7 @@ const s = StyleSheet.create({
   row: { flexDirection: "row", gap: spacing.xs },
   chip: { flex: 1, minHeight: 44, paddingHorizontal: spacing.xs, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   chipOn: { backgroundColor: colors.brandPrimary },
-  chipNa: { borderColor: colors.divider },
+  chipNa: { borderColor: colors.divider, borderStyle: "dashed", backgroundColor: colors.surface },
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
   naT: { fontSize: fontSize.sm, color: colors.muted },
   input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },

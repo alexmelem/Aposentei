@@ -1,0 +1,71 @@
+{
+  "summary": "Iter423: financial rule (AI = credit), tips/auto-fill and design review of PDV/OS/Vendas/PLR/Funções por perfil/Vitrine at 390px. Backend 4/5 passed. Nota de fornecedor: the XML file creates no 'leitura:' consumo, and a PNG photo (real AI) creates exactly one 'leitura:<hash>' record (servico leitura:nota-fornecedor, status ilimitado). Sending the same file again creates no new record. The questionário returns 402 servico_nao_consumido when the service was not consumed, and passes the gate when a 'debitado' consumo exists. CRITICAL BUG: a subscriber with an active ilimitado subscription who consumes the service (via /office/billing/consume, status 'ilimitado') still gets 402 servico_nao_consumido on the questionário. leitura/ia and exigencia were checked by code review only: _cobrar_leitura_ia runs after AI success and is skipped for isento. Frontend: all 6 lightbulbs (pdv-dica, os-dica, vd-dica, plr-dica, portal-os-dica, nr-xml-dica) open and close. Text is 14px rgb(31,31,31) on rgb(244,248,248), no horizontal overflow at 390px, touch targets 44px high. Motor pages mapa-auto-infracao and conferencia-enquadramento show the 'Comece por aqui: o app preenche para você' block and a specific tip per field (6/6 unique), with 44x44 lightbulbs. A static scan of all 19 motors found 6 fields with no lightbulb and 3 option fields with only the generic tip. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas/questionario (server.py:17974)", "issue": "The gate only accepts consumos with status 'debitado'. _peca_liberada (17961) requires an active ilimitado subscription, and cobranca.consumir records consumos of ilimitado subscribers as 'ilimitado' or 'ilimitado_extra', and the free trial as 'teste_gratis'. Paying subscribers who just consumed the service therefore always get 402 servico_nao_consumido (reproduced in test_assinante_ilimitado_apos_consumir). Fix: status {'$in': ['debitado','ilimitado','ilimitado_extra','teste_gratis']}, same list as server.py:17171.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas (server.py:18729, peça creation)", "issue": "Same 'debitado'-only gate, so ilimitado subscribers are blocked from creating peças after consuming the service. Found by code review, same root cause as above.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_cobrar_leitura_ia (server.py:21131)", "issue": "Offices without an active ilimitado subscription (pay-per-credit or none) are never charged for AI reads: the function returns early. Confirm this is intended, since the rule is that AI spends credit."},
+      {"endpoint": "POST /api/profile/extract (server.py:1814)", "issue": "Uses _analyze_image_ai (AI document reading for PF auto-fill) and never calls _cobrar_leitura_ia. Needs a product decision: charge PF ilimitado users or keep it free."},
+      {"endpoint": "POST /api/office/pecas/{id}/exigencia (server.py:19086)", "issue": "Charge hash includes uuid4, so every reply is charged (no dedup for the same file). This matches the comment '1 crédito por resposta'; flagged only for awareness."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico/[slug] with an unknown slug", "issue": "/espaco-servico/enquadramento-tributario shows a header saying 'Incluído na sua assinatura · usa 0 crédito(s) · 0 de 0 usados no mês' and the title 'Enquadramento tributario' (missing accent) above 'Serviço não encontrado no catálogo.' The header should not say a missing service is included. The real slug is conferencia-enquadramento.", "testID": "espaco-motor", "priority": "LOW"},
+      {"component": "CampoForm tips coverage", "issue": "These fields have no lightbulb (no ajuda, no DICAS entry, no tipo fallback): mapa-auto-infracao numero and descricao; simulacao-desoneracao ano; guia-contribuicao-atraso nome and contato. These option fields only get the generic tip: auxilio_acidente categoria, bpc tipo, guia_atraso categoria. Script: /tmp/chk/dicas.py logic, see context.", "testID": "espaco-motor-<campo>-dica", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "OS: nova ordem de serviço", "issue": "Cliente is a free-text TextInput (app/os.tsx:93). It is not linked to the client list (office_clients), unlike the PDV crediário which uses pdv-cli-busca. This breaks the data integration the user asked for: the OS is not tied to a client record and the client is not reused in billing or WhatsApp.", "affected_testIDs": ["os-cliente"]}
+    ],
+    "design_issues": [
+      {"screen": "/pdv (caixa aberto)", "issues": [
+        "P1 Hierarchy: the caixa admin block (Valor/Motivo inputs, Sangria, Suprimento, Fechar caixa) sits at the top, which pushes the scan input and cart below the fold on 390x844. Put scan, cart and payment first and collapse caixa admin behind a 'Gerenciar caixa' button or sheet.",
+        "P2 The 'Valor' and 'Motivo' inputs are placeholder-only and their link to Sangria/Suprimento is unclear. Add a label such as 'Sangria ou suprimento'.",
+        "P3 The discount type toggle is a bare 'R$' button with no hint that it switches to %. Use a segmented control: R$ | %.",
+        "P3 The payment chips wrap with 'Crediário' alone on the second row. Use a 3x2 grid or a horizontal scroll.",
+        "P3 '0 venda(s)' pluralization. The header icon to Vendas do dia is icon-only (aria-label is fine), so it is hard to discover. Consider a labeled link near the totals."
+      ]},
+      {"screen": "/pdv-vendas", "issues": [
+        "P2 The empty state is plain text 'Nenhuma venda neste dia.' with no icon or CTA (e.g. 'Abrir o caixa'). The rest of the screen is blank white.",
+        "P3 The date in the middle is not tappable (no date picker), so going back many days takes many taps. 'Próximo ›' disabled has low contrast (acceptable as disabled)."
+      ]},
+      {"screen": "/os", "issues": [
+        "P1 New OS form: all fields are placeholder-only. 'Quem vai realizar:' shows 'Cadastre os funcionários na Folha' with no button or link to Folha. 'Abrir OS' is disabled without saying which field is missing.",
+        "P2 The filter chips (Todas/Com o funcionário/Para conferir/Liberadas/Pagas no caixa) wrap to 2 rows and stay visible under the open form, which adds clutter. Hide them while creating, or use a horizontal scroll.",
+        "P2 The empty state 'Nenhuma OS aqui.' is plain text with no icon or CTA.",
+        "P3 The 'Online · sincronizado' banner is placed inconsistently: above the lightbulb on /pdv, between the tabs and the CTA on /os."
+      ]},
+      {"screen": "/portal-funcionario", "issues": ["P3 Tab grid: 4 tabs on row 1 and 'Serviços' alone at full width on row 2, which looks unbalanced. Use a 3x2 grid or a horizontal tab bar."]},
+      {"screen": "/admin/perfil-funcoes", "issues": [
+        "P2 'Não existe' chips (—) and 'desligado' chips (✕) are both outlined white with only a glyph and text-color difference. Make — visually disabled (grey fill, dashed border) and add a small legend.",
+        "P3 The long list has no collapse or sticky search. An empty search shows 'Nada encontrado.' twice (once per section); one empty state would be clearer."
+      ]},
+      {"screen": "/planos vitrine-perfis", "issues": ["P3 'a partir de R$ 55,92/mês' wraps between 'R$' and the number. Use a non-breaking space. Otherwise tabs, spacing and overflow are fine (scrollWidth 390, no targets under 44)."]},
+      {"screen": "Dica component (all screens)", "issues": ["P3 When open, the label changes to 'Ocultar', so the user loses the context of what the tip is about. Use 'Ocultar: Como usar o caixa' or keep the label and rotate an icon."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter423_creditos_ia.py", "/app/test_reports/pytest/pytest_iter423.xml"],
+  "action_items": [
+    "CRITICAL: in server.py:17974 (questionário) and server.py:18729 (peça), accept consumo status in ['debitado','ilimitado','ilimitado_extra','teste_gratis'] instead of only 'debitado'. Retest with test_iter423_creditos_ia.py::test_assinante_ilimitado_apos_consumir.",
+    "Add specific tips (ajuda or DICAS) for numero, descricao (auto), ano (desoneracao), nome, contato (guia_atraso), and specific tips for the option fields auxilio_acidente.categoria, bpc.tipo, guia_atraso.categoria.",
+    "OS: replace the free-text Cliente input with a client search or pick from office_clients (with 'novo cliente'), like pdv-cli-busca.",
+    "PDV: move the scan, cart and payment flow to the top and collapse sangria/suprimento/fechar caixa. Add labels to Valor/Motivo.",
+    "OS form: add labels, a link to Folha for funcionários, and a reason next to the disabled 'Abrir OS'. Add empty states with icon and CTA on /os and /pdv-vendas.",
+    "Decide and document whether pay-per-credit offices and /api/profile/extract (PF) should be charged for AI reads.",
+    "espaco-servico: hide the 'Incluído na sua assinatura' header when the slug is not in the catalog."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 37,535 lines and far above the 700-line guideline. Keep extracting modules (credit and charging helpers belong in cobranca.py).",
+    "The service-consumed check is duplicated in 2 places with the same wrong status filter. Extract a helper, e.g. _servico_consumido(ctx, slug), that reuses the status list from 17171."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter423_creditos_ia.py (new)"],
+  "success_rate": {"backend": "80% (4/5; the 1 failure is the real bug)", "frontend": "100% of lightbulb and auto-fill checks passed; 6 motor fields lack tips (static scan)"},
+  "seed_data_creation": "TEST_ users and offices via test_iter423 fixtures and ui_setup_iter415/416/417 and test_iter422 setup. All cleaned (verified offices=0, users=0). One real AI call was made for the nota photo (2 requests, 1 charge). perfil_funcoes was not modified; the admin page was only viewed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run pytest -n 0 /app/backend/tests/test_iter423_creditos_ia.py (it calls the real AI once for the PNG nota). UI: python ui_setup_iter416_pdv.py setup (token in /tmp/iter416.json), inject localStorage.setItem('inss_facil_token', JSON.stringify(tok)), then open /pdv, /pdv-vendas, /os. nr-xml-dica: /escritorio > visao-acao-despesa > gestao-ver > gestao-aba-nr. PLR: /folha/<eid> > plr-abrir. portal-os-dica: func token from ui_setup_iter415, /portal-funcionario > 'Serviços' (set private_app_ack_at on the TEST func user first). Motor tips: contabil token, /espaco-servico/mapa-auto-infracao or conferencia-enquadramento; balloon testID espaco-motor-<campo>-balao. Admin page: JWT for the equipe user, choose 'Equipe de Suporte Administrativo', then /admin/perfil-funcoes.",
+  "rca_of_issue": "Questionário 402 for subscribers: cobranca.consumir (cobranca.py:480-494) writes status 'ilimitado' or 'ilimitado_extra' for active ilimitado subscriptions, and 'teste_gratis' for the free trial. The new audit gate in peca_escritorio_questionario filters status=='debitado', which only happens for pay-per-credit offices. Those offices are rejected earlier by _peca_liberada, which requires ilimitado. So no non-isento office can pass. Repro: ilimitado office, POST /office/billing/consume {servico:'recurso-indeferimento'} returns status 'ilimitado', then POST questionário returns 402 servico_nao_consumido. Mitigation: widen the status filter."
+}

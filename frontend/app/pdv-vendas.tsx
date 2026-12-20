@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { Dica } from "@/src/components/ui/Dica";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
@@ -24,6 +25,7 @@ export default function PdvVendas() {
     <View style={s.root}>
       <ScreenHeader title="Vendas do dia" />
       <ScrollView contentContainerStyle={s.body}>
+        <Dica rotulo="O que dá para fazer aqui" testID="vd-dica" t="Toque numa venda para imprimir o cupom (58 ou 80 mm), emitir a NFC-e, mandar o comprovante pelo WhatsApp do cliente ou desfazer a venda. Com NFC-e, o cancelamento vai à SEFAZ em até 30 minutos depois da emissão e já devolve o estoque, o caixa e o Financeiro." />
         <View style={s.row}>
           <Pressable testID="vd-anterior" onPress={() => mudar(-1)} style={s.btn}><Text style={s.btnT}>‹ Dia anterior</Text></Pressable>
           <Text style={[s.h, { flex: 1, textAlign: "center" }]}>{dia.toLocaleDateString("pt-BR")}</Text>
@@ -35,7 +37,7 @@ export default function PdvVendas() {
             <Text style={s.p}>{d.quantidade} venda(s){d.canceladas ? ` · ${d.canceladas} cancelada(s)` : ""}</Text>
             {Object.entries(d.por_forma).filter(([, v]: any) => v).map(([k, v]: any) => <Text key={k} style={s.t}>{NOME[k]}: {money(v)}</Text>)}
           </View>
-          {!d.vendas.length ? <Text style={s.p}>Nenhuma venda neste dia.</Text> : d.vendas.map((v: any) => (
+          {!d.vendas.length ? <Text style={[s.p, { textAlign: "center", paddingVertical: spacing.lg }]} testID="vd-vazio">Nenhuma venda neste dia. Use ‹ Dia anterior para ver outros dias ou volte ao caixa para vender.</Text> : d.vendas.map((v: any) => (
             <View key={v.venda_id} style={s.card} testID={`vd-${v.venda_id}`}>
               <Text style={s.t}>Nº {v.numero} · {v.em} · {money(v.total)}</Text>
               <Text style={s.p}>{v.itens.map((i: any) => `${i.qtd} ${i.nome}`).join(", ")}</Text>

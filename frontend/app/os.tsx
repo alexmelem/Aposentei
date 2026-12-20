@@ -1,8 +1,9 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { Dica } from "@/src/components/ui/Dica";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
@@ -24,6 +25,9 @@ export default function OrdensServico() {
   const [rel, setRel] = useState<any>(null);
   const [filtro, setFiltro] = useState("");
   const [novo, setNovo] = useState<any>(null);
+  const router = useRouter();
+  const [clientes, setClientes] = useState<any[]>([]);
+  useEffect(() => { if (novo && !clientes.length) api<any[]>("/office/clients").then((x) => setClientes(Array.isArray(x) ? x : [])).catch(() => {}); }, [novo, clientes.length]);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [obs, setObs] = useState<Record<string, string>>({});
   const [mes, setMes] = useState(() => { const h = new Date(); return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, "0")}`; });
@@ -58,6 +62,7 @@ export default function OrdensServico() {
     <View style={s.root}>
       <ScreenHeader title="Ordens de serviço" />
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
+        <Dica rotulo="Como funciona a OS" testID="os-dica" t="Abra a OS com o cliente, o serviço e o funcionário que vai fazer. Peças do estoque saem só quando a OS é concluída. O funcionário dá o ok no app dele, a empresa confere e libera a cobrança, que vai direto para o caixa do PDV. No Relatório você vê as pendentes e o valor feito por funcionário em cada mês." />
         <View style={s.row}>
           {([["os", "Ordens"], ["rel", "Relatório"]] as const).map(([k, t]) => (
             <Pressable key={k} testID={`os-aba-${k}`} onPress={() => setAba(k)} style={[s.chip, aba === k && s.chipOn]}><Text style={[s.chipT, aba === k && s.chipTOn]}>{t}</Text></Pressable>
@@ -88,8 +93,14 @@ export default function OrdensServico() {
           {novo ? (
             <View style={s.card} testID="os-form">
               <Text style={s.h}>Nova ordem de serviço</Text>
-              <TextInput testID="os-cliente" style={s.in} value={novo.cliente} onChangeText={(v) => setNovo({ ...novo, cliente: v })} placeholder="Cliente" placeholderTextColor={colors.muted} />
-              <TextInput testID="os-descricao" style={[s.in, { minHeight: 80 }]} multiline value={novo.descricao} onChangeText={(v) => setNovo({ ...novo, descricao: v })} placeholder="Serviço a realizar" placeholderTextColor={colors.muted} />
+              <Text style={s.lb}>Cliente</Text>
+              <TextInput testID="os-cliente" style={s.in} value={novo.cliente} onChangeText={(v) => setNovo({ ...novo, cliente: v })} placeholder="Nome do cliente" placeholderTextColor={colors.muted} />
+              {novo.cliente.trim().length >= 2 ? clientes.filter((c) => String(c.name || "").toLowerCase().includes(novo.cliente.trim().toLowerCase()) && c.name !== novo.cliente).slice(0, 4).map((c) => (
+                <Pressable key={c.client_id} testID={`os-cliente-sug-${c.client_id}`} onPress={() => setNovo({ ...novo, cliente: c.name })} style={s.chip}><Text style={s.chipT}>{c.name}</Text></Pressable>
+              )) : null}
+              <Text style={s.lb}>Serviço a realizar</Text>
+              <TextInput testID="os-descricao" style={[s.in, { minHeight: 80 }]} multiline value={novo.descricao} onChangeText={(v) => setNovo({ ...novo, descricao: v })} placeholder="Ex.: troca do motor do portão" placeholderTextColor={colors.muted} />
+              <Text style={s.lb}>Valor do serviço (R$)</Text>
               <TextInput testID="os-valor" style={s.in} value={novo.valor} onChangeText={(v) => setNovo({ ...novo, valor: v })} placeholder="Valor do serviço (R$)" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
               <Text style={s.p}>Peças do estoque (opcional; saem do estoque quando a OS for cobrada):</Text>
               <TextInput testID="os-peca-busca" style={s.in} value={buscaP} onChangeText={setBuscaP} placeholder="Buscar peça pelo nome ou código" placeholderTextColor={colors.muted} />
@@ -109,7 +120,12 @@ export default function OrdensServico() {
                   <Pressable key={f.func_id} testID={`os-func-${f.func_id}`} onPress={() => setNovo({ ...novo, func_id: f.func_id })} style={[s.chip, novo.func_id === f.func_id && s.chipOn]}><Text style={[s.chipT, novo.func_id === f.func_id && s.chipTOn]}>{f.nome}</Text></Pressable>
                 ))}
               </View>
-              {!d?.funcionarios?.length ? <Text style={s.p}>Cadastre os funcionários na Folha para indicar quem realiza.</Text> : null}
+              {!d?.funcionarios?.length ? (
+                <Pressable testID="os-ir-folha" onPress={() => router.push("/escritorio" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Cadastrar funcionários na Folha</Text></Pressable>
+              ) : null}
+              {!novo.func_id || novo.cliente.trim().length < 2 || novo.descricao.trim().length < 2 ? (
+                <Text style={s.p} testID="os-falta">Falta: {[novo.cliente.trim().length < 2 && "cliente", novo.descricao.trim().length < 2 && "serviço", !novo.func_id && "quem vai realizar"].filter(Boolean).join(", ")}.</Text>
+              ) : null}
               <Pressable testID="os-salvar" disabled={!novo.func_id || novo.cliente.length < 2 || novo.descricao.length < 2} onPress={criar} style={[s.btnOn, (!novo.func_id || novo.cliente.length < 2 || novo.descricao.length < 2) && { opacity: 0.5 }]}><Text style={s.btnOnT}>Abrir OS</Text></Pressable>
               <Pressable testID="os-form-cancelar" onPress={() => setNovo(null)} style={s.btn}><Text style={s.btnT}>Cancelar</Text></Pressable>
             </View>
@@ -117,7 +133,12 @@ export default function OrdensServico() {
           <View style={s.row}>
             {FILTROS.map(([k, t]) => <Pressable key={k} testID={`os-filtro-${k || "todas"}`} onPress={() => setFiltro(k)} style={[s.chip, filtro === k && s.chipOn]}><Text style={[s.chipT, filtro === k && s.chipTOn]}>{t}</Text></Pressable>)}
           </View>
-          {!d ? <ActivityIndicator color={colors.brandPrimary} /> : !d.os.length ? <Text style={s.p}>Nenhuma OS aqui.</Text> : d.os.map((o: any) => (
+          {!d ? <ActivityIndicator color={colors.brandPrimary} /> : !d.os.length ? (
+            <View style={[s.card, { alignItems: "center" }]} testID="os-vazio">
+              <Text style={s.t}>Nenhuma OS {filtro ? "com esse filtro" : "ainda"}</Text>
+              <Text style={[s.p, { textAlign: "center" }]}>{filtro ? "Toque em Todas para ver as outras." : "Toque em + Nova ordem de serviço para abrir a primeira."}</Text>
+            </View>
+          ) : d.os.map((o: any) => (
             <View key={o.os_id} style={s.card} testID={`os-${o.os_id}`}>
               <Text style={s.t}>Nº {o.numero} · {o.cliente} · {money(Number(o.valor_cobrado ?? (Number(o.valor || 0) + Number(o.total_pecas || 0))))}</Text>
               {o.pecas?.length ? <Text style={s.p}>Peças: {o.pecas.map((p: any) => `${p.qtd} ${p.nome}`).join(", ")}</Text> : null}
@@ -157,6 +178,7 @@ const s = StyleSheet.create({
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted },
+  lb: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   in: { minHeight: 48, borderWidth: 1, borderColor: colors.divider, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   row: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" },
   chip: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.divider, justifyContent: "center" },

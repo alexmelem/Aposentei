@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
+import { Dica } from "@/src/components/ui/Dica";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { ps } from "./estiloPonto";
@@ -25,6 +26,7 @@ export function ServicosFuncionario({ fid }: { fid: string }) {
   const abertas = d.filter((o) => o.status === "aberta");
   return (
     <View style={{ gap: spacing.sm }} testID="portal-servicos">
+      <Dica rotulo="Como dar o ok no serviço" testID="portal-os-dica" t="Quando terminar o serviço, toque em Concluído. A empresa confere e só então libera a cobrança ao cliente." />
       {msg ? <Text style={msg.ok ? ps.ok : ps.err} testID="portal-os-msg">{msg.t}</Text> : null}
       {!d.length ? <Text style={ps.p}>Nenhum serviço indicado para você.</Text> : null}
       {abertas.map((o) => (

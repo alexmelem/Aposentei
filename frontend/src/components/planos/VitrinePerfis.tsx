@@ -36,7 +36,7 @@ export function VitrinePerfis({ atual }: { atual?: string | null }) {
       </View>
       <View style={{ gap: 2 }}>
         <Text style={s.nome} testID="vitrine-nome">{p.nome}{atual === p.perfil ? " · seu perfil" : ""}</Text>
-        <Text style={s.p}>{p.para}{p.a_partir_de ? ` · a partir de ${brl(p.a_partir_de)}/mês no plano anual` : ""}</Text>
+        <Text style={s.p}>{p.para}{p.a_partir_de ? <> · a partir de <Text style={{ fontWeight: "800" }}>{brl(p.a_partir_de).replace(" ", "\u00a0")}</Text>/mês no plano anual</> : null}</Text>
       </View>
       {p.modulos.length ? (
         <View style={{ gap: spacing.xs }}>

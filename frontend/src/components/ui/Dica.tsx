@@ -13,7 +13,7 @@ export function Dica({ t = "", termos, testID, rotulo }: { t?: string; termos?: 
     <View style={{ gap: 4, flexShrink: 1, maxWidth: "100%" }}>
       <Pressable onPress={() => setOn(!on)} style={s.btn} accessibilityRole="button" accessibilityLabel={rot} accessibilityState={{ expanded: on }} testID={testID}>
         <MaterialCommunityIcons name={on ? "lightbulb-on" : "lightbulb-on-outline"} size={18} color={colors.warning} />
-        <Text style={s.btnT}>{on ? "Ocultar" : rot}</Text>
+        <Text style={s.btnT}>{on ? `Ocultar: ${rot}` : rot}</Text>
       </Pressable>
       {on && t ? <Text style={s.t}>{t}</Text> : null}
       {on && gl ? <Text style={[s.t, s.gl]} testID={testID ? `${testID}-glossario` : undefined}>{gl}</Text> : null}

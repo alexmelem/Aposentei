@@ -9,6 +9,7 @@ import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
 import { CaixaPainel } from "@/src/components/pdv/CaixaPainel";
 import { VendaAcoes } from "@/src/components/pdv/VendaAcoes";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { Dica } from "@/src/components/ui/Dica";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
@@ -101,6 +102,7 @@ export default function Pdv() {
       <ScreenHeader title="PDV · Frente de caixa" acao={{ texto: "Vendas", icone: "receipt-text-outline", testID: "pdv-vendas-dia", onPress: () => router.push("/pdv-vendas" as any) }} />
       <KeyboardAwareScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" bottomOffset={24}>
         <SyncStatusBanner />
+        <Dica rotulo="Como usar o caixa" testID="pdv-dica" t="1) Abra o caixa com o troco do dia. 2) Leia o código de barras pela câmera, pelo leitor USB/Bluetooth ou digite. 3) Escolha a forma de pagamento; em dinheiro o app calcula o troco. Sem internet, a venda fica guardada e sobe sozinha quando a conexão voltar. Sangria e fechamento conferem o caixa por forma de pagamento. A venda baixa o estoque e entra no Financeiro." />
         <CaixaPainel caixa={caixa} onMudou={(c) => setCaixa(c)} />
         {fim ? (
           <View style={[s.card, { borderColor: colors.success }]} testID="pdv-venda-ok">

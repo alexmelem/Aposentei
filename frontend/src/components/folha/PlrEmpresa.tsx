@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
+import { Dica } from "@/src/components/ui/Dica";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
@@ -45,6 +46,7 @@ export function PlrEmpresa({ eid }: { eid: string }) {
   return (
     <View style={ps.card} testID="plr-card">
       <View style={ps.between}><Text style={ps.h}>PLR — Participação nos Lucros</Text><Pressable testID="plr-fechar" onPress={() => setAberto(false)} style={{ minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center" }}><Text style={ps.ghostT}>Fechar</Text></Pressable></View>
+      <Dica rotulo="Como a PLR é calculada" testID="plr-dica" t="Por percentual: a empresa escolhe quanto do lucro vai para a PLR e o valor é dividido proporcionalmente ao salário de cada um. Por valor fixo: todos recebem o mesmo valor. O IR segue a tabela exclusiva da PLR e sai no recibo em PDF, que pode ser assinado e enviado pelo WhatsApp." />
       <Text style={ps.p}>Sem INSS e sem FGTS. Até 2 pagamentos por ano, com pelo menos 1 trimestre entre eles (Lei 10.101). {hist ? `Em ${hist.ano}: ${hist.pagamentos.length} pago(s), ${hist.restantes} restante(s).` : ""}</Text>
       <View style={ps.row}>
         {MODOS.map(([k, t]) => (

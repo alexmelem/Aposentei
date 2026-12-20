@@ -1856,3 +1856,21 @@ BASE_LEGAL = {
 
 
 import enquadramento  # noqa: E402,F401  (registra o motor de enquadramento tributário)
+
+
+# dez/2026 (auditoria das dicas): campos de nome genérico ganham dica própria por serviço
+_AJUDAS = {
+    ("desoneracao", "ano"): "Ano das competências que você está comparando (folha × receita bruta).",
+    ("auto", "numero"): "Número do auto de infração ou do processo administrativo, no topo da primeira página do auto.",
+    ("auto", "descricao"): "Copie a descrição da infração como está no auto (campo 'descrição dos fatos' ou 'infração').",
+    ("guia_atraso", "nome"): "Seu nome completo, igual ao do CPF. Vai no campo 1 da guia (GPS).",
+    ("guia_atraso", "contato"): "Telefone e endereço que vão no campo 1 da guia, junto com o nome.",
+    ("guia_atraso", "categoria"): "Como você contribui: autônomo/contribuinte individual, facultativo (não trabalha) ou MEI. Define o código e a alíquota da guia.",
+    ("auxilio_acidente", "categoria"): "Empregado, doméstico, avulso e rural (segurado especial) têm direito ao auxílio-acidente. Autônomo, MEI e facultativo, em regra, não têm.",
+    ("bpc", "tipo"): "Idoso: 65 anos ou mais. Deficiência: impedimento de longo prazo (2 anos ou mais) avaliado pela perícia e pelo serviço social do INSS.",
+}
+for (_m, _id), _t in _AJUDAS.items():
+    _s = ESQUEMAS.get(_m) or {}
+    for _f in list(_s.get("campos") or []) + list(_s.get("tabela") or []) + [c for b in _s.get("blocos") or [] for c in b.get("campos") or []]:
+        if _f.get("id") == _id and not _f.get("ajuda"):
+            _f["ajuda"] = _t

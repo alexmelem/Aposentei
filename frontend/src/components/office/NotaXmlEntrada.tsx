@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { colors, spacing } from "@/src/theme";
+import { Dica } from "@/src/components/ui/Dica";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { cs, money } from "./crm/estilo";
@@ -40,6 +41,7 @@ export function NotaXmlEntrada({ onMudou }: { onMudou: () => void }) {
     <View style={[cs.card, { gap: spacing.sm }]} testID="nr-xml">
       <Text style={cs.label}>Entrada pela NF do fornecedor (XML)</Text>
       <Text style={cs.p}>Envie o arquivo .xml da nota: os produtos entram no estoque e o valor vira conta a pagar. Notas de fornecedor repetidas são barradas.</Text>
+      <Dica rotulo="Onde acho o XML?" testID="nr-xml-dica" t="O fornecedor manda o XML por e-mail junto com a nota. Também dá para baixar no portal da SEFAZ do seu estado com a chave de acesso de 44 números. O XML é lido pelo app, sem gastar crédito; PDF ou foto da nota usam IA e gastam 1 crédito." />
       <BotaoAcao testID="nr-xml-escolher" onPress={escolher} disabled={busy} icon="file-upload-outline" title={busy && !prev ? "Lendo a nota..." : "Escolher o XML da nota"} />
       {prev ? (
         <View style={{ gap: spacing.sm }} testID="nr-xml-previa">
