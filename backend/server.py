@@ -32759,6 +32759,9 @@ async def admin_empresas_aviso(b: AdmAvisoEmpIn, admin=Depends(require_admin)):
             n += 1
     await db.admin_avisos.insert_one({"titulo": b.titulo, "texto": b.texto, "publico": b.publico, "email": b.email, "empresas": len(alvo), "destinatarios": n, "por": admin["user_id"], "em": now_utc()})
     return {"empresas": len(alvo), "destinatarios": n}
+
+
+@api.get("/office/conta-digital")
 async def baas_ver(atualizar: bool = False, ctx=Depends(office_ctx)):
     """Situação da Conta Digital: aprovação, pendências de documentos e saldo (o saldo só para o dono)."""
     _baas_pode_ver(ctx)
