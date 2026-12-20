@@ -10,6 +10,7 @@ import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { useRouter } from "expo-router";
+import { SaldoLeituras } from "@/src/components/servico/SaldoLeituras";
 import { uploadForm } from "@/src/utils/upload";
 import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { ConferenciaGuiada } from "./ConferenciaGuiada";
@@ -203,6 +204,7 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
           <Text style={s.lead}>Envie a foto ou o PDF dos documentos (até 6 de uma vez). O app lê, preenche os campos abaixo e você só confere.</Text>
         </View>
       </View>
+      <SaldoLeituras key={lidos.v} escritorio={base.startsWith("/office")} testID={`${testID}-saldo-leituras`} />
       {busy === "ler" ? <View style={s.ach} testID={`${testID}-lendo`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Lendo os documentos e preenchendo os campos…</Text></View> : null}
       {consumidor ? (
         <Pressable testID={`${testID}-auto`} onPress={() => auto(true)} disabled={!!busy} style={[s.btn2, s.btnBranco, busy && { opacity: 0.6 }]} accessibilityRole="button">

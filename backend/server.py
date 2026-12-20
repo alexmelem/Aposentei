@@ -19774,6 +19774,50 @@ async def espaco_liberados(ctx=Depends(office_ctx)):
             "modulos_desligados": [m["id"] for m in _esp.MODULOS if k in m["perfis"] and not _esp.modulo_ligado(k, m)]}
 
 
+async def _saldo_leituras(feitas: int, usados: int, limite: int) -> dict:
+    lpc = await _leituras_por_credito()
+    resto = (lpc - feitas % lpc) % lpc  # 0 = a próxima leitura abre um crédito novo
+    return {"por_credito": lpc, "feitas_mes": feitas, "restam_no_credito": resto, "creditos_usados": usados, "creditos_limite": limite,
+            "creditos_restantes": max(0, limite - usados) if limite else None}
+
+
+@api.get("/espaco/leituras")
+async def espaco_leituras(ctx=Depends(office_ctx)):
+    """Saldo de leituras com IA do espaço: quantas ainda cabem no crédito já usado e quantos créditos sobram no mês."""
+    oid = ctx.get("cobra_office_id") or ctx["office_id"]
+    sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1}) or {}
+    ativa = bool(sub.get("ilimitado") and sub.get("status") == "ativa")
+    feitas = await db.consumos.count_documents({"office_id": oid, "key": {"$regex": "^leitura:"}, "at": {"$gte": _cob.inicio_mes()}})
+    return {"assinatura": ativa, "isento": bool(ctx.get("isento")),
+            **await _saldo_leituras(feitas, await _cob.creditos_usados_mes(db, oid) if ativa else 0, _cob.LIMITE_MES.get(sub.get("plano") or "", 0) if ativa else 0)}
+
+
+@api.get("/me/leituras")
+async def me_leituras(user=Depends(get_user)):
+    """Saldo de leituras com IA do consumidor assinante."""
+    ativa = await _ilim_pf_ativo(user["user_id"])
+    feitas = await db.ilim_pf_usos.count_documents({"user_id": user["user_id"], "slug": {"$regex": "^leitura:"}, "mes": _cob.inicio_mes()})
+    u = await _ilim_pf_uso(user["user_id"]) if ativa else {"usados": 0, "limite": 0}
+    return {"assinatura": ativa, "isento": user.get("role") == "admin", **await _saldo_leituras(feitas, u["usados"], u["limite"])}
+
+
+@api.get("/espaco/boas-vindas")
+async def espaco_boas_vindas(ctx=Depends(office_ctx)):
+    """Boas-vindas do perfil: o que é grátis, o que a assinatura libera e o desconto deste espaço (2º ou 3º perfil)."""
+    await _perfil_ajustes_carregar()
+    k = ctx["office"]["kind"]
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1}) or {}
+    nomes = {"escritorio": "Jurídico", "contabil": "Contador", "empresa": "Empresa"}
+    slugs = list(dict.fromkeys(x["slug"] for x in _esp.SERVICOS if x["perfil_catalogo"] != "consumidor"))
+    pl = _planos_resumo(k) if k in nomes else []
+    mensal = [c_["por_mes"] for x in pl for c_ in x["ciclos"] if c_["ciclo"] == "anual"]
+    return {"perfil": k, "nome": f"Aposentei! {nomes.get(k, '')}".strip(), "assinatura": bool(sub.get("ilimitado") and sub.get("status") == "ativa"),
+            "gratis_motor": not await db.motor_gratis.find_one({"_id": f"mg:{ctx['user_id']}:{k}"}, {"_id": 1}),
+            "desconto_pct": await _desconto_multiperfil(ctx["office"]), "a_partir_de": min(mensal) if mensal else None,
+            "servicos": sum(1 for sl in slugs if _esp.ligado(k, sl)),
+            "modulos": [m["nome"] for m in _esp.MODULOS if k in m["perfis"] and _esp.modulo_ligado(k, m)]}
+
+
 @api.get("/planos/perfis")
 async def planos_perfis():
     """Vitrine pública: o que cada perfil (Aposentei! Jurídico, Contador e Empresa) inclui e quanto custa, antes de assinar.

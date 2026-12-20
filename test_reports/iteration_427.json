@@ -1,0 +1,27 @@
+{
+  "summary": "Tested 'Boas-vindas do Perfil' and 'Saldo de Leituras' on the backend and the UI (mobile 390x844). Backend: 12/12 new tests pass (test_iter427_boasvindas_leituras.py), and the iter426 regression run passes 7/7. GET /espaco/boas-vindas works: on a new Contador space for a Jurídico subscriber it returns nome 'Aposentei! Contador', assinatura=false, gratis_motor=true and desconto_pct=10. After a free mapa-envelhecimento run, gratis_motor turns false only in that profile; the Jurídico space keeps gratis_motor=true. The subscribed Jurídico space (1st profile) returns assinatura=true and desconto 0. A 3rd space (Empresa) gets desconto 20 when the other two have active subscriptions, and 10 again when the Contador subscription is removed. A call without a token returns 401. GET /espaco/leituras works: a non-subscriber gets assinatura=false; a subscriber gets por_credito=20, feitas 0 -> restam 0, feitas 3 -> restam 17, feitas 20 -> restam 0, creditos_limite 8 and creditos_restantes 8 -> 7 after 1 credit is used. /me/leituras returns assinatura=true when the account's space has a subscription, false for a new consumer, and 401 without a token. UI: /escritorio?perfil=contabil opened the new Contador space and showed the card boas-vindas-perfil with 'Grátis, sem assinatura', 'Com a assinatura do Aposentei! Contador', 28 services, the modules, 'A partir de R$ 55,92/mês' and the bv-desconto banner ('2º perfil ... 10%'). bv-assinar opens /planos. bv-fechar hides the card, and it stays hidden after a reload (stored in localStorage key boas_vindas_perfil:{office_id}). The card does not show in the subscribed Jurídico space. espaco-motor-saldo-leituras shows in the Jurídico restituicao-teto service ('A próxima leitura com IA usa 1 crédito e libera 20 leituras', and after 1 reading 'Restam 19 ... · 7 créditos sobrando no mês'). planos-saldo-leituras shows for the subscriber. Both are hidden in the Contador space, which has no subscription. Minor issue: the motor saldo box does not refresh after a document is read.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "SaldoLeituras inside MotorServico", "issue": "It fetches only on mount. After the user reads documents (ler), the count ('Restam N leituras') stays stale until the screen is reopened. Reference: /app/frontend/src/components/servico/MotorServico.tsx:207 (no key/refresh), /app/frontend/src/components/servico/SaldoLeituras.tsx:9", "testID": "espaco-motor-saldo-leituras", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter427_boasvindas_leituras.py", "/app/test_reports/pytest/pytest_iter427.xml"],
+  "action_items": [
+    "Optional: refresh SaldoLeituras after a successful reading in MotorServico, for example with key={lidos.v} or a refresh prop, so 'Restam N leituras' updates right away."
+  ],
+  "critical_code_review_comments": [
+    "BoasVindasPerfil: fechado starts as true and is set from AsyncStorage, so the card does not flash. When officeId changes, the previous space's 'fechado' value applies until AsyncStorage resolves, which is harmless.",
+    "If the subscription has no plano, creditos_limite is 0 and creditos_restantes is null, so the UI leaves out 'créditos sobrando'. Real subscriptions always have plano.",
+    "_desconto_multiperfil sorts by str(created_at). This is fine while all offices store a datetime, but a mix of datetime and string values could sort wrongly."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter427_boasvindas_leituras.py"],
+  "success_rate": {"backend": "100% (12/12 new + 7/7 iter426 regression)", "frontend": "100% of requested flows (1 minor stale-refresh note)"},
+  "seed_data_creation": "Only TEST_ data: TEST_i427 users and offices, created and removed by the pytest fixture. A TEST_i425 UI user from ui_setup_iter425_perfil_autonomo.py setup, plus a plano and 1 leitura:TEST_i427_ui consumo on its office, all removed with 'clean'. Checked afterwards: 0 TEST_i425/i427 users, offices, consumos or subscriptions left.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "office_ctx ignores X-Office-Id. Switch space with POST /api/espacos/ativo {office_id}. To test the leituras count, insert consumos {office_id, key:'leitura:TEST_...', status:'ilimitado', custo_normal, at:now}. The ui_setup_iter425 sub has no plano; set plano 'ilim_escritorio' (limit 8) to see creditos_restantes. Web token: localStorage 'inss_facil_token' = JSON.stringify(token). Motor saldo testID on /espaco-servico/* is 'espaco-motor-saldo-leituras'."
+}

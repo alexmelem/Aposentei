@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { VitrinePerfis } from "@/src/components/planos/VitrinePerfis";
+import { SaldoLeituras } from "@/src/components/servico/SaldoLeituras";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -103,6 +104,7 @@ function PlanosTela() {
         <Text style={styles.muted} testID="planos-uso-justo">A mesma regra em todos os planos: o que usa só o motor do app (cálculos, tempo, média, simulações, tabelas) é de uso livre; o que usa IA ou um serviço externo integrado gasta crédito. Cada plano traz os créditos do mês; acabou, compre créditos avulsos (R$ 5,00 cada, com desconto a partir de 50; valem 12 meses).</Text>
         <Text style={styles.muted} testID="planos-crm">Três planos: Básico, Intermediário e Pró. Todos os serviços do seu perfil e a conversa com a IA estão em todos os planos. Adicionais: usuário extra, White Label (sua marca) e créditos avulsos.</Text>
         <CodigoIndicacao />
+        {!semEscritorio ? <SaldoLeituras escritorio testID="planos-saldo-leituras" /> : null}
         <VitrinePerfis atual={kind} />
         {planos?.length ? <ComparativoPlanos planos={planos} sel={sel} atual={sub?.plano} adicional={marcaPreco} onEscolher={(x) => { setSel(x); setSoAdic(false); }} /> : null}
 
