@@ -4,6 +4,10 @@ import { api } from "@/src/utils/api";
 import { AREA_DA_ABA, AREA_DA_ROTA, liberado } from "@/src/utils/areasFuncao";
 import { BarraInferior } from "@/src/components/BarraInferior";
 import { useAuth } from "@/src/utils/auth";
+import { moduloDesligado, useLiberados } from "@/src/utils/liberados";
+
+// item do menu ligado a um módulo que a equipe pode desligar no perfil (Gestão do app › Funções por perfil)
+const MODULO_DO_ITEM: Record<string, string> = { "@Fiscal": "notas", "@Agenda": "agenda", "@Gestão": "financeiro", "/conta-digital": "conta-digital", "/conferencia-nf": "notas", "/painel-vendas": "notas", "/gastos": "financeiro", "/fornecedores": "financeiro", "/agenda-pagamentos": "financeiro" };
 
 const ABAS: [string, string, string][] = [["index", "Início", "home-outline"], ["meu-caso", "Meu caso", "file-document-outline"], ["documentos", "Documentos", "folder-outline"]];
 // funções gerais do aparelho: abrem a área certa do escritório (quem ainda não tem espaço vê a criação dele)
@@ -26,7 +30,8 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
   const oculto = descriptors?.[state.routes[state.index]?.key]?.options?.tabBarStyle?.display === "none";
   const [fn, setFn] = useState<{ minhas: string[] | null; papel?: string } | null>(null);  // serviços liberados para a função de quem está no escritório
   useEffect(() => { if (cliente || !user) return; api<any>("/office/funcoes").then(setFn).catch(() => setFn(null)); }, [cliente, user]);
-  const pode = (id: string) => !fn || liberado(id.startsWith("@") ? AREA_DA_ABA[id.slice(1).split("|")[0]] : AREA_DA_ROTA[id], fn.minhas, fn.papel);
+  const lib = useLiberados(!cliente && !!user && !!perfil);
+  const pode = (id: string) => !(MODULO_DO_ITEM[id] && moduloDesligado(lib, MODULO_DO_ITEM[id])) && (!fn || liberado(id.startsWith("@") ? AREA_DA_ABA[id.slice(1).split("|")[0]] : AREA_DA_ROTA[id], fn.minhas, fn.papel));
   const todas = [
     // profissional: mesma ordem do escritório (Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais)
     ...ABAS.filter(([id]) => (prof && !cliente ? id === "index" : !(cliente && id === "meu-caso"))).map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),

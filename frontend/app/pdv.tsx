@@ -102,8 +102,8 @@ export default function Pdv() {
       <ScreenHeader title="PDV · Frente de caixa" acao={{ texto: "Vendas", icone: "receipt-text-outline", testID: "pdv-vendas-dia", onPress: () => router.push("/pdv-vendas" as any) }} />
       <KeyboardAwareScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" bottomOffset={24}>
         <SyncStatusBanner />
-        <Dica rotulo="Como usar o caixa" testID="pdv-dica" t="1) Abra o caixa com o troco do dia. 2) Leia o código de barras pela câmera, pelo leitor USB/Bluetooth ou digite. 3) Escolha a forma de pagamento; em dinheiro o app calcula o troco. Sem internet, a venda fica guardada e sobe sozinha quando a conexão voltar. Sangria e fechamento conferem o caixa por forma de pagamento. A venda baixa o estoque e entra no Financeiro." />
-        <CaixaPainel caixa={caixa} onMudou={(c) => setCaixa(c)} />
+        {!caixa ? <Dica rotulo="Como usar o caixa" testID="pdv-dica" t="1) Abra o caixa com o troco do dia. 2) Leia o código de barras pela câmera, pelo leitor USB/Bluetooth ou digite. 3) Escolha a forma de pagamento; em dinheiro o app calcula o troco. Sem internet, a venda fica guardada e sobe sozinha quando a conexão voltar. Sangria e fechamento conferem o caixa por forma de pagamento. A venda baixa o estoque e entra no Financeiro." /> : null}
+        {!caixa ? <CaixaPainel caixa={caixa} onMudou={(c) => setCaixa(c)} /> : null}
         {fim ? (
           <View style={[s.card, { borderColor: colors.success }]} testID="pdv-venda-ok">
             <Text style={s.h}>{fim.offline ? "Venda guardada sem internet" : `Venda nº ${fim.numero} registrada`} · {money(fim.total)}</Text>
@@ -154,9 +154,12 @@ export default function Pdv() {
               </View>
             ))}
             {cart.length || osSel ? (<>
+              <Text style={s.p}>Desconto (opcional) em:</Text>
               <View style={s.row}>
-                <TextInput testID="pdv-desconto" style={[s.in, { flex: 1 }]} value={desc} onChangeText={setDesc} placeholder={descPct ? "Desconto (%)" : "Desconto (R$)"} keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
-                <Pressable testID="pdv-desc-tipo" onPress={() => setDescPct(!descPct)} style={s.btn}><Text style={s.btnT}>{descPct ? "%" : "R$"}</Text></Pressable>
+                <TextInput testID="pdv-desconto" style={[s.in, { flex: 1 }]} value={desc} onChangeText={setDesc} placeholder={descPct ? "Ex.: 10 (%)" : "Ex.: 5,00 (R$)"} keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
+                <Pressable testID="pdv-desc-tipo" onPress={() => setDescPct(!descPct)} style={s.btn} accessibilityLabel={descPct ? "Desconto em porcentagem; tocar para reais" : "Desconto em reais; tocar para porcentagem"}>
+                  <Text style={s.btnT}>{descPct ? "% ⇄ R$" : "R$ ⇄ %"}</Text>
+                </Pressable>
               </View>
               <Text style={s.total} testID="pdv-total">Total {money(total)}{desconto ? ` (desconto ${money(desconto)})` : ""}</Text>
             </>) : null}
@@ -198,6 +201,10 @@ export default function Pdv() {
           ) : null}
         </>) : null}
         {msg ? <Text style={msg.ok ? s.ok : s.err} testID="pdv-msg">{msg.t}</Text> : null}
+        {caixa ? (<>
+          <CaixaPainel caixa={caixa} onMudou={(c) => setCaixa(c)} />
+          <Dica rotulo="Como usar o caixa" testID="pdv-dica" t="Leia o código de barras pela câmera, pelo leitor USB/Bluetooth ou digite. Escolha a forma de pagamento; em dinheiro o app calcula o troco. Sem internet, a venda fica guardada e sobe sozinha quando a conexão voltar. Sangria, suprimento e fechamento ficam no painel do caixa, logo acima. A venda baixa o estoque e entra no Financeiro." />
+        </>) : null}
       </KeyboardAwareScrollView>
     </View>
   );

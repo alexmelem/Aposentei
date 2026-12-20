@@ -13,6 +13,7 @@ export function CaixaPainel({ caixa, onMudou }: { caixa: any; onMudou: (c: any) 
   const [valor, setValor] = useState("");
   const [motivo, setMotivo] = useState("");
   const [fechar, setFechar] = useState(false);
+  const [aberto, setAberto] = useState(false); // controles do caixa recolhidos: a venda fica no topo
   const [cont, setCont] = useState({ dinheiro: "", pix: "", cartao: "" });
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const run = async (f: () => Promise<any>, ok?: string) => {
@@ -37,12 +38,25 @@ export function CaixaPainel({ caixa, onMudou }: { caixa: any; onMudou: (c: any) 
     tipo === "sangria" ? "Sangria registrada." : "Suprimento registrado.");
   return (
     <View style={s.card} testID="caixa-aberto">
-      <Text style={s.h}>Caixa aberto desde {caixa.aberto_em}</Text>
-      <Text style={s.p} testID="caixa-resumo">{caixa.vendas} venda(s) · {money(caixa.total_vendido)} · gaveta {money(caixa.dinheiro_gaveta)}</Text>
+      <Pressable testID="caixa-controles" onPress={() => setAberto(!aberto)} style={s.topo} accessibilityRole="button" accessibilityState={{ expanded: aberto }}
+        accessibilityLabel={aberto ? "Recolher controles do caixa" : "Abrir controles do caixa: sangria, suprimento e fechamento"}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={s.h}>Caixa aberto desde {caixa.aberto_em}</Text>
+          <Text style={s.p} testID="caixa-resumo">{caixa.vendas} venda(s) · {money(caixa.total_vendido)} · gaveta {money(caixa.dinheiro_gaveta)}</Text>
+        </View>
+        <Text style={s.btnT}>{aberto ? "Recolher ▴" : "Sangria, fechar ▾"}</Text>
+      </Pressable>
+      {aberto ? (<>
       <Text style={s.p}>Pix {money(e.pix)} · Crédito {money(e.credito)} · Débito {money(e.debito)} · Crediário {money(e.crediario)}</Text>
       <View style={s.row}>
-        <TextInput testID="caixa-mov-valor" style={[s.in, { flex: 1 }]} value={valor} onChangeText={setValor} placeholder="Valor" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
-        <TextInput testID="caixa-mov-motivo" style={[s.in, { flex: 1.4 }]} value={motivo} onChangeText={setMotivo} placeholder="Motivo" placeholderTextColor={colors.muted} />
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={s.lb}>Valor (R$)</Text>
+          <TextInput testID="caixa-mov-valor" style={s.in} value={valor} onChangeText={setValor} placeholder="0,00" keyboardType="decimal-pad" placeholderTextColor={colors.muted} />
+        </View>
+        <View style={{ flex: 1.4, gap: 4 }}>
+          <Text style={s.lb}>Motivo</Text>
+          <TextInput testID="caixa-mov-motivo" style={s.in} value={motivo} onChangeText={setMotivo} placeholder="Ex.: depósito no banco" placeholderTextColor={colors.muted} />
+        </View>
       </View>
       <View style={s.row}>
         <Pressable testID="caixa-sangria" disabled={!num(valor)} onPress={() => mov("sangria")} style={[s.btn, !num(valor) && { opacity: 0.5 }]}><Text style={s.btnT}>− Sangria</Text></Pressable>
@@ -62,6 +76,7 @@ export function CaixaPainel({ caixa, onMudou }: { caixa: any; onMudou: (c: any) 
           </Pressable>
         </View>
       ) : null}
+      </>) : null}
       {msg ? <Text style={msg.ok ? s.ok : s.err} testID="caixa-msg">{msg.t}</Text> : null}
     </View>
   );
@@ -71,6 +86,8 @@ const s = StyleSheet.create({
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted },
+  lb: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
+  topo: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 44 },
   in: { minHeight: 48, borderWidth: 1, borderColor: colors.divider, borderRadius: radius.sm, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
   row: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   btn: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },

@@ -1,0 +1,47 @@
+{
+  "summary": "Tested AI reads without a subscription (MO-08), the free motor use (MO-09) and showing only each profile's enabled services and modules. Backend: 12 of 13 tests pass. Every requested check works: MO-08 is returned before any AI call on /profile/extract, /office/motores/{slug}/ler and /office/leitura/ia, and an active ilimitado subscription goes through. The free motor use works once, a 422 does not use it up, and the second call gets 402. /espaco/liberados, /catalogo?perfil=empresa|contabil and /espaco/servicos hide what is turned off. New bug: a consumer with an active personal plan who has not released the service this month uses up the free use (gratis_unico) instead of the plan. Frontend: the Serviços area (all three type tabs) shows no Peça or Recurso judicial for empresa or contabil. The side menu in the (tabs) layout hides Calendário when mod:agenda is off. BUG: the escritorio screen's own side menu (office-tab-*) still shows Calendário when agenda is off. The mod:agenda toggle was turned back on, and the perfil_funcoes doc created for it was deleted, so the default state is back.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/motores/{slug}", "issue": "A consumer with an active personal plan (servico_pedidos ilimitado-consumidor paid) who has not released the service this month (no ilim_pf_usos entry) gets 200 with gratis_unico:true. The free use gets burned, and later calls return MO-09 'Você já usou o seu cálculo grátis. Assine um plano', even though the person has a plan. Cause: _pago -> _ilim_pf_ativo(uid, slug) returns 402 when the service is not released, and motor_consumidor treats every 402 as 'sem assinatura'. Fix: only use the free use when `not await _ilim_pf_ativo(user_id)` (no slug); otherwise release the service or re-raise. server.py:21322-21345", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/motores/{slug}", "issue": "After the free use is gone, the office gets 402 detail 'saldo_insuficiente' (plain string), not MO-09 {planos:true}. MotorServico shows 'Créditos insuficientes.' with no 'Ver planos' button. This is inconsistent with the consumer route."},
+      {"endpoint": "GET /api/espaco/servicos", "issue": "Code review, not run: the FUNCOES_DO_ESPACO loop (emissao-nfse, gestao-caixa, honorarios...) does not check modulo_ligado. If notas or financeiro is turned off, those functions may still be listed. server.py ~11585"},
+      {"endpoint": "POST /api/motores/{slug}/ler (consumer)", "issue": "_pago runs before the subscription check, so an unpaid consumer gets 'servico_nao_pago' rather than MO-08 {planos:true}. The front end then shows 'Este serviço ainda não foi pago.' with no plans button."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/escritorio.tsx side menu (BarraInferior lateral)", "issue": "With mod:agenda off for empresa (API /espaco/liberados returned ['djen','agenda']), /escritorio?aba=Serviços still showed office-tab-Agenda 'Calendário' in the side menu. Opening it shows 'Agenda não faz parte do seu perfil.' The areas filter (lines 243-247) only handles djen. Fix: also drop Agenda (agenda), Fiscal (notas) and Gestão (financeiro) using useLiberados/moduloDesligado.", "testID": "office-tab-Agenda", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Consumer document reading (fill-data.tsx:84-88)", "issue": "When /profile/extract returns 402 MO-08, the catch shows the generic 'A IA não conseguiu ler agora. Tente de novo.' The 'assine um plano' text and plans are not shown, which goes against decision (A/B): block and show plans.", "affected_testIDs": []},
+      {"flow": "MenuLateral (tabs layout)", "issue": "/fornecedores and /agenda-pagamentos are not in MODULO_DO_ITEM, so they stay visible when the financeiro module is turned off (MenuLateral.tsx:10,42).", "affected_testIDs": ["menu-fornecedores", "menu-agenda-pagamentos"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter424_liberados_gratis_leitura.py", "/app/test_reports/pytest/pytest_iter424.xml"],
+  "action_items": [
+    "motor_consumidor: do not use the free motor for consumers with an active personal plan (_ilim_pf_ativo(uid) without slug). Release the service or return the proper message instead.",
+    "app/escritorio.tsx: hide Agenda, Fiscal and Gestão tabs when modulos_desligados has agenda, notas or financeiro (the same as MenuLateral). Today only djen is handled.",
+    "fill-data.tsx: on a 402 MO-08 from /profile/extract, show detail.texto and a 'Ver planos' button instead of the generic AI error.",
+    "Office motor after the free use: return MO-09 {planos:true} (or map saldo_insuficiente to a 'Ver planos' button in MotorServico).",
+    "MenuLateral MODULO_DO_ITEM: map /fornecedores and /agenda-pagamentos to financeiro (or the right module).",
+    "espaco_servicos: filter FUNCOES_DO_ESPACO entries by module (emissao-nfse -> notas, gestao-caixa/honorarios -> financeiro)."
+  ],
+  "critical_code_review_comments": [
+    "useLiberados in AposenteiTelaServicosTrilha filters by the ACTIVE space's liberados even when the `perfil` being browsed is a different profile. The lists could be wrong when perfil != lib.kind.",
+    "liberados.ts fails open: while /espaco/liberados is loading, or if it fails, every service and menu item is shown, which can briefly show disabled items.",
+    "CatalogoServicos.tsx:87 loads credits from /catalogo?perfil=escritorio for a contabil space; it should use the contabil catalog.",
+    "_leitura_ia_liberada lets an office through only when its subscription is ilimitado and 'ativa'. An active non-ilimitado (legacy credit) plan is blocked with MO-08. Confirm this is intended.",
+    "server.py (>21k lines) and AposenteiTelaServicosTrilha.tsx (5150 lines) are far above 700 lines."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter424_liberados_gratis_leitura.py (new)"],
+  "success_rate": {"backend": "92% (12/13; 1 failure = real bug: PF subscriber burns the free use)", "frontend": "75% (Serviços filtering OK for empresa and contabil; MenuLateral hides Calendário OK; escritorio side menu still shows Calendário)"},
+  "seed_data_creation": "TEST_i424 users and offices, a servico_pedidos TEST doc and motor_gratis mg:<test uid> were created and all deleted by id. The perfil_funcoes mod:agenda (empresa) toggle was set off, then PUT ligado:true, and the doc I created was deleted (there was none before), so the default state is restored. One ai_custos log entry stays from a single real /office/leitura/ia call (active subscription).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run: pytest -n 0 /app/backend/tests/test_iter424_liberados_gratis_leitura.py. The fixture makes TEST users and offices (JWT via JWT_SECRET) and sets the subscription status to inativa or ativa. Web login: localStorage.setItem('inss_facil_token', JSON.stringify(token)). The admin login response key is session_token. Use the escritorio screen side menu testIDs office-tab-* and the tabs layout menu testIDs menu-geral-*. A new consumer user is sent to /perfil-inicial, so the consumer free-motor UI was not tested.",
+  "rca_of_issue": "Free use with a plan: _pago raises 402 'servico_nao_pago' both for 'no plan' and for 'plan but service not released this month', and motor_consumidor cannot tell the two apart. Escritorio menu: escritorio.tsx builds its own areas list and checks only djen in modulos_desligados; it ignores the other modules."
+}

@@ -85,7 +85,7 @@ export default function FillData() {
       const f: Record<string, string> = {};
       FIELDS.forEach(({ k }) => { f[k] = String(r.fields?.[k] || me?.[k] || ""); });
       setForm(f);
-    } catch { setErr("A IA não conseguiu ler agora. Tente de novo."); } finally { setBusy(null); }
+    } catch (e: any) { setErr(/MO-08/.test(String(e?.message || "")) ? "A leitura de documentos com IA faz parte da assinatura. Assine um plano em Planos ou preencha à mão." : "A IA não conseguiu ler agora. Tente de novo."); } finally { setBusy(null); }
   };
 
   const save = async () => {

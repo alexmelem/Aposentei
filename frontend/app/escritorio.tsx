@@ -70,6 +70,7 @@ const ERR: Record<string, string> = {
   ja_convidado: "Esse e-mail já foi convidado.", convite_invalido: "Código inválido, vencido ou de outro e-mail.", membro_nao_encontrado: "Usuário não encontrado.",
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
+const MOD_DA_ABA: Record<string, string> = { Agenda: "agenda", Fiscal: "notas", Gestão: "financeiro" };  // Gestão do app › Funções por perfil
 const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Relatorios", "RelEscritorio", "WhatsApp", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
@@ -244,6 +245,7 @@ export default function Escritorio() {
     .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Gestão" && t !== "Fiscal") : ts] as [string, string, Aba[]])
     .map(([n, i, ts]) => [n, i, ts.filter((t) => t !== "Publicacoes" || (!d?.modulos_desligados?.includes("djen") && (d?.office?.kind === "escritorio" ? ["advogado", "proprietario"].includes(d?.role) : d?.role !== "apoio")))] as [string, string, Aba[]])
     .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Relatorios") : ts] as [string, string, Aba[]])
+    .map(([n, i, ts]) => [n, i, ts.filter((t) => !(MOD_DA_ABA[t] && d?.modulos_desligados?.includes(MOD_DA_ABA[t])))] as [string, string, Aba[]])  // módulo desligado no perfil: a aba some
     .map(([n, i, ts]) => [n, i, d?.areas ? ts.filter((t) => !AREA_DA_ABA[t] || d.areas.includes(AREA_DA_ABA[t])) : ts] as [string, string, Aba[]]).filter(([, , ts]) => ts.length);  // serviços liberados para a função  // Publicações: advogado (OAB) ou contabilidade/empresa (por nome)
   const atual = areas.find(([, , ts]) => ts.includes(tab)) || (tab === "RelEscritorio" ? areas[0] : undefined);  // Relatórios do escritório: aberto pelo Início
   const subs = atual && atual[2].length > 1 && atual[2].includes(tab) ? atual[2] : null;

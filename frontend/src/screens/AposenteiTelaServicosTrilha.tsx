@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter, type Href } from "expo-router";
+import { servicoOculto, useLiberados } from "@/src/utils/liberados";
 import { PeriodosContribuicao } from "@/src/components/PeriodosContribuicao";
 import { SalariosContribuicao } from "@/src/components/SalariosContribuicao";
 import { PlanejamentoPrevidenciario } from "@/src/components/PlanejamentoPrevidenciario";
@@ -2634,7 +2635,8 @@ function BlocosServicosPorFinalidade({
   // famílias começam recolhidas (o título mostra o que há dentro)
   const [grupoAberto, setGrupoAberto] = useState<Record<string, boolean>>({});
   const routerCat = useRouter();
-  const atalhos = atalhosDoPerfil(PERFIL_ESPACO[perfil], busca);
+  const libCat = useLiberados(perfil !== "consumidor");
+  const atalhos = atalhosDoPerfil(PERFIL_ESPACO[perfil], busca).filter((a) => !servicoOculto(libCat, a.slug));
   const extras = FAMILIAS_EXTRAS.map((f) => ({ f, itens: atalhos.filter((a) => a.familia === f.id) })).filter((x) => x.itens.length);
   const abrirAtalho = (a: Atalho) => {
     if (a.rota) routerCat.push({ pathname: a.rota, params: { caso: "meu-caso" } } as never);
@@ -3661,9 +3663,10 @@ export function AposenteiTelaServicosTrilha({
     };
   }, []);
 
+  const libPerfil = useLiberados(perfil !== "consumidor");  // dez/2026: só os serviços liberados para o perfil aparecem
   const listaServicos = useMemo(
-    () => listarServicosParaPerfil(perfil, busca, apenasDoPerfil),
-    [perfil, busca, apenasDoPerfil]
+    () => listarServicosParaPerfil(perfil, busca, apenasDoPerfil).filter((x) => !servicoOculto(libPerfil, x.slug)),
+    [perfil, busca, apenasDoPerfil, libPerfil]
   );
 
   const blocosAgrupados = useMemo(

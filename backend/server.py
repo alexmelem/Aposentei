@@ -1815,6 +1815,8 @@ class ExtractIn(BaseModel):
 async def profile_extract(body: ExtractIn, user=Depends(get_user)):
     """IA lê as fotos dos documentos e sugere os dados para preencher contratos, procuração e termos (o cliente confere antes de salvar)."""
     out: dict = {}
+    cota = {"user_id": user["user_id"], "isento": user.get("role") == "admin"}
+    await _leitura_ia_liberada(cota)  # dez/2026: leitura com IA só com assinatura; gasta crédito por documento novo
     async def _read(doc_id: str):
         d = await db.documents.find_one({"doc_id": doc_id, "user_id": user["user_id"]}, {"_id": 0})
         if not d:
@@ -1842,6 +1844,7 @@ async def profile_extract(body: ExtractIn, user=Depends(get_user)):
             else:
                 out.setdefault(k, v)
         await db.documents.update_one({"doc_id": doc_id}, {"$set": {"detected_type": data.get("tipo") or d.get("kind")}})
+        await _cobrar_leitura_ia(cota, "perfil-documento", [(f"perfil:{doc_id}".encode(), "")])
     for k in ("cpf", "cep"):
         if k in out:
             out[k] = re.sub(r"\D", "", out[k])
@@ -11572,6 +11575,8 @@ async def espaco_servicos(ctx=Depends(office_ctx)):
         if x["perfil_catalogo"] != kind:
             continue
         tr = _esp.servico_permitido(kind, x["slug"], ctx["office"].get("cnpj"), oab)  # trava primeiro: o "nome" curto dela não sobrepõe o nome do catálogo
+        if tr.get("codigo") == "TR-09":  # desligado para o perfil (Gestão do app): não aparece
+            continue
         proprios.append({**tr, "slug": x["slug"], "nome": (prat.get(x["slug"]) or {}).get("nome") or x["nome"], "ordem": int(x["ordem"] or 0) + (1000 if tr.get("outro_perfil") else 0),
                          "descricao": (prat.get(x["slug"]) or {}).get("descricao"), "creditos": await _espaco_custo(ctx, x["slug"]),  # o mesmo custo da página do serviço e da cobrança
                          **_etapa_de(x["slug"]), "destaque": x["slug"] in _srv.DESTAQUES.get(kind, ()),
@@ -15756,6 +15761,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
         mime = "application/pdf"
     if not data or len(data) > LEITURA_IA_MAX or not (mime == "application/pdf" or mime.startswith("image/")):
         raise HTTPException(status_code=400, detail="arquivo_invalido")
+    await _leitura_ia_liberada({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")})
     qualidade = await run_in_threadpool(_qualidade_foto, data) if mime.startswith("image/") else None
     pts = _leitura_pontos(documento)
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
@@ -15816,7 +15822,7 @@ async def office_leitura_ia(file: UploadFile = File(...), documento: str = Form(
             v["local"] = {**calib[c]["local"], "fonte": "calibracao"}
     n_sug = sum(1 for s in sug.values() if s["estado"] != "nao_verificavel")
     if not ctx.get("isento"):  # auditoria dez/2026: leitura com IA gasta crédito (o mesmo arquivo não cobra de novo)
-        await _cobrar_leitura_ia({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, "leitura-ia", [(data, mime)])
+        await _cobrar_leitura_ia({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}, "leitura-ia", [(data, mime)])
     aba = "03_protocolo_cnis" if documento == "CNIS" else "04_protocolo_ppp"
     cq = await _consulta("leitura-cnis" if documento == "CNIS" else "leitura-ppp", ctx["user_id"], ctx["office_id"], case_id or None)
     arqs = await _consulta_guardar(cq, [(data, mime, file.filename, documento)])
@@ -19081,6 +19087,7 @@ async def peca_escritorio_exigencia(peca_id: str, texto: str = Form(""), file: O
         raise HTTPException(status_code=409, detail={"codigo": "EX-06", "texto": "Valide e protocole o recurso antes de responder a uma exigência."})
     c = await db.office_cases.find_one({"case_id": p.get("case_id"), "office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1}) if p.get("case_id") else None
     cl = await db.office_clients.find_one({"client_id": c["client_id"], "office_id": ctx["office_id"]}, {"_id": 0, "name": 1}) if c and c.get("client_id") else None
+    await _leitura_ia_liberada({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")})
     out = await _exigencia(p, texto, file, (cl or {}).get("name") or "", True, ctx["office"].get("name") or "")
     if not ctx.get("isento"):  # leitura da exigência pela IA: 1 crédito por resposta
         await _cobrar_leitura_ia({"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}, "exigencia", [(f"exig:{peca_id}:{uuid.uuid4().hex}".encode(), "")])
@@ -19753,6 +19760,16 @@ def _planos_resumo(kind: str) -> list:
     return _cob.ilimitados_para(kind)
 
 
+@api.get("/espaco/liberados")
+async def espaco_liberados(ctx=Depends(office_ctx)):
+    """O que o perfil do espaço mostra: serviços do catálogo liberados e módulos desligados (o resto some das telas e dos menus)."""
+    await _perfil_ajustes_carregar()
+    k = ctx["office"]["kind"]
+    slugs = list(dict.fromkeys(x["slug"] for x in _esp.SERVICOS if x["perfil_catalogo"] != "consumidor"))
+    return {"kind": k, "catalogo": slugs, "liberados": [sl for sl in slugs if _esp.ligado(k, sl)] if k in _esp.PERFIS_PRO else slugs,
+            "modulos_desligados": [m["id"] for m in _esp.MODULOS if k in m["perfis"] and not _esp.modulo_ligado(k, m)]}
+
+
 @api.get("/planos/perfis")
 async def planos_perfis():
     """Vitrine pública: o que cada perfil (Aposentei! Jurídico, Contador e Empresa) inclui e quanto custa, antes de assinar.
@@ -19781,10 +19798,13 @@ async def catalogo_get(perfil: str = "consumidor", para: Optional[str] = None):
     if perfil == "consumidor":  # serviço que ainda não entrega resultado não é oferecido
         return {"perfil": perfil, "para": para, "so_assinatura": True,
                 "itens": [{**i, "creditos_ia": _pf_creditos(i)} for i in _cat.vitrine_para(c, para) if i["slug"] not in SERVICO_SEM_ENTREGA]}
+    await _perfil_ajustes_carregar()
+    _cat_slugs = {x["slug"] for x in _esp.SERVICOS}
+    _lib = lambda k: [i for i in _compat.prateleira(k) if i.get("slug") not in _cat_slugs or _esp.ligado(k, i["slug"])]  # dez/2026: só o liberado para o perfil
     if perfil in ("escritorio", "empresa"):
-        return {"perfil": perfil, "itens": _compat.prateleira(perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), "grupos": _compat.grupos(perfil)}
+        return {"perfil": perfil, "itens": _lib(perfil), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS.get(perfil), "planos": _planos_resumo(perfil), "grupos": _compat.grupos(perfil)}
     if perfil == "contabil":  # 11 de 17: os 6 bloqueados não aparecem e a rota de consumo recusa (403)
-        return {"perfil": perfil, "itens": _compat.prateleira("contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS["contabil"], "planos": _planos_resumo("contabil"), "grupos": _compat.grupos("contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
+        return {"perfil": perfil, "itens": _lib("contabil"), "credito_avulso": _cob.CREDITO_AVULSO, "teste_gratis": _cob.TESTE_GRATIS["contabil"], "planos": _planos_resumo("contabil"), "grupos": _compat.grupos("contabil"), "provisorio": any(x["provisorio"] for x in c["contabil"])}
     raise HTTPException(status_code=404, detail="perfil_inexistente")
 
 
@@ -20643,7 +20663,8 @@ async def _motor_ler(slug: str, arquivos: list, cota: dict) -> dict:
         if ct not in ("image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"):
             ct = "application/pdf" if b[:4] == b"%PDF" else "image/jpeg"
         fs.append((b, ct))
-    await _motor_limite_leitura(cota)
+    await _leitura_ia_liberada(cota)  # sem assinatura não chega a chamar a IA
+    await _motor_limite_leitura({k: v for k, v in cota.items() if k in ("office_id", "user_id")})
     try:
         out = _json_de(await _analyze_image_ai(fs[0][0], fs[0][1], _mot.prompt_leitura(m, len(fs)), fs[1:]))
     except Exception as e:
@@ -21118,6 +21139,38 @@ def _bloco_cruzamento(leitura: Optional[dict]) -> Optional[dict]:
     return {"titulo": "Cruzamento dos documentos", "itens": itens[:60]} if itens else None
 
 
+MARGEM_IA = 0.30  # interno: o crédito cobre o custo médio da IA + 30%
+_LPC = {"n": 1, "em": None}
+_ROTAS_LEITURA = "ler|leitura|extract|analyze|cnis|ppp|ficha|documento"
+
+
+async def _leituras_por_credito() -> int:
+    """Quantas leituras de documento com IA 1 crédito cobre: menor preço do crédito ÷ (custo médio das leituras em 90 dias × 1,3). Recalcula 1 vez por dia."""
+    if _LPC["em"] and (now_utc() - _LPC["em"]).total_seconds() < 86400:
+        return _LPC["n"]
+    r = await db.ai_custos.aggregate([{"$match": {"at": {"$gt": now_utc() - timedelta(days=90)}, "rota": {"$regex": _ROTAS_LEITURA}}},
+                                      {"$group": {"_id": None, "m": {"$avg": "$custo_brl"}, "q": {"$sum": 1}}}]).to_list(1)
+    media = r[0]["m"] if r and r[0]["q"] >= 20 and r[0]["m"] else 0.10
+    valor = min(p / c for c, p in _cob.PACOTES.items())
+    _LPC.update(n=max(1, min(20, int(valor / (media * (1 + MARGEM_IA))))), em=now_utc(), media=media)
+    return _LPC["n"]
+
+
+async def _leitura_ia_liberada(cota: dict):
+    """Leitura de documento com IA só com assinatura ativa (perfil profissional ou consumidor). Sem assinatura: mostra os planos."""
+    if cota.get("isento"):
+        return
+    if cota.get("office_id"):
+        sub = await db.subscriptions.find_one({"office_id": cota["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1}) or {}
+        if sub.get("ilimitado") and sub.get("status") == "ativa":
+            return
+    elif cota.get("user_id"):
+        u = await db.users.find_one({"user_id": cota["user_id"]}, {"_id": 0, "role": 1}) or {}
+        if u.get("role") == "admin" or await _ilim_pf_ativo(cota["user_id"]):
+            return
+    raise HTTPException(status_code=402, detail={"codigo": "MO-08", "texto": "A leitura de documentos com IA faz parte da assinatura. Assine um plano para usar ou preencha à mão (o cálculo do app segue liberado).", "planos": True})
+
+
 async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
     """A leitura do documento usa IA: na assinatura gasta CUSTO_LEITURA_IA crédito (o mesmo arquivo não cobra duas vezes).
     CNIS em PDF do Meu INSS lido pelo motor do app (sem IA) não gasta crédito."""
@@ -21125,14 +21178,19 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
         _LEU_MOTOR.set(False)
         return
     h = _hashlib.sha256(b"".join(b[:200000] for b, _ in fs)).hexdigest()[:24]
-    n = _cob.CUSTO_LEITURA_IA
+    if cota.get("isento"):
+        return
+    await _leitura_ia_liberada(cota)
+    lpc = await _leituras_por_credito()
     if cota.get("office_id"):
         sub = await db.subscriptions.find_one({"office_id": cota["office_id"]}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1}) or {}
-        if not (sub.get("ilimitado") and sub.get("status") == "ativa") or await db.consumos.find_one({"office_id": cota["office_id"], "key": f"leitura:{h}"}, {"_id": 1}):
+        if await db.consumos.find_one({"office_id": cota["office_id"], "key": f"leitura:{h}"}, {"_id": 1}):
             return
+        feitas = await db.consumos.count_documents({"office_id": cota["office_id"], "key": {"$regex": "^leitura:"}, "at": {"$gte": _cob.inicio_mes()}})
+        n = _cob.CUSTO_LEITURA_IA if feitas % lpc == 0 else 0  # 1 crédito cobre várias leituras (custo médio da IA + margem)
         lim = _cob.LIMITE_MES.get(sub.get("plano") or "", 0)
         st = "ilimitado"
-        if lim and await _cob.creditos_usados_mes(db, cota["office_id"]) + n > lim:
+        if n and lim and await _cob.creditos_usados_mes(db, cota["office_id"]) + n > lim:
             try:
                 st = await _cob.debitar_extra(db, cota["office_id"], n, f"leitura:{slug}")
             except _cob.LimiteUso:
@@ -21144,7 +21202,9 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
         u = await _ilim_pf_uso(cota["user_id"])
         if await db.ilim_pf_usos.find_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes()}, {"_id": 1}):
             return
-        if u["usados"] + n > u["limite"]:
+        feitas = await db.ilim_pf_usos.count_documents({"user_id": cota["user_id"], "slug": {"$regex": "^leitura:"}, "mes": _cob.inicio_mes()})
+        n = _cob.CUSTO_LEITURA_IA if feitas % lpc == 0 else 0
+        if n and u["usados"] + n > u["limite"]:
             raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
         with suppress(DuplicateKeyError):
             await db.ilim_pf_usos.insert_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes(), "creditos": n, "at": now_utc(), "office_id": await _pf_office(cota["user_id"])})
@@ -21249,11 +21309,35 @@ async def motor_esquema(slug: str, user=Depends(get_user)):
     return {"slug": slug, **_mot.esquema(_motor_de(slug))}
 
 
+async def _motor_gratis_unico(user_id: str, slug: str, office_id: Optional[str] = None) -> bool:
+    """dez/2026: sem assinatura e sem crédito, a pessoa usa 1 serviço só com o motor do app (sem IA), 1 vez, sem gastar crédito."""
+    try:
+        await db.motor_gratis.insert_one({"_id": f"mg:{user_id}", "user_id": user_id, "slug": slug, "office_id": office_id, "em": now_utc()})
+        return True
+    except DuplicateKeyError:
+        return False
+
+
 @api.post("/motores/{slug}")
 async def motor_consumidor(slug: str, body: MotorDadosIn, user=Depends(get_user)):
-    """Serviço do consumidor: só depois do pagamento; guarda o resultado para rever e baixar."""
-    await _pago(user, slug)
+    """Serviço do consumidor: só depois do pagamento; guarda o resultado para rever e baixar. Sem pagamento: 1 uso grátis do motor."""
+    _motor_de(slug)
+    gratis = False
+    try:
+        await _pago(user, slug)
+    except HTTPException as e:
+        if e.status_code != 402:
+            raise
+        if await _ilim_pf_ativo(user["user_id"]):  # tem plano, só falta liberar o serviço no mês: não é o uso grátis
+            raise
+        if await db.motor_gratis.find_one({"_id": f"mg:{user['user_id']}"}, {"_id": 1}):
+            raise HTTPException(status_code=402, detail={"codigo": "MO-09", "texto": "Você já usou o seu cálculo grátis. Assine um plano para continuar usando os serviços.", "planos": True})
+        gratis = True
     r = await _motor_exec(slug, body.dados)
+    if gratis:  # só marca o uso grátis quando o cálculo deu certo
+        if not await _motor_gratis_unico(user["user_id"], slug):
+            raise HTTPException(status_code=402, detail={"codigo": "MO-09", "texto": "Você já usou o seu cálculo grátis. Assine um plano para continuar usando os serviços.", "planos": True})
+        r["gratis_unico"] = True
     c = await _consulta(slug, user["user_id"])
     if (b := _bloco_cruzamento(c.get("leitura"))):
         r.setdefault("blocos", []).append(b)
@@ -21388,7 +21472,14 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
     c = await _consulta(slug, ctx["user_id"], ctx["office_id"], body.case_id)
     if (b := _bloco_cruzamento(c.get("leitura"))):
         r.setdefault("blocos", []).append(b)
-    r["consumo"] = await _cobrar_ferramenta(ctx, f"motor:{slug}", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.dados, sort_keys=True, default=str)}")
+    try:
+        r["consumo"] = await _cobrar_ferramenta(ctx, f"motor:{slug}", f"{ctx['office_id']}:{body.case_id}:{json.dumps(body.dados, sort_keys=True, default=str)}")
+    except HTTPException as e:  # sem assinatura e sem crédito: 1 cálculo grátis do motor por pessoa
+        if e.detail != "saldo_insuficiente":
+            raise
+        if not await _motor_gratis_unico(ctx["user_id"], slug, ctx["office_id"]):
+            raise HTTPException(status_code=402, detail={"codigo": "MO-09", "texto": "Você já usou o seu cálculo grátis. Assine um plano para continuar usando os serviços.", "planos": True})
+        r["consumo"], r["gratis_unico"] = {"status": "gratis_unico", "creditos": 0}, True
     r["rid"] = await _motor_guardar(slug, body.dados, r, ctx["user_id"], ctx["office_id"], body.case_id)
     await _consulta_set(c, rid=r["rid"], dados=body.dados, resultado=r)
     return r
@@ -21398,7 +21489,7 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
 async def motor_ler_escritorio(slug: str, req: Request, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _exigir_servico(ctx, slug)
-    return await _motor_ler_consulta(slug, req, ctx["user_id"], ctx["office_id"], {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "ctx": ctx})
+    return await _motor_ler_consulta(slug, req, ctx["user_id"], ctx["office_id"], {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "ctx": ctx, "isento": ctx.get("isento")})
 
 
 import assistente_contabil as _assist  # noqa: E402
@@ -23673,7 +23764,7 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     d = await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "kind": "cnis", "deleted_at": None}), {"_id": 0}, sort=[("created_at", DESCENDING)])
     if not d:
         raise HTTPException(status_code=422, detail={"codigo": "FC-04", "texto": "Envie o CNIS do cliente no checklist de documentos."})
-    cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}
+    cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
         await _motor_limite_leitura(cota)
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
@@ -28981,7 +29072,7 @@ async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, user=Depends(ge
     if not lt:
         if d.get("ofc"):
             ctx = await office_ctx(req, user)
-            cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"]}
+            cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}
         else:
             cota = {"user_id": user["user_id"]}
         await _motor_limite_leitura(cota)
@@ -29585,7 +29676,7 @@ async def pensao_obito_ler(caso_id: str, doc_id: str, req: Request, user=Depends
         raise HTTPException(status_code=404, detail={"codigo": "PO-01", "texto": "Certidão não encontrada neste caso."})
     lt = d.get("leitura_obito")
     if not lt:
-        cota = {"office_id": ((ctx := await office_ctx(req, user)).get("cobra_office_id") or ctx["office_id"])} if d.get("ofc") else {"user_id": user["user_id"]}
+        cota = {"office_id": ((ctx := await office_ctx(req, user)).get("cobra_office_id") or ctx["office_id"]), "isento": ctx.get("isento")} if d.get("ofc") else {"user_id": user["user_id"]}
         await _motor_limite_leitura(cota)
         lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, OBITO_PROMPT, "leitura_obito") or {}
         if not _iso_br(lt.get("data_obito") or ""):
@@ -29723,7 +29814,7 @@ async def pensao_nascimento_ler(caso_id: str, doc_id: str, b: PensaoNascIn, req:
         raise HTTPException(status_code=404, detail={"codigo": "PN-02", "texto": "Dependente não encontrado. Confira a lista de dependentes."})
     lt = d.get("leitura_nasc")
     if not lt:
-        cota = {"office_id": ((ctx := await office_ctx(req, user)).get("cobra_office_id") or ctx["office_id"])} if d.get("ofc") else {"user_id": user["user_id"]}
+        cota = {"office_id": ((ctx := await office_ctx(req, user)).get("cobra_office_id") or ctx["office_id"]), "isento": ctx.get("isento")} if d.get("ofc") else {"user_id": user["user_id"]}
         await _motor_limite_leitura(cota)
         lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, NASC_PROMPT, "leitura_nasc") or {}
         if not _iso_br(lt.get("nascimento") or ""):
@@ -35509,6 +35600,8 @@ async def forn_nota_ler(pid: str, file: UploadFile = File(...), ctx=Depends(offi
     if not p:
         raise HTTPException(status_code=404, detail="not_found")
     data = await file.read()
+    if data.lstrip()[:1] != b"<":  # PDF ou foto: vai para a IA
+        await _leitura_ia_liberada({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")})
     r = await _ler_nota(data)
     await _cobrar_nota_ia(ctx, r, data)
     dif = r.get("valor") is not None and abs(float(r["valor"]) - float(p["valor"])) > 0.05
@@ -35520,6 +35613,8 @@ async def forn_nota_lancar_ler(file: UploadFile = File(...), ctx=Depends(office_
     """Lançar pela nota: lê a nota e acha o fornecedor pelo CNPJ (ou sugere cadastrar), para abrir o pagamento já preenchido."""
     _no_apoio(ctx)
     data = await file.read()
+    if data.lstrip()[:1] != b"<":  # PDF ou foto: vai para a IA
+        await _leitura_ia_liberada({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")})
     r = await _ler_nota(data)
     await _cobrar_nota_ia(ctx, r, data)
     forn = None

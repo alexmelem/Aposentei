@@ -9,6 +9,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { baixarPdf } from "@/src/utils/baixarPdf";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
+import { useRouter } from "expo-router";
 import { uploadForm } from "@/src/utils/upload";
 import { CampoForm, DO_DOC, type Campo } from "./CampoForm";
 import { ConferenciaGuiada } from "./ConferenciaGuiada";
@@ -37,6 +38,7 @@ const AUTO_CAMPOS = ["multa", "juros", "media_atual", "media_80", "nascimento", 
   "tempo_magisterio_anos", "tempo_pcd_anos", "tempo_rural_anos", "grau_deficiencia", "salario_medio", "media_calculada"];
 
 export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", onResultado, inicial }: Props) {
+  const router = useRouter();
   const [esq, setEsq] = useState<any>(null);
   const [como, setComo] = useState<string | null>(null);  // guia "como conseguir" aberto (um por vez)
   const [dados, setDados] = useState<Record<string, string>>({});
@@ -361,6 +363,9 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
       </Pressable>
       {busy === "ler" ? <Text style={s.small} testID={`${testID}-aguarde`}>Aguarde: estamos lendo os seus documentos para preencher. O botão Calcular libera em instantes.</Text> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
+      {err && /Assine um plano/.test(err) ? (
+        <Pressable testID={`${testID}-ver-planos`} onPress={() => router.push("/planos" as any)} style={s.pppBt} accessibilityRole="button"><Text style={s.pppBtT}>Ver planos</Text></Pressable>
+      ) : null}
       {res ? <Resultado r={res} pdf={pdf} base={base} slug={slug} testID={`${testID}-res`} /> : null}
     </View>
   );

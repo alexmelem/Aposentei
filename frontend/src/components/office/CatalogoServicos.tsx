@@ -9,6 +9,7 @@ import { CatalogoIntegracoes } from "./CatalogoIntegracoes";
 import { definirAlvo } from "@/src/utils/servicoAlvo";
 import { api } from "@/src/utils/api";
 import { BALOES_ADM, BALOES_JUD, type BalaoPrev } from "@/src/catalogoPrevidenciario";
+import { moduloDesligado, servicoOculto, useLiberados } from "@/src/utils/liberados";
 
 const balao = (b: BalaoPrev): ItemServico => ({ slug: b.slug, nome: b.nome, resumo: b.resumo, at: null, rota: `/espaco-servico/${b.base}`, tipo: "prev", especie: b.especie, base: b.base });
 
@@ -76,6 +77,8 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
   semIntegracoes?: boolean; soFamilias?: string[]; kind: string; tipoInicial?: string; onTocar: (sv: ItemServico) => void; destaque?: string; desativado?: boolean; idPrefixo?: string;
 }) {
   const perfil = perfilDoKind(kind);
+  const lib = useLiberados(["escritorio", "contabil", "empresa"].includes(kind));  // dez/2026: só o que o perfil tem liberado aparece
+  const aparece = (x: ItemServico) => !servicoOculto(lib, EQUIV[x.slug], x.base, x.slug) && !(x.aba === "Publicacoes" && moduloDesligado(lib, "djen")) && !(x.aba === "Fiscal" && moduloDesligado(lib, "notas"));
   const [busca, setBusca] = useState("");
   const [tipo, setTipo] = useState<string>(tipoInicial && TIPOS.some((t) => t.id === tipoInicial) ? tipoInicial : "prev");
   const servicos = useMemo(() => listarServicosParaPerfil(perfil, busca), [perfil, busca]);
@@ -103,7 +106,7 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
     { id: "integracoes-adm", titulo: "Integrações do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => x.aba && x.tipo === "adm" && (kind === "escritorio" || x.aba !== "Publicacoes") && (!t || x.nome.toLowerCase().includes(t))) },
     { id: "proprios-cont", titulo: "Peças fiscais", tipo: "cont", itens: PROPRIOS.filter((x) => !x.aba && x.tipo === "cont" && (!t || x.nome.toLowerCase().includes(t))) },
     { id: "proprios-adm", titulo: "Documentos e rotina do escritório", tipo: "adm", itens: PROPRIOS.filter((x) => !x.aba && x.tipo === "adm" && (!t || x.nome.toLowerCase().includes(t))) },
-  ].filter((f) => f.itens.length && !(semIntegracoes && f.id.startsWith("integracoes")));  // apoio não usa Fiscal, Financeiro nem Publicações
+  ].map((f) => ({ ...f, itens: f.itens.filter(aparece) })).filter((f) => f.itens.length && !(semIntegracoes && f.id.startsWith("integracoes")));  // apoio não usa Fiscal, Financeiro nem Publicações
   // área "Peças e análises": só as famílias pedidas, de todos os tipos, um cartão por serviço (em grade)
   const vis = soFamilias ? familias.filter((f) => soFamilias.includes(f.id)) : familias.filter((f) => t || f.tipo === tipo);
   const grade = !!soFamilias;
@@ -111,7 +114,7 @@ export function CatalogoServicos({ kind, tipoInicial, onTocar, destaque, desativ
   return (
     <View style={{ gap: spacing.sm }}>
       {!grade ? <View style={{ flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" }} accessibilityRole="tablist" testID={`${p}-tipos`}>
-        {TIPOS.map((x) => { const on = tipo === x.id; return (
+        {TIPOS.filter((x) => x.id === "cont" || familias.some((f) => f.tipo === x.id)).map((x) => { const on = tipo === x.id; return (
           <Pressable key={x.id} onPress={() => setTipo(x.id)} testID={`${p}-tipo-${x.id}`} accessibilityRole="tab" accessibilityState={{ selected: on }} aria-selected={on}
             style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: spacing.md, borderRadius: 24, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: on ? colors.brandPrimary : colors.surface }}>
             <MaterialCommunityIcons name={x.icone as any} size={20} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
