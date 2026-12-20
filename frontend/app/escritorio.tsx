@@ -177,6 +177,7 @@ export default function Escritorio() {
 
   const [assento, setAssento] = useState<string | null>(null);
   const [gestIni, setGestIni] = useState<{ aba: string; tipo?: string; k: number } | null>(null);
+  const perfilFeito = useRef(false);
   const load = useCallback(async () => {
     setAssento(null);
     try {
@@ -189,7 +190,27 @@ export default function Escritorio() {
         await api("/offices", { method: "POST", body: JSON.stringify({ name: String(eu?.name || "Meu espaço").slice(0, 80), kind: kindConta }) }).catch(() => {});
         m = await api<any[]>("/offices/mine");
       }
-      const esp = m.length ? (m0.length ? esp0 : await api<any>("/espacos").catch(() => null)) : null;
+      let esp = m.length ? (m0.length ? esp0 : await api<any>("/espacos").catch(() => null)) : null;
+      // dez/2026: perfis autônomos — ao entrar num perfil (Jurídico, Contador ou Empresa) abre o espaço desse perfil; sem espaço dele, cria um novo (assinatura própria)
+      // perfil pedido no link ou o perfil da conta (escolhido na tela de perfis); só na entrada: a troca manual pelo seletor continua valendo
+      const pedido = ["escritorio", "contabil", "empresa"].includes(String(perfilParam)) ? String(perfilParam) : ["escritorio", "contabil", "empresa"].includes(kindConta) ? kindConta : null;
+      const alvo = !perfilFeito.current ? pedido : null;
+      perfilFeito.current = true;
+      if (perfilParam) router.setParams({ perfil: undefined } as any);
+      const atualK = m.find((x: any) => x.office_id === esp?.espacos?.find((e: any) => e.atual)?.office_id)?.kind || m[0]?.kind;
+      if (alvo && m.length && atualK !== alvo && !servicoParam) {
+        let dele = m.find((x: any) => x.kind === alvo && x.role === "proprietario") || m.find((x: any) => x.kind === alvo);
+        if (!dele) {
+          const nomeNovo = `${String(eu?.name || "Meu espaço").slice(0, 60)} · ${alvo === "contabil" ? "Contador" : alvo === "empresa" ? "Empresa" : "Jurídico"}`;
+          const r = await api<any>("/offices", { method: "POST", body: JSON.stringify({ name: nomeNovo, kind: alvo }) }).catch(() => null);
+          m = await api<any[]>("/offices/mine");
+          dele = m.find((x: any) => x.office_id === r?.office_id) || m.find((x: any) => x.kind === alvo);
+        }
+        if (dele) {
+          await api("/espacos/ativo", { method: "POST", body: JSON.stringify({ office_id: dele.office_id }) }).catch(() => {});
+          esp = await api<any>("/espacos").catch(() => esp);
+        }
+      }
       const id = esp?.espacos?.find((e: any) => e.atual)?.office_id || m[0]?.office_id || null;  // o espaço ativo vem da sessão
       if (id) {
         const [dm, cl, cs] = await Promise.all([api<any>("/office/members", oh(id)), api<any[]>("/office/clients", oh(id)), api<any[]>("/office/cases", oh(id))]);
@@ -206,7 +227,7 @@ export default function Escritorio() {
       else if (m.includes("AS-01")) setAssento(msgErro(e, "Todos os usuários do plano do seu escritório estão conectados."));  // barrado pelo limite: não é "sem escritório"
       else setMine([]);
     }
-  }, [cur, eu, servicoParam]);
+  }, [cur, eu, servicoParam, perfilParam, router]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   const [guia, setGuia] = useState(0);  // acesso guiado "Estou começando": etapa atual (0 = sem guia)
   // eslint-disable-next-line react-hooks/preserve-manual-memoization
@@ -416,7 +437,7 @@ export default function Escritorio() {
               <View style={{ flex: 1 }}><Text style={{ fontWeight: "800", color: colors.onSurface }}>Conta Digital</Text><Text style={{ color: colors.muted }}>Receba por Pix, boleto e cartão e transfira pela conta do espaço.</Text></View>
               <MaterialCommunityIcons name="chevron-right" size={24} color={colors.brandPrimary} />
             </Pressable>
-            <AtalhosFinanceiro />
+            <AtalhosFinanceiro kind={d.office?.kind || "escritorio"} />
             {/* os painéis fiscais ficam só na aba Fiscal (não repetir no Financeiro) */}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}-${empK}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />
             {/* dez/2026: a Conta Digital é a principal; a conta Asaas própria fica numa faixa recolhida */}

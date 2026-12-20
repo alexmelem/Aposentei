@@ -35,7 +35,7 @@ export function EscolhaInicio({ wide }: { wide?: boolean }) {
         <Pressable testID="inicio-escritorio" onPress={irEscritorio} style={({ pressed }) => [s.card, s.cardOn, wide && { flex: 1 }, pressed && { opacity: 0.85 }]} accessibilityRole="button">
           <MaterialCommunityIcons name="briefcase-outline" size={36} color={colors.onBrandPrimary} />
           <Text style={[s.t, { color: colors.onBrandPrimary }]}>Ir {aoEspaco(pf)}</Text>
-          <Text style={[s.d, { color: colors.onBrandPrimary }]}>Abre a página inicial: {pf === "empresa" ? "funcionários, financeiro, notas" : "clientes"}, serviços, serviços e atalhos.</Text>
+          <Text style={[s.d, { color: colors.onBrandPrimary }]}>Abre a página inicial: {pf === "empresa" ? "funcionários, financeiro, notas" : "clientes"}, serviços e atalhos.</Text>
         </Pressable>
       </View>
       <Pressable testID="inicio-manter" onPress={() => setManter(!manter)} style={s.manter} accessibilityRole="checkbox" accessibilityState={{ checked: manter }} aria-checked={manter}>

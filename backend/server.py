@@ -11523,9 +11523,13 @@ class EspacoAtivoIn(BaseModel):
 @api.post("/espacos/ativo")
 async def espaco_ativo(body: EspacoAtivoIn, req: Request, user=Depends(get_user)):
     """Única rota que recebe a escolha da interface; a autoridade confere o vínculo ativo antes de gravar na sessão."""
-    if not any(m["office_id"] == body.office_id for m, _ in await _vinculos_ativos(user["user_id"])):
+    vinc = next(((m, o) for m, o in await _vinculos_ativos(user["user_id"]) if m["office_id"] == body.office_id), None)
+    if not vinc:
         raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
     await _gravar_espaco_ativo(req, user, body.office_id)
+    # dez/2026: perfis autônomos — trocar para o espaço próprio de outro perfil também troca o perfil da conta (tela inicial e menus acompanham)
+    if vinc[1].get("owner_user_id") == user["user_id"] and vinc[1].get("kind") in OFFICE_KINDS and user.get("perfil_inicial") in OFFICE_KINDS:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": vinc[1]["kind"]}})
     return {"ok": True, "office_id": body.office_id}
 
 
@@ -21309,10 +21313,10 @@ async def motor_esquema(slug: str, user=Depends(get_user)):
     return {"slug": slug, **_mot.esquema(_motor_de(slug))}
 
 
-async def _motor_gratis_unico(user_id: str, slug: str, office_id: Optional[str] = None) -> bool:
+async def _motor_gratis_unico(user_id: str, slug: str, office_id: Optional[str] = None, kind: str = "consumidor") -> bool:
     """dez/2026: sem assinatura e sem crédito, a pessoa usa 1 serviço só com o motor do app (sem IA), 1 vez, sem gastar crédito."""
     try:
-        await db.motor_gratis.insert_one({"_id": f"mg:{user_id}", "user_id": user_id, "slug": slug, "office_id": office_id, "em": now_utc()})
+        await db.motor_gratis.insert_one({"_id": f"mg:{user_id}:{kind}", "kind": kind, "user_id": user_id, "slug": slug, "office_id": office_id, "em": now_utc()})
         return True
     except DuplicateKeyError:
         return False
@@ -21330,7 +21334,7 @@ async def motor_consumidor(slug: str, body: MotorDadosIn, user=Depends(get_user)
             raise
         if await _ilim_pf_ativo(user["user_id"]):  # tem plano, só falta liberar o serviço no mês: não é o uso grátis
             raise
-        if await db.motor_gratis.find_one({"_id": f"mg:{user['user_id']}"}, {"_id": 1}):
+        if await db.motor_gratis.find_one({"_id": {"$in": [f"mg:{user['user_id']}:consumidor", f"mg:{user['user_id']}"]}}, {"_id": 1}):  # inclui o formato antigo
             raise HTTPException(status_code=402, detail={"codigo": "MO-09", "texto": "Você já usou o seu cálculo grátis. Assine um plano para continuar usando os serviços.", "planos": True})
         gratis = True
     r = await _motor_exec(slug, body.dados)
@@ -21477,7 +21481,7 @@ async def motor_escritorio(slug: str, body: MotorDadosIn, ctx=Depends(office_ctx
     except HTTPException as e:  # sem assinatura e sem crédito: 1 cálculo grátis do motor por pessoa
         if e.detail != "saldo_insuficiente":
             raise
-        if not await _motor_gratis_unico(ctx["user_id"], slug, ctx["office_id"]):
+        if not await _motor_gratis_unico(ctx["user_id"], slug, ctx["office_id"], ctx["office"]["kind"]):  # 1 vez em cada perfil
             raise HTTPException(status_code=402, detail={"codigo": "MO-09", "texto": "Você já usou o seu cálculo grátis. Assine um plano para continuar usando os serviços.", "planos": True})
         r["consumo"], r["gratis_unico"] = {"status": "gratis_unico", "creditos": 0}, True
     r["rid"] = await _motor_guardar(slug, body.dados, r, ctx["user_id"], ctx["office_id"], body.case_id)

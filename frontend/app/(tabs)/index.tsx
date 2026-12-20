@@ -76,7 +76,7 @@ export default function Home() {
         <Vantagens perfil={String(prof || pv || "escritorio")} />
         <View testID="home-shortcuts">
           <Text style={styles.h2}>Atalhos</Text>
-          <ListRow testID="go-escritorio" title={`Ir ${aoEspaco(pf)}`} sub="Clientes, serviços, CRM e calendário" onPress={() => router.push("/escritorio" as any)} />
+          <ListRow testID="go-escritorio" title={`Ir ${aoEspaco(pf)}`} sub="Clientes, serviços, CRM e calendário" onPress={() => router.push({ pathname: "/escritorio", params: prof ? { perfil: prof } : {} } as any)} />
           <ListRow testID="go-adicionais" title="Adicionais" sub="Comprar créditos e serviços adicionais" onPress={() => router.push("/adicionais" as any)} />
           <ListRow testID="go-comecar" title="Estou começando" sub="Passo a passo para iniciar as demandas" onPress={() => router.push("/comecar" as any)} />
           <ListRow testID="go-support" title="Falar com o suporte" sub="Tire suas dúvidas por mensagem" onPress={() => router.push((user ? "/support" : "/(auth)/ajuda") as any)} />

@@ -31,7 +31,8 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
   const [fn, setFn] = useState<{ minhas: string[] | null; papel?: string } | null>(null);  // serviços liberados para a função de quem está no escritório
   useEffect(() => { if (cliente || !user) return; api<any>("/office/funcoes").then(setFn).catch(() => setFn(null)); }, [cliente, user]);
   const lib = useLiberados(!cliente && !!user && !!perfil);
-  const pode = (id: string) => !(MODULO_DO_ITEM[id] && moduloDesligado(lib, MODULO_DO_ITEM[id])) && (!fn || liberado(id.startsWith("@") ? AREA_DA_ABA[id.slice(1).split("|")[0]] : AREA_DA_ROTA[id], fn.minhas, fn.papel));
+  const fora = (id: string) => (perfil === "escritorio" && ["/painel-vendas", "/agenda-pagamentos", "/fornecedores"].includes(id)) || (perfil === "contabil" && id === "/painel-vendas");  // só o que combina com a profissão
+  const pode = (id: string) => !fora(id) && !(MODULO_DO_ITEM[id] && moduloDesligado(lib, MODULO_DO_ITEM[id])) && (!fn || liberado(id.startsWith("@") ? AREA_DA_ABA[id.slice(1).split("|")[0]] : AREA_DA_ROTA[id], fn.minhas, fn.papel));
   const todas = [
     // profissional: mesma ordem do escritório (Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais)
     ...ABAS.filter(([id]) => (prof && !cliente ? id === "index" : !(cliente && id === "meu-caso"))).map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `menu-${id}` })),

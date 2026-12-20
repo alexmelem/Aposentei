@@ -57,7 +57,7 @@ def E():
 
 
 def limpar():
-    DB.motor_gratis.delete_many({"_id": {"$in": [f"mg:{u}" for u in S["users"]]}})
+    DB.motor_gratis.delete_many({"user_id": {"$in": S["users"]}})  # iter426: chaves mg:{uid}:{kind}
     for o in S["offices"]:
         for col in ("office_members", "office_invites", "consumos", "motor_resultados", "motor_consultas", "teste_gratis"):
             DB[col].delete_many({"office_id": o})
@@ -102,7 +102,7 @@ class TestMotorGratis:
     def test_consumidor_422_nao_consome_depois_gratis_depois_402(self, E):
         r0 = requests.post(f"{API}/motores/bpc-loas", headers=E["ch"], json={"dados": {"tipo": "xx", "nascimento": "abc"}}, timeout=30)
         assert r0.status_code == 422, r0.text
-        assert DB.motor_gratis.find_one({"_id": f"mg:{E['cu']}"}) is None
+        assert DB.motor_gratis.find_one({"_id": f"mg:{E['cu']}:consumidor"}) is None
         r1 = requests.post(f"{API}/motores/bpc-loas", headers=E["ch"], json={"dados": BPC_OK}, timeout=30)
         assert r1.status_code == 200, r1.text
         assert r1.json().get("gratis_unico") is True
@@ -175,7 +175,7 @@ class TestConsumidorAssinante:
         finally:
             DB.servico_pedidos.delete_one({"pedido_id": pid})
             DB.ilim_pf_usos.delete_many({"user_id": uid})
-            DB.motor_gratis.delete_many({"_id": f"mg:{uid}"})
+            DB.motor_gratis.delete_many({"user_id": uid})
 
 
 if __name__ == "__main__":  # python test_iter424_liberados_gratis_leitura.py clean  (limpa os ids guardados em /tmp/iter424.json)

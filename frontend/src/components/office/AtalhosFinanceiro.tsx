@@ -12,11 +12,14 @@ const ITENS: [string, string, string, string][] = [
 ];
 
 /** Atalhos do Financeiro para as telas de pagamento e conferência (no celular não há menu lateral). */
-export function AtalhosFinanceiro() {
+// dez/2026: só o que combina com a profissão (Jurídico não vende produtos nem paga folha pela Conta Digital)
+const DO_PERFIL: Record<string, string[]> = { escritorio: ["/conferencia-nf", "/gastos"], contabil: ["/conferencia-nf", "/gastos", "/agenda-pagamentos", "/fornecedores"] };
+
+export function AtalhosFinanceiro({ kind = "empresa" }: { kind?: string }) {
   const router = useRouter();
   return (
     <View style={s.wrap} testID="atalhos-financeiro">
-      {ITENS.map(([rota, ic, t, sub]) => (
+      {ITENS.filter(([rota]) => !DO_PERFIL[kind] || DO_PERFIL[kind].includes(rota)).map(([rota, ic, t, sub]) => (
         <Pressable key={rota} testID={`atalho-${rota.slice(1)}`} onPress={() => router.push(rota as any)} style={({ pressed }) => [s.item, pressed && { opacity: 0.8 }]} accessibilityRole="button">
           <MaterialCommunityIcons name={ic as any} size={24} color={colors.brandPrimary} />
           <View style={{ flex: 1, minWidth: 0 }}><Text style={s.t}>{t}</Text><Text style={s.p}>{sub}</Text></View>

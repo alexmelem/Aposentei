@@ -1,0 +1,42 @@
+{
+  "summary": "Retest of the production bug (a Jurídico account that picks Aposentei! Contador was sent back to the Jurídico office): FIXED. Backend: 28/28 tests pass (new test_iter426_perfil_entrada.py plus test_iter425 and test_iter424). UI at mobile size 390x844, using a TEST_ user that only had a Jurídico office: /perfil-inicial -> perfil-contabil -> the home button inicio-escritorio reads 'Ir à Contabilidade' -> /escritorio opens a NEW contabil space 'TEST_i425 Juridico · Contador' (header 'Minha contabilidade', espaco-atual = Contador). /comecar -> comecar-escritorio ('Ir à Contabilidade') and /escritorio?perfil=contabil (what painel-criar-espaco opens) both open the same Contador space with no duplicate office (DB: exactly 1 escritorio + 1 contabil), and the ?perfil param is removed from the URL. Going back to /perfil-inicial -> Jurídico -> inicio-escritorio opens the existing Jurídico office, with no new office. Manual switch with espaco-trocar to Contador or to Jurídico updates user perfil_inicial (checked with /api/auth/me) and the choice survives a reload. Switching without a reload also updates the home button label, and reopening the office keeps the manually chosen space (it does not flip back). Free motor run is now once per profile: Jurídico restituicao-teto gives gratis_unico then 402 MO-09; the new Contador space mapa-envelhecimento gives gratis_unico again then 402 MO-09; keys are mg:{uid}:escritorio and mg:{uid}:contabil. POST /espacos/ativo returns 403 for an office the user is not a member of and 401 without a token.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "_motor_gratis_unico / motor_gratis", "issue": "The key changed from mg:{uid} to mg:{uid}:{kind}. This DB has 0 records in the old format, so nothing breaks here. If production has old mg:{uid} records, those users silently get one more free run, in the consumer flow and in each profile. If that is not wanted, a migration to mg:{uid}:{kind} is needed."},
+      {"endpoint": "motor_gratis collection", "issue": "5 orphan records left by earlier test runs (whose cleanup still deleted by the old mg:{uid} key): mg:user_TEST_i425bf79918:contabil, mg:user_TEST_i424conseaa419:consumidor, mg:user_TEST_i424emp_ind06996:empresa, mg:user_TEST_i425bb9aec2:contabil, mg:user_TEST_i425bf84e3e:contabil. Their users no longer exist. Not deleted (rule: no deletes by prefix); safe to delete by these exact _ids."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EscolhaInicio card text", "issue": "Typo: the subtitle repeats a word: 'Abre a página inicial: clientes, serviços, serviços e atalhos.'", "testID": "inicio-escritorio", "priority": "low"},
+      {"component": "EspacoSeletor list vs Ajustes", "issue": "For the same owner, the space list item shows the role 'Administrador' while the Ajustes card shows 'Seu papel: Proprietário'. The role labels do not match.", "testID": "espaco-item-*", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter426_perfil_entrada.py", "/app/backend/tests/test_iter425_perfil_autonomo.py", "/app/backend/tests/test_iter424_liberados_gratis_leitura.py", "/app/test_reports/pytest/pytest_iter426.xml"],
+  "action_items": [
+    "Optional: decide whether old mg:{uid} free-run records need migrating to mg:{uid}:{kind} in production.",
+    "Fix the typo 'serviços, serviços' in src/components/home/EscolhaInicio.tsx (subtitle of inicio-escritorio).",
+    "Make the role label in EspacoSeletor ('Administrador') match the one in Ajustes ('Proprietário')."
+  ],
+  "critical_code_review_comments": [
+    "escritorio.tsx load(): the profile is applied only once per mount (perfilFeito ref), so a manual switch made in the seletor keeps working. Verified in the UI.",
+    "espaco_ativo updates perfil_inicial only when the user owns the office and perfil_inicial is already an office kind. Members of someone else's office do not get their profile changed. Correct by design.",
+    "escritorio.tsx is 543 lines and has very long JSX lines; it should be split."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter426_perfil_entrada.py (new)",
+    "/app/backend/tests/ui_setup_iter425_perfil_autonomo.py (clean now deletes motor_gratis by user_id)",
+    "/app/backend/tests/test_iter425_perfil_autonomo.py (cleanup deletes motor_gratis by user_id)",
+    "/app/backend/tests/test_iter424_liberados_gratis_leitura.py (cleanup by user_id; line 105 assertion now checks the key mg:{cu}:consumidor instead of a stale key that always passed)"
+  ],
+  "success_rate": {"backend": "100% (28/28)", "frontend": "100% of the requested entry-point flows"},
+  "seed_data_creation": "TEST_ user from ui_setup_iter425 setup plus the pytest fixtures; all cleaned (0 TEST_i425/i426 users or offices left, no new motor_gratis records).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "On the web, the token goes into localStorage 'inss_facil_token' as JSON.stringify(token); a raw string gives 401 and a redirect to /pin. The browser_automation environment has no pymongo; use fetch('/api/auth/me') to read perfil_inicial. A valid escritorio motor for the free-run test is restituicao-teto (needs rows in dados.linhas).",
+  "rca_of_issue": "Before the fix: EscolhaInicio and comecar push /escritorio with no params, and escritorio.tsx only switched space when a ?perfil param was present, so the session's active space (Jurídico) stayed. Fix confirmed: on first load it falls back to the account's perfil_inicial."
+}
