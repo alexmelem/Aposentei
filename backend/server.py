@@ -11080,6 +11080,9 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
         libera_app = off["kind"] == "empresa" and (cam.startswith(("/api/office/pdv", "/api/office/os")) or (req.method == "GET" and cam == "/api/office/gestao/estoque"))  # PDV, caixa e OS também no app instalado
         if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin and not libera_app:  # passo 6
             raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
+        await _perfil_ajustes_carregar()
+        if not plataforma_admin and (md_ := _esp.modulo_desligado(off["kind"], cam)):  # módulo desligado pela equipe neste perfil
+            raise HTTPException(status_code=403, detail={"codigo": "TR-09", "texto": f"{md_['nome']} não faz parte do seu perfil."})
         ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin,
                "cobra_office_id": await _office_cobranca(off["office_id"], [v[0]["office_id"] for v in vins])}
         if (c := _AI_CTX.get()) is not None:
@@ -11099,6 +11102,57 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
 async def _office_cobranca(office_id: str, meus: list) -> str:
     """dez/2026: perfis autônomos — cada espaço usa só a própria assinatura (o outro perfil da pessoa não empresta créditos)."""
     return office_id
+
+
+_PERFIL_AJ = {"em": None}
+
+
+async def _perfil_ajustes_carregar(forcar: bool = False):
+    """Liga/desliga de funções por perfil (Gestão do app), relido a cada 30 s."""
+    if not forcar and _PERFIL_AJ["em"] and (now_utc() - _PERFIL_AJ["em"]).total_seconds() < 30:
+        return
+    novo = {(x["perfil"], x["chave"]): bool(x["ligado"]) async for x in db.perfil_funcoes.find({}, {"_id": 0, "perfil": 1, "chave": 1, "ligado": 1})}
+    _esp.AJUSTES.clear()
+    _esp.AJUSTES.update(novo)  # troca sem await no meio: nenhuma requisição vê a lista vazia
+    _PERFIL_AJ["em"] = now_utc()
+
+
+@api.get("/admin/perfil-funcoes")
+async def admin_perfil_funcoes(admin=Depends(require_admin)):
+    """Equipe: cada serviço e módulo com o estado em cada perfil (Jurídico, Contador e Empresa)."""
+    await _perfil_ajustes_carregar(True)
+    vistos, servicos = set(), []
+    for x in _esp.SERVICOS:
+        if x["perfil_catalogo"] == "consumidor" or x["slug"] in vistos:
+            continue
+        vistos.add(x["slug"])
+        servicos.append({"chave": x["slug"], "nome": x["nome"].split(" — ")[0],
+                         "perfis": {k: {"ligado": _esp.ligado(k, x["slug"]), "padrao": _esp.padrao(k, x["slug"])} for k in _esp.PERFIS_PRO}})
+    servicos.sort(key=lambda i: i["nome"])
+    modulos = [{"chave": "mod:" + m["id"], "nome": m["nome"],
+                "perfis": {k: ({"ligado": _esp.AJUSTES.get((k, "mod:" + m["id"]), True), "padrao": True} if k in m["perfis"] else None) for k in _esp.PERFIS_PRO}} for m in _esp.MODULOS]
+    return {"modulos": modulos, "servicos": servicos}
+
+
+class PerfilFuncaoIn(BaseModel):
+    perfil: str = Field(pattern=r"^(escritorio|contabil|empresa)$")
+    chave: str = Field(min_length=2, max_length=80)
+    ligado: bool
+
+
+@api.put("/admin/perfil-funcoes")
+async def admin_perfil_funcao_salvar(b: PerfilFuncaoIn, admin=Depends(require_admin)):
+    """Equipe liga ou desliga uma função num perfil. Vale para todos os espaços desse perfil em até 30 s."""
+    if b.chave.startswith("mod:"):
+        m = next((m for m in _esp.MODULOS if "mod:" + m["id"] == b.chave), None)
+        if not m or b.perfil not in m["perfis"]:
+            raise HTTPException(status_code=422, detail={"codigo": "PF-01", "texto": "Este módulo não existe neste perfil."})
+    elif not _esp.linha_qualquer(b.chave):
+        raise HTTPException(status_code=404, detail={"codigo": "PF-02", "texto": "Serviço não encontrado no catálogo."})
+    await db.perfil_funcoes.update_one({"perfil": b.perfil, "chave": b.chave}, {"$set": {"ligado": b.ligado, "por": admin["user_id"], "em": now_utc()},
+                                       "$push": {"historico": {"ligado": b.ligado, "por": admin["user_id"], "em": now_utc()}}}, upsert=True)
+    await _perfil_ajustes_carregar(True)
+    return {"ok": True, "perfil": b.perfil, "chave": b.chave, "ligado": b.ligado}
 
 
 MULTIPERFIL_PCT = (0, 10, 20)  # 1º perfil preço cheio, 2º com 10% e 3º em diante com 20% de desconto
@@ -11482,6 +11536,8 @@ SERVICOS_JURIDICOS = frozenset({"peca-judicial-recurso", "acao-justica", "recurs
 def _servico_permitido_v1(kind: str, slug: str, cnpj=None, oab=None) -> dict:
     base = _esp_permitido_base(kind, slug, cnpj, oab)
     nome = base.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug), None)
+    if base.get("codigo") == "TR-09":  # dez/2026: perfis autônomos — fora do perfil (ou desligado pela equipe) fica recusado
+        return base
     if slug in SERVICOS_JURIDICOS and kind != "escritorio" and oab not in ("declarado", "verificado", "confirmado"):
         return {"pode": True, "simplificado": True, "nome": nome, "papel_minimo": base.get("papel_minimo"),
                 "texto": "Sem perfil de advogado ou OAB cadastrada, este serviço entrega um relatório simplificado: análise e orientação, sem parecer jurídico e sem peça judicial."}

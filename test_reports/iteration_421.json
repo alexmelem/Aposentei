@@ -1,0 +1,35 @@
+{
+  "summary": "Tested the Funções por perfil feature (backend and web UI). Backend: 6 of 7 pytest checks pass. Login checks pass (no login 401, non-admin GET/PUT 403). GET returns 10 modulos and the expected servicos list; a module that does not exist in a profile shows null. PUT errors work: PF-01 422, PF-02 404, perfil consumidor 422. Effects work: empresa leitura-cnis TR-09, then pode true after PUT ligado=true and it shows in /espaco/servicos; turning off own folha-pagamento gives TR-09 in both /espaco/servico and /espaco/servicos; mod:pdv off gives /office/pdv/caixa 403 TR-09, and turning it on gives 200 right away. 1 failure: the screen does not match what the backend does for contabil peca-judicial-recurso (screen shows Contador ✕ but the contábil space answers pode true simplificado). UI: admin login, choose-profile, Configurações > Ajustes do app > admin-open-perfil-funcoes, then /admin/perfil-funcoes; pf-busca filters, pf-modulos and pf-servicos render, '—' shows on modules a profile does not have, the chip toggles, pf-msg shows and '*' appears when the value differs from the default, the toggle reverts, and 'Nada encontrado.' shows for an empty search. All toggles were restored. The perfil_funcoes collection was empty before and is empty after.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/perfil-funcoes vs GET /api/espaco/servico/peca-judicial-recurso (contabil)", "issue": "The screen shows Contador ✕ (ligado=false, padrao=false) because the catalog line is 'bloqueado'. In reality _servico_permitido_v1 turns the TR-01 refusal into pode=true simplificado, so the service is really ON in contábil spaces. If the team clicks the chip it saves ligado=true. That changes nothing because it was already allowed, yet the chip then shows '✓ *'. padrao() should match _servico_permitido_v1 (count bloqueado-but-simplificado as on), or the v1 wrapper should respect bloqueado."},
+      {"endpoint": "_perfil_ajustes_carregar (server.py:11110)", "issue": "Race: _esp.AJUSTES.clear() runs before the async Mongo cursor fills the dict again. While a reload is running (every 30 s, and on every PUT or admin GET), other requests see an empty AJUSTES, so disabled services and modules are briefly allowed. Build a new dict first, then swap it in with clear() plus update() and no await in between."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin/perfil-funcoes (390px)", "issues": ["Rows with 3 chips wrap the third chip (Empresa) onto a second line because minWidth 96 plus padding does not fit in the about 310px card width. Rows end up uneven. Consider a smaller minWidth (about 88) or flex:1 chips in one row.", "pf-msg grammar: 'ligado no Empresa' / 'no Contador' — SUFIXO_PERFIL with 'no' reads wrong for Empresa (should be 'na Empresa' or 'no Aposentei! Empresa')."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter421_perfil_funcoes.py", "/app/test_reports/pytest/pytest_iter421.xml"],
+  "action_items": [
+    "Make the 'padrao'/'ligado' shown in GET /admin/perfil-funcoes match the real result of _servico_permitido_v1 (contabil peca-judicial-recurso shows off but is allowed as simplificado).",
+    "Make the AJUSTES reload atomic in _perfil_ajustes_carregar (fetch into a temp dict, then swap) so toggles never briefly lapse.",
+    "Optional: tune chip width so 3 chips fit in one row on 390px; fix the 'no Empresa' wording in pf-msg."
+  ],
+  "critical_code_review_comments": [
+    "The cache is per process (30 s TTL). PUT refreshes only the worker that handled it. That is fine with 1 worker; with several pods, the change reaches other pods within 30 s, as the screen says.",
+    "The module check is skipped for platform admins (plataforma_admin), so admins can still open disabled modules. This is expected, but keep it in mind when testing as admin.",
+    "server.py is 37k+ lines (far above 700); the new endpoints are added there too."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter421_perfil_funcoes.py"],
+  "success_rate": {"backend": "86% (6/7)", "frontend": "100%"},
+  "seed_data_creation": "Created TEST_ users (one with role admin) and 2 TEST_ offices (empresa, contabil) with subscriptions. Fixture teardown deleted them by id. The perfil_funcoes docs written by the TEST admin were deleted (por=test admin id). The 2 docs written via the UI by equipe@ (empresa leitura-cnis, empresa mod:pdv, both back at their defaults) were deleted by perfil+chave+por, because the collection was empty before testing.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin web login goes through /admin-login, then the choose-profile screen ('Equipe de Suporte Administrativo'), then group admin-group-mais (Configurações). Ajustes do app has admin-open-perfil-funcoes. Chip testIDs are pf-{chave}-{perfil}, e.g. pf-mod:pdv-empresa and pf-leitura-cnis-empresa. Run test_iter421 with -n 0."
+}

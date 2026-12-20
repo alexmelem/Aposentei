@@ -65,6 +65,7 @@ RECUSAS = {
     "TR-06": "Este convite expirou. Peça um novo convite ao administrador do escritório.",
     "TR-07": "Este convite foi enviado para outro e-mail. Entre com o contato que recebeu o convite.",
     "TR-08": "O acesso a este caso foi cancelado pelo titular.",
+    "TR-09": "Esta função não faz parte do seu perfil. Ela está em outro perfil do Aposentei!, com assinatura própria.",
 }
 NOME_ESPACO = {"escritorio": "espaço de casos de clientes", "contabil": "espaço contábil", "empresa": "espaço de empresa", "consumidor": "aplicativo"}
 
@@ -107,27 +108,64 @@ def estado_atual(reg: dict, agora: datetime) -> str:
     return e
 
 
+# dez/2026: perfis autônomos — a equipe interna liga e desliga funções por perfil (coleção perfil_funcoes, carregada pelo servidor)
+AJUSTES: dict = {}  # (perfil, chave) -> bool; chave = slug do serviço ou "mod:<id>" do módulo
+PERFIS_PRO = ("escritorio", "contabil", "empresa")
+MODULOS = [  # módulos de gestão: só desligam nos perfis onde existem
+    {"id": "pdv", "nome": "PDV e caixa", "perfis": ("empresa",), "prefixos": ("/api/office/pdv",)},
+    {"id": "os", "nome": "Ordem de Serviço", "perfis": ("empresa",), "prefixos": ("/api/office/os",)},
+    {"id": "estoque", "nome": "Estoque e Kardex", "perfis": ("empresa",), "prefixos": ("/api/office/gestao/estoque",)},
+    {"id": "folha", "nome": "Folha, ponto, férias, VA e PLR", "perfis": ("contabil", "empresa"), "prefixos": ("/api/folha/",)},
+    {"id": "esocial", "nome": "eSocial", "perfis": ("contabil", "empresa"), "prefixos": ("/api/office/esocial",)},
+    {"id": "notas", "nome": "Notas fiscais (NFS-e, NF-e e NFC-e)", "perfis": PERFIS_PRO, "prefixos": ("/api/office/nfse", "/api/office/acbr", "/api/office/conferencia-nf")},
+    {"id": "djen", "nome": "Prazos e publicações (DJEN)", "perfis": PERFIS_PRO, "prefixos": ("/api/office/djen",)},
+    {"id": "agenda", "nome": "Agenda", "perfis": PERFIS_PRO, "prefixos": ("/api/office/agenda",)},
+    {"id": "financeiro", "nome": "Financeiro e gastos", "perfis": PERFIS_PRO, "prefixos": ("/api/office/financeiro", "/api/office/gastos")},
+    {"id": "conta-digital", "nome": "Conta Digital", "perfis": PERFIS_PRO, "prefixos": ("/api/office/conta-digital",)},
+]
+
+
+def padrao(kind: str, slug: str) -> bool:
+    return bool(linha(kind, slug))  # linha do próprio perfil vale (a bloqueada sai como relatório simplificado no servidor)
+
+
+def ligado(kind: str, slug: str) -> bool:
+    return AJUSTES.get((kind, slug), padrao(kind, slug))
+
+
+def modulo_desligado(kind: str, caminho: str):
+    """Módulo que a equipe desligou neste perfil (None = liberado)."""
+    return next((m for m in MODULOS if kind in m["perfis"] and caminho.startswith(m["prefixos"]) and AJUSTES.get((kind, "mod:" + m["id"])) is False), None)
+
+
 def linha(catalogo: str, slug: str):
     return next((x for x in SERVICOS if x["perfil_catalogo"] == catalogo and x["slug"] == slug), None)
+
+
+def linha_qualquer(slug: str):
+    return next((x for x in SERVICOS if x["slug"] == slug and x["perfil_catalogo"] != "consumidor"), None)
 
 
 def servico_permitido(kind: str, slug: str, cnpj: str | None, registro_oab_estado: str | None) -> dict:
     """Trava na rota (Tabela 5 e Regras 5 a 9). kind = tipo do espaço resolvido na sessão."""
     x = linha(kind, slug)
+    aj = AJUSTES.get((kind, slug))  # escolha da equipe interna vale antes do catálogo
+    if aj is False:
+        return {**recusa("TR-09"), "nome": (x or linha_qualquer(slug) or {}).get("nome")}
     if not x:
         outros = [s for s in SERVICOS if s["slug"] == slug]
         if not outros:
             return {"pode": False, "codigo": "servico_desconhecido", "texto": "Serviço não encontrado no catálogo."}
         if all(s["perfil_catalogo"] == "consumidor" for s in outros):
             return {**recusa("TR-02"), "nome": outros[0].get("nome")}
-        # dez/2026: o espaço usa os serviços dos outros perfis sem criar outro espaço (o crédito sai do próprio espaço)
+        # dez/2026: perfis autônomos — serviço de outro perfil só quando a equipe liga neste perfil
         alvo = next((s for s in outros if s["perfil_catalogo"] != "consumidor" and s["status_no_espaco"] != "bloqueado"), None)
-        if not alvo:
-            return {**recusa("TR-01"), "nome": outros[0].get("nome")}
+        if not alvo or aj is not True:
+            return {**recusa("TR-09"), "nome": outros[0].get("nome")}
         return {"pode": True, "nome": alvo.get("nome"), "papel_minimo": alvo.get("papel_minimo"), "outro_perfil": alvo["perfil_catalogo"]}
     if x["status_no_espaco"] == "bloqueado":
         alvo = next((s for s in SERVICOS if s["slug"] == slug and s["perfil_catalogo"] not in ("consumidor", kind) and s["status_no_espaco"] != "bloqueado"), None)
-        if alvo:
+        if alvo and aj is True:
             return {"pode": True, "nome": alvo.get("nome"), "papel_minimo": alvo.get("papel_minimo"), "outro_perfil": alvo["perfil_catalogo"]}
         return recusa(x.get("acao_quando_indisponivel") or "TR-01", espaco_correto=x["espaco_exigido"], oferta=f"Abrir {NOME_ESPACO[x['espaco_exigido']]}")
     # Registro na Ordem ou no conselho é declaratório e opcional: nunca trava serviço (decisão do responsável pelo produto, dez/2026)
