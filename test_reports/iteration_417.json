@@ -1,0 +1,55 @@
+{
+  "summary": "Etapa 2 (VA, PLR, Ordem de Serviço, Editar Produto, Relatório de Serviços) tested on backend (sim_etapa2.py ok, plus a new pytest file with 20 tests) and on the frontend (web, 390x844). Backend: everything requested works. That covers VA create/PUT, the 20% limit (422), VA in the competência (diário/mensal), the 4 PLR modes, prévia vs confirmar, the yearly IR PLR sum, PL-02/03/04/05, the PLR and DARF 3562 payables, PLR history, the OS create/trocar/devolver/liberar/cancelar rules OS-01..06, the relatório ranking, the portal hiding valor, the portal ok only for the employee's own open OS, the apoio 403, office isolation, and estoque PATCH with PD-01. Frontend: /os (create, filters, trocar, devolver, liberar, cancelar, relatório and ranking), the topo-atalho-ordens shortcut, the portal Serviços tab and its ok, the PLR card (percentual, igual, individual, PL-04 message, history) and the new employee form with VA (warning above 20%) all work. Found 2 CRITICAL money bugs in the edit forms. Editing a product changes the price 12.5 to 125 and the cost 7.25 to 725 even when only the SKU or category is changed. Editing an employee changes VA 27.5 to 275 per day. Also found a race on double tap: OS liberar creates 2 receivables (reproduced 3 of 4 runs) and PLR confirmar creates 3 duplicate payables. Deprecated packages: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "PATCH /api/office/os/{id} acao=liberar", "issue": "Not atomic. The endpoint does find_one, checks status realizada, creates the gestao_lanc and only then runs update_one. With concurrent requests (double tap) 2 requests return 200 and 2 receivables are created for the same OS, so the client is charged twice. Reproduced in 3 of 4 runs (tests/adhoc_iter417_race.py; TestConcorrencia::test_os_liberar_duplo).", "priority": "HIGH"},
+      {"endpoint": "POST /api/folha/empresas/{eid}/plr confirmar=true", "issue": "Not atomic. 4 parallel confirms gave 3x200. The folha_eventos are upserted, so they are not duplicated, but the gestao_lanc 'PLR dd/mm' payable (and the DARF one, if there is IR) was created 3 times. The UI disables the button while busy, which helps on one device but does not protect the backend.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /folha/empresas/{eid}/plr modo=individual", "issue": "The base stored and returned is b.valor, which is left over from the 'igual'/'total' input. The prévia shows 'base R$ 1.000,00' while the individual values add up to 9.000. For individual mode the base should be the sum of valores."},
+      {"endpoint": "folha.calcular_funcionario VA diário", "issue": "Uses the _dias() working days (Monday to Saturday, minus Sundays and holidays; 27 in 12/2026) and ignores the employee's jornada. A Monday-to-Friday worker gets about 20% more VA. There is also no 'va_dias' field in the competência grid to override it."},
+      {"endpoint": "folha.calcular_funcionario VA label", "issue": "The label uses the raw va_desconto_pct, while the value is capped at 20%. Legacy data with 25% shows 'Vale-alimentação (25%)' with a 20% amount."},
+      {"endpoint": "PLR PL-04", "issue": "Only compares with payments in the same year. A payment on 20/12 followed by one on 10/01 of the next year is accepted (Lei 10.101 requires at least 1 calendar quarter between payments)."},
+      {"endpoint": "PATCH /office/os acao=cancelar", "issue": "An already cancelled OS can be cancelled again (adds history). OsAcaoIn.valor has no upper limit. _os_func does not check demissao (the list endpoint does)."},
+      {"endpoint": "GET /portal-funcionario/{fid}/os", "issue": "Returns historico with internal user_ids ('por') to the employee. Minor exposure of internal data."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "GestaoCard EditarItem", "issue": "Data corruption. The form is prefilled with String(i.preco) ('12.5', decimal point), but num() removes all dots as thousands separators. Saving without touching the price changes 12.5 to 125 and the cost 7.25 to 725 (verified in the UI and via API). The minimo field has the same problem. Reference: src/components/office/GestaoCard.tsx:19,163", "testID": "gest-est-edit-salvar", "priority": "CRITICAL"},
+      {"component": "folha/[eid] Editar cadastro", "issue": "Data corruption. folha-func-editar uses setNovo({...f}), so va_valor 27.5 is shown as '27.5' and saved as 275 (verified). The salario field has the same root cause: String(f.salario) followed by replace(/\\./g,''), so a salary with cents such as 1518.5 becomes 15185 (by code; not tested in the UI). Reference: app/folha/[eid].tsx:90,254", "testID": "folha-func-salvar", "priority": "CRITICAL"},
+      {"component": "os.tsx liberar", "issue": "os-liberar has no busy/disabled state, so a double tap triggers the backend race (2 receivables).", "testID": "os-liberar-*", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/os", "issues": ["The 'Passar para {first name}' chips are ambiguous when employees share a first name (all showed 'Passar para TEST'), and only 4 employees are listed (slice 0,4).", "Cancelar runs right away with no confirmation.", "The relatório always shows the current month; there is no month selector, although the backend accepts ?mes=.", "Liberar does not let the user adjust the valor or vencimento, although the backend supports both."]},
+      {"screen": "Estoque > Editar produto", "issues": ["The inputs have only placeholders and no labels. Once filled, the user cannot tell price from cost from minimum ('12.5' and '7.25')."]},
+      {"screen": "PLR card", "issues": ["'Fechar' is plain text with no testID and a touch target under 44px."]},
+      {"screen": "Portal funcionário", "issues": ["With 5 tabs, 'Serviços' sits alone on a second row at full width, which looks unbalanced."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter417_etapa2.py", "/app/backend/tests/adhoc_iter417_race.py", "/app/backend/tests/ui_setup_iter417.py", "/app/backend/tests/sim_etapa2.py", "/app/test_reports/pytest/pytest_iter417.xml"],
+  "action_items": [
+    "CRITICAL: fix the decimal round-trip in the edit forms. Prefill with the pt-BR format (String(v).replace('.', ',') or toLocaleString('pt-BR')) or use a parser that does not strip a single dot followed by 1 or 2 decimals. Places to fix: GestaoCard EditarItem (preco, custo, minimo) and folha/[eid] Editar cadastro (salario, va_valor, vt_valor). Also check other edit forms that use the same num().",
+    "HIGH: make OS liberar atomic. Use find_one_and_update({os_id, status:'realizada'}, {$set:{status:'liberando'}}) before _gest_lanc, or a unique key on gestao_lanc os_id. Also disable os-liberar while the request is in progress.",
+    "HIGH: make PLR confirmar idempotent per (empresa, data). Use a lock document or unique index, or skip _gest_lanc when the events already exist.",
+    "MEDIUM: PLR individual mode should use base = sum(valores) and ignore b.valor.",
+    "MEDIUM: VA diário should use the employee's jornada days, and add va_dias to the competência grid.",
+    "LOW: VA label should use the capped %; PL-04 should also check the previous year; block cancelling an already cancelled OS; add an upper limit to OsAcaoIn.valor; _os_func should check demissao; remove historico.por from the portal response; add labels to the edit product inputs; show the full name or surname in the trocar chips; add a confirmation to cancelar."
+  ],
+  "critical_code_review_comments": [
+    "GestaoCard.tsx:19 num() strips every '.', so it is only safe for user-typed pt-BR strings and must never receive a raw JS number converted with String().",
+    "server.py os_acao: the read-check-write is not atomic and the financial side effect runs before the state update.",
+    "server.py folha_plr: no idempotency; it runs _gest_lanc once per request.",
+    "server.py is 37k lines (pre-existing); the new endpoints themselves are compact and use _id projections correctly."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter417_etapa2.py (new)", "/app/backend/tests/adhoc_iter417_race.py (new)", "/app/backend/tests/ui_setup_iter417.py (new)"],
+  "success_rate": {"backend": "18/18 functional tests pass + sim_etapa2 ok; concurrency test fails in about 66% of runs (flaky race)", "frontend": "about 85%: every flow works, but the 2 edit forms corrupt decimal values"},
+  "seed_data_creation": "Temporary TEST_ users, offices and folha data created with ui_setup_iter415.py and ui_setup_iter417.py, then cleaned with 'clean' (0 TEST_i415/i417 offices left). The pytest fixture creates and deletes its own TEST_ data.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "flaky_tests": ["TestConcorrencia::test_os_liberar_duplo (fails in 2 of 3 runs because of the real race)", "TestConcorrencia::test_plr_confirmar_duplo (passed in pytest, but the adhoc script reproduced 3 duplicate payables)"],
+  "context_for_next_testing_agent": "Setup: python tests/ui_setup_iter415.py setup && python tests/ui_setup_iter417.py setup (adds a product with price 12.5, OS aberta/realizada, and VA 27.5 diário on the 'alm' employee). The new funcionário account needs terms_ack_at, ia_consent_at and private_app_ack_at set in the DB, otherwise the 'Antes de começar' modal blocks the portal. Web: localStorage inss_facil_token = JSON.stringify(token). Estoque: /escritorio > office-tab-Gestão > gestao-ver (bottom sheet) > gestao-aba-est (use dispatch_event('click'), because it is in the sheet). Employee edit: tap folha-func-nome-{fid} first, then folha-func-editar-{fid}. Clean: ui_setup_iter417.py clean, then ui_setup_iter415.py clean. Backend: pytest -n 0 tests/test_iter417_etapa2.py.",
+  "rca_of_issue": "Decimal corruption: the edit prefill converts the JS number with String() ('12.5'), while the save parser uses the pt-BR convention (dot = thousands), so '12.5' becomes '125'. To reproduce: create a product with preco 12.5, open Editar produto, change only the SKU, save, and GET /office/gestao/estoque shows preco 125. Fix: prefill in pt-BR format (comma) or use a parser that handles both. Double charging: os_acao reads the status, creates the receivable, then sets the status without a conditional filter, so concurrent requests all pass the check."
+}

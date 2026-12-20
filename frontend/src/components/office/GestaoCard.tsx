@@ -13,10 +13,11 @@ import { Conciliacao } from "./Conciliacao";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { MovsItem, NotaXmlEntrada } from "./NotaXmlEntrada";
 import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
+import { parseNum } from "@/src/utils/numero";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
 const iso = (br: string) => { const m = br.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
-const num = (t: string) => Number(String(t).replace(/\./g, "").replace(",", "."));
+const num = (t: string) => parseNum(t);
 const br = (i: string) => (i ? `${i.slice(8, 10)}/${i.slice(5, 7)}/${i.slice(0, 4)}` : "");
 const In = (p: any) => <TextInput placeholderTextColor={colors.muted} style={[cs.input, p.style]} {...p} />;
 
@@ -143,9 +144,35 @@ function Estoque({ venda }: { venda?: boolean }) {
             <Pressable testID="gest-est-saida" onPress={() => mov(i.item_id, "saida")} style={cs.chip}><Text style={cs.chipT}>− Saída</Text></Pressable>
             {i.preco ? <Pressable testID="gest-est-venda" onPress={() => mov(i.item_id, "saida", true)} style={[cs.chip, cs.chipOn]}><Text style={[cs.chipT, cs.chipTOn]}>Vender (lança a receber)</Text></Pressable> : null}
           </View>
+          <EditarItem i={i} onSalvo={load} />
           <MovsItem iid={i.item_id} />
         </View>
       ))}
+    </View>
+  );
+}
+
+function EditarItem({ i, onSalvo }: { i: any; onSalvo: () => void }) {
+  const [f, setF] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const salvar = async () => {
+    try {
+      await api(`/office/gestao/estoque/${i.item_id}`, { method: "PATCH", body: JSON.stringify({ nome: f.nome, preco: num(f.preco || "0"), custo: num(f.custo || "0"), minimo: num(f.minimo || "0"), unidade: f.unidade || "un", sku: f.sku, categoria: f.categoria, codigo_barras: f.codigo_barras }) });
+      setF(null); setErr(null); onSalvo();
+    } catch (e) { setErr(msgErro(e)); }
+  };
+  if (!f) return <Pressable testID="gest-est-editar" onPress={() => setF({ nome: i.nome, preco: String(i.preco || ""), custo: String(i.custo || ""), minimo: String(i.minimo || ""), unidade: i.unidade || "un", sku: i.sku || "", categoria: i.categoria || "", codigo_barras: i.codigo_barras || "" })} style={cs.chip}><Text style={cs.chipT}>Editar produto</Text></Pressable>;
+  return (
+    <View style={{ gap: spacing.xs }} testID="gest-est-edit-form">
+      {([["nome", "Nome"], ["preco", "Preço de venda"], ["custo", "Custo"], ["minimo", "Estoque mínimo"], ["unidade", "Unidade"], ["sku", "SKU (código interno)"], ["categoria", "Categoria"], ["codigo_barras", "Código de barras"]] as const).map(([k, t]) => (
+        <In key={k} testID={`gest-est-edit-${k}`} value={f[k]} onChangeText={(v: string) => setF({ ...f, [k]: v })} placeholder={t} keyboardType={["preco", "custo", "minimo"].includes(k) ? "decimal-pad" : "default"} accessibilityLabel={t} />
+      ))}
+      <LeitorCodigo onLer={(c) => setF((x: any) => ({ ...x, codigo_barras: c }))} testID="gest-est-edit-leitor" />
+      {err ? <Text style={cs.err}>{err}</Text> : null}
+      <View style={cs.row}>
+        <Pressable testID="gest-est-edit-salvar" onPress={salvar} style={[cs.chip, cs.chipOn]}><Text style={[cs.chipT, cs.chipTOn]}>Salvar</Text></Pressable>
+        <Pressable onPress={() => setF(null)} style={cs.chip}><Text style={cs.chipT}>Cancelar</Text></Pressable>
+      </View>
     </View>
   );
 }

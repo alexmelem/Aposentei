@@ -127,17 +127,28 @@ def calcular_funcionario(f: dict, lan: dict, comp: str) -> dict:
     vi = inss(bruto)
     ir = irrf(bruto, vi, int(f.get("dependentes") or 0))
     vt = min(sal * .06, float(f.get("vt_valor") or sal * .06)) if f.get("vt") and trab else 0
+    # vale-alimentação (PAT): benefício sem INSS/FGTS/IR; a parte do funcionário é descontada (até 20%, art. 2º Decreto 10.854/2021)
+    va_bruto = 0.0
+    if f.get("va") and trab:
+        if f.get("va_modo") == "diario":
+            seg_sex = sum(1 for d in range(1, ultimo_dia(comp).day + 1) if date.fromisoformat(f"{comp}-{d:02d}").weekday() < 5)  # dias de segunda a sexta
+            va_dias = float(lan["va_dias"]) if lan.get("va_dias") not in (None, "") else max(0, seg_sex - float(lan.get("faltas_dias") or 0))
+            va_bruto = float(f.get("va_valor") or 0) * va_dias
+        else:
+            va_bruto = float(f.get("va_valor") or 0) * trab / 30
+    va_desc = va_bruto * min(20.0, float(f.get("va_desconto_pct") or 0)) / 100
     fer_liq = 0.0
     if fer_v:  # já pago no recibo de férias, com INSS e IRRF próprios: desconta o líquido e o mês recolhe só a diferença
         vf = inss(fer_v)
         fer_liq = fer_v - vf - irrf(fer_v, vf, int(f.get("dependentes") or 0))
-    desc = [("Faltas", faltas), ("Atrasos (ponto)", atrasos), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), ("Outros descontos", outros_d), ("Férias já pagas no recibo (líquido)", fer_liq)]
-    tot_d = vi + ir + vt + outros_d + fer_liq
+    desc = [("Faltas", faltas), ("Atrasos (ponto)", atrasos), ("INSS", vi), ("IRRF", ir), ("Vale-transporte (6%)", vt), (f"Vale-alimentação ({min(20.0, float(f.get('va_desconto_pct') or 0)):g}%)", va_desc),
+            ("Outros descontos", outros_d), ("Férias já pagas no recibo (líquido)", fer_liq)]
+    tot_d = vi + ir + vt + va_desc + outros_d + fer_liq
     return {"func_id": f["func_id"], "nome": f.get("nome"), "cpf": f.get("cpf"), "cargo": f.get("cargo"),
             "proventos": [(k, r2(v)) for k, v in prov if v], "descontos": [(k, r2(v)) for k, v in desc if v],
             "bruto": r2(bruto), "base_inss": r2(bruto), "inss": vi, "irrf": ir, "fgts": r2((bruto + sal_cheio / 30 * af["acidente"]) * .08), "liquido": r2(bruto - tot_d),
             "sal_maternidade": r2(smat), "dias_inss": af["inss"], "afastado": bool(af["inss"] or af["maternidade"]), "dias_ferias": fer, "ferias_valor": r2(fer_v), "rescisao_no_mes": bool(resc),
-            "resc": (f.get("rescisao_mes") or {}) if resc else {}}
+            "resc": (f.get("rescisao_mes") or {}) if resc else {}, "va_valor": r2(va_bruto), "va_desconto": r2(va_desc)}
 
 
 def vencimentos(comp: str) -> dict:
@@ -413,3 +424,25 @@ def pdf(titulo: str, empresa: dict, blocos: list) -> bytes:
 
 def brl(v: float) -> str:
     return _brl(v)
+
+
+# PLR (Lei 10.101/2000): tributação exclusiva na fonte, tabela própria e anual (sem INSS e sem FGTS). Tabela vigente desde 05/2025.
+PLR_TABELA = [(7640.80, 0, 0), (9922.28, .075, 573.06), (13167.00, .15, 1317.23), (16380.38, .225, 2304.76), (float("inf"), .275, 3123.78)]
+
+
+def ir_plr(valor_ano: float) -> float:
+    """IR da PLR sobre o total recebido no ano (a tabela é anual: o 2º pagamento soma o 1º e desconta o IR já retido)."""
+    for teto, aliq, ded in PLR_TABELA:
+        if valor_ano <= teto:
+            return r2(max(0.0, valor_ano * aliq - ded))
+    return 0.0
+
+
+def plr_dividir(funcs: list, modo: str, base: float, valores: dict) -> dict:
+    """Divide a PLR: 'percentual'/'total' rateiam a base proporcional ao salário; 'igual' dá o mesmo valor a cada um; 'individual' usa o valor de cada um."""
+    if modo == "individual":
+        return {f["func_id"]: r2(float(valores.get(f["func_id"]) or 0)) for f in funcs}
+    if modo == "igual":
+        return {f["func_id"]: r2(base) for f in funcs}
+    soma = sum(float(f.get("salario") or 0) for f in funcs) or 1
+    return {f["func_id"]: r2(base * float(f.get("salario") or 0) / soma) for f in funcs}

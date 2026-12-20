@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "@/src/utils/auth";
+import { ServicosFuncionario } from "@/src/components/folha/ServicosFuncionario";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PontoFuncionario } from "@/src/components/folha/PontoFuncionario";
@@ -14,7 +15,7 @@ const brl = (v: number) => (v || 0).toLocaleString("pt-BR", { style: "currency",
 const br = (i?: string) => (i ? `${i.slice(8, 10)}/${i.slice(5, 7)}/${i.slice(0, 4)}` : "—");
 const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const comp = (c: string) => `${MES[Number(c.slice(5, 7)) - 1]}/${c.slice(0, 4)}`;
-const ABAS: [string, string, string][] = [["ponto", "Ponto", "fingerprint"], ["contracheques", "Holerites", "cash-multiple"], ["ferias", "Férias", "beach"], ["docs", "Documentos", "file-document-outline"]];
+const ABAS: [string, string, string][] = [["ponto", "Ponto", "fingerprint"], ["contracheques", "Holerites", "cash-multiple"], ["ferias", "Férias", "beach"], ["docs", "Documentos", "file-document-outline"], ["servicos", "Serviços", "clipboard-check-outline"]];
 
 /** Área do Funcionário: quem entrou com CPF e PIN bate o ponto e vê contracheques, férias, informes e PPP de cada empresa onde está na folha. */
 export default function PortalFuncionario() {
@@ -95,6 +96,7 @@ export default function PortalFuncionario() {
               </>) : <Text style={s.p}>Sem informação de férias por enquanto.</Text>}
             </View>
           ) : null}
+          {aba === "servicos" ? <ServicosFuncionario key={v.func_id} fid={v.func_id} /> : null}
           {aba === "docs" ? (
             <View style={s.card} testID="portal-docs">
               <Text style={s.h}>Documentos</Text>

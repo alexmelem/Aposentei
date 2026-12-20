@@ -22266,6 +22266,10 @@ class FolhaFuncIn(BaseModel):
     pix_chave: Optional[str] = Field(default=None, max_length=120)
     telefone: Optional[str] = Field(default=None, max_length=20)  # dez/2026: recebe o contracheque no WhatsApp
     ferias_quitadas_ate: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")  # fim do último período aquisitivo já concedido
+    va: bool = False  # vale-alimentação (PAT)
+    va_modo: str = Field(default="mensal", pattern=r"^(mensal|diario)$")  # valor fixo no mês ou por dia trabalhado
+    va_valor: float = Field(default=0, ge=0, le=20_000)
+    va_desconto_pct: float = Field(default=0, ge=0, le=20)  # parte do funcionário: no máximo 20%
 
 
 class FolhaLancIn(BaseModel):
@@ -26040,6 +26044,237 @@ async def pdv_vendas(dia: Optional[date] = None, ctx=Depends(office_ctx)):
             formas[f] = round(formas[f] + v, 2)
     return {"dia": d.isoformat(), "quantidade": len(rows), "total": round(sum(r["total"] for r in rows), 2), "por_forma": formas,
             "vendas": [{**r, "em": _aware(r["em"]).astimezone(TZ).strftime("%H:%M")} for r in rows[:200]]}
+
+
+# ---------------- PLR (participação nos lucros e resultados) ----------------
+class PlrIn(BaseModel):
+    modo: str = Field(pattern=r"^(percentual|total|igual|individual)$")  # % do lucro ou valor total (rateio pelo salário), valor igual ou valor de cada um
+    lucro: float = Field(0, ge=0, le=10_000_000_000)
+    percentual: float = Field(0, ge=0, le=100)
+    valor: float = Field(0, ge=0, le=10_000_000_000)
+    valores: Dict[str, float] = Field(default_factory=dict)
+    data_pagamento: date
+    func_ids: List[str] = Field(default_factory=list)  # vazio = todos os ativos
+    confirmar: bool = False
+
+
+@api.post("/folha/empresas/{eid}/plr")
+async def folha_plr(b: PlrIn, eid: str, ctx=Depends(office_ctx)):
+    """Calcula (prévia) ou lança a PLR: rateio, IR exclusivo da tabela anual da PLR (soma os pagamentos do ano) e as regras da Lei 10.101 (até 2 pagamentos no ano, com 1 trimestre de intervalo)."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    d = b.data_pagamento
+    funcs = [f for f in await _folha_funcs(ctx, eid) if f.get("ativo", True) and not f.get("demissao") and f["admissao"] <= d.isoformat() and (not b.func_ids or f["func_id"] in b.func_ids)]
+    if not funcs:
+        raise HTTPException(status_code=422, detail={"codigo": "PL-01", "texto": "Nenhum funcionário ativo nessa data."})
+    base = round(b.lucro * b.percentual / 100, 2) if b.modo == "percentual" else round(sum(v for v in b.valores.values() if v > 0), 2) if b.modo == "individual" else b.valor
+    if b.modo != "individual" and base <= 0:
+        raise HTTPException(status_code=422, detail={"codigo": "PL-02", "texto": "Informe o lucro e o percentual, ou o valor da PLR."})
+    div = _fp.plr_dividir(funcs, b.modo, base, b.valores)
+    ant = await db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "plr", "ano": d.year}, {"_id": 0}).to_list(5000)
+    datas = sorted({a["ref"] for a in ant})
+    avisos = []
+    if len(datas) >= 2 and d.isoformat() not in datas:
+        raise HTTPException(status_code=409, detail={"codigo": "PL-03", "texto": f"A PLR já foi paga 2 vezes em {d.year} ({', '.join(date.fromisoformat(x).strftime('%d/%m') for x in datas)}). A lei permite no máximo 2 pagamentos no ano."})
+    perto = sorted({a["ref"] for a in await db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "plr", "ref": {"$gte": (d - timedelta(days=89)).isoformat(), "$lte": (d + timedelta(days=89)).isoformat()}}, {"_id": 0, "ref": 1}).to_list(5000)} - {d.isoformat()})
+    if perto:  # vale também na virada do ano (dezembro e janeiro)
+        raise HTTPException(status_code=409, detail={"codigo": "PL-04", "texto": f"Já há PLR em {date.fromisoformat(perto[-1]):%d/%m/%Y}. Entre dois pagamentos de PLR deve haver pelo menos 1 trimestre."})
+    if d.isoformat() in datas:
+        raise HTTPException(status_code=409, detail={"codigo": "PL-05", "texto": "Já existe PLR lançada nesta data."})
+    linhas = []
+    for f in funcs:
+        v = div.get(f["func_id"]) or 0
+        if v <= 0:
+            continue
+        ja = sum(float(a["valores"].get("valor") or 0) for a in ant if a["func_id"] == f["func_id"])
+        ir_ja = sum(float(a["valores"].get("ir") or 0) for a in ant if a["func_id"] == f["func_id"])
+        ir = round(max(0.0, _fp.ir_plr(ja + v) - ir_ja), 2)
+        linhas.append({"func_id": f["func_id"], "nome": f.get("nome"), "salario": f.get("salario"), "valor": v, "ir": ir, "liquido": round(v - ir, 2), "recebido_antes": round(ja, 2)})
+    if not linhas:
+        raise HTTPException(status_code=422, detail={"codigo": "PL-06", "texto": "Nenhum valor de PLR para lançar."})
+    if not datas:
+        avisos.append("A PLR precisa de acordo com os empregados (comissão com representante do sindicato ou convenção/acordo coletivo) com regras claras de metas.")
+    tot = {"valor": round(sum(x["valor"] for x in linhas), 2), "ir": round(sum(x["ir"] for x in linhas), 2), "liquido": round(sum(x["liquido"] for x in linhas), 2)}
+    if not b.confirmar:
+        return {"previa": True, "base": base, "linhas": linhas, "total": tot, "avisos": avisos, "pagamento_n": len(datas) + 1}
+    try:  # trava por data: dois toques em "Lançar" não duplicam o pagamento
+        await db.gestao_nf_trava.insert_one({"_id": f"plr:{ctx['office_id']}:{eid}:{d.isoformat()}", "em": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail={"codigo": "PL-05", "texto": "Já existe PLR lançada nesta data."})
+    for x in linhas:
+        await _folha_evento(ctx, eid, x["func_id"], "plr", d.isoformat(), d.year, {"valor": x["valor"], "ir": x["ir"], "liquido": x["liquido"], "base": base})
+    lid = None
+    if ctx["office"].get("kind") == "empresa":  # financeiro: líquido a pagar aos funcionários e IR (DARF código 3562) no mês seguinte
+        lid = await _gest_lanc(ctx, LancIn(tipo="pagar", descricao=f"PLR {d:%d/%m/%Y} — {len(linhas)} funcionário(s) ({e.get('razao') or ''})"[:200], valor=tot["liquido"], vencimento=d, categoria="salarios"), "plr")
+        if tot["ir"] > 0:
+            venc = (date(d.year + (d.month == 12), d.month % 12 + 1, 20))
+            await _gest_lanc(ctx, LancIn(tipo="pagar", descricao=f"IRRF sobre PLR {d:%m/%Y} (DARF 3562)", valor=tot["ir"], vencimento=venc, categoria="impostos"), "plr")
+    return {"ok": True, "linhas": linhas, "total": tot, "lanc_id": lid}
+
+
+@api.get("/folha/empresas/{eid}/plr")
+async def folha_plr_hist(eid: str, ano: Optional[int] = None, ctx=Depends(office_ctx)):
+    await _folha_emp(ctx, eid)
+    a = ano or datetime.now(TZ).year
+    evs = await db.folha_eventos.find({"office_id": ctx["office_id"], "empresa_id": eid, "tipo": "plr", "ano": a}, {"_id": 0}).sort("ref", 1).to_list(5000)
+    nomes = {f["func_id"]: f.get("nome") for f in await _folha_funcs(ctx, eid)}
+    pags = {}
+    for ev in evs:
+        p = pags.setdefault(ev["ref"], {"data": ev["ref"], "linhas": [], "valor": 0.0, "ir": 0.0})
+        p["linhas"].append({"func_id": ev["func_id"], "nome": nomes.get(ev["func_id"]), **ev["valores"]})
+        p["valor"] = round(p["valor"] + ev["valores"]["valor"], 2); p["ir"] = round(p["ir"] + ev["valores"]["ir"], 2)
+    return {"ano": a, "pagamentos": list(pags.values()), "restantes": max(0, 2 - len(pags))}
+
+
+# ---------------- Ordem de serviço com o funcionário que realiza ----------------
+class OsIn(BaseModel):
+    cliente: str = Field(min_length=2, max_length=160)
+    client_id: Optional[str] = Field(None, max_length=40)
+    descricao: str = Field(min_length=2, max_length=1000)
+    valor: float = Field(ge=0, le=10_000_000)
+    func_id: str = Field(max_length=40)  # funcionário que vai realizar
+    previsto: Optional[date] = None
+
+
+class OsAcaoIn(BaseModel):
+    acao: str = Field(pattern=r"^(liberar|devolver|cancelar|trocar)$")  # liberar = conferiu e cobra; devolver = volta para o funcionário
+    obs: str = Field("", max_length=300)
+    func_id: Optional[str] = Field(None, max_length=40)
+    valor: Optional[float] = Field(None, ge=0, le=10_000_000)
+    vencimento: Optional[date] = None
+
+
+class OsOkIn(BaseModel):
+    obs: str = Field("", max_length=500)
+
+
+def _os_out(o: dict) -> dict:
+    return {**{k: v for k, v in o.items() if k not in ("office_id",)}, **{k: _aware(o[k]).astimezone(TZ).strftime("%d/%m/%Y %H:%M") for k in ("criada_em", "realizada_em", "liberada_em") if o.get(k)}}
+
+
+async def _os_func(ctx: dict, fid: str) -> dict:
+    f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "func_id": fid, "ativo": {"$ne": False}, "demissao": {"$in": [None, ""]}}, {"_id": 0, "func_id": 1, "nome": 1, "empresa_id": 1, "portal_user_id": 1})
+    if not f:
+        raise HTTPException(status_code=404, detail={"codigo": "OS-01", "texto": "Funcionário não encontrado na folha."})
+    return f
+
+
+@api.get("/office/os")
+async def os_listar(status: Optional[str] = None, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    q = {"office_id": ctx["office_id"], **({"status": status} if status else {})}
+    rows = await db.servico_os.find(q, {"_id": 0}).sort("numero", -1).to_list(500)
+    funcs = await db.folha_funcionarios.find({"office_id": ctx["office_id"], "ativo": {"$ne": False}, "demissao": {"$in": [None, ""]}}, {"_id": 0, "func_id": 1, "nome": 1}).sort("nome", 1).to_list(1000)
+    return {"os": [_os_out(o) for o in rows], "funcionarios": funcs}
+
+
+@api.post("/office/os")
+async def os_criar(b: OsIn, ctx=Depends(office_ctx)):
+    """Contratação de serviço: indica o funcionário que vai realizar; ele dá o ok no app quando terminar e a empresa confere antes de cobrar."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    f = await _os_func(ctx, b.func_id)
+    if b.client_id and not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    n = await db.pdv_seq.find_one_and_update({"_id": f"os:{ctx['office_id']}"}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    o = {"os_id": f"os_{uuid.uuid4().hex[:10]}", "numero": n["n"], "office_id": ctx["office_id"], **b.model_dump(exclude={"previsto"}), "previsto": b.previsto.isoformat() if b.previsto else None,
+         "func_nome": f.get("nome"), "status": "aberta", "historico": [{"em": now_utc().isoformat(), "o": "Aberta", "por": ctx["user_id"]}], "criada_em": now_utc()}
+    await db.servico_os.insert_one(dict(o))
+    if f.get("portal_user_id"):
+        with suppress(Exception):
+            await _notify(f["portal_user_id"], "Novo serviço para você", f"OS nº {o['numero']}: {b.descricao[:80]} — {b.cliente}", "info", url="/portal-funcionario")
+    return _os_out(o)
+
+
+@api.patch("/office/os/{os_id}")
+async def os_acao(os_id: str, b: OsAcaoIn, ctx=Depends(office_ctx)):
+    """Empresa confere: libera a cobrança (vira conta a receber), devolve ao funcionário, troca o responsável ou cancela."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    o = await db.servico_os.find_one({"office_id": ctx["office_id"], "os_id": os_id}, {"_id": 0})
+    if not o:
+        raise HTTPException(status_code=404, detail="not_found")
+    upd, hist = {}, {"em": now_utc().isoformat(), "por": ctx["user_id"], "obs": b.obs.strip()}
+    if b.acao == "liberar":
+        if o["status"] != "realizada":
+            raise HTTPException(status_code=409, detail={"codigo": "OS-02", "texto": "Só dá para liberar a cobrança depois do ok do funcionário."})
+        if not await db.servico_os.find_one_and_update({"os_id": os_id, "status": "realizada"}, {"$set": {"status": "liberando"}}):
+            raise HTTPException(status_code=409, detail={"codigo": "OS-02", "texto": "Esta OS já está sendo liberada."})  # toque duplo: cobra uma vez só
+        valor = o["valor"] if b.valor is None else b.valor
+        lid = None
+        if valor > 0:
+            lid = await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"OS nº {o['numero']} — {o['descricao']}"[:200], valor=valor, vencimento=b.vencimento or datetime.now(TZ).date(),
+                                              categoria="servicos", client_id=o.get("client_id")), "os", {"os_id": os_id})
+        upd = {"status": "liberada", "valor": valor, "lanc_id": lid, "liberada_em": now_utc()}
+        hist["o"] = "Conferida: cobrança liberada"
+    elif b.acao == "devolver":
+        if o["status"] != "realizada":
+            raise HTTPException(status_code=409, detail={"codigo": "OS-03", "texto": "Só volta para o funcionário uma OS que ele marcou como realizada."})
+        upd, hist["o"] = {"status": "aberta", "realizada_em": None}, "Devolvida ao funcionário"
+    elif b.acao == "trocar":
+        if o["status"] != "aberta" or not b.func_id:
+            raise HTTPException(status_code=409, detail={"codigo": "OS-04", "texto": "Troque o responsável enquanto a OS está aberta."})
+        f = await _os_func(ctx, b.func_id)
+        upd, hist["o"] = {"func_id": f["func_id"], "func_nome": f.get("nome")}, f"Responsável: {f.get('nome')}"
+    else:
+        if o["status"] == "cancelada":
+            raise HTTPException(status_code=409, detail={"codigo": "OS-07", "texto": "Esta OS já está cancelada."})
+        if o["status"] in ("liberada", "liberando"):
+            raise HTTPException(status_code=409, detail={"codigo": "OS-05", "texto": "A cobrança já foi liberada: cancele o lançamento no Financeiro."})
+        upd, hist["o"] = {"status": "cancelada"}, "Cancelada"
+    await db.servico_os.update_one({"os_id": os_id}, {"$set": upd, "$push": {"historico": hist}})
+    if b.acao == "devolver":
+        f = await db.folha_funcionarios.find_one({"office_id": ctx["office_id"], "func_id": o["func_id"]}, {"_id": 0, "portal_user_id": 1}) or {}
+        if f.get("portal_user_id"):
+            with suppress(Exception):
+                await _notify(f["portal_user_id"], "Serviço devolvido", f"OS nº {o['numero']}: {b.obs.strip() or 'a empresa pediu para revisar'}", "alerta", url="/portal-funcionario")
+    return _os_out({**o, **upd})
+
+
+@api.get("/office/os/relatorio")
+async def os_relatorio(mes: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}$"), ctx=Depends(office_ctx)):
+    """Pendentes (aguardando o funcionário ou a conferência) e o ranking de quem mais realizou serviços no mês."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    m = mes or datetime.now(TZ).strftime("%Y-%m")
+    y, mm = map(int, m.split("-"))
+    ini = datetime(y, mm, 1, tzinfo=TZ).astimezone(timezone.utc)
+    fim = datetime(y + (mm == 12), mm % 12 + 1, 1, tzinfo=TZ).astimezone(timezone.utc)
+    pend = await db.servico_os.find({"office_id": ctx["office_id"], "status": {"$in": ["aberta", "realizada"]}}, {"_id": 0}).sort("numero", 1).to_list(1000)
+    feitas = await db.servico_os.find({"office_id": ctx["office_id"], "status": {"$in": ["realizada", "liberada"]}, "realizada_em": {"$gte": ini, "$lt": fim}}, {"_id": 0}).to_list(5000)
+    rk = {}
+    for o in feitas:
+        r = rk.setdefault(o["func_id"], {"func_id": o["func_id"], "nome": o.get("func_nome"), "servicos": 0, "valor": 0.0})
+        r["servicos"] += 1; r["valor"] = round(r["valor"] + float(o.get("valor") or 0), 2)
+    return {"mes": m, "pendentes": [_os_out(o) for o in pend], "aguardando_funcionario": sum(1 for o in pend if o["status"] == "aberta"),
+            "aguardando_conferencia": sum(1 for o in pend if o["status"] == "realizada"), "ranking": sorted(rk.values(), key=lambda r: (-r["servicos"], -r["valor"]))}
+
+
+@api.get("/portal-funcionario/{fid}/os")
+async def portal_os(fid: str, user=Depends(get_user)):
+    """Serviços indicados para o funcionário: abertos (para dar o ok) e os últimos realizados."""
+    e, f = await _portal_func(user, fid)
+    rows = await db.servico_os.find({"office_id": f["office_id"], "func_id": fid, "status": {"$in": ["aberta", "realizada", "liberada"]}},
+                                    {"_id": 0, "office_id": 0, "valor": 0, "lanc_id": 0, "client_id": 0}).sort("numero", -1).to_list(100)
+    return {"os": [{**_os_out(o), "historico": [{k: v for k, v in h.items() if k != "por"} for h in o.get("historico") or []]} for o in rows]}
+
+
+@api.post("/portal-funcionario/{fid}/os/{os_id}/ok")
+async def portal_os_ok(fid: str, os_id: str, b: OsOkIn, user=Depends(get_user)):
+    """O funcionário confirma que realizou o serviço; a empresa é avisada para conferir e liberar a cobrança."""
+    e, f = await _portal_func(user, fid)
+    r = await db.servico_os.find_one_and_update({"office_id": f["office_id"], "func_id": fid, "os_id": os_id, "status": "aberta"},
+                                                {"$set": {"status": "realizada", "realizada_em": now_utc(), "obs_funcionario": b.obs.strip()},
+                                                 "$push": {"historico": {"em": now_utc().isoformat(), "o": "Realizada (ok do funcionário)", "por": user["user_id"], "obs": b.obs.strip()}}},
+                                                return_document=ReturnDocument.AFTER, projection={"_id": 0})
+    if not r:
+        raise HTTPException(status_code=409, detail={"codigo": "OS-06", "texto": "Esta OS não está mais aberta para você."})
+    o = await db.offices.find_one({"office_id": f["office_id"]}, {"_id": 0, "owner_user_id": 1}) or {}
+    if o.get("owner_user_id"):
+        with suppress(Exception):
+            await _notify(o["owner_user_id"], "Serviço realizado: confira", f"OS nº {r['numero']} — {r.get('func_nome')} deu o ok. Confira e libere a cobrança.", "info", url="/os")
+    return {"ok": True}
 
 class AtivIn(BaseModel):
     atividade: str = Field(pattern=r"^(servico|comercio|ambos)$")

@@ -2,6 +2,8 @@ import { FolhaPagAuto } from "@/src/components/folha/FolhaPagAuto";
 import { PortalPedidos } from "@/src/components/folha/PortalPedidos";
 import { PontoEmpresa } from "@/src/components/folha/PontoEmpresa";
 import { PresencaPainel } from "@/src/components/folha/PresencaPainel";
+import { PlrEmpresa } from "@/src/components/folha/PlrEmpresa";
+import { parseNum } from "@/src/utils/numero";
 import { ConviteFuncionarios } from "@/src/components/folha/ConviteFuncionarios";
 import { RpaEmpresa } from "@/src/components/folha/RpaEmpresa";
 import { FuncJornadaPpp, PppEmpresa } from "@/src/components/folha/FuncJornadaPpp";
@@ -27,7 +29,7 @@ const CAMPOS: [string, string][] = [["he50", "HE 50% (h)"], ["he100", "HE 100% (
 const PROX: Record<string, [string, string]> = { aberta: ["conferida", "Marcar como conferida"], conferida: ["fechada", "Fechar a folha"], fechada: ["guias_pagas", "Marcar guias pagas"] };
 // tipo da chave Pix pelo formato digitado
 const tipoPix = (c: string) => { const t = c.trim(); if (!t) return null; if (t.includes("@")) return "EMAIL"; const d = t.replace(/\D/g, ""); if (/^[0-9a-f-]{32,36}$/i.test(t) && t.includes("-")) return "EVP"; if (d.length === 14) return "CNPJ"; if (d.length === 11 && !/^\(?\d{2}\)?\s?9/.test(t)) return "CPF"; if (d.length >= 10) return "PHONE"; return "EVP"; };
-const VAZIO = { nome: "", cpf: "", cargo: "", admissao: "", salario: "", dependentes: "0", vt: false, email: "", ferias_quitadas_ate: "" };
+const VAZIO = { nome: "", cpf: "", cargo: "", admissao: "", salario: "", dependentes: "0", vt: false, email: "", ferias_quitadas_ate: "", va: false, va_modo: "mensal", va_valor: "", va_desconto_pct: "" };
 const DOCS: [string, string][] = [["holerites", "Holerites"], ["resumo", "Resumo da folha"], ["guias", "Guias e valores"], ["receita", "Receita Federal (DCTFWeb e DARF)"], ["contabil", "Lançamentos contábeis (Diário)"], ["contabil_csv", "Arquivo contábil (CSV)"]];
 const dmy = (v: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v.split("-").reverse().join("/") : v || "");
 const ymd = (v: string) => (/^\d{2}\/\d{2}\/\d{4}$/.test(v) ? v.split("/").reverse().join("-") : v || null);
@@ -83,9 +85,10 @@ export default function FolhaEmpresa() {
   const enviar = () => run(() => api(`/folha/empresas/${eid}/competencias/${comp}/enviar`, { method: "POST", body: JSON.stringify({ email: envEmail?.trim() || null, funcionarios: envFunc }) }), "Enviado ao cliente por e-mail.");
   const usarAnterior = () => { const n: Record<string, any> = { ...lanc }; Object.entries(d?.sugestao || {}).forEach(([fid, v]: any) => { n[fid] = { ...v, ...(lanc[fid] || {}) }; }); setLanc(n); setMsg({ ok: true, t: "Valores do mês anterior preenchidos. Confira e salve." }); };
   const salvarFunc = () => run(async () => {
-    const b = { ...novo, email: novo.email?.trim() || null, ferias_quitadas_ate: ymd(novo.ferias_quitadas_ate || ""), salario: Number(String(novo.salario).replace(/\./g, "").replace(",", ".")), dependentes: Number(novo.dependentes) || 0, cpf: novo.cpf || null, cargo: novo.cargo || null,
+    const b = { ...novo, email: novo.email?.trim() || null, ferias_quitadas_ate: ymd(novo.ferias_quitadas_ate || ""), salario: parseNum(novo.salario), dependentes: Number(novo.dependentes) || 0, cpf: novo.cpf || null, cargo: novo.cargo || null,
       admissao: /^\d{2}\/\d{2}\/\d{4}$/.test(novo.admissao) ? novo.admissao.split("/").reverse().join("-") : novo.admissao,
-      pix_chave: novo.pix_chave?.trim() || null, pix_tipo: tipoPix(novo.pix_chave || ""), telefone: String(novo.telefone || "").replace(/\D/g, "") || null };
+      pix_chave: novo.pix_chave?.trim() || null, pix_tipo: tipoPix(novo.pix_chave || ""), telefone: String(novo.telefone || "").replace(/\D/g, "") || null,
+      va: !!novo.va, va_modo: novo.va_modo || "mensal", va_valor: parseNum(novo.va_valor), va_desconto_pct: Math.min(20, parseNum(novo.va_desconto_pct)) };
     await api(`/folha/empresas/${eid}/funcionarios${novo.func_id ? `/${novo.func_id}` : ""}`, { method: novo.func_id ? "PUT" : "POST", body: JSON.stringify(b) });
     setNovo(null);
   }, "Funcionário salvo.");
@@ -116,6 +119,7 @@ export default function FolhaEmpresa() {
           <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
           <PortalPedidos eid={String(eid)} />
           <PresencaPainel eid={String(eid)} />
+          <PlrEmpresa eid={String(eid)} />
           <ConviteFuncionarios eid={String(eid)} />
           <PontoEmpresa eid={String(eid)} comp={comp} abrir={abrir} onLancado={load} />
           <RpaEmpresa eid={String(eid)} comp={comp} abrir={abrir} />
@@ -192,6 +196,25 @@ export default function FolhaEmpresa() {
               <Pressable testID="folha-func-vt" onPress={() => setNovo({ ...novo, vt: !novo.vt })} style={[s.chip, novo.vt && s.chipOn, { alignSelf: "flex-start", marginTop: spacing.sm }]} accessibilityRole="checkbox" accessibilityState={{ checked: !!novo.vt }}>
                 <Text style={[s.chipT, novo.vt && { color: colors.onBrandPrimary }]}>Vale-transporte (desconto de 6%)</Text>
               </Pressable>
+              <Pressable testID="folha-func-va" onPress={() => setNovo({ ...novo, va: !novo.va })} style={[s.chip, novo.va && s.chipOn, { alignSelf: "flex-start", marginTop: spacing.sm }]} accessibilityRole="checkbox" accessibilityState={{ checked: !!novo.va }}>
+                <Text style={[s.chipT, novo.va && { color: colors.onBrandPrimary }]}>Vale-alimentação</Text>
+              </Pressable>
+              {novo.va ? (
+                <View style={{ gap: spacing.xs }} testID="folha-func-va-campos">
+                  <View style={{ flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" }}>
+                    {([["mensal", "Valor por mês"], ["diario", "Valor por dia trabalhado"]] as const).map(([k, t]) => (
+                      <Pressable key={k} testID={`folha-func-va-${k}`} onPress={() => setNovo({ ...novo, va_modo: k })} style={[s.chip, (novo.va_modo || "mensal") === k && s.chipOn]}>
+                        <Text style={[s.chipT, (novo.va_modo || "mensal") === k && { color: colors.onBrandPrimary }]}>{t}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <Text style={s.lbl}>{novo.va_modo === "diario" ? "Valor por dia (R$) — usa os dias úteis menos as faltas" : "Valor no mês (R$)"}</Text>
+                  <TextInput testID="folha-func-va_valor" value={String(novo.va_valor ?? "")} onChangeText={(v) => setNovo({ ...novo, va_valor: v })} style={s.input} keyboardType="decimal-pad" />
+                  <Text style={s.lbl}>Desconto do funcionário na folha (%, no máximo 20%)</Text>
+                  <TextInput testID="folha-func-va_desconto_pct" value={String(novo.va_desconto_pct ?? "")} onChangeText={(v) => setNovo({ ...novo, va_desconto_pct: v.replace(/[^\d,.]/g, "") })} style={s.input} keyboardType="decimal-pad" />
+                  {Number(String(novo.va_desconto_pct || "0").replace(",", ".")) > 20 ? <Text style={[s.lbl, { color: colors.error }]}>O desconto do vale-alimentação (PAT) é limitado a 20%: será salvo 20%.</Text> : null}
+                </View>
+              ) : null}
               <View style={{ gap: spacing.xs, alignItems: "center" }}>
                 <BotaoAcao testID="folha-func-salvar" disabled={busy} onPress={salvarFunc} icon="content-save-outline" title="Salvar funcionário" />
                 <Pressable testID="folha-func-cancelar" onPress={() => setNovo(null)} style={s.ghost}><Text style={s.ghostT}>Cancelar</Text></Pressable>
