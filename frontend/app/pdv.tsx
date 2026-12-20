@@ -7,6 +7,7 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
 import { CaixaPainel } from "@/src/components/pdv/CaixaPainel";
+import { VendaAcoes } from "@/src/components/pdv/VendaAcoes";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
@@ -108,8 +109,9 @@ export default function Pdv() {
             {fim.troco ? <Text style={[s.h, { color: colors.success }]} testID="pdv-troco-final">Troco: {money(fim.troco)}</Text> : null}
             {(fim.alertas || []).map((a: string) => <Text key={a} style={s.warn}>{a}</Text>)}
             <Pressable testID="pdv-compartilhar" onPress={() => Share.share({ message: fim.comprovante }).catch(() => {})} style={s.btn}>
-              <MaterialCommunityIcons name="whatsapp" size={20} color={colors.brandPrimary} /><Text style={s.btnT}>Enviar comprovante</Text>
+              <MaterialCommunityIcons name="share-variant" size={20} color={colors.brandPrimary} /><Text style={s.btnT}>Compartilhar comprovante</Text>
             </Pressable>
+            {fim.offline ? null : <VendaAcoes venda={fim} comprovante={fim.comprovante} onMudou={carregar} />}
           </View>
         ) : null}
         {caixa ? (<>

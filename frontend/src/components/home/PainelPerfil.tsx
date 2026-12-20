@@ -70,7 +70,13 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
   if (st.site) return (
     <View style={s.cta} testID="painel-so-site">
       <MaterialCommunityIcons name="monitor" size={28} color={colors.brandPrimary} />
-      <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>{st.nome}</Text><Text style={s.sub}>As ferramentas {kind === "contabil" ? "contábeis" : kind === "escritorio" ? "do escritório" : "da empresa"} abrem no site do Aposentei!, pelo navegador do computador ou do celular, com a mesma conta.</Text></View>
+      <View style={{ flex: 1, gap: 4 }}><Text style={s.ctaT}>{st.nome}</Text><Text style={s.sub}>As ferramentas {kind === "contabil" ? "contábeis" : kind === "escritorio" ? "do escritório" : "da empresa"} abrem no site do Aposentei!, pelo navegador do computador ou do celular, com a mesma conta.{kind === "empresa" ? " No app: PDV, caixa e ordens de serviço." : ""}</Text>
+        {kind === "empresa" ? (
+          <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+            <Pressable testID="painel-app-pdv" onPress={() => router.push("/pdv" as any)} style={s.appBtn} accessibilityRole="button"><Text style={s.appBtnT}>PDV · Caixa</Text></Pressable>
+            <Pressable testID="painel-app-os" onPress={() => router.push("/os" as any)} style={s.appBtn} accessibilityRole="button"><Text style={s.appBtnT}>Ordens de serviço</Text></Pressable>
+          </View>
+        ) : null}</View>
     </View>
   );
   return (
@@ -103,6 +109,8 @@ export function PainelPerfil({ kind, rk = 0 }: { kind: Kind; rk?: number }) {
 }
 
 const s = StyleSheet.create({
+  appBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: colors.brandPrimary, justifyContent: "center" },
+  appBtnT: { fontSize: 14, fontWeight: "800", color: colors.onBrandPrimary },
   topo: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.brandTertiary },
   nome: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   saldo: { alignItems: "center", minWidth: 72, minHeight: 56, justifyContent: "center" },

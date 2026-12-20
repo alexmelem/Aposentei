@@ -1,0 +1,49 @@
+{
+  "summary": "Iter420: PDV Desfazer Venda + NFC-e no caixa + WhatsApp + impressão térmica (expo-print). sim_pdv.py passes. New pytest tests/test_iter420_pdv_cancel_nfce.py: 11/12 pass. 1 REAL BUG: cancelling a sale that charged an OS does NOT return the OS to 'realizada' because _pdv_gravar never saves os_id in the pdv_vendas doc. Everything else passes: stock goes back with a gestao_mov entry (nf.tipo 'Cancelamento venda PDV'), the lancamentos are soft-removed, caixa esperado/vendas/canceladas are adjusted (caixa_ajustado false once the caixa is closed), PD-13, 422 for a reason shorter than 3, PD-14, PD-15 (other seller), owner can cancel any seller's sale, apoio 403, cross-office 404. List totals leave out cancelled sales and include the canceladas count, and the nfce token is not exposed. NFC-e: NF-06, PD-18 (names the product), PD-17, PD-16, cancelled sale 404, and with an NCM it stops at NG-03 (ACBr was never called). WhatsApp: FC-01, 422 for a short phone, PD-20 (ZAP is configured). Public DANFE returns 404 for an unknown token. Stock POST/PATCH accept ncm. Frontend (390x844) all works: /pdv after a sale shows VendaAcoes (all chips are 44px tall), the paper toggle switches 80 then 58, Imprimir calls window.print with no crash, the NFC-e error and the WhatsApp error messages appear, and cancel shows 'Venda desfeita: estoque, caixa e Financeiro ajustados.'. /pdv-vendas shows 'Venda cancelada: motivo' and the resumo shows 'x cancelada(s)'. /os has os-imprimir-{id}. gest-est-edit-ncm saves to the database. Deprecated packages detected: none (no expo-av, expo-barcode-scanner or expo-background-fetch).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/pdv/vendas/{vid}/cancelar", "issue": "OS charged at the PDV stays 'faturada' after the sale is cancelled. pdv_cancelar checks v.get('os_id'), but _pdv_gravar (server.py ~26045) never puts os_id in the venda doc, so the OS is never reverted and can't be charged again. Fix: add 'os_id': b.os_id to v in _pdv_gravar AND in pdv_cancelar revert by {'venda_id': vid, 'status': 'faturada'} (servico_os already stores venda_id), so sales saved before the fix also work.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/pdv/vendas/{vid}/nfce", "issue": "The nfce dict is saved whenever ACBr returns an id, even if the status is rejeitado/denegado/erro. After that, PD-16 blocks a new emission and PD-14 blocks cancelling the sale. Only save it (or set nfce.cancelada/rejeitada) when the note was not rejected."},
+      {"endpoint": "POST /api/office/pdv/vendas/{vid}/cancelar (PD-14)", "issue": "Nothing in server.py ever sets pdv_vendas.nfce.cancelada. After the user cancels the NFC-e in Notas fiscais, the sale still can't be undone (PD-14 forever). The NFC-e cancel flow (acbr/nf cancel) needs to update pdv_vendas.nfce.cancelada=true by nfce.id."},
+      {"endpoint": "POST /api/office/pdv/vendas/{vid}/nfce", "issue": "There is no lock against two emissions at once. The UI disables the button while busy, but two devices or a retry could emit 2 NFC-e. Use a find_one_and_update guard such as nfce.emitindo."},
+      {"endpoint": "GET /api/pdv/nfce/{token}", "issue": "There is no index on pdv_vendas.nfce.token, so every lookup on this public route scans the whole collection. Add a sparse index."},
+      {"endpoint": "POST /api/office/pdv/vendas/{vid}/cancelar", "issue": "When the sale's caixa is already closed, the cash refund is not recorded in the caixa that is open now (no sangria), so today's drawer count will come up short. Consider recording a sangria automatically in the open caixa, or warning the user."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "pdv.tsx pdv-venda-ok + VendaAcoes", "issue": "After 'Desfazer venda' on /pdv, the card still says 'Venda nº X registrada' and still shows Imprimir, Emitir NFC-e, WhatsApp and Desfazer, because the local `fim` state is not updated with cancelada. Tapping again gives a PD-13 or not_found error. In onMudou, set fim.cancelada=true or clear fim.", "testID": "venda-cancelar", "priority": "MEDIUM"},
+      {"component": "VendaAcoes venda-largura", "issue": "The chip shows 'Papel 58/80 mm' until it is tapped, even when a width is already saved. Call lerLargura() on mount to show the saved width.", "testID": "venda-largura", "priority": "LOW"},
+      {"component": "pdv-vendas.tsx", "issue": "Cancelled sales still show 'Compartilhar comprovante', and their total is not crossed out or dimmed. The Share Pressable has no testID.", "testID": "vd-{venda_id}", "priority": "LOW"},
+      {"component": "GestaoCard new product form", "issue": "The NCM field only exists in the edit form (gest-est-edit-ncm). The create form (gest-est-*) has none, so the user must save the product and then edit it to add the NCM for NFC-e.", "testID": "gest-est-nome", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Thermal printing 'só no app instalado'", "issue": "This flow can't work on either surface. 1) Installed app / Expo Go sends X-Superficie: app, and office_ctx returns 403 acesso_recusado for kind 'empresa' (checked with curl: /api/office/pdv/caixa gives 403 with app and 200 with site). So /pdv and /os can't be opened in the app, and expo-print with Bluetooth is never reached. 2) On web, expo-print's printAsync just calls window.print() (node_modules/expo-print/build/ExponentPrint.web.js). It ignores the 58/80 mm cupom HTML and prints the whole screen. For web, use an iframe or new window with the HTML and call print() there. For the app, decide whether the empresa PDV is allowed on X-Superficie=app.", "affected_testIDs": ["venda-imprimir", "os-imprimir-{id}"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter420_pdv_cancel_nfce.py", "/app/backend/tests/sim_pdv.py", "/app/backend/tests/ui_setup_iter420.py", "/app/test_reports/pytest/pytest_iter420.xml"],
+  "action_items": [
+    "HIGH: Save os_id in the pdv_vendas doc (_pdv_gravar). In pdv_cancelar, revert the OS by venda_id=vid and status 'faturada' (this also covers older sales).",
+    "HIGH: Reconcile the 'Impressora térmica só no app' feature with Regra 07: the app surface blocks every empresa office route (403). On web, print the cupom HTML in an iframe instead of window.print() on the whole page.",
+    "Don't save nfce.id when ACBr rejects the note. Set pdv_vendas.nfce.cancelada when the NFC-e is cancelled in Notas fiscais, otherwise PD-14 can never be cleared.",
+    "/pdv: after cancelling, update `fim` so the action chips are hidden and 'Venda cancelada' is shown.",
+    "Minor: show the saved paper width on mount, add an NCM field to the new product form, add an index on nfce.token, add a lock against concurrent NFC-e emission."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 37k lines (far beyond the 700-line guideline). The PDV block should move to its own module.",
+    "pdv_cancelar sets cancelada_em first and then runs the stock, lancamento, caixa and OS steps without a transaction. A failure midway leaves the cancel half applied, and a retry returns PD-13.",
+    "pdv_cancelar role check lists 'admin' and 'owner', which are not in OFFICE_ROLES. This does no harm.",
+    "nfe_guiada skips _est_saida_nfe when form._pdv is set, so a PDV sale does not take the stock out twice. Confirmed by code review and by the NG-03 path test, where the saldo did not change."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter420_pdv_cancel_nfce.py (new)", "/app/backend/tests/ui_setup_iter420.py (new)"],
+  "success_rate": {"backend": "92% (11/12 + sim_pdv ok)", "frontend": "95% (all requested flows work; post-cancel state on /pdv stale)"},
+  "seed_data_creation": "Only TEST_ data was created: users user_TEST_i415*, offices 'TEST_i420 *', os_TEST_*, and a TEST nfse_emitentes row. All of it was cleaned up by id/office (verified 0 leftovers).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend: cd /app/backend && python tests/sim_pdv.py && pytest -n 0 tests/test_iter420_pdv_cancel_nfce.py. test_cancel_full_flow fails until os_id is saved in the venda. UI seed: python tests/ui_setup_iter420.py setup (token in /tmp/iter420.json; on web set localStorage inss_facil_token = JSON.stringify(token)), then ... clean when done. Stub window.print with add_init_script to count prints. The OS seed needs datetime criada_em, otherwise GET /office/os returns 500 (_os_out calls .tzinfo).",
+  "rca_of_issue": "OS not reverted: in _pdv_gravar the venda dict v (server.py ~26045) lists venda_id, numero, caixa_id, user_id, client_id, itens… but has no os_id. pdv_cancelar line ~26085 `if v.get('os_id')` is therefore always False. Repro: make a sale with os_id, cancel it, and the servico_os status is still 'faturada'."
+}

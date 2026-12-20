@@ -6,8 +6,10 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
+import { VendaAcoes } from "@/src/components/pdv/VendaAcoes";
 
 const NOME: Record<string, string> = { dinheiro: "Dinheiro", pix: "Pix", credito: "Crédito", debito: "Débito", crediario: "Crediário" };
+const cupom = (v: any) => `Venda nº ${v.numero} · ${v.em}\n${v.itens.map((i: any) => `${i.qtd} x ${i.nome} — ${money(i.subtotal)}`).join("\n")}${v.desconto ? `\nDesconto: -${money(v.desconto)}` : ""}\nTotal: ${money(v.total)}\n${v.pagamentos.map((p: any) => `${NOME[p.forma]}: ${money(p.valor)}`).join("\n")}${v.troco ? `\nTroco: ${money(v.troco)}` : ""}`;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** Vendas do dia no PDV: total, quanto entrou em cada forma de pagamento e cada venda. */
@@ -15,7 +17,8 @@ export default function PdvVendas() {
   const [dia, setDia] = useState(new Date());
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
-  useFocusEffect(useCallback(() => { setD(null); api<any>(`/office/pdv/vendas?dia=${iso(dia)}`).then(setD).catch((e) => setErr(msgErro(e))); }, [dia]));
+  const recarregar = useCallback(() => { api<any>(`/office/pdv/vendas?dia=${iso(dia)}`).then(setD).catch((e) => setErr(msgErro(e))); }, [dia]);
+  useFocusEffect(useCallback(() => { setD(null); recarregar(); }, [recarregar]));
   const mudar = (n: number) => setDia(new Date(dia.getFullYear(), dia.getMonth(), dia.getDate() + n));
   return (
     <View style={s.root}>
@@ -29,7 +32,7 @@ export default function PdvVendas() {
         {err ? <Text style={s.err}>{err}</Text> : !d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <View style={s.card} testID="vd-resumo">
             <Text style={s.big}>{money(d.total)}</Text>
-            <Text style={s.p}>{d.quantidade} venda(s)</Text>
+            <Text style={s.p}>{d.quantidade} venda(s){d.canceladas ? ` · ${d.canceladas} cancelada(s)` : ""}</Text>
             {Object.entries(d.por_forma).filter(([, v]: any) => v).map(([k, v]: any) => <Text key={k} style={s.t}>{NOME[k]}: {money(v)}</Text>)}
           </View>
           {!d.vendas.length ? <Text style={s.p}>Nenhuma venda neste dia.</Text> : d.vendas.map((v: any) => (
@@ -37,9 +40,10 @@ export default function PdvVendas() {
               <Text style={s.t}>Nº {v.numero} · {v.em} · {money(v.total)}</Text>
               <Text style={s.p}>{v.itens.map((i: any) => `${i.qtd} ${i.nome}`).join(", ")}</Text>
               <Text style={s.p}>{v.pagamentos.map((p: any) => `${NOME[p.forma]} ${money(p.valor)}`).join(" + ")}{v.troco ? ` · troco ${money(v.troco)}` : ""}</Text>
-              <Pressable onPress={() => Share.share({ message: `Venda nº ${v.numero} · ${money(v.total)}\n${v.itens.map((i: any) => `${i.qtd} x ${i.nome} — ${money(i.subtotal)}`).join("\n")}` }).catch(() => {})} style={[s.btn, { alignSelf: "flex-start" }]}>
-                <Text style={s.btnT}>Reenviar comprovante</Text>
-              </Pressable>
+              {v.cancelada ? null : <Pressable testID={`vd-compartilhar-${v.venda_id}`} onPress={() => Share.share({ message: cupom(v) }).catch(() => {})} style={[s.btn, { alignSelf: "flex-start" }]}>
+                <Text style={s.btnT}>Compartilhar comprovante</Text>
+              </Pressable>}
+              <VendaAcoes venda={v} comprovante={cupom(v)} onMudou={recarregar} />
             </View>
           ))}
         </>)}

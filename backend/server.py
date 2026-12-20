@@ -11076,7 +11076,9 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
         plataforma_admin = "admin" in (user.get("role"), user.get("real_role"))
         if off.get("suspenso") and not plataforma_admin:  # suspenso pela equipe da plataforma
             raise HTTPException(status_code=403, detail={"codigo": "ES-09", "texto": "Este espaço está suspenso. Fale com o suporte do Aposentei!."})
-        if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin:  # passo 6
+        cam = req.url.path
+        libera_app = off["kind"] == "empresa" and (cam.startswith(("/api/office/pdv", "/api/office/os")) or (req.method == "GET" and cam == "/api/office/gestao/estoque"))  # PDV, caixa e OS também no app instalado
+        if (req.headers.get("x-superficie") or "").lower() == "app" and off["kind"] in OFFICE_KINDS and not plataforma_admin and not libera_app:  # passo 6
             raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
         ctx = {"office_id": off["office_id"], "role": m["role"], "user_id": user["user_id"], "office": off, "isento": plataforma_admin,
                "cobra_office_id": await _office_cobranca(off["office_id"], [v[0]["office_id"] for v in vins])}
@@ -25155,6 +25157,7 @@ async def acbr_executar(b: AcbrExecIn, ctx=Depends(office_ctx)):
                                                                                                       **({"client_id": b.client_id} if emissao and b.client_id else {})}}, upsert=True)
     if b.op in ("post:/nfe/{id}/cancelamento", "post:/nfce/{id}/cancelamento") and b.params.get("id"):
         await _est_estorno_nfe(ctx, str(b.params["id"]))
+        await db.pdv_vendas.update_one({"office_id": ctx["office_id"], "nfce.id": str(b.params["id"])}, {"$set": {"nfce.cancelada": True}})  # libera desfazer a venda
     for x in novos:  # consulta mostrou a nota rejeitada ou denegada: o estoque baixado volta; autorizada sem baixa ainda: baixa agora
         st_ = str(x.get("status") or "").lower()
         if any(t_ in st_ for t_ in ("rejeit", "deneg")):
@@ -25210,7 +25213,7 @@ async def nfe_guiada(b: NfeGuiadaIn, ctx=Depends(office_ctx)):
     if rid:
         await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(rid)}, {"$set": {"form": b.form, "modelo": b.modelo, "numero": corpo["infNFe"]["ide"]["nNF"]}})
         st = str((out.get("resposta") or {}).get("status") or "").lower()
-        if not any(x in st for x in ("rejeit", "deneg", "erro")):  # nota aceita ou em processamento: o produto saiu do estoque
+        if not b.form.get("_pdv") and not any(x in st for x in ("rejeit", "deneg", "erro")):  # nota aceita ou em processamento: o produto saiu do estoque (venda do PDV já baixou)
             baixados = await _est_saida_nfe(ctx, str(rid), b.modelo, corpo["infNFe"]["ide"]["nNF"], b.form.get("itens") or [])
     return {**out, "total": total, "estoque_baixados": baixados}
 
@@ -25621,6 +25624,7 @@ class ItemIn(BaseModel):
     codigo_barras: str = Field("", max_length=60)  # EAN-13, EAN-8, UPC ou QR: o PDV acha o produto pelo leitor
     sku: str = Field("", max_length=40)
     categoria: str = Field("", max_length=60)
+    ncm: str = Field("", max_length=10)  # obrigatório para NFC-e
 
 
 class ItemEditIn(BaseModel):
@@ -25632,6 +25636,7 @@ class ItemEditIn(BaseModel):
     codigo_barras: Optional[str] = Field(None, max_length=60)
     sku: Optional[str] = Field(None, max_length=40)
     categoria: Optional[str] = Field(None, max_length=60)
+    ncm: Optional[str] = Field(None, max_length=10)
 
 
 class MovIn(BaseModel):
@@ -26042,7 +26047,7 @@ async def _pdv_gravar(ctx: dict, b: VendaIn, c: dict, itens: list, bruto: float,
     await db.pdv_caixas.update_one({"caixa_id": c["caixa_id"]}, {"$inc": {**inc, "vendas": 1}})
     v = {"venda_id": venda_id, "numero": n["n"], "office_id": ctx["office_id"], "client_uuid": b.client_uuid, "caixa_id": c["caixa_id"], "user_id": ctx["user_id"],
          "client_id": b.client_id, "itens": itens, "bruto": bruto, "desconto": round(b.desconto, 2), "total": total, "pagamentos": [p.model_dump() for p in b.pagamentos], "liquido": pags,
-         "troco": troco, "lancamentos": lancs, "em": now_utc()}
+         "troco": troco, "lancamentos": lancs, "os_id": b.os_id, "em": now_utc()}
     await db.pdv_vendas.insert_one(dict(v))
     if b.os_id:  # conferida e paga no caixa
         await db.servico_os.update_one({"office_id": ctx["office_id"], "os_id": b.os_id, "status": "faturando"},
@@ -26051,6 +26056,135 @@ async def _pdv_gravar(ctx: dict, b: VendaIn, c: dict, itens: list, bruto: float,
     v.pop("office_id")
     return {**v, "em": v["em"].isoformat(), "alertas": alertas, "comprovante": _pdv_comprovante(v, ctx["office"].get("name") or "")}
 
+
+
+class VendaCancIn(BaseModel):
+    motivo: str = Field(min_length=3, max_length=200)
+
+
+@api.post("/office/pdv/vendas/{vid}/cancelar")
+async def pdv_cancelar(vid: str, b: VendaCancIn, ctx=Depends(office_ctx)):
+    """Desfaz a venda: devolve o estoque (com histórico), tira do caixa, cancela os lançamentos no Financeiro e volta a OS para cobrar.
+    Com NFC-e emitida, cancele a nota antes (prazo de 30 min na SEFAZ)."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    v = await db.pdv_vendas.find_one({"office_id": ctx["office_id"], "venda_id": vid}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="not_found")
+    if v.get("cancelada_em"):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-13", "texto": "Esta venda já foi cancelada."})
+    nf_ = v.get("nfce") or {}
+    if nf_.get("id") and not nf_.get("cancelada") and not any(x in str(nf_.get("status") or "").lower() for x in ("rejeit", "deneg", "cancel")):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-14", "texto": "Esta venda tem NFC-e. Cancele a nota primeiro (até 30 minutos depois da emissão) em Notas fiscais."})
+    if ctx.get("role") not in ("proprietario", "admin", "owner") and v["user_id"] != ctx["user_id"]:
+        raise HTTPException(status_code=403, detail={"codigo": "PD-15", "texto": "Só quem vendeu ou o dono pode cancelar a venda."})
+    if not await db.pdv_vendas.find_one_and_update({"venda_id": vid, "cancelada_em": None}, {"$set": {"cancelada_em": now_utc(), "cancelada_por": ctx["user_id"], "motivo_cancel": b.motivo.strip()}}):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-13", "texto": "Esta venda já foi cancelada."})
+    for i in [x for x in v["itens"] if x.get("item_id")]:
+        await _est_mov_nf(ctx, i["item_id"], "entrada", i["qtd"], {"tipo": "Cancelamento venda PDV", "numero": str(v["numero"]), "venda_id": vid})
+    await db.gestao_lanc.update_many({"office_id": ctx["office_id"], "lanc_id": {"$in": v.get("lancamentos") or []}, "removido_em": None}, {"$set": {"removido_em": now_utc(), "motivo_remocao": f"Venda PDV nº {v['numero']} cancelada"}})
+    caixa = await db.pdv_caixas.find_one({"caixa_id": v["caixa_id"]}, {"_id": 0, "status": 1})
+    if caixa and caixa["status"] == "aberto":  # caixa ainda aberto: o esperado diminui; fechado: fica registrado no histórico da venda
+        await db.pdv_caixas.update_one({"caixa_id": v["caixa_id"]}, {"$inc": {**{f"esperado.{f}": -val for f, val in (v.get("liquido") or {}).items()}, "vendas": -1, "canceladas": 1}})
+    if True:  # OS cobrada nesta venda volta para cobrar (acha pela venda, vale também para vendas antigas)
+        await db.servico_os.update_one({"office_id": ctx["office_id"], "venda_id": vid, "status": "faturada"},
+                                       {"$set": {"status": "realizada", "venda_id": None}, "$push": {"historico": {"em": now_utc().isoformat(), "o": f"Venda nº {v['numero']} cancelada", "por": ctx["user_id"]}}})
+    return {"ok": True, "caixa_ajustado": bool(caixa and caixa["status"] == "aberto")}
+
+
+_PDV_TPAG = {"dinheiro": "01", "credito": "03", "debito": "04", "crediario": "05", "pix": "17"}
+
+
+class VendaNfceIn(BaseModel):
+    cpf: str = Field("", max_length=18)  # CPF/CNPJ na nota (opcional)
+    cnpj: Optional[str] = Field(None, max_length=18)  # emitente; vazio = o primeiro cadastrado
+
+
+@api.post("/office/pdv/vendas/{vid}/nfce")
+async def pdv_nfce(vid: str, b: VendaNfceIn, ctx=Depends(office_ctx)):
+    """NFC-e da venda do PDV pelo formulário guiado (Simples/MEI). Os produtos já saíram do estoque na venda; serviço de OS não entra na NFC-e (é ISS)."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    v = await db.pdv_vendas.find_one({"office_id": ctx["office_id"], "venda_id": vid}, {"_id": 0})
+    if not v or v.get("cancelada_em"):
+        raise HTTPException(status_code=404, detail="not_found")
+    nf0 = v.get("nfce") or {}
+    if nf0.get("id") and not any(x in str(nf0.get("status") or "").lower() for x in ("rejeit", "deneg")):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-16", "texto": "Esta venda já tem NFC-e."})
+    try:  # trava: dois toques não emitem duas notas
+        await db.gestao_nf_trava.insert_one({"_id": f"nfce:{vid}", "em": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-16", "texto": "A NFC-e desta venda já está sendo emitida."})
+    try:
+        return await _pdv_nfce_emitir(ctx, v, b, vid)
+    finally:
+        await db.gestao_nf_trava.delete_one({"_id": f"nfce:{vid}"})
+
+
+async def _pdv_nfce_emitir(ctx: dict, v: dict, b: VendaNfceIn, vid: str) -> dict:
+    em = await db.nfse_emitentes.find_one({"office_id": ctx["office_id"], "removido_em": None, **({"cnpj": _so_digitos(b.cnpj)} if b.cnpj else {})}, {"_id": 0, "cnpj": 1})
+    if not em:
+        raise HTTPException(status_code=404, detail={"codigo": "NF-06", "texto": "Cadastre a empresa emitente em Notas fiscais para emitir NFC-e."})
+    prods = [i for i in v["itens"] if i.get("item_id")]
+    if not prods:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-17", "texto": "A venda só tem serviço: serviço sai em NFS-e, não em NFC-e."})
+    cad = {i["item_id"]: i async for i in db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": [p["item_id"] for p in prods]}}, {"_id": 0})}
+    sem_ncm = [p["nome"] for p in prods if len(_so_digitos((cad.get(p["item_id"]) or {}).get("ncm") or "")) != 8]
+    if sem_ncm:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-18", "texto": f"Falta o NCM (8 dígitos) no cadastro de: {', '.join(sem_ncm[:5])}. Edite o produto no Estoque."})
+    bruto_p = sum(p["subtotal"] for p in prods) or 1
+    fator = max(0.0, 1 - float(v.get("desconto") or 0) / v["bruto"]) if v.get("bruto") else 1  # desconto da venda rateado nos produtos
+    itens = [{"codigo": p["item_id"], "descricao": p["nome"], "ncm": cad[p["item_id"]]["ncm"], "cfop": "5102", "unidade": (p.get("unidade") or "UN").upper()[:6],
+              "quantidade": p["qtd"], "valor_unitario": round(p["preco"] * fator, 2)} for p in prods]
+    forma = max((v.get("liquido") or {"dinheiro": 1}).items(), key=lambda x: x[1])[0]
+    dest = {"documento": _so_digitos(b.cpf)} if len(_so_digitos(b.cpf)) in (11, 14) else {}
+    form = {"natureza": "Venda", "consumidor_final": True, "destinatario": dest, "itens": itens, "pagamento": {"forma": _PDV_TPAG.get(forma, "01")}, "_pdv": vid}
+    out = await nfe_guiada(NfeGuiadaIn(modelo=65, cnpj=em["cnpj"], form=form, confirmar=True, client_id=v.get("client_id")), ctx)
+    if out.get("conferencia"):
+        raise HTTPException(status_code=422, detail={"codigo": "PD-19", "texto": "Confira antes de emitir: " + "; ".join(out.get("avisos") or [])[:300]})
+    r = out.get("resposta") if isinstance(out.get("resposta"), dict) else {}
+    if any(x in str(r.get("status") or "").lower() for x in ("rejeit", "deneg")) or not r.get("id"):
+        raise HTTPException(status_code=422, detail={"codigo": "PD-22", "texto": f"A SEFAZ não autorizou a NFC-e: {str(r.get('motivo_status') or r.get('status') or 'tente de novo')[:200]}"})
+    nf = {"id": str(r.get("id") or ""), "status": r.get("status"), "numero": out.get("numero") or (r.get("numero")), "total": out.get("total"), "token": uuid.uuid4().hex, "em": now_utc().isoformat()}
+    await db.pdv_vendas.update_one({"venda_id": vid}, {"$set": {"nfce": nf}})
+    return {"ok": True, "nfce": {k: v_ for k, v_ in nf.items() if k != "token"}, "link": f"{PUBLIC_BASE['url'] or ''}/api/pdv/nfce/{nf['token']}"}
+
+
+@api.get("/pdv/nfce/{token}")
+async def pdv_nfce_pdf(token: str):
+    """DANFE da NFC-e para o cliente abrir pelo link do WhatsApp."""
+    v = await db.pdv_vendas.find_one({"nfce.token": token}, {"_id": 0, "office_id": 1, "user_id": 1, "nfce": 1})
+    if not v or not v["nfce"].get("id"):
+        raise HTTPException(status_code=404, detail="not_found")
+    o = await db.offices.find_one({"office_id": v["office_id"]}, {"_id": 0}) or {}
+    data = await _nf_uso({"office_id": v["office_id"], "user_id": v["user_id"], "office": o, "role": "proprietario"}, "GET", f"/nfce/{v['nfce']['id']}/pdf", bruto=True, motivo="arquivo")
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f"inline; filename=nfce-{v['nfce'].get('numero') or ''}.pdf"})
+
+
+class VendaZapIn(BaseModel):
+    telefone: str = Field(min_length=10, max_length=20)
+
+
+@api.post("/office/pdv/vendas/{vid}/whatsapp")
+async def pdv_whatsapp(vid: str, b: VendaZapIn, ctx=Depends(office_ctx)):
+    """Manda ao cliente, pelo WhatsApp da empresa, o comprovante da venda e o link da NFC-e (se emitida)."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    v = await db.pdv_vendas.find_one({"office_id": ctx["office_id"], "venda_id": vid}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="not_found")
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1}) or {}
+    if not _wa_creds(o):
+        raise HTTPException(status_code=409, detail={"codigo": "FC-01", "texto": "Conecte o WhatsApp da empresa (menu WhatsApp) para enviar ao cliente."})
+    fone = _wa_fone(b.telefone)
+    if len(fone) < 12:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-20", "texto": "Confira o WhatsApp do cliente (DDD + número)."})
+    txt = _pdv_comprovante(v, ctx["office"].get("name") or "")
+    if (v.get("nfce") or {}).get("token"):
+        txt += f"\n\nNFC-e nº {v['nfce'].get('numero') or ''}: {PUBLIC_BASE['url'] or ''}/api/pdv/nfce/{v['nfce']['token']}"
+    if not await _wa_mandar(ctx["office_id"], fone, txt, v.get("client_id"), "pdv_comprovante"):
+        raise HTTPException(status_code=502, detail={"codigo": "PD-21", "texto": "O WhatsApp não enviou agora. Tente de novo."})
+    return {"ok": True}
 
 @api.get("/office/pdv/vendas")
 async def pdv_vendas(dia: Optional[date] = None, ctx=Depends(office_ctx)):
@@ -26061,11 +26195,13 @@ async def pdv_vendas(dia: Optional[date] = None, ctx=Depends(office_ctx)):
     ini = datetime(d.year, d.month, d.day, tzinfo=TZ).astimezone(timezone.utc)
     rows = await db.pdv_vendas.find({"office_id": ctx["office_id"], "em": {"$gte": ini, "$lt": ini + timedelta(days=1)}}, {"_id": 0, "office_id": 0}).sort("em", -1).to_list(2000)
     formas = {f: 0.0 for f in _PDV_FORMAS}
-    for r in rows:
+    validas = [r for r in rows if not r.get("cancelada_em")]
+    for r in validas:
         for f, v in (r.get("liquido") or {}).items():
             formas[f] = round(formas[f] + v, 2)
-    return {"dia": d.isoformat(), "quantidade": len(rows), "total": round(sum(r["total"] for r in rows), 2), "por_forma": formas,
-            "vendas": [{**r, "em": _aware(r["em"]).astimezone(TZ).strftime("%H:%M")} for r in rows[:200]]}
+    return {"dia": d.isoformat(), "quantidade": len(validas), "canceladas": len(rows) - len(validas), "total": round(sum(r["total"] for r in validas), 2), "por_forma": formas,
+            "vendas": [{**{k: x for k, x in r.items() if k not in ("cancelada_em", "nfce")}, "cancelada": bool(r.get("cancelada_em")), "motivo_cancel": r.get("motivo_cancel"),
+                        "nfce": {k: x for k, x in (r.get("nfce") or {}).items() if k != "token"} or None, "em": _aware(r["em"]).astimezone(TZ).strftime("%H:%M")} for r in rows[:200]]}
 
 
 # ---------------- PLR (participação nos lucros e resultados) ----------------
@@ -36951,6 +37087,7 @@ async def _ponto_indices():
         await db.pdv_vendas.create_index([("office_id", ASCENDING), ("client_uuid", ASCENDING)], unique=True)
         await db.pdv_vendas.create_index([("office_id", ASCENDING), ("em", -1)])
         await db.servico_os.create_index([("office_id", ASCENDING), ("client_uuid", ASCENDING)], unique=True, partialFilterExpression={"client_uuid": {"$type": "string"}})
+        await db.pdv_vendas.create_index("nfce.token", sparse=True)
         await db.ponto_ajustes.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("status", ASCENDING)])
         await db.ponto_dias.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)], unique=True)
         await db.ponto_banco.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("comp", ASCENDING)])

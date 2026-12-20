@@ -7,6 +7,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { money } from "@/src/components/office/crm/estilo";
 import { parseNum } from "@/src/utils/numero";
+import { imprimirCupom } from "@/src/utils/cupom";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { enfileirar, onSincronizou, semRede, SyncStatusBanner } from "@/src/utils/filaOffline";
 import { useEffect } from "react";
@@ -120,6 +121,9 @@ export default function OrdensServico() {
             <View key={o.os_id} style={s.card} testID={`os-${o.os_id}`}>
               <Text style={s.t}>Nº {o.numero} · {o.cliente} · {money(Number(o.valor_cobrado ?? (Number(o.valor || 0) + Number(o.total_pecas || 0))))}</Text>
               {o.pecas?.length ? <Text style={s.p}>Peças: {o.pecas.map((p: any) => `${p.qtd} ${p.nome}`).join(", ")}</Text> : null}
+              <Pressable testID={`os-imprimir-${o.os_id}`} onPress={() => imprimirCupom(`Ordem de serviço nº ${o.numero}`, [`Cliente: ${o.cliente}`, `Responsável: ${o.func_nome}`, `Aberta: ${o.criada_em || ""}`, "", o.descricao, "",
+                `Serviço: ${money(o.valor)}`, ...(o.pecas || []).map((p: any) => `${p.qtd} x ${p.nome} — ${money(p.subtotal)}`), `Total: ${money(Number(o.valor || 0) + Number(o.total_pecas || 0))}`, "", "Assinatura do cliente:", "", "______________________"], "").catch((e) => setMsg({ ok: false, t: msgErro(e) }))}
+                style={[s.chip, { alignSelf: "flex-start" }]}><Text style={s.chipT}>Imprimir OS</Text></Pressable>
               <Text style={s.p}>{o.descricao}</Text>
               <Text style={[s.p, { color: (ST[o.status] || ["", colors.muted])[1], fontWeight: "800" }]} testID={`os-status-${o.os_id}`}>{(ST[o.status] || [o.status])[0]} · {o.func_nome}{o.realizada_em ? ` · ok em ${o.realizada_em}` : ""}</Text>
               {o.obs_funcionario ? <Text style={s.p}>Funcionário: “{o.obs_funcionario}”</Text> : null}

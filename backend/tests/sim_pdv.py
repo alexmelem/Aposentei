@@ -43,8 +43,21 @@ try:
     assert dia["quantidade"] == 2 and dia["por_forma"]["pix"] == 5, dia
     lanc = list(db.gestao_lanc.find({"office_id": oid, "origem": "pdv"}))
     assert len(lanc) == 3 and all(l["pago_em"] for l in lanc), lanc
+    # desfazer venda: estoque volta, caixa e financeiro ajustados, não cancela duas vezes
+    vid = m["venda_id"]
+    assert requests.post(f"{A}/office/pdv/vendas/{vid}/cancelar", headers=H, json={"motivo": "x"}).status_code == 422
+    cc = requests.post(f"{A}/office/pdv/vendas/{vid}/cancelar", headers=H, json={"motivo": "cliente desistiu"}).json()
+    assert cc["ok"] and cc["caixa_ajustado"], cc
+    assert requests.post(f"{A}/office/pdv/vendas/{vid}/cancelar", headers=H, json={"motivo": "de novo"}).json()["detail"]["codigo"] == "PD-13"
+    assert requests.get(f"{A}/office/gestao/estoque", headers=H).json()["itens"][0]["saldo"] == 6
+    assert db.gestao_lanc.count_documents({"office_id": oid, "origem": "pdv", "removido_em": None}) == 1
+    dia = requests.get(f"{A}/office/pdv/vendas", headers=H).json()
+    assert dia["quantidade"] == 1 and dia["canceladas"] == 1 and dia["por_forma"]["pix"] == 0, dia
+    assert requests.post(f"{A}/office/pdv/vendas/{vid}/nfce", headers=H, json={}).status_code == 404  # cancelada não emite
+    assert requests.post(f"{A}/office/pdv/vendas/{v['venda_id']}/nfce", headers=H, json={}).json()["detail"]["codigo"] == "NF-06"  # sem emitente
+    assert requests.post(f"{A}/office/pdv/vendas/{v['venda_id']}/whatsapp", headers=H, json={"telefone": "11999998888"}).json()["detail"]["codigo"] == "FC-01"
     f = requests.post(f"{A}/office/pdv/caixa/fechar", headers=H, json={"dinheiro": 30, "pix": 5}).json()["caixa"]
-    assert f["status"] == "fechado" and f["conferencia"]["dinheiro"]["diferenca"] == -3, f
+    assert f["status"] == "fechado" and f["conferencia"]["dinheiro"]["diferenca"] == -3 + 4, f  # venda cancelada (4 em dinheiro) saiu do esperado
     print("pdv ok")
 finally:
     for col in ("gestao_estoque", "gestao_mov", "gestao_lanc", "pdv_caixas", "pdv_vendas"):
