@@ -2,7 +2,7 @@
 Espelho do ponto pela jornada cadastrada (tolerância de 10 min/dia, art. 58 §1º da CLT); RPA com INSS 11% do contribuinte individual, IRRF e ISS."""
 import calendar
 import math
-from datetime import date
+from datetime import date, timedelta
 
 import folha as _fp
 
@@ -36,6 +36,49 @@ def distancia_m(lat1, lng1, lat2, lng2) -> float:
     return round(2 * r * math.asin(math.sqrt(a)), 1)
 
 
+def pascoa(ano: int) -> date:
+    """Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher, calendário gregoriano)."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7  # noqa: E741
+    m = (a + 11 * h + 22 * l) // 451
+    mes = (h + l - 7 * m + 114) // 31
+    return date(ano, mes, (h + l - 7 * m + 114) % 31 + 1)
+
+
+def feriados_nacionais(ano: int, facultativos: bool = False) -> dict:
+    """Feriados nacionais (Lei 662/49, 6.802/80, 14.759/23) e Sexta-feira Santa; Carnaval e Corpus Christi só se a empresa adotar."""
+    p = pascoa(ano)
+    fx = {"01-01": "Confraternização Universal", "04-21": "Tiradentes", "05-01": "Dia do Trabalho", "09-07": "Independência", "10-12": "Nossa Senhora Aparecida",
+          "11-02": "Finados", "11-15": "Proclamação da República", "11-20": "Consciência Negra", "12-25": "Natal"}
+    out = {f"{ano}-{k}": v for k, v in fx.items()}
+    out[(p - timedelta(days=2)).isoformat()] = "Sexta-feira Santa"
+    if facultativos:
+        out[(p - timedelta(days=48)).isoformat()] = "Carnaval (segunda)"
+        out[(p - timedelta(days=47)).isoformat()] = "Carnaval (terça)"
+        out[(p + timedelta(days=60)).isoformat()] = "Corpus Christi"
+    return dict(sorted(out.items()))
+
+
+def feriados_ano(ano: int, facultativos: bool = False, locais: list = None) -> dict:
+    """Nacionais + os da cidade/estado cadastrados pela empresa ('dd/mm' repete todo ano; 'aaaa-mm-dd' vale só naquela data)."""
+    out = feriados_nacionais(ano, facultativos)
+    for x in locais or []:
+        d = str(x.get("data") or "")
+        if len(d) == 5 and d[2] == "/":
+            iso = f"{ano}-{d[3:5]}-{d[:2]}"
+        elif d[:4] == str(ano):
+            iso = d
+        else:
+            continue
+        out[iso] = x.get("nome") or "Feriado local"
+    return dict(sorted(out.items()))
+
+
 TIPOS_BATIDA = ["entrada", "saída para almoço", "volta do almoço", "saída"]
 
 
@@ -45,16 +88,17 @@ def tipo_batida(n: int) -> str:
 
 
 def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, admissao: str, demissao: str, hoje: date,
-            tolerancia: int = TOLERANCIA, decisoes: dict = None) -> dict:
+            tolerancia: int = TOLERANCIA, decisoes: dict = None, feriados: dict = None) -> dict:
     """marcas: 'AAAA-MM-DD' -> ['HH:MM', ...]; decisoes: data -> 'aceito' | 'justificado'.
     Divergência do horário (extra, atraso, falta, batida faltando, almoço curto) vale como foi batida; só não conta se a empresa justificar. Tolerância por dia definida pela empresa (padrão 10 min, art. 58 §1º)."""
     j = {**JORNADA_PADRAO, **(jornada or {})}
     esp_dia = minutos_dia(j)
     tol = max(0, int(tolerancia if tolerancia is not None else TOLERANCIA))
     dec = decisoes or {}
+    fer = feriados or {}
     y, m = map(int, comp.split("-"))
     dias = []
-    tot = {"trabalhado": 0, "previsto": 0, "extra50": 0, "extra100": 0, "atraso": 0, "faltas": 0, "incompletos": 0, "divergencias": 0, "justificados": 0}
+    tot = {"trabalhado": 0, "previsto": 0, "extra50": 0, "extra100": 0, "atraso": 0, "faltas": 0, "incompletos": 0, "divergencias": 0, "justificados": 0, "feriados": 0}
     for d in range(1, calendar.monthrange(y, m)[1] + 1):
         dt = date(y, m, d)
         iso = dt.isoformat()
@@ -62,7 +106,7 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
         hs = sorted(marcas.get(iso, []))
         ms = [_min(h) for h in hs]
         trab = sum(ms[i + 1] - ms[i] for i in range(0, len(ms) - 1, 2))
-        prev = 0 if (fora or iso in ferias or iso in abonos or dt.weekday() not in j["dias"]) else esp_dia
+        prev = 0 if (fora or iso in ferias or iso in abonos or iso in fer or dt.weekday() not in j["dias"]) else esp_dia
         st, ex50, ex100, atr, falta, div = "", 0, 0, 0, 0, False
         incompleto = len(ms) % 2 == 1
         almoco = ms[2] - ms[1] if len(ms) >= 4 else None
@@ -72,6 +116,10 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
             st = "férias"
         elif iso in abonos:
             st = "abonado"
+        elif iso in fer and not ms:
+            st = f"feriado: {fer[iso]}"
+        elif iso in fer and not incompleto:  # feriado trabalhado: horas em dobro (Lei 605/49, art. 9º)
+            st, ex100, div = f"feriado trabalhado: {fer[iso]}", trab, True
         elif incompleto and dt < hoje:
             st, div = "batida faltando", True
         elif not ms and prev and dt < hoje:
@@ -105,8 +153,9 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
         tot["extra100"] += ex100
         tot["atraso"] += atr
         tot["faltas"] += falta
+        tot["feriados"] += 1 if iso in fer and not fora else 0
     folha = {"he50": round(tot["extra50"] / 60, 2), "he100": round(tot["extra100"] / 60, 2), "faltas_dias": tot["faltas"], "atrasos_horas": round(tot["atraso"] / 60, 2)}
-    return {"jornada": j, "minutos_dia": esp_dia, "tolerancia": tol, "dias": dias, "totais": tot, "folha": folha}
+    return {"jornada": j, "minutos_dia": esp_dia, "tolerancia": tol, "feriados": {k: v for k, v in fer.items() if k.startswith(comp)}, "dias": dias, "totais": tot, "folha": folha}
 
 
 def rpa(bruto: float, iss_pct: float = 0, iss_retido: bool = False, dependentes: int = 0) -> dict:

@@ -6653,6 +6653,8 @@ async def _reminder_loop():
             with suppress(Exception):
                 await _forn_avisos()
             with suppress(Exception):
+                await _ponto_lembretes()
+            with suppress(Exception):
                 await _baas_acertos()
             with suppress(Exception):
                 await _caepi_atualizar()
@@ -35234,13 +35236,21 @@ class JornadaIn(BaseModel):
     dias: List[int] = Field(min_length=1, max_length=7)
 
 
+class FeriadoLocalIn(BaseModel):
+    data: str = Field(pattern=r"^((0[1-9]|[12]\d|3[01])/(0[1-9]|1[0-2])|\d{4}-\d{2}-\d{2})$")  # dd/mm repete todo ano; aaaa-mm-dd só naquele ano
+    nome: str = Field(min_length=2, max_length=80)
+
+
 class PontoLocalIn(BaseModel):
     lat: Optional[float] = Field(None, ge=-90, le=90)
     lng: Optional[float] = Field(None, ge=-180, le=180)
     raio_m: int = Field(default=200, ge=30, le=5000)
     endereco: Optional[str] = Field(None, max_length=200)
     tolerancia_min: int = Field(default=10, ge=0, le=60)
-    banco_horas: bool = False  # extras e horas negativas vão para o banco de horas em vez da folha  # a empresa estica a tolerância diária (padrão 10 min da CLT; acordo coletivo pode prever mais)
+    banco_horas: bool = False  # extras e horas negativas vão para o banco de horas em vez da folha
+    facultativos: bool = False  # Carnaval e Corpus Christi como folga
+    feriados_locais: List[FeriadoLocalIn] = Field(default_factory=list, max_length=40)  # cidade e estado
+    lembretes: bool = True  # avisa o funcionário que passou do horário sem bater o ponto  # a empresa estica a tolerância diária (padrão 10 min da CLT; acordo coletivo pode prever mais)
 
 
 class PontoAjusteIn(BaseModel):
@@ -35282,12 +35292,12 @@ async def _pt_ferias(oid: str, fid: str) -> set:
 
 async def _pt_espelho(f: dict, comp: str) -> dict:
     marcas, abonos = await _pt_marcas(f["office_id"], f["func_id"], comp)
-    e = await db.folha_empresas.find_one({"office_id": f["office_id"], "empresa_id": f["empresa_id"]}, {"_id": 0, "ponto.tolerancia_min": 1}) or {}
+    e = await db.folha_empresas.find_one({"office_id": f["office_id"], "empresa_id": f["empresa_id"]}, {"_id": 0, "ponto": 1}) or {}
     dec, mot = {}, {}
     async for x in db.ponto_dias.find({"office_id": f["office_id"], "func_id": f["func_id"], "data": {"$regex": f"^{comp}-"}}, {"_id": 0, "data": 1, "decisao": 1, "motivo": 1}):
         dec[x["data"]], mot[x["data"]] = x["decisao"], x.get("motivo")
     esp = _pt.espelho(comp, f.get("jornada"), marcas, abonos, await _pt_ferias(f["office_id"], f["func_id"]), f.get("admissao") or "", f.get("demissao") or "",
-                      datetime.now(TZ).date(), (e.get("ponto") or {}).get("tolerancia_min", _pt.TOLERANCIA), dec)
+                      datetime.now(TZ).date(), (e.get("ponto") or {}).get("tolerancia_min", _pt.TOLERANCIA), dec, _pt_feriados(e, int(comp[:4])))
     for d in esp["dias"]:
         if d["decisao"]:
             d["motivo"] = mot.get(d["data"])
@@ -35299,6 +35309,11 @@ def _pt_data_ok(d: str) -> date:
         return date.fromisoformat(d)
     except ValueError:
         raise HTTPException(status_code=422, detail={"codigo": "PO-08", "texto": "Essa data não existe. Confira o dia e o mês."})
+
+
+def _pt_feriados(e: dict, ano: int) -> dict:
+    c = (e or {}).get("ponto") or {}
+    return _pt.feriados_ano(ano, bool(c.get("facultativos")), c.get("feriados_locais") or [])
 
 
 def _pt_comp_ok(comp: str):
@@ -35390,8 +35405,65 @@ def _pt_comprovante_pdf(e: dict, f: dict, b: dict) -> bytes:
 async def ponto_local(eid: str, b: PontoLocalIn, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _folha_emp(ctx, eid)
+    vistos, unicos = set(), []
+    for x in b.feriados_locais:  # data precisa existir (29/02 vale em ano bissexto); repetidas ficam uma só
+        try:
+            date(2024, int(x.data[3:5]), int(x.data[:2])) if len(x.data) == 5 else date.fromisoformat(x.data)
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"codigo": "PO-16", "texto": f"A data {x.data} não existe. Confira o dia e o mês."})
+        if x.data not in vistos:
+            vistos.add(x.data)
+            unicos.append(x)
+    b.feriados_locais = unicos
     await db.folha_empresas.update_one({"office_id": ctx["office_id"], "empresa_id": eid}, {"$set": {"ponto": b.model_dump()}})
     return {"ponto": b.model_dump()}
+
+
+@api.get("/folha/empresas/{eid}/ponto/feriados")
+async def ponto_feriados(eid: str, ano: int = Query(ge=2000, le=2100), ctx=Depends(office_ctx)):
+    """Feriados que o espelho abona sozinho no ano: nacionais (com Sexta-feira Santa), facultativos se adotados e os da cidade/estado."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    nac = _pt.feriados_nacionais(ano, bool((e.get("ponto") or {}).get("facultativos")))
+    return {"ano": ano, "feriados": [{"data": k, "nome": v, "local": k not in nac} for k, v in _pt_feriados(e, ano).items()]}
+
+
+async def _ponto_lembretes():
+    """Ponto esquecido: passou da entrada (+ tolerância + 10 min) sem batida, ou da saída sem fechar o dia — avisa o funcionário uma vez por dia e tipo."""
+    agora = datetime.now(TZ)
+    hoje, min_agora = agora.date().isoformat(), agora.hour * 60 + agora.minute
+    desde = (agora.date() - timedelta(days=30)).isoformat()
+    emps = await db.ponto_batidas.distinct("empresa_id", {"data": {"$gte": desde}})  # só empresas que usam o ponto
+    async for e in db.folha_empresas.find({"empresa_id": {"$in": emps[:2000]}}, {"_id": 0}):
+        cfg = e.get("ponto") or {}
+        if cfg.get("lembretes") is False or hoje in _pt_feriados(e, agora.year):
+            continue
+        folga = int(cfg.get("tolerancia_min", _pt.TOLERANCIA)) + 10
+        async for f in db.folha_funcionarios.find({"office_id": e["office_id"], "empresa_id": e["empresa_id"], "ativo": {"$ne": False}, "demissao": {"$in": [None, ""]},
+                                                   "portal_user_id": {"$nin": [None, ""]}}, {"_id": 0}):
+            j = {**_pt.JORNADA_PADRAO, **(f.get("jornada") or {})}
+            if agora.weekday() not in j["dias"] or (f.get("admissao") or "") > hoje:
+                continue
+            ent, sai = _pt._min(j["entrada"]), _pt._min(j["saida"])
+            if min_agora < ent + folga:
+                continue
+            if await db.ponto_ajustes.count_documents({"office_id": e["office_id"], "func_id": f["func_id"], "data": hoje, "status": "aprovado", "hora": None}, limit=1) \
+                    or hoje in await _pt_ferias(e["office_id"], f["func_id"]):
+                continue
+            n = await db.ponto_batidas.count_documents({"office_id": e["office_id"], "func_id": f["func_id"], "data": hoje, "anulada": {"$ne": True}})
+            tipo = "entrada" if n == 0 and min_agora < sai else "saida" if n % 2 == 1 and min_agora >= sai + folga else None
+            if not tipo:
+                continue
+            try:
+                await db.cobranca_avisos.insert_one({"key": f"ponto:{f['func_id']}:{hoje}:{tipo}", "office_id": e["office_id"], "etapa": "ponto_esquecido", "at": now_utc()})
+            except DuplicateKeyError:
+                continue
+            try:
+                await _notify(f["portal_user_id"], "Você esqueceu de bater o ponto?" if tipo == "entrada" else "Não esqueça de registrar a saída",
+                              f"Sua entrada era às {j['entrada']} e ainda não há batida hoje em {e.get('razao') or 'sua empresa'}." if tipo == "entrada"
+                              else f"Sua saída era às {j['saida']} e o ponto de hoje ainda está aberto.", "info", "/portal-funcionario", "Bater o ponto")
+            except Exception:  # não enviou: libera a marca para tentar na próxima volta (5 min)
+                await db.cobranca_avisos.delete_one({"key": f"ponto:{f['func_id']}:{hoje}:{tipo}"})
 
 
 @api.put("/folha/empresas/{eid}/funcionarios/{fid}/jornada")

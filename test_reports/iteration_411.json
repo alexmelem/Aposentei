@@ -1,0 +1,40 @@
+{
+  "summary": "Iter411: tested automatic holidays (Feriados Automáticos) and the forgotten-punch reminder (Aviso de Ponto Esquecido). Backend: new pytest tests/test_ponto_feriados_iter411.py, 23 of 24 passing. These pass: feriados_nacionais 2026 (Easter 05/04, Good Friday 03/04, 10 holidays; with facultativos 13, including Carnaval 16-17/02 and Corpus Christi 04/06) and 2027 (Easter 28/03, Good Friday 26/03, Carnaval 08-09/02, Corpus Christi 27/05). PUT ponto/local accepts facultativos, feriados_locais and lembretes: '32/01', '00/05', '1/05' and '25-01' get 422, 41 items get 422, and GET ponto/feriados returns the local flag correctly ('dd/mm' repeats every year, 'aaaa-mm-dd' only counts in its own year). Espelho: a holiday on a work day gives previsto 0 and 'feriado: Finados', not falta. A worked holiday gives 'feriado trabalhado: Consciência Negra' with 240 min of extra100. espelho.feriados and totais.feriados=4 are correct. Lançar sends he100=4.0 to the folha, and with banco_horas on it sends credito_min=240 to the bank with he100=0. The employee portal shows the holidays. _ponto_lembretes was run directly with a fake clock, the empresa list limited to TEST and _notify mocked, so no real reminders were sent. It respects tolerância + 10 for both the entrada and saída reminders, sends each type once per day, sends nothing on national or local holidays, on Saturday, when there are no batidas after the saída, or when lembretes=false, and sends again after switching back on. 1 failure: an ISO date that does not exist ('2026-13-45') is accepted with 200. Regression: test_ponto_iter410.py 14/14 and sim_ponto_ppp_rpa.py OK. Frontend at 390x844: on /folha/TEST_ponto_emp, the FeriadosPonto open/close, facultativos and lembretes switches, add (dd/mm and dd/mm/aaaa) and remove all work and save to the backend. 'Salvar local' keeps feriados_locais, facultativos and lembretes, and the holiday switches keep tolerância, banco and endereço. In /portal-funcionario, 'Ver dia a dia' shows 'feriado: TEST_Local unico' (December) and Finados, Proclamação and Consciência Negra (November). Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/folha/empresas/{eid}/ponto/local", "issue": "FeriadoLocalIn.data checks the ISO format only with the regex \\d{4}-\\d{2}-\\d{2}, so '2026-13-45' is accepted with 200 and stored, then listed by GET /ponto/feriados as '2026-13-45' (the UI shows 45/13). The dd/mm regex also accepts dates that do not exist, such as 31/02, 30/02 and 31/04, and the same date can be added twice. Validate with date.fromisoformat, or a test against a leap year for dd/mm, and remove duplicates. Reference: server.py:35240"},
+      {"endpoint": "_ponto_lembretes", "issue": "The dedupe key in cobranca_avisos is inserted before _notify. If _notify fails, that reminder is lost for the day and never retried. Other loops delete the key on failure (server.py:19915); consider doing the same. Reference: server.py:35448"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FeriadosPonto adicionar", "issue": "When the save fails (for example a 422 for '32/01'), the typed data and nome are cleared, because salvar() catches the error and the .then(() => setNovo(...)) still runs. salvar should return a success flag and the inputs should be reset only on success. The error text is also generic ('Confira os dados digitados.') and does not say the date does not exist. Reference: FeriadosPonto.tsx:24,32", "testID": "feriado-adicionar", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/folha/[eid] FeriadosPonto", "issues": ["The 'Folga no Carnaval e Corpus Christi' chip text runs to the right edge of the chip at 390px, with almost no padding", "The feriado-nome placeholder 'Aniversário da cidade' is cut off ('Aniversário da ci')", "The switch state is shown only by the chip's fill colour; there is no text such as 'ligado/desligado'"]},
+      {"screen": "/portal-funcionario espelho", "issues": ["Days after today are filtered out (x.data <= d.hoje), so upcoming holidays in the current month (for example 25/12 Natal) are not shown to the employee. Consider showing future holidays", "The month navigation chips (‹ ›) in PontoFuncionario have no testID"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_ponto_feriados_iter411.py", "/app/test_reports/pytest/pytest_iter411.xml"],
+  "action_items": [
+    "Validate the real date in FeriadoLocalIn: aaaa-mm-dd with date.fromisoformat, and reject dd/mm dates that do not exist, such as 31/02 (allow 29/02). Also remove duplicate dates. Reference: server.py:35240",
+    "FeriadosPonto: keep the typed inputs when the save fails, and show a specific message for a date that does not exist",
+    "Optional: show upcoming holidays of the current month in the employee espelho, and give the month chevrons testIDs",
+    "Optional: in _ponto_lembretes, remove the dedupe key if _notify fails"
+  ],
+  "critical_code_review_comments": [
+    "A worked holiday is marked divergente=True, so the company's justificar sets its extra100 to zero. This is consistent with the iter410 rules, but the company should be aware of it.",
+    "totais.feriados also counts holidays that fall on days off (for example Sunday 15/11). This is cosmetic.",
+    "FeriadosPonto uses new Date().getFullYear() (the device's year) while 'hoje' uses America/Sao_Paulo. This only differs at the turn of the year."
+  ],
+  "updated_files": ["/app/backend/tests/test_ponto_feriados_iter411.py (new)"],
+  "success_rate": {"backend": "96% (23/24) + regression 14/14 + sim OK", "frontend": "100% of tested flows"},
+  "seed_data_creation": "Used ui_setup_iter336_apoio + ui_seed_ponto, then cleaned: the TEST empresa and funcionário, ponto_dias, ponto_banco, the cobranca_avisos 'ponto:TEST_ponto_f1:*' keys, and the iter336 office. No notifications were created, because _notify was mocked.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with pytest -n 0 tests/test_ponto_feriados_iter411.py (it shares month 2026-11 with test_ponto_iter410, so do not run the two in parallel). Web token: localStorage inss_facil_token = JSON.stringify(token). The employee web flow may first show the profile chooser: click 'Sou funcionário de uma empresa'. The lembretes tests patch server.datetime, server._notify and server.db (a proxy that limits ponto_batidas.distinct to TEST_ponto_emp) inside a single asyncio.run, so real employees never get reminders.",
+  "rca_of_issue": "ISO date accepted: the pydantic regex only checks the format and there is no date parse. Inputs cleared on error: the promise from salvar() always resolves because it catches the error internally."
+}

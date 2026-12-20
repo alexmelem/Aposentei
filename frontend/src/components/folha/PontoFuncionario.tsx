@@ -100,9 +100,9 @@ export function PontoFuncionario({ fid, abrir }: { fid: string; abrir: (p: strin
 
       <View style={ps.card} testID="ponto-espelho">
         <View style={ps.between}>
-          <Pressable onPress={() => setMes(moverMes(mes, -1))} style={ps.chip} accessibilityLabel="Mês anterior"><Text style={ps.chipT}>‹</Text></Pressable>
+          <Pressable testID="ponto-mes-anterior" onPress={() => setMes(moverMes(mes, -1))} style={ps.chip} accessibilityLabel="Mês anterior"><Text style={ps.chipT}>‹</Text></Pressable>
           <Text style={ps.h}>Espelho de {MES[Number(mes.slice(5)) - 1]}/{mes.slice(0, 4)}</Text>
-          <Pressable onPress={() => setMes(moverMes(mes, 1))} style={ps.chip} accessibilityLabel="Próximo mês"><Text style={ps.chipT}>›</Text></Pressable>
+          <Pressable testID="ponto-mes-proximo" onPress={() => setMes(moverMes(mes, 1))} style={ps.chip} accessibilityLabel="Próximo mês"><Text style={ps.chipT}>›</Text></Pressable>
         </View>
         <View style={ps.tiles}>
           {[["Trabalhadas", hhmm(t.trabalhado)], [d.banco ? "Extras (banco)" : "Extras (a receber)", hhmm(t.extra50 + t.extra100)], [d.banco ? "Negativas (banco)" : "Negativas (desconto)", hhmm(t.atraso)], ["Faltas", String(f.faltas_dias)]].map(([k, v]) => (
@@ -115,7 +115,7 @@ export function PontoFuncionario({ fid, abrir }: { fid: string; abrir: (p: strin
           <Pressable testID="ponto-ver-dias" onPress={() => setVerDias(!verDias)} style={ps.chip}><Text style={ps.chipT}>{verDias ? "Esconder os dias" : "Ver dia a dia"}</Text></Pressable>
           <Pressable testID="ponto-espelho-pdf" onPress={() => abrir(`/portal-funcionario/${fid}/ponto-espelho.pdf?mes=${mes}`)} style={ps.chip}><Text style={ps.chipT}>Espelho em PDF</Text></Pressable>
         </View>
-        {verDias ? d.espelho.dias.filter((x: any) => x.data <= d.hoje && (x.batidas.length || x.situacao !== "folga")).map((x: any) => (
+        {verDias ? d.espelho.dias.filter((x: any) => (x.data <= d.hoje && (x.batidas.length || x.situacao !== "folga")) || x.situacao.startsWith("feriado")).map((x: any) => (
           <View key={x.data} style={ps.item}>
             <Text style={[ps.t, { width: 64 }]}>{dm(x.data)} {x.semana}</Text>
             <Text style={[ps.p, { flex: 1 }]}>{x.batidas.join(" ") || "—"}</Text>

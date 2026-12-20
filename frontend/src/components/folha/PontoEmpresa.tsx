@@ -5,6 +5,7 @@ import { colors, spacing } from "@/src/theme";
 import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { dm, hhmm, MES, ps } from "./estiloPonto";
+import { FeriadosPonto } from "./FeriadosPonto";
 
 /** Ponto da empresa: local, tolerância e banco de horas; divergências valem como batidas salvo justificativa; extras (pagar) e negativas (descontar); relatório. */
 export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; comp: string; abrir: (p: string) => void; onLancado: () => void }) {
@@ -30,7 +31,8 @@ export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; com
   };
   const salvarLocal = () => run(() => api(`/folha/empresas/${eid}/ponto/local`, { method: "PUT", body: JSON.stringify({
     lat: cfg.lat ? Number(String(cfg.lat).replace(",", ".")) : null, lng: cfg.lng ? Number(String(cfg.lng).replace(",", ".")) : null, raio_m: Number(cfg.raio_m) || 200,
-    endereco: cfg.endereco || null, tolerancia_min: Math.min(60, Number(cfg.tolerancia_min) || 0), banco_horas: !!cfg.banco_horas }) }).then(() => setCfg(null)), "Local e tolerância salvos.");
+    endereco: cfg.endereco || null, tolerancia_min: Math.min(60, Number(cfg.tolerancia_min) || 0), banco_horas: !!cfg.banco_horas,
+    facultativos: !!d?.local?.facultativos, feriados_locais: d?.local?.feriados_locais || [], lembretes: d?.local?.lembretes ?? true }) }).then(() => setCfg(null)), "Local e tolerância salvos.");
   const recarregarDet = async (fid: string) => { const r = await api<any>(`/folha/empresas/${eid}/ponto/${fid}?mes=${comp}`); setDet({ ...r, fid }); };
   const decidirDia = (fid: string, data: string, decisao: string, motivo?: string) => run(async () => {
     await api(`/folha/empresas/${eid}/ponto/${fid}/dias/${data}`, { method: "POST", body: JSON.stringify({ decisao, motivo: motivo || null }) }); setJust(null); await recarregarDet(fid);
@@ -77,6 +79,7 @@ export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; com
           </View>
         </View>
       )}
+      <FeriadosPonto eid={eid} local={l} onSalvo={load} />
       {d.divergencias ? <Text style={[ps.p, { color: colors.warning }]} testID="ponto-divergencias">{d.divergencias} dia(s) fora do horário regular valem como foram batidos. Para não contar algum, toque no funcionário e justifique.</Text> : null}
       <Pressable testID="ponto-relatorio" onPress={() => abrir(`/folha/empresas/${eid}/ponto-relatorio.pdf?mes=${comp}`)} style={[ps.chip, { alignSelf: "flex-start" }]}><Text style={ps.chipT}>Relatório do mês (PDF)</Text></Pressable>
       {d.funcionarios.map((f: any) => (

@@ -31,6 +31,12 @@ async def main():
     e2 = P.espelho("2026-11", j, m, {"2026-11-09"}, set(), "2026-01-01", "", date(2026, 12, 1), tolerancia=30, decisoes={"2026-11-02": "justificado"})
     assert e2["folha"]["he50"] == 0 and e2["folha"]["he100"] == 4 and e2["folha"]["atrasos_horas"] == 0, e2["folha"]  # tolerância 30 cobre o atraso de 30
     assert P.espelho("2026-11", j, {"2026-11-02": ["08:00", "12:00", "12:30", "17:30"]}, set(), set(), "2026-11-02", "2026-11-02", date(2026, 12, 1))["dias"][1]["situacao"].endswith("almoço curto")
+    fer = P.feriados_ano(2026, False, [{"data": "25/01", "nome": "Aniversário de SP"}, {"data": "2027-07-09", "nome": "Só 2027"}])
+    assert fer["2026-04-03"] == "Sexta-feira Santa" and fer["2026-01-25"] == "Aniversário de SP" and "2027-07-09" not in fer and "2026-02-17" not in fer
+    ef = P.espelho("2026-11", j, {"2026-11-20": ["08:00", "12:00"]}, set(), set(), "2026-01-01", "", date(2026, 12, 1), feriados=P.feriados_ano(2026))
+    d20, d02 = ef["dias"][19], ef["dias"][1]
+    assert d20["situacao"].startswith("feriado trabalhado") and d20["extra100"] == 240 and d02["situacao"].startswith("feriado: Finados") and d02["previsto"] == 0, (d20, d02)
+    assert ef["totais"]["feriados"] == 3  # 02, 15, 20/11
     assert [P.tipo_batida(i) for i in range(4)] == ["entrada", "saída para almoço", "volta do almoço", "saída"]
     print("espelho ok")
     r = P.rpa(10000, 5, True)
@@ -116,6 +122,21 @@ async def main():
     meu2 = await S.ponto_meu(FID, mes, user)
     assert meu2["banco"] is not None
     print("banco ok")
+    fs = await S.ponto_feriados(EID, 2026, ctx)
+    assert any(x["nome"] == "Natal" for x in fs["feriados"])
+    await S.ponto_local(EID, S.PontoLocalIn(lat=-23.55, lng=-46.63, tolerancia_min=10, feriados_locais=[S.FeriadoLocalIn(data="25/01", nome="Aniversário da cidade")]), ctx)
+    fs = await S.ponto_feriados(EID, 2026, ctx)
+    assert next(x for x in fs["feriados"] if x["data"] == "2026-01-25")["local"] is True
+    # lembrete de ponto esquecido: entrada 00:00 sem batida hoje (dia de semana qualquer)
+    await db.folha_funcionarios.update_one({"func_id": FID}, {"$set": {"jornada": {"entrada": "00:00", "saida": "23:59", "intervalo": 0, "dias": [0, 1, 2, 3, 4, 5, 6]}}})
+    await db.ponto_batidas.update_many({"func_id": FID, "data": S.datetime.now(S.TZ).date().isoformat()}, {"$set": {"anulada": True}})
+    await db.cobranca_avisos.delete_many({"key": {"$regex": f"^ponto:{FID}:"}})
+    N.clear()
+    if S.datetime.now(S.TZ).date().isoformat() not in S._pt_feriados(await db.folha_empresas.find_one({"empresa_id": EID}), hoje.year):
+        await S._ponto_lembretes(); await S._ponto_lembretes()
+        assert N.count("Você esqueceu de bater o ponto?") == 1, N
+    await db.cobranca_avisos.delete_many({"key": {"$regex": f"^ponto:{FID}:"}})
+    print("feriados e lembretes ok")
     print("ponto rotas ok")
     try:
         await S.ppp_pdf_meu(FID, user)
