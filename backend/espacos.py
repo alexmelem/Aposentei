@@ -108,6 +108,17 @@ def estado_atual(reg: dict, agora: datetime) -> str:
     return e
 
 
+# dez/2026: divisão aprovada pelo responsável pelo produto — peças e recursos judiciais só no Jurídico (ato de advogado);
+# serviços de PPP e autuação também na Empresa; leitura do CNIS também no Contador
+_SO_JURIDICO = {"peca-judicial-previdenciaria", "recurso-judicial-previdenciario", "peca-judicial-fiscal", "peca-judicial-recurso", "acao-justica"}
+SERVICOS[:] = [x for x in SERVICOS if not (x["slug"] in _SO_JURIDICO and x["perfil_catalogo"] in ("contabil", "empresa"))]
+for _de, _para, _sl in (("contabil", "empresa", "mapa-tecnico-tempo-especial"), ("contabil", "empresa", "tese-defensiva-auto"),
+                        ("contabil", "empresa", "simulacao-desoneracao"), ("escritorio", "contabil", "leitura-cnis")):
+    _x = next((x for x in SERVICOS if x["perfil_catalogo"] == _de and x["slug"] == _sl), None)
+    if _x and not any(x["perfil_catalogo"] == _para and x["slug"] == _sl for x in SERVICOS):
+        SERVICOS.append({**_x, "perfil_catalogo": _para, "espaco_exigido": _para, "status_no_espaco": "liberado", "acao_quando_indisponivel": "",
+                         "papel_minimo": "responsavel_tecnico", "observacao": "divisão de perfis dez/2026"})
+
 # dez/2026: perfis autônomos — a equipe interna liga e desliga funções por perfil (coleção perfil_funcoes, carregada pelo servidor)
 AJUSTES: dict = {}  # (perfil, chave) -> bool; chave = slug do serviço ou "mod:<id>" do módulo
 PERFIS_PRO = ("escritorio", "contabil", "empresa")
@@ -118,7 +129,7 @@ MODULOS = [  # módulos de gestão: só desligam nos perfis onde existem
     {"id": "folha", "nome": "Folha, ponto, férias, VA e PLR", "perfis": ("contabil", "empresa"), "prefixos": ("/api/folha/",)},
     {"id": "esocial", "nome": "eSocial", "perfis": ("contabil", "empresa"), "prefixos": ("/api/office/esocial",)},
     {"id": "notas", "nome": "Notas fiscais (NFS-e, NF-e e NFC-e)", "perfis": PERFIS_PRO, "prefixos": ("/api/office/nfse", "/api/office/acbr", "/api/office/conferencia-nf")},
-    {"id": "djen", "nome": "Prazos e publicações (DJEN)", "perfis": PERFIS_PRO, "prefixos": ("/api/office/djen",)},
+    {"id": "djen", "nome": "Prazos e publicações (DJEN)", "perfis": PERFIS_PRO, "prefixos": ("/api/office/djen",), "desligado": ("contabil", "empresa")},
     {"id": "agenda", "nome": "Agenda", "perfis": PERFIS_PRO, "prefixos": ("/api/office/agenda",)},
     {"id": "financeiro", "nome": "Financeiro e gastos", "perfis": PERFIS_PRO, "prefixos": ("/api/office/financeiro", "/api/office/gastos")},
     {"id": "conta-digital", "nome": "Conta Digital", "perfis": PERFIS_PRO, "prefixos": ("/api/office/conta-digital",)},
@@ -135,7 +146,15 @@ def ligado(kind: str, slug: str) -> bool:
 
 def modulo_desligado(kind: str, caminho: str):
     """Módulo que a equipe desligou neste perfil (None = liberado)."""
-    return next((m for m in MODULOS if kind in m["perfis"] and caminho.startswith(m["prefixos"]) and AJUSTES.get((kind, "mod:" + m["id"])) is False), None)
+    return next((m for m in MODULOS if kind in m["perfis"] and caminho.startswith(m["prefixos"]) and not modulo_ligado(kind, m)), None)
+
+
+def modulo_padrao(kind: str, m: dict) -> bool:
+    return kind not in m.get("desligado", ())
+
+
+def modulo_ligado(kind: str, m: dict) -> bool:
+    return AJUSTES.get((kind, "mod:" + m["id"]), modulo_padrao(kind, m))
 
 
 def linha(catalogo: str, slug: str):

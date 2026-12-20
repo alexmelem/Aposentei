@@ -11130,7 +11130,7 @@ async def admin_perfil_funcoes(admin=Depends(require_admin)):
                          "perfis": {k: {"ligado": _esp.ligado(k, x["slug"]), "padrao": _esp.padrao(k, x["slug"])} for k in _esp.PERFIS_PRO}})
     servicos.sort(key=lambda i: i["nome"])
     modulos = [{"chave": "mod:" + m["id"], "nome": m["nome"],
-                "perfis": {k: ({"ligado": _esp.AJUSTES.get((k, "mod:" + m["id"]), True), "padrao": True} if k in m["perfis"] else None) for k in _esp.PERFIS_PRO}} for m in _esp.MODULOS]
+                "perfis": {k: ({"ligado": _esp.modulo_ligado(k, m), "padrao": _esp.modulo_padrao(k, m)} if k in m["perfis"] else None) for k in _esp.PERFIS_PRO}} for m in _esp.MODULOS]
     return {"modulos": modulos, "servicos": servicos}
 
 
@@ -11347,7 +11347,9 @@ async def office_members(ctx=Depends(office_ctx)):
     rows = await db.office_members.find(_repo(ctx).f(), {"_id": 0, "invite_token": 0}).sort("created_at", ASCENDING).to_list(200)
     for r in rows:
         r["created_at"] = _aware(r["created_at"]).isoformat() if r.get("created_at") else None
-    return {"role": ctx["role"], "office": {"name": ctx["office"]["name"], "kind": ctx["office"]["kind"]}, "members": rows, "areas": ctx.get("areas")}
+    k_ = ctx["office"]["kind"]
+    return {"role": ctx["role"], "office": {"name": ctx["office"]["name"], "kind": k_}, "members": rows, "areas": ctx.get("areas"),
+            "modulos_desligados": [m["id"] for m in _esp.MODULOS if k_ in m["perfis"] and not _esp.modulo_ligado(k_, m)]}
 
 
 @api.post("/office/invites")
