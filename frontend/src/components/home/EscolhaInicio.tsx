@@ -42,7 +42,7 @@ export function EscolhaInicio({ wide }: { wide?: boolean }) {
         <MaterialCommunityIcons name={manter ? "checkbox-marked" : "checkbox-blank-outline"} size={26} color={manter ? colors.brandPrimary : colors.muted} />
         <Text style={[s.d, { flex: 1, color: colors.onSurface }]}>Ir direto {aoEspaco(pf)} nas próximas vezes (muda em Conta)</Text>
       </Pressable>
-      <Pressable testID="inicio-gestao-app" onPress={() => router.push("/admin" as any)} style={s.gestao} accessibilityRole="link" accessibilityLabel="Gestão do app">
+      <Pressable testID="inicio-gestao-app" onPress={() => router.push((user?.role === "admin" ? "/admin" : "/admin-login") as any)} style={s.gestao} accessibilityRole="link" accessibilityLabel="Gestão do app">
         <Text style={s.gestaoT}>Gestão do app</Text>
       </Pressable>
     </View>

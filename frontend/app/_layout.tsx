@@ -126,7 +126,7 @@ function Gate() {
       if (["planos", "billing", "servico", "escritorio", "ilimitado", "campanha"].includes(segments[0] as string)) AsyncStorage.setItem("apos_login", pathname);
       router.replace("/(auth)/pin" as any);
     }
-    else if (user && inAuth) AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
+    else if (user && inAuth && segments[1] !== "admin-login") AsyncStorage.multiGet(["convite_pendente", "apos_login"]).then(([[, t], [, depois]]) => {  // volta ao convite ou à tela que pediu o cadastro
       if (t) { AsyncStorage.multiRemove(["convite_pendente", "convite_email"]); router.replace(`/convite/${t}` as any); }
       else if (depois?.startsWith("/convite-cliente/")) { AsyncStorage.removeItem("apos_login"); router.replace(depois as any); }  // convite do escritório: aceita antes de escolher perfil
       else if (user.role !== "admin" && !(user as any).perfil_inicial && !staff) router.replace("/perfil-inicial" as any);  // primeiro o perfil (o destino guardado segue depois)
