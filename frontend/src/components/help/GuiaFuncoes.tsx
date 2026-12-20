@@ -5,7 +5,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 
 const TOPICOS: [string, string, string][] = [
   ["account-switch-outline", "Trocar de perfil", "Em Início ou no Meu escritório, toque em \"Trocar perfil\". Você troca entre pessoa física, escritório, contabilidade e empresa sem sair da conta e sem digitar a senha de novo."],
-  ["credit-card-check-outline", "Uma assinatura para tudo", "A assinatura vale para a conta inteira: os serviços de todos os perfis gastam os mesmos créditos. Cada serviço com IA usa 1 crédito; os de cálculo não gastam crédito. Os créditos renovam todo mês e não acumulam."],
+  ["credit-card-check-outline", "Uma assinatura por perfil", "Cada perfil (Aposentei! Jurídico, Contador e Empresa) tem a sua assinatura e os seus créditos; o 2º perfil sai com 10% e o 3º com 20% de desconto. Cada serviço com IA usa 1 crédito; os de cálculo não gastam crédito. Os créditos renovam todo mês e não acumulam."],
   ["view-grid-outline", "Serviços dos outros perfis", "Na tela de serviços aparecem primeiro os do seu perfil. Os dos outros ficam recolhidos em \"Serviços dos outros perfis\": abra e toque em Usar."],
   ["file-document-outline", "Ler o CNIS e a carteira", "Envie o CNIS ou a CTPS por foto (com moldura) ou PDF. O app preenche os campos sozinho e mostra cada dado para você confirmar. Se a leitura não trouxer os vínculos, toque em Ler de novo."],
   ["lightbulb-on-outline", "Não sei qual escolher", "Em toda escolha técnica (tipo de aposentadoria, grau do tempo especial, deficiência) toque na lâmpada: cada opção é explicada e, ao tocar na explicação, ela já fica escolhida."],

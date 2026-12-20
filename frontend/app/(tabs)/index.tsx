@@ -58,7 +58,7 @@ export default function Home() {
       >
         <OfficialBanner testID="home-official-banner" />
         <View style={styles.top}>
-          <Logo size={44} horizontal />
+          <Logo size={44} horizontal perfil={pi} />
           <Pressable testID="home-avatar" accessibilityRole="button" accessibilityLabel="Abrir minha conta" onPress={() => router.push("/(tabs)/profile" as any)} hitSlop={8}>
             <Avatar size={48} />
           </Pressable>

@@ -11097,12 +11097,32 @@ async def office_ctx(req: Request, user=Depends(get_user)) -> dict:
 
 
 async def _office_cobranca(office_id: str, meus: list) -> str:
-    """Assinatura vale para a conta: num espaço sem assinatura, os créditos saem do outro espaço da pessoa que tem assinatura ativa."""
-    if await _espaco_assinatura_ativa(office_id):
-        return office_id
-    sub = await db.subscriptions.find_one({"office_id": {"$in": [o for o in meus if o != office_id]}, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}},
-                                          {"_id": 0, "office_id": 1}, sort=[("ciclo_inicio", DESCENDING)])
-    return sub["office_id"] if sub else office_id
+    """dez/2026: perfis autônomos — cada espaço usa só a própria assinatura (o outro perfil da pessoa não empresta créditos)."""
+    return office_id
+
+
+MULTIPERFIL_PCT = (0, 10, 20)  # 1º perfil preço cheio, 2º com 10% e 3º em diante com 20% de desconto
+
+
+async def _desconto_multiperfil(off: dict) -> int:
+    """Posição do espaço entre os perfis profissionais do mesmo dono com assinatura ativa (ordem de criação do espaço)."""
+    outros = [x["office_id"] async for x in db.offices.find({"owner_user_id": off.get("owner_user_id"), "office_id": {"$ne": off["office_id"]}, "kind": {"$ne": "consumidor"},
+                                                               "excluido_em": None}, {"_id": 0, "office_id": 1})]
+    if not outros:
+        return 0
+    ativos = {x["office_id"] async for x in db.subscriptions.find({"office_id": {"$in": outros}, "status": "ativa", "cancelada_em": None, "teste_24h": {"$ne": True}, "ilimitado": True},
+                                                                  {"_id": 0, "office_id": 1})}
+    ordem = sorted([x async for x in db.offices.find({"office_id": {"$in": list(ativos) + [off["office_id"]]}}, {"_id": 0, "office_id": 1, "created_at": 1})],
+                   key=lambda x: (str(x.get("created_at") or ""), x["office_id"]))
+    pos = next((i for i, x in enumerate(ordem) if x["office_id"] == off["office_id"]), 0)
+    return MULTIPERFIL_PCT[min(pos, len(MULTIPERFIL_PCT) - 1)]
+
+
+def _aplicar_multiperfil(itens: list, pct: int) -> list:
+    if not pct:
+        return itens
+    return [dict(i, valor=round(i["valor"] * (100 - pct) / 100, 2), descricao=f"{i['descricao']} ({pct}% de desconto por ser o {2 if pct == 10 else 3}º perfil)", multiperfil=pct)
+            if i.get("tipo") == "plano" else i for i in itens]
 
 
 def _office_owner(ctx: dict):
@@ -19828,6 +19848,7 @@ async def office_billing_order(body: BillingOrderIn, ctx=Depends(office_ctx)):
         if not body.plano and (sub.get("peca") or {}).get("ativa") and not sub.get("teste_24h"):
             raise HTTPException(status_code=400, detail="peca_ja_ativa")
     itens = _cob.montar_itens(body.plano, body.periodicidade, body.marca_propria, body.ia, body.assentos_extra, 0, body.folha, body.peca)
+    itens = _aplicar_multiperfil(itens, await _desconto_multiperfil(ctx["office"]))
     combo = await _combo_adicionais(ctx["office_id"])
     itens = [dict(i, valor=round(i["valor"] * (100 - COMBO_PCT) / 100, 2), descricao=f"{i['descricao']} ({COMBO_PCT}% de desconto por usar {combo[i['codigo']]})", combo=True)
              if i.get("codigo") in combo else i for i in itens]
@@ -20051,6 +20072,7 @@ async def _renovacao_criar(s: dict, conta: str, chave: str, venc: date) -> Optio
         itens = [i for i in itens if i["tipo"] != "plano"]
     if not itens:
         return None
+    itens = _aplicar_multiperfil(itens, await _desconto_multiperfil(off))
     ult = await db.billing_orders.find_one({"office_id": s["office_id"], "status": "pago"}, {"_id": 0, "forma": 1}, sort=[("created_at", DESCENDING)]) or {}
     return await _office_order_criar(off, off["owner_user_id"], itens, ult.get("forma") or "UNDEFINED", vencimento=max(venc, datetime.now(TZ).date()),
                                      extra={"renovacao": conta, "renovacao_chave": chave})
@@ -26075,7 +26097,7 @@ async def pdv_cancelar(vid: str, b: VendaCancIn, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=409, detail={"codigo": "PD-13", "texto": "Esta venda já foi cancelada."})
     nf_ = v.get("nfce") or {}
     if nf_.get("id") and not nf_.get("cancelada") and not any(x in str(nf_.get("status") or "").lower() for x in ("rejeit", "deneg", "cancel")):
-        raise HTTPException(status_code=409, detail={"codigo": "PD-14", "texto": "Esta venda tem NFC-e. Cancele a nota primeiro (até 30 minutos depois da emissão) em Notas fiscais."})
+        raise HTTPException(status_code=409, detail={"codigo": "PD-14", "texto": "Esta venda tem NFC-e. Use \"Cancelar NFC-e e venda\" (até 30 minutos depois da emissão)."})
     if ctx.get("role") not in ("proprietario", "admin", "owner") and v["user_id"] != ctx["user_id"]:
         raise HTTPException(status_code=403, detail={"codigo": "PD-15", "texto": "Só quem vendeu ou o dono pode cancelar a venda."})
     if not await db.pdv_vendas.find_one_and_update({"venda_id": vid, "cancelada_em": None}, {"$set": {"cancelada_em": now_utc(), "cancelada_por": ctx["user_id"], "motivo_cancel": b.motivo.strip()}}):
@@ -26148,6 +26170,50 @@ async def _pdv_nfce_emitir(ctx: dict, v: dict, b: VendaNfceIn, vid: str) -> dict
     nf = {"id": str(r.get("id") or ""), "status": r.get("status"), "numero": out.get("numero") or (r.get("numero")), "total": out.get("total"), "token": uuid.uuid4().hex, "em": now_utc().isoformat()}
     await db.pdv_vendas.update_one({"venda_id": vid}, {"$set": {"nfce": nf}})
     return {"ok": True, "nfce": {k: v_ for k, v_ in nf.items() if k != "token"}, "link": f"{PUBLIC_BASE['url'] or ''}/api/pdv/nfce/{nf['token']}"}
+
+
+class VendaNfceCancIn(BaseModel):
+    motivo: str = Field(min_length=15, max_length=255)  # a SEFAZ exige justificativa de 15 ou mais letras
+
+
+@api.post("/office/pdv/vendas/{vid}/nfce/cancelar")
+async def pdv_nfce_cancelar(vid: str, b: VendaNfceCancIn, ctx=Depends(office_ctx)):
+    """Cancela a NFC-e da venda na SEFAZ (até 30 min da emissão) e já desfaz a venda: estoque, caixa, Financeiro e OS."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    v = await db.pdv_vendas.find_one({"office_id": ctx["office_id"], "venda_id": vid}, {"_id": 0})
+    if not v:
+        raise HTTPException(status_code=404, detail="not_found")
+    if v.get("cancelada_em"):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-13", "texto": "Esta venda já foi cancelada."})
+    if ctx.get("role") not in ("proprietario", "admin", "owner") and v["user_id"] != ctx["user_id"]:
+        raise HTTPException(status_code=403, detail={"codigo": "PD-15", "texto": "Só quem vendeu ou o dono pode cancelar a venda."})
+    nf = v.get("nfce") or {}
+    if not nf.get("id"):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-23", "texto": "Esta venda não tem NFC-e."})
+    if not nf.get("cancelada"):
+        try:
+            emitida = datetime.fromisoformat(str(nf.get("em")))
+        except ValueError:
+            emitida = None
+        if not emitida or now_utc() - _aware(emitida) > timedelta(minutes=30):
+            raise HTTPException(status_code=409, detail={"codigo": "PD-24", "texto": "Passou o prazo de 30 minutos da SEFAZ para cancelar a NFC-e. Fale com o seu contador sobre a nota de devolução."})
+        try:  # trava: dois toques não mandam dois cancelamentos
+            await db.gestao_nf_trava.insert_one({"_id": f"nfce-canc:{vid}", "em": now_utc()})
+        except DuplicateKeyError:
+            raise HTTPException(status_code=409, detail={"codigo": "PD-25", "texto": "O cancelamento desta NFC-e já está em andamento."})
+        try:
+            r = await _nf_uso(ctx, "POST", f"/nfce/{nf['id']}/cancelamento", {"justificativa": b.motivo.strip()}, motivo="cancelamento")
+        finally:
+            await db.gestao_nf_trava.delete_one({"_id": f"nfce-canc:{vid}"})
+        st = str((r or {}).get("status") or "").lower() if isinstance(r, dict) else ""
+        if not any(x in st for x in ("registrad", "homolog", "cancel", "autoriz", "concluid")):
+            raise HTTPException(status_code=422, detail={"codigo": "PD-26", "texto": f"A SEFAZ não cancelou a NFC-e: {str((r or {}).get('motivo_status') or st or 'tente de novo')[:200]}. A venda continua valendo."})
+        await db.pdv_vendas.update_one({"venda_id": vid}, {"$set": {"nfce.cancelada": True, "nfce.cancelada_em": now_utc().isoformat(), "nfce.status": "cancelada"}})
+        await db.acbr_docs.update_one({"office_id": ctx["office_id"], "id": str(nf["id"])}, {"$set": {"cancelada_em": now_utc(), "cancel_motivo": b.motivo.strip()}})
+    out = await pdv_cancelar(vid, VendaCancIn(motivo=b.motivo[:200]), ctx)
+    return {**out, "nfce_cancelada": True}
+
 
 
 @api.get("/pdv/nfce/{token}")

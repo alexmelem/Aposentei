@@ -10,9 +10,9 @@ import { API_URL, api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 
 const PRINCIPAIS = [
-  { k: "escritorio", icon: "scale-balance", t: "Sou advogado ou escritório", d: "Casos de clientes, leitura de CNIS e PPP, recursos e peças" },
-  { k: "contabil", icon: "calculator-variant-outline", t: "Sou contador ou contabilidade", d: "Folha, eSocial, retenções e compensações dos clientes" },
-  { k: "empresa", icon: "office-building-outline", t: "Sou uma empresa", d: "Exposição, PPP, laudos e autos de infração da empresa" },
+  { k: "escritorio", icon: "scale-balance", t: "Aposentei! Jurídico", d: "Para advogados e escritórios. Casos de clientes, leitura de CNIS e PPP, recursos e peças" },
+  { k: "contabil", icon: "calculator-variant-outline", t: "Aposentei! Contador", d: "Para contadores e contabilidades. Folha, eSocial, retenções e compensações dos clientes" },
+  { k: "empresa", icon: "office-building-outline", t: "Aposentei! Empresa", d: "Para empresas. Exposição, PPP, laudos e autos de infração da empresa" },
 ] as const;
 // derivados: dependem de um escritório ou de uma empresa já cadastrados
 const DERIVADOS = [
@@ -57,7 +57,7 @@ export default function PerfilInicial() {
     <ScrollView style={s.root} contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]}>
       <Logo size={44} horizontal />
       <Text style={s.h1} accessibilityRole="header">Como você vai usar o Aposentei!?</Text>
-      <Text style={s.lead}>{user?.perfil_inicial ? "Troque quando quiser, sem sair da conta: a sua assinatura vale em todos os perfis." : "Escolha uma opção. Você pode trocar de perfil quando quiser."}</Text>
+      <Text style={s.lead}>{user?.perfil_inicial ? "Troque quando quiser, sem sair da conta. Cada perfil tem a sua assinatura (o 2º com 10% e o 3º com 20% de desconto)." : "Escolha uma opção. Você pode trocar de perfil quando quiser."}</Text>
       {([["Perfis principais", "Para quem cuida do próprio trabalho: escritório, contabilidade ou empresa.", PRINCIPAIS], ["Acesso de clientes e funcionários", "Para quem é atendido por um escritório ou trabalha numa empresa cadastrada.", DERIVADOS]] as const).map(([titulo, sub, lista], gi) => (
         <View key={titulo} style={[s.grupo, gi === 1 && s.grupo2]} testID={`perfil-grupo-${gi === 0 ? "principais" : "derivados"}`}>
           <Text style={s.gt} accessibilityRole="header">{titulo}</Text>

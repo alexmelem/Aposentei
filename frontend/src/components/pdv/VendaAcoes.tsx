@@ -14,6 +14,8 @@ export function VendaAcoes({ venda, comprovante, onMudou }: { venda: any; compro
   const [larg, setLarg] = useState<Largura | null>(null);
   const [nfce, setNfce] = useState<any>(venda.nfce || null);
   const [cancelada, setCancelada] = useState(!!venda.cancelada);
+  const comNota = !!nfce?.id && !nfce?.cancelada; // nota válida: o cancelamento vai para a SEFAZ antes
+  const minimo = modo === "cancelar" && comNota ? 15 : 3;
   useEffect(() => { lerLargura().then(setLarg).catch(() => {}); }, []);
   const run = async (f: () => Promise<string>) => {
     setBusy(true); setMsg(null);
@@ -36,19 +38,20 @@ export function VendaAcoes({ venda, comprovante, onMudou }: { venda: any; compro
           <Text style={[s.p, { color: colors.success, fontWeight: "800" }]} testID="venda-nfce-ok">NFC-e nº {nfce.numero || ""} emitida</Text>
         ) : <Pressable testID="venda-nfce" onPress={() => setModo(modo === "nfce" ? "" : "nfce")} style={s.chip}><Text style={s.chipT}>Emitir NFC-e</Text></Pressable>}
         <Pressable testID="venda-zap" onPress={() => setModo(modo === "zap" ? "" : "zap")} style={s.chip}><Text style={s.chipT}>WhatsApp do cliente</Text></Pressable>
-        <Pressable testID="venda-cancelar" onPress={() => setModo(modo === "cancelar" ? "" : "cancelar")} style={s.chip}><Text style={[s.chipT, { color: colors.error }]}>Desfazer venda</Text></Pressable>
+        <Pressable testID="venda-cancelar" onPress={() => setModo(modo === "cancelar" ? "" : "cancelar")} style={s.chip}><Text style={[s.chipT, { color: colors.error }]}>{comNota ? "Cancelar NFC-e e venda" : "Desfazer venda"}</Text></Pressable>
       </View>
       {modo ? (
         <View style={{ gap: spacing.xs }}>
           <TextInput testID={`venda-campo-${modo}`} style={s.in} value={campo} onChangeText={setCampo} placeholderTextColor={colors.muted} keyboardType={modo === "cancelar" ? "default" : "phone-pad"}
-            placeholder={modo === "nfce" ? "CPF ou CNPJ na nota (opcional)" : modo === "zap" ? "WhatsApp do cliente com DDD" : "Motivo do cancelamento"} />
-          {modo === "cancelar" ? <Text style={s.p}>Devolve os produtos ao estoque, tira do caixa e do Financeiro e volta a OS para cobrar.</Text> : null}
-          <Pressable testID={`venda-confirmar-${modo}`} disabled={busy || (modo !== "nfce" && campo.trim().length < 3)} style={[s.btnOn, (busy || (modo !== "nfce" && campo.trim().length < 3)) && { opacity: 0.5 }]}
+            placeholder={modo === "nfce" ? "CPF ou CNPJ na nota (opcional)" : modo === "zap" ? "WhatsApp do cliente com DDD" : (comNota ? "Motivo (mínimo 15 letras, vai para a SEFAZ)" : "Motivo do cancelamento")} />
+          {modo === "cancelar" ? <Text style={s.p}>{comNota ? "Cancela a NFC-e na SEFAZ (até 30 minutos depois da emissão) e já desfaz a venda: " : ""}Devolve os produtos ao estoque, tira do caixa e do Financeiro e volta a OS para cobrar.</Text> : null}
+          <Pressable testID={`venda-confirmar-${modo}`} disabled={busy || (modo !== "nfce" && campo.trim().length < minimo)} style={[s.btnOn, (busy || (modo !== "nfce" && campo.trim().length < minimo)) && { opacity: 0.5 }]}
             onPress={() => run(async () => {
               if (modo === "nfce") { const r = await api<any>(`/office/pdv/vendas/${venda.venda_id}/nfce`, { method: "POST", body: JSON.stringify({ cpf: campo }) }); setNfce(r.nfce); return `NFC-e enviada (${r.nfce.status || "processando"}).`; }
               if (modo === "zap") { await api(`/office/pdv/vendas/${venda.venda_id}/whatsapp`, { method: "POST", body: JSON.stringify({ telefone: campo }) }); return "Comprovante enviado ao cliente pelo WhatsApp."; }
-              const r = await api<any>(`/office/pdv/vendas/${venda.venda_id}/cancelar`, { method: "POST", body: JSON.stringify({ motivo: campo }) });
+              const r = await api<any>(`/office/pdv/vendas/${venda.venda_id}/${comNota ? "nfce/cancelar" : "cancelar"}`, { method: "POST", body: JSON.stringify({ motivo: campo }) });
               setCancelada(true);
+              if (r.nfce_cancelada) return r.caixa_ajustado ? "NFC-e cancelada na SEFAZ e venda desfeita: estoque, caixa e Financeiro ajustados." : "NFC-e cancelada na SEFAZ e venda desfeita (o caixa daquele turno já estava fechado).";
               return r.caixa_ajustado ? "Venda desfeita: estoque, caixa e Financeiro ajustados." : "Venda desfeita: estoque e Financeiro ajustados (o caixa daquele turno já estava fechado).";
             })}>
             <Text style={s.btnOnT}>{modo === "nfce" ? "Emitir NFC-e" : modo === "zap" ? "Enviar" : "Confirmar cancelamento"}</Text>

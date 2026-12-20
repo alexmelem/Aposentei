@@ -7,10 +7,10 @@ import { api } from "@/src/utils/api";
 import { useAuth } from "@/src/utils/auth";
 import { iconeDe } from "@/src/components/home/Vitrine";
 
-const PERFIS: [string, string, string][] = [["escritorio", "Escritório de advocacia", "scale-balance"],
-  ["contabil", "Contabilidade", "calculator-variant-outline"], ["empresa", "Empresa", "domain"]];
+const PERFIS: [string, string, string][] = [["escritorio", "Aposentei! Jurídico", "scale-balance"],
+  ["contabil", "Aposentei! Contador", "calculator-variant-outline"], ["empresa", "Aposentei! Empresa", "domain"]];
 
-/** Serviços dos outros perfis, recolhidos: a assinatura vale em todos, então dá para abrir e usar sem sair da conta. */
+/** Serviços dos outros perfis, recolhidos. Cada perfil tem a sua assinatura (2º perfil com 10% e 3º com 20% de desconto). */
 export function OutrosPerfis({ atual, testID = "outros-perfis" }: { atual: string; testID?: string }) {
   const router = useRouter();
   const { refresh } = useAuth();
@@ -34,7 +34,7 @@ export function OutrosPerfis({ atual, testID = "outros-perfis" }: { atual: strin
   return (
     <View style={{ gap: spacing.sm }} testID={testID}>
       <Text style={s.h}>Serviços dos outros perfis</Text>
-      <Text style={s.p}>A sua assinatura vale em todos os perfis. Abra para ver e usar.</Text>
+      <Text style={s.p}>Cada perfil tem a sua assinatura: o 2º perfil sai com 10% e o 3º com 20% de desconto. Abra para ver os serviços.</Text>
       {PERFIS.filter(([k]) => k !== atual && !(atual === "membro" && k === "escritorio")).map(([k, nome, icon]) => {
         const on = aberto === k;
         const lista = itens[k];
