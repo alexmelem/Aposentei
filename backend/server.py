@@ -19785,10 +19785,11 @@ async def _saldo_leituras(feitas: int, usados: int, limite: int) -> dict:
 async def espaco_leituras(ctx=Depends(office_ctx)):
     """Saldo de leituras com IA do espaço: quantas ainda cabem no crédito já usado e quantos créditos sobram no mês."""
     oid = ctx.get("cobra_office_id") or ctx["office_id"]
-    sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1}) or {}
+    sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1, "usos_extras": 1}) or {}
     ativa = bool(sub.get("ilimitado") and sub.get("status") == "ativa")
     feitas = await db.consumos.count_documents({"office_id": oid, "key": {"$regex": "^leitura:"}, "at": {"$gte": _cob.inicio_mes()}})
-    return {"assinatura": ativa, "isento": bool(ctx.get("isento")),
+    avulsos = (sub.get("usos_extras") or 0) + await _pacote_saldo(oid) if ativa else 0
+    return {"assinatura": ativa, "isento": bool(ctx.get("isento")), "avulsos": avulsos, "pacotes": _cob.pacotes_uso(sub.get("plano")) if ativa else [],
             **await _saldo_leituras(feitas, await _cob.creditos_usados_mes(db, oid) if ativa else 0, _cob.LIMITE_MES.get(sub.get("plano") or "", 0) if ativa else 0)}
 
 
@@ -19798,7 +19799,8 @@ async def me_leituras(user=Depends(get_user)):
     ativa = await _ilim_pf_ativo(user["user_id"])
     feitas = await db.ilim_pf_usos.count_documents({"user_id": user["user_id"], "slug": {"$regex": "^leitura:"}, "mes": _cob.inicio_mes()})
     u = await _ilim_pf_uso(user["user_id"]) if ativa else {"usados": 0, "limite": 0}
-    return {"assinatura": ativa, "isento": user.get("role") == "admin", **await _saldo_leituras(feitas, u["usados"], u["limite"])}
+    pl = await _ilim_pf_plano(user["user_id"]) if ativa else None
+    return {"assinatura": ativa, "avulsos": 0, "pacotes": _cob.pacotes_uso(pl) if pl else [], "isento": user.get("role") == "admin", **await _saldo_leituras(feitas, u["usados"], u["limite"])}
 
 
 @api.get("/espaco/boas-vindas")
@@ -21243,7 +21245,6 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
                 st = await _cob.debitar_extra(db, cota["office_id"], n, f"leitura:{slug}")
             except _cob.LimiteUso:
                 raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
-            st = "ilimitado_extra"
         with suppress(DuplicateKeyError):
             await db.consumos.insert_one({"office_id": cota["office_id"], "key": f"leitura:{h}", "servico": f"leitura:{slug}", "creditos": 0, "status": st, "custo_normal": n, "at": now_utc()})
     elif cota.get("user_id") and await _ilim_pf_ativo(cota["user_id"]):

@@ -2,13 +2,17 @@ import { useEffect, useState } from "react";
 import { Text, View, StyleSheet } from "react-native";
 import { colors, fontSize, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
+import { ComprarLeituras } from "@/src/components/servico/ComprarLeituras";
 
 /** Saldo de leituras com IA do assinante: quantas ainda cabem no crédito atual e quantos créditos sobram no mês. */
-export function SaldoLeituras({ escritorio, testID = "saldo-leituras" }: { escritorio: boolean; testID?: string }) {
+export function SaldoLeituras({ escritorio, acabou, testID = "saldo-leituras" }: { escritorio: boolean; acabou?: boolean; testID?: string }) {
   const [d, setD] = useState<any>(null);
-  useEffect(() => { api<any>(escritorio ? "/espaco/leituras" : "/me/leituras").then(setD).catch(() => {}); }, [escritorio]);
+  const [v, setV] = useState(0);
+  useEffect(() => { api<any>(escritorio ? "/espaco/leituras" : "/me/leituras").then(setD).catch(() => {}); }, [escritorio, v]);
   if (!d || !d.assinatura || d.isento) return null;
   const resto = d.restam_no_credito;
+  const semCredito = acabou || (resto === 0 && d.creditos_restantes === 0 && !d.avulsos);  // a próxima leitura precisaria de um crédito que não há
+  if (semCredito) return <ComprarLeituras escritorio={escritorio} pacotes={d.pacotes} porCredito={d.por_credito} onComprou={() => setV((x) => x + 1)} testID={`${testID}-comprar`} />;
   return (
     <View style={s.box} testID={testID} accessibilityLabel="Saldo de leituras com IA">
       <Text style={s.t}>

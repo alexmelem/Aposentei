@@ -204,7 +204,7 @@ export function MotorServico({ slug, base, caseId, clienteId, testID = "motor", 
           <Text style={s.lead}>Envie a foto ou o PDF dos documentos (até 6 de uma vez). O app lê, preenche os campos abaixo e você só confere.</Text>
         </View>
       </View>
-      <SaldoLeituras key={lidos.v} escritorio={base.startsWith("/office")} testID={`${testID}-saldo-leituras`} />
+      <SaldoLeituras key={`${lidos.v}-${err ? 1 : 0}`} acabou={!!err && /créditos de IA do mês acabaram/.test(err)} escritorio={base.startsWith("/office")} testID={`${testID}-saldo-leituras`} />
       {busy === "ler" ? <View style={s.ach} testID={`${testID}-lendo`}><ActivityIndicator color={colors.brandPrimary} /><Text style={s.small}>Lendo os documentos e preenchendo os campos…</Text></View> : null}
       {consumidor ? (
         <Pressable testID={`${testID}-auto`} onPress={() => auto(true)} disabled={!!busy} style={[s.btn2, s.btnBranco, busy && { opacity: 0.6 }]} accessibilityRole="button">

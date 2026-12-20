@@ -1,0 +1,41 @@
+{
+  "summary": "Tested 'Pacote de Leituras' on the backend and the UI (mobile 390x844). Backend: 9/9 new tests pass after one fix (test_iter428_pacote_leituras.py), and the iter427 regression run passes 12/12. Before the fix, 8/9 passed: GET /api/espaco/leituras left out subscriptions.usos_extras when computing 'avulsos'. The Mongo projection did not include that field. I fixed it by adding usos_extras to the projection. GET /espaco/leituras for an office subscriber returns 'pacotes' with 7 packs (5/10/20/50/100/500/1000 credits, R$5 each, discounts of 3/5/7/10%) and 'avulsos', which counts both the credit_grants packs and usos_extras. GET /me/leituras returns 'pacotes' for a consumer subscriber, and [] for a non-subscriber. POST /office/billing/orders {pacote_usos:5} creates an order with status aguardando_pagamento and total 25.0. The TEST user had no CPF, so no Asaas charge was created. An invalid pack size returns 400 pacote_usos_invalido. UI: for an office subscriber with no credits left (8/8 used, 0 reads left), /espaco-servico/restituicao-teto shows 'espaco-motor-saldo-leituras-comprar' with the heading 'Os créditos de IA do mês acabaram' and 4 pack buttons: +100/+200/+400/+1000 leituras, with prices and the −3% tag. The normal balance text is hidden. Tapping +100 sent POST /api/office/billing/orders {pacote_usos:5,...} and showed 'Pedido criado. Você recebe o link de pagamento.' With 6 credits left, the normal balance text shows and the purchase box does not. When the document read returns 402 MO-07 (response mocked with page.route plus a file chooser), the purchase box replaces the balance text. No deprecated Expo packages were found in the changed files.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/espaco/leituras", "issue": "FIXED: the projection did not include usos_extras, so older extra credits never counted in 'avulsos'. An office whose only credits were usos_extras would see the purchase box even though the next read would still work (debitar_extra uses usos_extras first)."},
+      {"endpoint": "reading charge (server.py ~L21244, office branch)", "issue": "Existing bug: after st = await _cob.debitar_extra(...), the next line always sets st = 'ilimitado_extra', even when the credit came from a 'pacote' grant. devolver_uso then refunds to usos_extras instead of the pack, and the consumo status is wrong."},
+      {"endpoint": "POST /api/office/billing/orders (pacote_usos)", "issue": "Nothing stops duplicate orders: each tap on a pack creates a new aguardando_pagamento order (and an Asaas charge when the user has a CPF). The buttons become active again after the first tap."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Consumer pack purchase (ComprarLeituras, escritorio=false)", "issue": "For a consumer without a CPF, POST /consumidor/ilimitado/creditos returns 422 'cpf_obrigatorio'. msgErro turns that into the generic 'Não foi possível criar o pedido agora.', so the user is not told to add a CPF. The payment method is also hardcoded to PIX. Found by code review, not run in the UI, to avoid a real charge.", "affected_testIDs": ["<motor>-saldo-leituras-comprar"]},
+      {"flow": "Purchase box after MO-07", "issue": "acabou stays true while err is set. After a paid purchase (onComprou refetches), the box stays visible until the error is cleared. Low impact, because only accounts that are already paid get there.", "affected_testIDs": ["espaco-motor-saldo-leituras-comprar"]}
+    ],
+    "design_issues": [
+      {"screen": "ComprarLeituras pack cards", "issues": ["The second line ('5 créditos · R$ 25,00') wraps with the '·' left at the end of the line. It is left-aligned while the title is centered, because s.p has no textAlign: 'center'.", "Card heights differ: 76px without a discount and 92px with the −3% tag, so the grid looks uneven. Add minHeight around 92 or reserve space for the tag.", "Card padding is spacing.xs, which is tight. spacing.sm would fit the 8pt grid better."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter428_pacote_leituras.py", "/app/backend/tests/ui_setup_iter428.py", "/app/test_reports/pytest/pytest_iter428.xml"],
+  "action_items": [
+    "Fix st being overwritten after debitar_extra in the reading charge (keep the value it returns: ilimitado_extra or ilimitado_pacote).",
+    "Prevent duplicate pack orders: reuse the open aguardando_pagamento order for the same pacote_usos, or disable the buttons after the first order.",
+    "Consumer pack purchase: map 'cpf_obrigatorio' to a clear message such as 'Cadastre seu CPF em Conta para comprar', and consider letting the user choose the payment method.",
+    "Polish the pack cards: center the text, use equal heights, and use spacing.sm padding."
+  ],
+  "critical_code_review_comments": [
+    "SaldoLeituras semCredito = resto===0 && creditos_restantes===0 && !avulsos is correct now that avulsos includes usos_extras.",
+    "MO-07 detection matches the message text with a regex (/créditos de IA do mês acabaram/). It would be more robust to pass the error code ('MO-07') through instead of matching the message.",
+    "MotorServico.tsx is 484 lines, which is acceptable."
+  ],
+  "updated_files": ["/app/backend/server.py (espaco_leituras: added usos_extras to the projection)", "/app/backend/tests/test_iter428_pacote_leituras.py", "/app/backend/tests/ui_setup_iter428.py"],
+  "success_rate": {"backend": "100% (9/9 after fix; 8/9 before)", "frontend": "100% (3/3 flows)"},
+  "seed_data_creation": "TEST_i428 users, offices, subscriptions, consumos and billing_orders were created and then deleted by id (pytest teardown and ui_setup_iter428.py clean). None remain.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run 'python /app/backend/tests/ui_setup_iter428.py setup' to create A (8/8 credits used, purchase box) and B (6 credits left) and write the tokens to /tmp/iter428.json. Web token: localStorage 'inss_facil_token' = JSON.stringify(token). Service page: /espaco-servico/restituicao-teto, testIDs espaco-motor-saldo-leituras(-comprar, -comprar-{5|10|20|50}, -comprar-msg). Simulate MO-07 with page.route on **/api/office/motores/restituicao-teto/ler returning 402 {detail:{codigo:'MO-07', texto:'Os créditos de IA do mês acabaram...'}} and the file chooser on espaco-motor-ler. Then run 'clean'.",
+  "rca_of_issue": "avulsos ignored usos_extras: in espaco_leituras, find_one used the projection {ilimitado, status, plano}, so sub.get('usos_extras') was always None. Fix: add 'usos_extras': 1 to the projection."
+}
