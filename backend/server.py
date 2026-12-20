@@ -25611,6 +25611,20 @@ class ItemIn(BaseModel):
     minimo: float = Field(0, ge=0)
     custo: float = Field(0, ge=0)
     preco: float = Field(0, ge=0)  # preço de venda: a saída por venda já lança o valor a receber
+    codigo_barras: str = Field("", max_length=60)  # EAN-13, EAN-8, UPC ou QR: o PDV acha o produto pelo leitor
+    sku: str = Field("", max_length=40)
+    categoria: str = Field("", max_length=60)
+
+
+class ItemEditIn(BaseModel):
+    nome: Optional[str] = Field(None, min_length=2, max_length=120)
+    unidade: Optional[str] = Field(None, max_length=10)
+    minimo: Optional[float] = Field(None, ge=0)
+    custo: Optional[float] = Field(None, ge=0)
+    preco: Optional[float] = Field(None, ge=0)
+    codigo_barras: Optional[str] = Field(None, max_length=60)
+    sku: Optional[str] = Field(None, max_length=40)
+    categoria: Optional[str] = Field(None, max_length=60)
 
 
 class MovIn(BaseModel):
@@ -25632,9 +25646,25 @@ async def gest_estoque(ctx=Depends(office_ctx)):
 async def gest_item(b: ItemIn, ctx=Depends(office_ctx)):
     _so_empresa(ctx)
     _no_apoio(ctx)
+    if b.codigo_barras.strip() and await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "codigo_barras": b.codigo_barras.strip(), "removido_em": None}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-01", "texto": "Já existe um produto com esse código de barras."})
     iid = f"it_{uuid.uuid4().hex[:10]}"
-    await db.gestao_estoque.insert_one({"item_id": iid, "office_id": ctx["office_id"], **b.model_dump(), "saldo": 0.0, "criado_em": now_utc(), "removido_em": None})
+    await db.gestao_estoque.insert_one({"item_id": iid, "office_id": ctx["office_id"], **b.model_dump(), "codigo_barras": b.codigo_barras.strip(), "saldo": 0.0, "criado_em": now_utc(), "removido_em": None})
     return {"item_id": iid}
+
+
+@api.patch("/office/gestao/estoque/{iid}")
+async def gest_item_editar(iid: str, b: ItemEditIn, ctx=Depends(office_ctx)):
+    """Edita o produto (preço, mínimo, código de barras...). O saldo só muda por movimento, para o histórico ficar completo."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    upd = {k: (v.strip() if isinstance(v, str) else v) for k, v in b.model_dump(exclude_none=True).items()}
+    if upd.get("codigo_barras") and await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "codigo_barras": upd["codigo_barras"], "item_id": {"$ne": iid}, "removido_em": None}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail={"codigo": "PD-01", "texto": "Já existe um produto com esse código de barras."})
+    r = await db.gestao_estoque.update_one({"office_id": ctx["office_id"], "item_id": iid, "removido_em": None}, {"$set": upd})
+    if not r.matched_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
 
 
 @api.post("/office/gestao/estoque/{iid}/mov")
@@ -25784,6 +25814,232 @@ async def gest_movs(iid: str, ctx=Depends(office_ctx)):
     _so_empresa(ctx)
     movs = await db.gestao_mov.find({"office_id": ctx["office_id"], "item_id": iid}, {"_id": 0, "office_id": 0}).sort("em", -1).to_list(100)
     return {"movs": [{**m, "em": _aware(m["em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M")} for m in movs]}
+
+
+# ---------------- PDV (frente de caixa): caixa por turno, venda com vários pagamentos, troco, estoque e financeiro ----------------
+_PDV_FORMAS = ("dinheiro", "pix", "credito", "debito", "crediario")
+
+
+class CaixaAbrirIn(BaseModel):
+    abertura: float = Field(0, ge=0, le=1_000_000)  # troco inicial na gaveta
+
+
+class CaixaMovIn(BaseModel):
+    tipo: str = Field(pattern=r"^(sangria|suprimento)$")
+    valor: float = Field(gt=0, le=1_000_000)
+    motivo: str = Field("", max_length=120)
+
+
+class CaixaFecharIn(BaseModel):
+    dinheiro: float = Field(ge=0, le=10_000_000)  # contado na gaveta
+    pix: Optional[float] = Field(None, ge=0)
+    cartao: Optional[float] = Field(None, ge=0)
+
+
+class VendaItemIn(BaseModel):
+    item_id: str = Field(max_length=40)
+    qtd: float = Field(gt=0, le=100_000)
+    preco: Optional[float] = Field(None, ge=0)  # vazio = preço do cadastro
+
+
+class VendaPagIn(BaseModel):
+    forma: str = Field(pattern=r"^(dinheiro|pix|credito|debito|crediario)$")
+    valor: float = Field(gt=0, le=10_000_000)
+
+
+class VendaIn(BaseModel):
+    client_uuid: str = Field(min_length=8, max_length=64)  # gerado no celular: reenviar a mesma venda não duplica
+    itens: List[VendaItemIn] = Field(min_length=1, max_length=300)
+    desconto: float = Field(0, ge=0)
+    pagamentos: List[VendaPagIn] = Field(min_length=1, max_length=6)
+    client_id: Optional[str] = Field(None, max_length=40)  # obrigatório no crediário
+    vencimento_crediario: Optional[date] = None
+
+
+async def _pdv_caixa(ctx: dict) -> Optional[dict]:
+    return await db.pdv_caixas.find_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "status": "aberto"}, {"_id": 0})
+
+
+def _pdv_resumo(c: dict) -> dict:
+    e = c.get("esperado") or {}
+    mov = sum(m["valor"] if m["tipo"] == "suprimento" else -m["valor"] for m in c.get("movs") or [])
+    return {**c, "aberto_em": _aware(c["aberto_em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M"),
+            "fechado_em": _aware(c["fechado_em"]).astimezone(TZ).strftime("%d/%m/%Y %H:%M") if c.get("fechado_em") else None,
+            "dinheiro_gaveta": round(c.get("abertura", 0) + e.get("dinheiro", 0) + mov, 2), "total_vendido": round(sum(e.values()), 2)}
+
+
+@api.get("/office/pdv/caixa")
+async def pdv_caixa_ver(ctx=Depends(office_ctx)):
+    """Caixa aberto de quem está vendendo (um por pessoa) e o último fechado."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    c = await _pdv_caixa(ctx)
+    ult = await db.pdv_caixas.find_one({"office_id": ctx["office_id"], "user_id": ctx["user_id"], "status": "fechado"}, {"_id": 0}, sort=[("fechado_em", -1)])
+    return {"caixa": _pdv_resumo(c) if c else None, "ultimo": _pdv_resumo(ult) if ult else None}
+
+
+@api.post("/office/pdv/caixa/abrir")
+async def pdv_caixa_abrir(b: CaixaAbrirIn, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    c = {"caixa_id": f"cx_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "user_id": ctx["user_id"], "status": "aberto", "abertura": round(b.abertura, 2),
+         "esperado": {f: 0.0 for f in _PDV_FORMAS}, "vendas": 0, "movs": [], "aberto_em": now_utc()}
+    try:
+        await db.pdv_caixas.insert_one(dict(c))
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-02", "texto": "Você já tem um caixa aberto."})
+    return {"caixa": _pdv_resumo(c)}
+
+
+@api.post("/office/pdv/caixa/mov")
+async def pdv_caixa_mov(b: CaixaMovIn, ctx=Depends(office_ctx)):
+    """Sangria (tira dinheiro da gaveta) ou suprimento (põe troco)."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    c = await _pdv_caixa(ctx)
+    if not c:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-03", "texto": "Abra o caixa primeiro."})
+    if b.tipo == "sangria" and b.valor > _pdv_resumo(c)["dinheiro_gaveta"] + 0.001:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-04", "texto": "A sangria é maior que o dinheiro na gaveta."})
+    m = {"tipo": b.tipo, "valor": round(b.valor, 2), "motivo": b.motivo.strip(), "em": now_utc().isoformat()}
+    await db.pdv_caixas.update_one({"caixa_id": c["caixa_id"]}, {"$push": {"movs": m}})
+    return {"caixa": _pdv_resumo(await db.pdv_caixas.find_one({"caixa_id": c["caixa_id"]}, {"_id": 0}))}
+
+
+@api.post("/office/pdv/caixa/fechar")
+async def pdv_caixa_fechar(b: CaixaFecharIn, ctx=Depends(office_ctx)):
+    """Fecha o turno conferindo o que foi contado com o esperado de cada forma de pagamento."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    c = await _pdv_caixa(ctx)
+    if not c:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-03", "texto": "Nenhum caixa aberto."})
+    r = _pdv_resumo(c)
+    e = c["esperado"]
+    conf = {"dinheiro": {"esperado": r["dinheiro_gaveta"], "informado": round(b.dinheiro, 2)}}
+    if b.pix is not None:
+        conf["pix"] = {"esperado": round(e.get("pix", 0), 2), "informado": round(b.pix, 2)}
+    if b.cartao is not None:
+        conf["cartao"] = {"esperado": round(e.get("credito", 0) + e.get("debito", 0), 2), "informado": round(b.cartao, 2)}
+    for v in conf.values():
+        v["diferenca"] = round(v["informado"] - v["esperado"], 2)
+    await db.pdv_caixas.update_one({"caixa_id": c["caixa_id"], "status": "aberto"}, {"$set": {"status": "fechado", "conferencia": conf, "fechado_em": now_utc()}})
+    return {"caixa": _pdv_resumo(await db.pdv_caixas.find_one({"caixa_id": c["caixa_id"]}, {"_id": 0}))}
+
+
+@api.get("/office/pdv/produto")
+async def pdv_produto(codigo: str = Query(min_length=1, max_length=60), ctx=Depends(office_ctx)):
+    """Leitor (câmera, USB ou Bluetooth): acha o produto pelo código de barras, SKU ou código interno."""
+    _so_empresa(ctx)
+    c = codigo.strip()
+    i = await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "removido_em": None, "$or": [{"codigo_barras": c}, {"sku": c}, {"item_id": c}]}, {"_id": 0, "office_id": 0})
+    if not i:
+        raise HTTPException(status_code=404, detail={"codigo": "PD-05", "texto": f"Nenhum produto com o código {c}. Cadastre no Estoque."})
+    return {"item": i}
+
+
+def _pdv_comprovante(v: dict, empresa: str) -> str:
+    ls = [f"*{empresa}*", f"Comprovante de venda nº {v['numero']} · {_aware(v['em']).astimezone(TZ):%d/%m/%Y %H:%M}", ""]
+    ls += [f"{i['qtd']:g} x {i['nome']} — {_brl(i['subtotal'])}" for i in v["itens"]]
+    if v["desconto"]:
+        ls.append(f"Desconto: −{_brl(v['desconto'])}")
+    ls += [f"*Total: {_brl(v['total'])}*"] + [f"{p['forma'].capitalize()}: {_brl(p['valor'])}" for p in v["pagamentos"]]
+    if v["troco"]:
+        ls.append(f"Troco: {_brl(v['troco'])}")
+    return "\n".join(ls + ["", "Obrigado pela preferência!"])
+
+
+@api.post("/office/pdv/vendas")
+async def pdv_vender(b: VendaIn, ctx=Depends(office_ctx)):
+    """Finaliza a venda: baixa o estoque (com histórico), soma no caixa, lança no financeiro (crediário fica a receber) e devolve o comprovante."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    ja = await db.pdv_vendas.find_one({"office_id": ctx["office_id"], "client_uuid": b.client_uuid}, {"_id": 0})
+    if ja:  # internet oscilou e o celular reenviou: devolve a mesma venda
+        return {**ja, "em": _aware(ja["em"]).isoformat(), "repetida": True, "comprovante": _pdv_comprovante(ja, ctx["office"].get("name") or "")}
+    c = await _pdv_caixa(ctx)
+    if not c:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-03", "texto": "Abra o caixa para vender."})
+    ids = [i.item_id for i in b.itens]
+    cad = {i["item_id"]: i async for i in db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": ids}, "removido_em": None}, {"_id": 0})}
+    if len(cad) != len(set(ids)):
+        raise HTTPException(status_code=404, detail={"codigo": "PD-06", "texto": "Um dos produtos não existe mais no estoque."})
+    itens = []
+    for i in b.itens:
+        p = cad[i.item_id]
+        preco = round(float(p.get("preco") or 0), 2)  # preço sempre o do cadastro; abatimento só pelo desconto
+        itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": round(preco * i.qtd, 2)})
+    bruto = round(sum(i["subtotal"] for i in itens), 2)
+    if b.desconto > bruto:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-07", "texto": "O desconto é maior que o valor da venda."})
+    total = round(bruto - b.desconto, 2)
+    pago = round(sum(p.valor for p in b.pagamentos), 2)
+    din = round(sum(p.valor for p in b.pagamentos if p.forma == "dinheiro"), 2)
+    if pago + 0.001 < total:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-08", "texto": f"Faltam {_brl(total - pago)} para fechar a venda."})
+    troco = round(pago - total, 2)
+    pags = {}
+    for p in b.pagamentos:  # mesma forma em duas linhas soma; o troco sai uma vez só do dinheiro
+        pags[p.forma] = round(pags.get(p.forma, 0) + p.valor, 2)
+    if "dinheiro" in pags:
+        pags["dinheiro"] = round(pags["dinheiro"] - troco, 2)
+    if troco > din + 0.001:
+        raise HTTPException(status_code=422, detail={"codigo": "PD-09", "texto": "Troco só sai do dinheiro: o valor em Pix ou cartão passou do total."})
+    if any(p.forma == "crediario" for p in b.pagamentos):
+        if not b.client_id or not await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 1}):
+            raise HTTPException(status_code=422, detail={"codigo": "PD-10", "texto": "No crediário, escolha o cliente que vai pagar depois."})
+    trava = f"pdv:{ctx['office_id']}:{b.client_uuid}"
+    try:  # trava da venda pelo código do celular: dois envios ao mesmo tempo não vendem em dobro
+        await db.gestao_nf_trava.insert_one({"_id": trava, "em": now_utc()})
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail={"codigo": "PD-11", "texto": "Esta venda já está sendo registrada."})
+    try:
+        return await _pdv_gravar(ctx, b, c, itens, bruto, total, pags, troco)
+    except Exception:
+        await db.gestao_nf_trava.delete_one({"_id": trava})  # falhou no meio: libera para o celular tentar de novo
+        raise
+
+
+async def _pdv_gravar(ctx: dict, b: VendaIn, c: dict, itens: list, bruto: float, total: float, pags: dict, troco: float) -> dict:
+    n = await db.pdv_seq.find_one_and_update({"_id": ctx["office_id"]}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER)
+    venda_id = f"vd_{uuid.uuid4().hex[:10]}"
+    alertas = []
+    for i in itens:  # estoque: baixa com histórico (venda no balcão não trava por saldo)
+        it = await _est_mov_nf(ctx, i["item_id"], "saida", i["qtd"], {"tipo": "Venda PDV", "numero": str(n["n"]), "venda_id": venda_id})
+        if it and it["saldo"] < 0:
+            alertas.append(f"{it['nome']} ficou com saldo {it['saldo']:g}: confira o estoque.")
+    hoje = datetime.now(TZ).date()
+    lancs = []
+    for forma, v in pags.items():  # financeiro: à vista já recebido; crediário a receber do cliente (troco já descontado do dinheiro)
+        if v <= 0:
+            continue
+        cred = forma == "crediario"
+        lancs.append(await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"Venda PDV nº {n['n']} ({forma})", valor=v, vencimento=b.vencimento_crediario or hoje + timedelta(days=30) if cred else hoje,
+                                                  categoria="vendas", client_id=b.client_id if cred else None, pago=not cred), "pdv", {"venda_id": venda_id, "forma": forma}))
+    inc = {f"esperado.{f}": v for f, v in pags.items()}
+    await db.pdv_caixas.update_one({"caixa_id": c["caixa_id"]}, {"$inc": {**inc, "vendas": 1}})
+    v = {"venda_id": venda_id, "numero": n["n"], "office_id": ctx["office_id"], "client_uuid": b.client_uuid, "caixa_id": c["caixa_id"], "user_id": ctx["user_id"],
+         "client_id": b.client_id, "itens": itens, "bruto": bruto, "desconto": round(b.desconto, 2), "total": total, "pagamentos": [p.model_dump() for p in b.pagamentos], "liquido": pags,
+         "troco": troco, "lancamentos": lancs, "em": now_utc()}
+    await db.pdv_vendas.insert_one(dict(v))
+    v.pop("office_id")
+    return {**v, "em": v["em"].isoformat(), "alertas": alertas, "comprovante": _pdv_comprovante(v, ctx["office"].get("name") or "")}
+
+
+@api.get("/office/pdv/vendas")
+async def pdv_vendas(dia: Optional[date] = None, ctx=Depends(office_ctx)):
+    """Vendas do dia (todas as pessoas do caixa) com o total por forma de pagamento."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    d = dia or datetime.now(TZ).date()
+    ini = datetime(d.year, d.month, d.day, tzinfo=TZ).astimezone(timezone.utc)
+    rows = await db.pdv_vendas.find({"office_id": ctx["office_id"], "em": {"$gte": ini, "$lt": ini + timedelta(days=1)}}, {"_id": 0, "office_id": 0}).sort("em", -1).to_list(2000)
+    formas = {f: 0.0 for f in _PDV_FORMAS}
+    for r in rows:
+        for f, v in (r.get("liquido") or {}).items():
+            formas[f] = round(formas[f] + v, 2)
+    return {"dia": d.isoformat(), "quantidade": len(rows), "total": round(sum(r["total"] for r in rows), 2), "por_forma": formas,
+            "vendas": [{**r, "em": _aware(r["em"]).astimezone(TZ).strftime("%H:%M")} for r in rows[:200]]}
 
 class AtivIn(BaseModel):
     atividade: str = Field(pattern=r"^(servico|comercio|ambos)$")
@@ -36356,6 +36612,9 @@ async def _ponto_indices():
     with suppress(Exception):
         await db.ponto_batidas.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)])
         await db.ponto_batidas.create_index("batida_id", unique=True)
+        await db.pdv_caixas.create_index([("office_id", ASCENDING), ("user_id", ASCENDING)], unique=True, partialFilterExpression={"status": "aberto"})  # um caixa aberto por pessoa
+        await db.pdv_vendas.create_index([("office_id", ASCENDING), ("client_uuid", ASCENDING)], unique=True)
+        await db.pdv_vendas.create_index([("office_id", ASCENDING), ("em", -1)])
         await db.ponto_ajustes.create_index([("office_id", ASCENDING), ("empresa_id", ASCENDING), ("status", ASCENDING)])
         await db.ponto_dias.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("data", ASCENDING)], unique=True)
         await db.ponto_banco.create_index([("office_id", ASCENDING), ("func_id", ASCENDING), ("comp", ASCENDING)])

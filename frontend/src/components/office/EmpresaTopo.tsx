@@ -8,7 +8,7 @@ import { msgErro } from "@/src/utils/erro";
 
 // funções do dia a dia de cada perfil: "/rota" abre a tela; "@Aba|fiscal" abre a área do espaço
 const ATALHOS: Record<string, [string, string, string][]> = {
-  empresa: [["/folha", "account-hard-hat-outline", "Folha"], ["/folha", "fingerprint", "Ponto e presença"], ["/fornecedores", "truck-outline", "Fornecedores"],
+  empresa: [["/pdv", "point-of-sale", "PDV · Caixa"], ["/folha", "account-hard-hat-outline", "Folha"], ["/folha", "fingerprint", "Ponto e presença"], ["/fornecedores", "truck-outline", "Fornecedores"],
     ["/conta-digital", "bank-outline", "Conta Digital"], ["/agenda-pagamentos", "calendar-clock", "Pagamentos do mês"], ["/gastos", "chart-donut", "Gastos e resultado"]],
   escritorio: [["@Clientes", "account-search-outline", "Clientes e casos"], ["@Publicacoes", "newspaper-variant-outline", "Publicações"], ["@Agenda", "calendar-month-outline", "Prazos e agenda"],
     ["@Pecas", "file-document-edit-outline", "Peças e análises"], ["@Tempo", "calculator-variant-outline", "Tempo de contribuição"], ["@Gestão", "finance", "Financeiro"]],

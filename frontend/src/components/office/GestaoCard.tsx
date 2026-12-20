@@ -12,6 +12,7 @@ import { RelatorioCaixa } from "./RelatorioCaixa";
 import { Conciliacao } from "./Conciliacao";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { MovsItem, NotaXmlEntrada } from "./NotaXmlEntrada";
+import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
 const iso = (br: string) => { const m = br.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -102,9 +103,9 @@ function NotasRecebidas() {
 function Estoque({ venda }: { venda?: boolean }) {
   const { d, err, setErr, load } = useCarga<any>("/office/gestao/estoque");
   const [vendido, setVendido] = useState<string | null>(null);
-  const [f, setF] = useState({ nome: "", unidade: "un", minimo: "", preco: "" });
+  const [f, setF] = useState({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "" });
   const [qtd, setQtd] = useState<Record<string, string>>({});
-  const criar = async () => { try { await api("/office/gestao/estoque", { method: "POST", body: JSON.stringify({ nome: f.nome, unidade: f.unidade || "un", minimo: num(f.minimo || "0"), preco: num(f.preco || "0") }) }); setF({ nome: "", unidade: "un", minimo: "", preco: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  const criar = async () => { try { await api("/office/gestao/estoque", { method: "POST", body: JSON.stringify({ nome: f.nome, unidade: f.unidade || "un", minimo: num(f.minimo || "0"), preco: num(f.preco || "0"), codigo_barras: f.codigo_barras.trim() }) }); setF({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
   const mov = async (id: string, tipo: string, ehVenda = false) => {
     try {
       const r = await api<any>(`/office/gestao/estoque/${id}/mov`, { method: "POST", body: JSON.stringify({ tipo, qtd: num(qtd[id] || "1"), venda: ehVenda }) });
@@ -127,13 +128,15 @@ function Estoque({ venda }: { venda?: boolean }) {
         <In testID="gest-est-nome" value={f.nome} onChangeText={(t: string) => setF({ ...f, nome: t })} placeholder="Produto" />
         <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-est-un" value={f.unidade} onChangeText={(t: string) => setF({ ...f, unidade: t })} placeholder="Unidade" /></View><View style={{ flex: 1 }}><In testID="gest-est-min" value={f.minimo} onChangeText={(t: string) => setF({ ...f, minimo: t })} placeholder="Estoque mínimo" keyboardType="decimal-pad" /></View></View>
         <In testID="gest-est-preco" value={f.preco} onChangeText={(t: string) => setF({ ...f, preco: t })} placeholder="Preço de venda (opcional)" keyboardType="decimal-pad" />
+        <In testID="gest-est-barras" value={f.codigo_barras} onChangeText={(t: string) => setF({ ...f, codigo_barras: t })} placeholder="Código de barras (opcional, para o PDV)" />
+        <LeitorCodigo onLer={(c) => setF((x) => ({ ...x, codigo_barras: c }))} testID="gest-est-leitor" />
         <Text style={cs.p}>Entradas e saídas por nota fiscal acontecem sozinhas: a NF do fornecedor (XML em “Notas lançadas”) dá entrada, e a NF-e/NFC-e emitida com “Produtos do estoque” dá baixa (cancelada, volta ao estoque).</Text>
         <BotaoAcao testID="gest-est-criar" disabled={f.nome.length < 2} onPress={criar} icon="plus-circle-outline" title="Adicionar item" />
       </View>
       {err ? <Text style={cs.err}>{err}</Text> : null}
       {(venda && itens.length ? itens : d?.itens || []).map((i: any) => (
         <View key={i.item_id} style={[cs.card, i.baixo && { borderColor: colors.warning }]} testID="gest-est-item">
-          <Text style={cs.t}>{i.nome} · saldo {i.saldo} {i.unidade}{i.preco ? ` · ${money(i.preco)}` : ""}{i.baixo ? " · ⚠ no mínimo, hora de repor" : ""}</Text>
+          <Text style={cs.t}>{i.nome} · saldo {i.saldo} {i.unidade}{i.preco ? ` · ${money(i.preco)}` : ""}{i.codigo_barras ? ` · ▮▮ ${i.codigo_barras}` : ""}{i.baixo ? " · ⚠ no mínimo, hora de repor" : ""}</Text>
           <View style={[cs.row, { flexWrap: "wrap" }]}>
             <In testID="gest-est-qtd" value={qtd[i.item_id] || ""} onChangeText={(t: string) => setQtd({ ...qtd, [i.item_id]: t })} placeholder="Qtd" keyboardType="decimal-pad" style={{ width: 90 }} />
             <Pressable testID="gest-est-entrada" onPress={() => mov(i.item_id, "entrada")} style={cs.chip}><Text style={cs.chipT}>+ Entrada</Text></Pressable>

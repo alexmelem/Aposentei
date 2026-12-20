@@ -1,0 +1,63 @@
+import { useCallback, useState } from "react";
+import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect } from "expo-router";
+import { ScreenHeader } from "@/src/components/ScreenHeader";
+import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { api } from "@/src/utils/api";
+import { msgErro } from "@/src/utils/erro";
+import { money } from "@/src/components/office/crm/estilo";
+
+const NOME: Record<string, string> = { dinheiro: "Dinheiro", pix: "Pix", credito: "Crédito", debito: "Débito", crediario: "Crediário" };
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Vendas do dia no PDV: total, quanto entrou em cada forma de pagamento e cada venda. */
+export default function PdvVendas() {
+  const [dia, setDia] = useState(new Date());
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useFocusEffect(useCallback(() => { setD(null); api<any>(`/office/pdv/vendas?dia=${iso(dia)}`).then(setD).catch((e) => setErr(msgErro(e))); }, [dia]));
+  const mudar = (n: number) => setDia(new Date(dia.getFullYear(), dia.getMonth(), dia.getDate() + n));
+  return (
+    <View style={s.root}>
+      <ScreenHeader title="Vendas do dia" />
+      <ScrollView contentContainerStyle={s.body}>
+        <View style={s.row}>
+          <Pressable testID="vd-anterior" onPress={() => mudar(-1)} style={s.btn}><Text style={s.btnT}>‹ Dia anterior</Text></Pressable>
+          <Text style={[s.h, { flex: 1, textAlign: "center" }]}>{dia.toLocaleDateString("pt-BR")}</Text>
+          <Pressable testID="vd-proximo" disabled={iso(dia) >= iso(new Date())} onPress={() => mudar(1)} style={[s.btn, iso(dia) >= iso(new Date()) && { opacity: 0.4 }]}><Text style={s.btnT}>Próximo ›</Text></Pressable>
+        </View>
+        {err ? <Text style={s.err}>{err}</Text> : !d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
+          <View style={s.card} testID="vd-resumo">
+            <Text style={s.big}>{money(d.total)}</Text>
+            <Text style={s.p}>{d.quantidade} venda(s)</Text>
+            {Object.entries(d.por_forma).filter(([, v]: any) => v).map(([k, v]: any) => <Text key={k} style={s.t}>{NOME[k]}: {money(v)}</Text>)}
+          </View>
+          {!d.vendas.length ? <Text style={s.p}>Nenhuma venda neste dia.</Text> : d.vendas.map((v: any) => (
+            <View key={v.venda_id} style={s.card} testID={`vd-${v.venda_id}`}>
+              <Text style={s.t}>Nº {v.numero} · {v.em} · {money(v.total)}</Text>
+              <Text style={s.p}>{v.itens.map((i: any) => `${i.qtd} ${i.nome}`).join(", ")}</Text>
+              <Text style={s.p}>{v.pagamentos.map((p: any) => `${NOME[p.forma]} ${money(p.valor)}`).join(" + ")}{v.troco ? ` · troco ${money(v.troco)}` : ""}</Text>
+              <Pressable onPress={() => Share.share({ message: `Venda nº ${v.numero} · ${money(v.total)}\n${v.itens.map((i: any) => `${i.qtd} x ${i.nome} — ${money(i.subtotal)}`).join("\n")}` }).catch(() => {})} style={[s.btn, { alignSelf: "flex-start" }]}>
+                <Text style={s.btnT}>Reenviar comprovante</Text>
+              </Pressable>
+            </View>
+          ))}
+        </>)}
+      </ScrollView>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  body: { padding: spacing.md, gap: spacing.md, maxWidth: 760, width: "100%", alignSelf: "center" },
+  card: { gap: 4, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
+  big: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },
+  p: { fontSize: fontSize.sm, color: colors.muted },
+  err: { fontSize: fontSize.sm, color: colors.error, fontWeight: "700" },
+  btn: { minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  btnT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
+});

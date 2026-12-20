@@ -1,0 +1,46 @@
+{
+  "summary": "PDV etapa 1 (caixa + venda + leitor + estoque com código de barras) testado no backend (sim_pdv.py ok + novo pytest com 23 testes, 22 passaram) e no frontend (web, 390x844). Funciona: abrir/sangria/suprimento/fechar caixa com diferença, busca por código + Enter, busca por nome, +/−, desconto R$/%, pagamento dividido com troco, crediário que exige cliente, venda ok + compartilhar, Vendas do dia, leitor de câmera na web sem travar, cadastro de Estoque com código de barras e erro de duplicado, atalho topo-atalho-pdv. Encontrei 2 bugs de dinheiro: (1) FRONTEND: se a 1ª linha de pagamento fica vazia e o valor vai na 2ª, o app inventa um pagamento em dinheiro igual ao total e mostra um 'Troco' falso; (2) BACKEND: dois pagamentos com a mesma forma contam só um no esperado do caixa. Nenhum pacote obsoleto (expo-av, expo-barcode-scanner, expo-background-fetch) encontrado.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/office/pdv/vendas", "issue": "Two payments with the same forma (e.g. credito 5 + credito 5) count only once in caixa.esperado. The dict comprehension `inc = {f'esperado.{p.forma}': ...}` (server.py ~26005) keeps only the last value for a repeated key. Test test_07_same_forma_twice: esperado.credito went up 5 instead of 10. With two dinheiro rows, the troco is also subtracted from each row: in the gestao_lanc loop (~25999) and in the GET /vendas por_forma (~26025). The UI lets the user pick the same forma on two rows.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/pdv/vendas", "issue": "The backend accepts the price sent by the client (VendaItemIn.preco) with no check. Any non-apoio member can sell at any price through the API, and the frontend sends prices from the cached catalog, which can be old."},
+      {"endpoint": "POST /api/office/pdv/vendas", "issue": "The gestao_nf_trava lock row is inserted before the stock and finance writes and is never removed. If any later step throws, every retry with the same client_uuid gets PD-11 and the sale is never recorded."},
+      {"endpoint": "GET /api/office/pdv/caixa | /pdv/produto | /pdv/vendas", "issue": "These GET routes have no _no_apoio check, so the apoio role can read the day's sales totals and the product catalog. All POST routes return 403 for apoio, which is correct."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "pdv.tsx finalizar (line 66)", "issue": "Reproduced in the UI. Cart R$4: leave pdv-pag-0-valor empty (dinheiro), tap pdv-pag-add (row 2 is pre-filled with pix 4), then tap finalizar. The code `if (pg.length === 1 && !num(pags[0].valor)) pg.push({forma: pags[0].forma, valor: total})` adds a phantom 'dinheiro = total' payment. The sale is saved as 'Pix R$4 + Dinheiro R$4 · troco R$4', and pdv-venda-ok shows 'Troco: R$ 4,00', so the cashier may hand cash back to a customer who paid by Pix. The comprovante also shows the troco. Fix: auto-fill only when pags.length === 1.", "testID": "pdv-finalizar / pdv-troco-final", "priority": "HIGH"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/pdv carrinho", "issues": ["At 390px the product name column is squeezed by two 44px buttons, the quantity and an 84px subtotal, so names break mid-word ('TEST Refrigerant / e'). Put the name on its own line, or reduce the subtotal minWidth."]},
+      {"screen": "/pdv caixa fechado", "issues": ["The closing message uses the success (green) style even when it reports 'falta R$ 2,00'. Use the warning color when any diferença is not 0. The labels are lowercase keys ('dinheiro:', 'pix:')."]},
+      {"screen": "Estoque (Gestão → Estoque)", "issues": ["The form has no fields for SKU or categoria, although the backend accepts them. There is also no UI to edit an item (PATCH exists) to add a barcode to an existing product."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_pdv_iter416.py", "/app/backend/tests/ui_setup_iter416_pdv.py", "/app/backend/tests/sim_pdv.py", "/app/test_reports/pytest/pytest_iter416.xml"],
+  "action_items": [
+    "HIGH: pdv.tsx line 66, only auto-fill the empty payment with the total when pags.length === 1; otherwise drop empty rows. Today a phantom dinheiro payment and a fake troco appear.",
+    "HIGH: server.py pdv_vender, add up the payments per forma before the $inc (and apply troco once, to the total dinheiro) in esperado, in the lancamentos and in GET /vendas por_forma. Or block repeated formas in the UI and the API.",
+    "Consider ignoring the client price (use the catalog preco) or allowing a price override only for the owner.",
+    "Remove the gestao_nf_trava row if the sale fails after the lock (try/except), so a retry is possible.",
+    "Optional: block apoio on GET /pdv/vendas if sales totals are sensitive.",
+    "Design: cart line layout on narrow screens, warning color for a closing diferença, SKU/categoria/edit in the Estoque UI."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 36.9k lines (far above 700); the PDV block should be its own module.",
+    "pdv.tsx keeps a cached catalog in AsyncStorage for offline use, but the sale needs the network anyway. Expected, since offline is a later step.",
+    "LeitorCodigo: the 'Agora não' button has no testID."
+  ],
+  "updated_files": ["/app/frontend/src/components/pdv/CaixaPainel.tsx (added testID='caixa-msg' to the message in the caixa-fechado state, so the closing result can be selected after closing)"],
+  "success_rate": {"backend": "96% (22/23 new + sim_pdv ok)", "frontend": "~93% (all flows work; 1 money bug in split payment)"},
+  "seed_data_creation": "Only TEST_ owners/offices/items/clients from test_pdv_iter416.py and ui_setup_iter416_pdv.py. All were cleaned by office_id/user_id (verified 0 left).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "UI: python /app/backend/tests/ui_setup_iter416_pdv.py setup|clean (/tmp/iter416.json: token, oid, its{barcode:item_id}, cli). On web, set localStorage inss_facil_token = JSON.stringify(token). Estoque: /escritorio → office-tab-Gestão → gestao-ver (sheet) → gestao-aba-est. Playwright's fake camera grants permission, so pdv-leitor-camera renders. Backend: pytest -n 0 tests/test_pdv_iter416.py (test_07 fails until the same-forma bug is fixed).",
+  "rca_of_issue": "Phantom troco: in pdv.tsx finalizar, pg holds only the filled rows. When the user fills only row 2, pg.length === 1 and pags[0].valor is empty, so the 'empty = total' shortcut meant for a single-row sale fires and adds a dinheiro payment equal to the total. Same-forma bug: in the $inc dict, a repeated key keeps only the last value."
+}
