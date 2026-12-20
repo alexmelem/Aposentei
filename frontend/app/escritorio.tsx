@@ -386,13 +386,14 @@ export default function Escritorio() {
           {tab === "Pecas" && cur ? <CasosTrilha soFamilias={FAMILIAS_PECAS} apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} key={`pc-${cliAtivo || ""}-${casoSel || ""}`} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name} casoAtivo={casoSel} onCliente={escolherCliente} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /> : null}
           {tab === "Serviços" && cur && d.role !== "apoio" ? <ContadorCreditos /> : null}
           {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} key={`ct-${tipoParam || ""}-${cliAtivo || ""}-${casoSel || ""}`} casoAtivo={casoSel} onCliente={escolherCliente} tipoInicial={tipoParam} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name || cliNovoNome} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
-          {tab === "Carteira" && d.office?.kind === "empresa" ? <EmpresaTopo nome={d.office.name} owner={owner} onNome={load} /> : null}
+          {tab === "Carteira" ? <EmpresaTopo nome={d.office.name} owner={owner} onNome={load} kind={d.office?.kind || "escritorio"} pode={(a) => areas.some(([, , ts]) => ts.includes(a as Aba))}
+            onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} /> : null}
           {tab === "Carteira" ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }} testID="inicio-botoes">
-              <Pressable testID="inicio-escolher-cliente" onPress={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} style={[styles.iniBtn, { backgroundColor: colors.brandPrimary }]} accessibilityRole="button">
+              {d.office?.kind !== "empresa" ? <Pressable testID="inicio-escolher-cliente" onPress={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} style={[styles.iniBtn, { backgroundColor: colors.brandPrimary }]} accessibilityRole="button">
                 <MaterialCommunityIcons name="account-search-outline" size={20} color={colors.onBrandPrimary} />
                 <Text style={[styles.iniBtnT, { color: colors.onBrandPrimary }]} numberOfLines={1}>{cliAtivo ? `Cliente: ${clients.find((c) => c.client_id === cliAtivo)?.name || "escolher"}` : "Escolher cliente"}</Text>
-              </Pressable>
+              </Pressable> : null}
               {d.role !== "apoio" ? <Pressable testID="inicio-rel-escritorio" onPress={() => setTab("RelEscritorio")} style={styles.iniBtn} accessibilityRole="button">
                 <MaterialCommunityIcons name="file-chart-outline" size={20} color={colors.brandPrimary} />
                 <Text style={styles.iniBtnT} numberOfLines={1}>{d.office?.kind === "empresa" ? "Relatórios da empresa" : d.office?.kind === "contabil" ? "Relatórios da contabilidade" : "Relatórios do escritório"}</Text>

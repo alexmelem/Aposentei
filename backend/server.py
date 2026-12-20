@@ -32459,6 +32459,17 @@ class BaasAbrirIn(BaseModel):
     aceite: bool = False
 
 
+async def _cob_asaas_avisa(t: dict):
+    """O app não conseguiu avisar pelo WhatsApp (sem número, desconectado ou falhou): religa os avisos do Asaas desse cliente,
+    para ele não ficar sem nenhum aviso. Sem aviso em dobro: o app só religa quando ele mesmo não enviou."""
+    with suppress(Exception):
+        f = await _cob_fonte(t["office_id"], t.get("conta") or "digital")
+        p = await _baas("GET", f"/payments/{t['asaas_id']}", f["key"], base=f["base"])
+        if p.get("customer"):
+            await _baas("POST", f"/customers/{p['customer']}", f["key"], {"notificationDisabled": False}, base=f["base"])
+            await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"aviso_asaas": True}})
+
+
 async def _baas_lembretes():
     """A partir das 9h: lembra pelo WhatsApp do escritório as cobranças da Conta Digital que vencem amanhã (Pix, boleto ou link)."""
     agora = datetime.now(TZ)
@@ -32476,6 +32487,7 @@ async def _baas_lembretes():
         fone = _wa_fone(cli.get("whatsapp") or cli.get("phone") or cli.get("contact") or "")
         if not fone or not _wa_creds(o):
             await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"lembrete_status": "sem_whatsapp"}})
+            await _cob_asaas_avisa(t)
             continue
         if not t.get("copia_cola") and not t.get("linha") and t.get("forma") in ("PIX", "BOLETO"):
             with suppress(Exception):
@@ -32492,6 +32504,8 @@ async def _baas_lembretes():
         txt += "\n\nSe já pagou, desconsidere."
         ok = await _wa_mandar(t["office_id"], fone, txt, t["client_id"], "lembrete_pagamento")
         await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"lembrete_status": "enviado" if ok else "falhou"}})
+        if not ok:
+            await _cob_asaas_avisa(t)
 
 
 class BaasTaxaIn(BaseModel):
@@ -32867,6 +32881,25 @@ async def baas_cobrar(b: BaasCobrancaIn, ctx=Depends(office_ctx)):
     return await _baas_cobranca(b, ctx, None)
 
 
+async def _cob_cliente_asaas(k: str, oid: str, nome: str, doc: str, email: str = "", fone: str = "", base: Optional[str] = None) -> str:
+    """Cliente no Asaas sem aviso em dobro: se o espaço tem WhatsApp conectado e o cliente tem celular, quem avisa é o app
+    (lembrete na véspera, cobrança vencida e recibo) e os avisos do Asaas ficam desligados; sem isso, o Asaas avisa por e-mail e SMS."""
+    o = await db.offices.find_one({"office_id": oid}, {"_id": 0, "office_id": 1, "wa": 1}) or {}
+    cel = _so_digitos(fone or "")[-11:]
+    app_avisa = bool(_wa_creds(o) and len(cel) >= 10)
+    achou = await _baas("GET", "/customers", k, params={"cpfCnpj": doc}, base=base)
+    atual = (achou.get("data") or [{}])[0]
+    if atual.get("id"):
+        upd = {**({"notificationDisabled": app_avisa} if bool(atual.get("notificationDisabled")) != app_avisa else {}),
+               **({"mobilePhone": cel} if len(cel) >= 10 and _so_digitos(atual.get("mobilePhone") or "")[-11:] != cel else {})}
+        if upd:
+            with suppress(HTTPException):
+                await _baas("POST", f"/customers/{atual['id']}", k, upd, base=base)
+        return atual["id"]
+    return (await _baas("POST", "/customers", k, {"name": nome, "cpfCnpj": doc, **({"email": email} if email else {}), **({"mobilePhone": cel} if len(cel) >= 10 else {}),
+                                                  "notificationDisabled": app_avisa}, base=base))["id"]
+
+
 async def _baas_cobranca(b: BaasCobrancaIn, ctx: dict, lanc_id: Optional[str]) -> dict:
     _baas_pode_ver(ctx)
     c = await _baas_aprovada(ctx)
@@ -32876,8 +32909,8 @@ async def _baas_cobranca(b: BaasCobrancaIn, ctx: dict, lanc_id: Optional[str]) -
     if len(doc) not in (11, 14):
         raise HTTPException(status_code=422, detail={"codigo": "CD-06", "texto": "CPF ou CNPJ do pagador inválido."})
     k = _baas_key(c)
-    achou = await _baas("GET", "/customers", k, params={"cpfCnpj": doc})
-    cus = ((achou.get("data") or [{}])[0]).get("id") or (await _baas("POST", "/customers", k, {"name": b.nome.strip(), "cpfCnpj": doc, **({"email": b.email.strip()} if b.email.strip() else {})}))["id"]
+    cli = (await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": b.client_id}, {"_id": 0, "whatsapp": 1, "phone": 1, "contact": 1}) or {}) if b.client_id else {}
+    cus = await _cob_cliente_asaas(k, ctx["office_id"], b.nome.strip(), doc, b.email.strip(), cli.get("whatsapp") or cli.get("phone") or cli.get("contact") or "")
     taxa, wm = await _baas_taxa(), await _baas_wallet_mestre()
     corpo = {"customer": cus, "billingType": b.forma, "value": round(b.valor, 2), "dueDate": b.vencimento.isoformat(), "description": b.descricao.strip() or None,
              **({"split": [{"walletId": wm, "percentualValue": taxa}]} if taxa > 0 and wm else {})}
@@ -35034,7 +35067,7 @@ async def cob_opcoes(ctx=Depends(office_ctx)):
 async def cob_criar(b: CobClienteIn, req: Request, ctx=Depends(office_ctx)):
     """Cobra um cliente cadastrado: avulsa, parcelada (até 24x) ou mensal recorrente, pela Conta Digital ou pela conta Asaas própria."""
     _no_apoio(ctx)
-    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 0, "name": 1, "cpf": 1, "cnpj": 1, "email": 1, "whatsapp": 1, "phone": 1})
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": b.client_id}), {"_id": 0, "name": 1, "cpf": 1, "cnpj": 1, "email": 1, "whatsapp": 1, "phone": 1, "contact": 1})
     if not cli:
         raise HTTPException(status_code=404, detail={"codigo": "CB-03", "texto": "Cliente não encontrado."})
     hoje = datetime.now(TZ).date()
@@ -35054,10 +35087,7 @@ async def cob_criar(b: CobClienteIn, req: Request, ctx=Depends(office_ctx)):
         await _cob_webhook_propria(ctx["office_id"], f, _public_base(req),
                                    (await db.users.find_one({"user_id": ctx["user_id"]}, {"_id": 0, "email": 1}) or {}).get("email") or "")
     k, base = f["key"], f["base"]
-    achou = await _baas("GET", "/customers", k, params={"cpfCnpj": doc}, base=base)
-    fone = _so_digitos(cli.get("whatsapp") or cli.get("phone") or "")[-11:]
-    cus = ((achou.get("data") or [{}])[0]).get("id") or (await _baas("POST", "/customers", k, {
-        "name": nome, "cpfCnpj": doc, **({"email": cli["email"].strip()} if (cli.get("email") or "").strip() else {}), **({"mobilePhone": fone} if len(fone) >= 10 else {})}, base=base))["id"]
+    cus = await _cob_cliente_asaas(k, ctx["office_id"], nome, doc, (cli.get("email") or "").strip(), cli.get("whatsapp") or cli.get("phone") or cli.get("contact") or "", base)
     split, taxa = await _cob_split(f)
     desc = b.descricao.strip() or "Honorários"
     a = {"office_id": ctx["office_id"], "conta": f["conta"], "client_id": b.client_id, "eid": await _eid_ativa(ctx), "por": ctx["user_id"], "descricao": desc,
@@ -35227,6 +35257,7 @@ async def _cob_avisos_whatsapp():
         o, cli, fone = await _cob_cliente_fone(t)
         if not fone:
             await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"vencida_status": "sem_whatsapp"}})
+            await _cob_asaas_avisa(t)
             continue
         cod = {}
         with suppress(Exception):  # código atualizado (o boleto vencido ganha nova linha com juros e multa)
@@ -35243,6 +35274,8 @@ async def _cob_avisos_whatsapp():
         txt += "\n\nSe já pagou, desconsidere esta mensagem."
         ok = await _wa_mandar(t["office_id"], fone, txt, t["client_id"], "cobranca_vencida")
         await db.baas_transacoes.update_one({"asaas_id": t["asaas_id"]}, {"$set": {"vencida_status": "enviado" if ok else "falhou"}})
+        if not ok:
+            await _cob_asaas_avisa(t)
 
 
 async def _cob_sincronizar():
@@ -35600,6 +35633,89 @@ async def ponto_empresa(eid: str, mes: str = Query(pattern=r"^\d{4}-\d{2}$"), ct
     comp = await db.folha_competencias.find_one({"office_id": ctx["office_id"], "empresa_id": eid, "competencia": mes}, {"_id": 0, "status": 1, "ponto_lancado_em": 1})
     return {"funcionarios": out, "divergencias": sum(x["totais"]["divergencias"] for x in out), "local": e.get("ponto") or {}, "banco_horas": bool((e.get("ponto") or {}).get("banco_horas")),
             "folha_status": (comp or {}).get("status") or "aberta", "lancado_em": (comp or {}).get("ponto_lancado_em") and _aware(comp["ponto_lancado_em"]).isoformat()}
+
+
+@api.get("/folha/empresas/{eid}/ponto/presenca")
+async def ponto_presenca(eid: str, ctx=Depends(office_ctx)):
+    """Painel de Presença (agora): quem já entrou, quem está no almoço, quem saiu e quem faltou (passou da entrada + tolerância sem bater)."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    agora = datetime.now(TZ)
+    hoje, min_agora = agora.date().isoformat(), agora.hour * 60 + agora.minute
+    tol = int((e.get("ponto") or {}).get("tolerancia_min", _pt.TOLERANCIA))
+    feriado = _pt_feriados(e, agora.year).get(hoje)
+    out = []
+    async for f in db.folha_funcionarios.find({"office_id": ctx["office_id"], "empresa_id": eid, "ativo": {"$ne": False}, "demissao": {"$in": [None, ""]}}, {"_id": 0}).sort("nome", 1):
+        if (f.get("admissao") or "") > hoje:
+            continue
+        ta = await _pt_turno_atual({**f, "office_id": ctx["office_id"]}, agora)
+        bats, t = ta["batidas"], ta["turno"]
+        n = len(bats)
+        passou_saida = bool(t and not _pt.vira_dia(t) and min_agora > _pt._min(t["saida"]) + tol)  # turno do dia já acabou (noturno não entra)
+        if n in (1, 3):
+            st = "sem_saida" if passou_saida else "trabalhando"
+        elif n == 2:
+            st = "almoco" if int((t or {}).get("intervalo") or 0) and not passou_saida else "saiu"  # sem intervalo, ou depois da saída, 2 batidas = dia fechado
+        elif n >= 4:
+            st = "saiu"
+        elif not t:
+            st = "folga"
+        elif feriado:
+            st = "feriado"
+        elif hoje in await _pt_ferias(ctx["office_id"], f["func_id"]) or await db.ponto_ajustes.count_documents(
+                {"office_id": ctx["office_id"], "func_id": f["func_id"], "data": hoje, "status": "aprovado", "hora": None}, limit=1):
+            st = "abonado"
+        elif min_agora > _pt._min(t["entrada"]) + tol:
+            st = "faltou"
+        else:
+            st = "aguardando"
+        out.append({"func_id": f["func_id"], "nome": f.get("nome"), "cargo": f.get("cargo"), "status": st, "batidas": [h.replace("+1", "") for h in bats],
+                    "entrada": (t or {}).get("entrada"), "saida": (t or {}).get("saida"), "portal": bool(f.get("portal_user_id"))})
+    cont = {k: sum(1 for x in out if x["status"] == k) for k in ("trabalhando", "almoco", "saiu", "sem_saida", "faltou", "aguardando", "folga", "feriado", "abonado")}
+    return {"agora": agora.strftime("%H:%M"), "data": hoje, "tolerancia_min": tol, "feriado": feriado, "contagem": cont, "funcionarios": out}
+
+
+class ConviteFuncIn(BaseModel):
+    func_ids: List[str] = Field(default_factory=list, max_length=500)  # vazio = todos que ainda não entraram no app
+
+
+@api.post("/folha/empresas/{eid}/convites-whatsapp")
+async def folha_convidar_whatsapp(eid: str, b: ConviteFuncIn, ctx=Depends(office_ctx)):
+    """Convite pelo WhatsApp conectado da empresa: link para baixar o app e entrar com o CPF (o app acha a empresa pelo CPF)."""
+    _no_apoio(ctx)
+    e = await _folha_emp(ctx, eid)
+    o = await db.offices.find_one({"office_id": ctx["office_id"]}, {"_id": 0, "office_id": 1, "wa": 1}) or {}
+    if not _wa_creds(o):
+        raise HTTPException(status_code=409, detail={"codigo": "FC-01", "texto": "Conecte o WhatsApp da empresa (menu WhatsApp) para enviar os convites."})
+    q = {"office_id": ctx["office_id"], "empresa_id": eid, "ativo": {"$ne": False}, "demissao": {"$in": [None, ""]}}
+    if b.func_ids:
+        q["func_id"] = {"$in": b.func_ids}
+    link = f"{PUBLIC_BASE['url'] or ''}/perfil-inicial"
+    res = {"enviados": 0, "sem_telefone": [], "ja_no_app": 0, "ja_convidados": 0, "falhou": []}
+    async for f in db.folha_funcionarios.find(q, {"_id": 0}):
+        if f.get("portal_user_id"):
+            res["ja_no_app"] += 1
+            continue
+        if not b.func_ids and f.get("convite_em") and _aware(f["convite_em"]) > now_utc() - timedelta(days=7):
+            res["ja_convidados"] += 1  # convidado há menos de 7 dias: não repete no envio para todos
+            continue
+        fone = _wa_fone(f.get("telefone") or "")
+        if len(fone) < 12:
+            res["sem_telefone"].append(f.get("nome"))
+            continue
+        nome = (f.get("nome") or "").split(" ")[0]
+        txt = (f"Olá{', ' + nome if nome else ''}! A {e.get('razao') or 'empresa'} usa o Aposentei! para o ponto eletrônico, os holerites, as férias e os informes.\n\n"
+               f"1. Baixe o app Aposentei! na loja do seu celular (App Store ou Google Play) ou abra: {link}\n"
+               "2. Toque em \"Sou funcionário\" e crie o seu acesso com o seu CPF e um PIN.\n"
+               "3. Pronto: o app encontra a empresa pelo seu CPF.")
+        if res["enviados"] or res["falhou"]:
+            await asyncio.sleep(2)  # espaça as mensagens para o número não ser bloqueado
+        if await _wa_mandar(ctx["office_id"], fone, txt, None, "convite_funcionario"):
+            res["enviados"] += 1
+            await db.folha_funcionarios.update_one({"office_id": ctx["office_id"], "func_id": f["func_id"]}, {"$set": {"convite_em": now_utc()}})
+        else:
+            res["falhou"].append(f.get("nome"))
+    return res
 
 
 @api.get("/folha/empresas/{eid}/ponto/{fid}")

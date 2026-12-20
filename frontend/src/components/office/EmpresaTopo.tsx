@@ -6,19 +6,24 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 
-// funções do dia a dia de uma empresa, cada uma abre a tela dela
-const ATALHOS: [string, string, string][] = [
-  ["/folha", "account-hard-hat-outline", "Folha"],
-  ["/folha", "fingerprint", "Ponto"],
-  ["/fornecedores", "truck-outline", "Fornecedores"],
-  ["/conta-digital", "bank-outline", "Conta Digital"],
-  ["/agenda-pagamentos", "calendar-clock", "Pagamentos do mês"],
-  ["/gastos", "chart-donut", "Gastos e resultado"],
-];
+// funções do dia a dia de cada perfil: "/rota" abre a tela; "@Aba|fiscal" abre a área do espaço
+const ATALHOS: Record<string, [string, string, string][]> = {
+  empresa: [["/folha", "account-hard-hat-outline", "Folha"], ["/folha", "fingerprint", "Ponto e presença"], ["/fornecedores", "truck-outline", "Fornecedores"],
+    ["/conta-digital", "bank-outline", "Conta Digital"], ["/agenda-pagamentos", "calendar-clock", "Pagamentos do mês"], ["/gastos", "chart-donut", "Gastos e resultado"]],
+  escritorio: [["@Clientes", "account-search-outline", "Clientes e casos"], ["@Publicacoes", "newspaper-variant-outline", "Publicações"], ["@Agenda", "calendar-month-outline", "Prazos e agenda"],
+    ["@Pecas", "file-document-edit-outline", "Peças e análises"], ["@Tempo", "calculator-variant-outline", "Tempo de contribuição"], ["@Gestão", "finance", "Financeiro"]],
+  contabil: [["@Clientes", "account-search-outline", "Clientes"], ["/folha", "account-hard-hat-outline", "Folha"], ["@Fiscal|nfse", "receipt-text-outline", "Notas e guias"],
+    ["@Fiscal|esocial", "account-hard-hat-outline", "eSocial"], ["@Agenda", "calendar-month-outline", "Obrigações e agenda"], ["@Gestão", "finance", "Financeiro"]],
+};
+const TOPO: Record<string, [string, string, string]> = { empresa: ["Minha empresa", "office-building", "Nome da empresa"], escritorio: ["Meu escritório", "scale-balance", "Nome do escritório"],
+  contabil: ["Minha contabilidade", "calculator-variant", "Nome da contabilidade"] };
 
-/** Topo do Início do perfil Empresa: nome da empresa (o dono pode renomear) e atalhos das funções da empresa. */
-export function EmpresaTopo({ nome, owner, onNome }: { nome: string; owner: boolean; onNome: () => void }) {
+/** Topo do Início de cada perfil profissional: nome do espaço (o dono pode renomear) e atalhos das funções do perfil. */
+export function EmpresaTopo({ nome, owner, onNome, kind = "empresa", onIr, pode = () => true }: { nome: string; owner: boolean; onNome: () => void; kind?: string; onIr?: (aba: string, fiscal?: string) => void; pode?: (aba: string) => boolean }) {
   const router = useRouter();
+  const [kicker, icone, ph] = TOPO[kind] || TOPO.escritorio;
+  const atalhos = (ATALHOS[kind] || ATALHOS.escritorio).filter(([r]) => !r.startsWith("@") || pode(r.slice(1).split("|")[0]));
+  const abrir = (r: string) => (r.startsWith("@") ? onIr?.(r.slice(1).split("|")[0], r.split("|")[1]) : router.push(r as any));
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState(nome);
   const [busy, setBusy] = useState(false);
@@ -34,10 +39,10 @@ export function EmpresaTopo({ nome, owner, onNome }: { nome: string; owner: bool
   return (
     <View style={s.root} testID="empresa-topo">
       <View style={s.head}>
-        <View style={s.ic}><MaterialCommunityIcons name="office-building" size={28} color={colors.onBrandPrimary} /></View>
+        <View style={s.ic}><MaterialCommunityIcons name={icone as any} size={28} color={colors.onBrandPrimary} /></View>
         {edit ? (
           <View style={{ flex: 1, gap: spacing.xs }}>
-            <TextInput testID="empresa-nome-input" style={s.input} value={v} onChangeText={setV} autoFocus maxLength={120} placeholder="Nome da empresa" placeholderTextColor={colors.muted} onSubmitEditing={salvar} />
+            <TextInput testID="empresa-nome-input" style={s.input} value={v} onChangeText={setV} autoFocus maxLength={120} placeholder={ph} placeholderTextColor={colors.muted} onSubmitEditing={salvar} />
             <View style={s.row}>
               <Pressable testID="empresa-nome-salvar" onPress={salvar} disabled={busy || !ok} style={[s.btn, { backgroundColor: colors.brandPrimary, opacity: ok ? 1 : 0.5 }]} accessibilityRole="button">
                 {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={[s.btnT, { color: colors.onBrandPrimary }]}>Salvar</Text>}
@@ -47,22 +52,22 @@ export function EmpresaTopo({ nome, owner, onNome }: { nome: string; owner: bool
           </View>
         ) : (
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={s.kicker}>Minha empresa</Text>
+            <Text style={s.kicker}>{kicker}</Text>
             <Text style={s.nome} numberOfLines={2} testID="empresa-nome">{nome}</Text>
           </View>
         )}
         {owner && !edit ? (
-          <Pressable testID="empresa-renomear" onPress={() => { setV(nome); setEdit(true); }} style={s.lapis} accessibilityRole="button" accessibilityLabel="Mudar o nome da empresa">
+          <Pressable testID="empresa-renomear" onPress={() => { setV(nome); setEdit(true); }} style={s.lapis} accessibilityRole="button" accessibilityLabel={`Mudar o ${ph.toLowerCase()}`}>
             <MaterialCommunityIcons name="pencil-outline" size={22} color={colors.brandPrimary} />
           </Pressable>
         ) : null}
       </View>
       {err ? <Text style={s.err} testID="empresa-nome-erro">{err}</Text> : null}
       <View style={s.grid}>
-        {ATALHOS.map(([rota, ic, t]) => (
-          <Pressable key={t} testID={`empresa-atalho-${ic}`} onPress={() => router.push(rota as any)} style={({ pressed }) => [s.at, pressed && { opacity: 0.75 }]} accessibilityRole="button">
+        {atalhos.map(([rota, ic, t]) => (
+          <Pressable key={t} testID={`topo-atalho-${t.split(" ")[0].toLowerCase()}`} onPress={() => abrir(rota)} style={({ pressed }) => [s.at, pressed && { opacity: 0.75 }]} accessibilityRole="button">
             <MaterialCommunityIcons name={ic as any} size={26} color={colors.brandPrimary} />
-            <Text style={s.atT} numberOfLines={2}>{t}</Text>
+            <Text style={s.atT} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}>{t}</Text>
           </Pressable>
         ))}
       </View>
@@ -84,5 +89,5 @@ const s = StyleSheet.create({
   err: { fontSize: fontSize.sm, color: colors.error, fontWeight: "700" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   at: { flexGrow: 1, flexBasis: "30%", minWidth: 96, minHeight: 84, alignItems: "center", justifyContent: "center", gap: 6, padding: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
-  atT: { fontSize: 13, fontWeight: "700", color: colors.onSurface, textAlign: "center" },
+  atT: { fontSize: 12, fontWeight: "700", color: colors.onSurface, textAlign: "center" },
 });

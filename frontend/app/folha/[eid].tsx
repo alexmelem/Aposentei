@@ -1,6 +1,8 @@
 import { FolhaPagAuto } from "@/src/components/folha/FolhaPagAuto";
 import { PortalPedidos } from "@/src/components/folha/PortalPedidos";
 import { PontoEmpresa } from "@/src/components/folha/PontoEmpresa";
+import { PresencaPainel } from "@/src/components/folha/PresencaPainel";
+import { ConviteFuncionarios } from "@/src/components/folha/ConviteFuncionarios";
 import { RpaEmpresa } from "@/src/components/folha/RpaEmpresa";
 import { FuncJornadaPpp, PppEmpresa } from "@/src/components/folha/FuncJornadaPpp";
 import { useCallback, useState } from "react";
@@ -113,6 +115,8 @@ export default function FolhaEmpresa() {
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
           <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
           <PortalPedidos eid={String(eid)} />
+          <PresencaPainel eid={String(eid)} />
+          <ConviteFuncionarios eid={String(eid)} />
           <PontoEmpresa eid={String(eid)} comp={comp} abrir={abrir} onLancado={load} />
           <RpaEmpresa eid={String(eid)} comp={comp} abrir={abrir} />
           <PppEmpresa eid={String(eid)} empresa={d.empresa} onChange={load} />

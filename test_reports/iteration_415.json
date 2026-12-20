@@ -1,0 +1,55 @@
+{
+  "summary": "Iter415 tested: Painel de Presença (backend + UI), Convite por WhatsApp (409 FC-01 path + counting logic), _cob_cliente_asaas (unit test with monkeypatched _baas, no real Asaas), Funcionário-only portal (mobile + desktop), and EmpresaTopo on /escritorio for empresa/escritorio/contabil. New backend suites: 18/18 passed. Every frontend flow requested passed. No red screens or page errors. Deprecated packages detected: none (no expo-av / expo-barcode-scanner / expo-background-fetch).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/folha/empresas/{eid}/ponto/presenca", "issue": "Status uses only the punch count, not the time of day. With a jornada that has an intervalo, a worker with 2 punches (for example a pre-assigned lunch with only entrada and saída punched) shows 'No almoço' all evening, even after saida. Likewise 1 or 3 punches long after saida still show 'trabalhando' (forgot to clock out). Suggestion: if n==2 and now > saida, use 'saiu'. Optionally add an 'esqueceu a saída' state for odd punch counts long after saida."},
+      {"endpoint": "POST /api/folha/empresas/{eid}/convites-whatsapp", "issue": "No de-duplication. convite_em is saved but never checked, so tapping the button twice sends the same WhatsApp invite to everyone again. Sending is a burst of up to 500 messages with no pacing, which risks a WhatsApp number ban. Suggestion: skip employees whose convite_em is within the last 24h (or return them as ja_convidado) and pace the sends."},
+      {"endpoint": "_cob_cliente_asaas / cobrança reminders", "issue": "Partial fallback only. Asaas notifications are turned off when the office has WhatsApp connected and the client has a phone. But if the app send later ends as 'sem_whatsapp' or 'falhou' (lembrete_status, vencida_status, recibo_status), or the office disconnects WhatsApp after the charge was created, Asaas is NOT turned back on. The client then gets no notice from either side until the next cobrança refreshes the customer. Also, an existing Asaas customer's mobilePhone is never updated."},
+      {"endpoint": "GET /ponto/presenca", "issue": "Performance: one query per employee (turno_atual + ferias + ajustes), and the screen polls every 30 s. Fine for small companies; consider batching for large ones."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Funcionário > Conta (/profile)", "issue": "The Conta screen for perfil_inicial=funcionario still lists items from other profiles: 'Minhas funções contratadas', 'Pagamentos e boletos', 'Meus serviços e estornos', 'Levar meu caso a um advogado', 'Abrir direto no Escritório', 'Adicionais', 'Dados do escritório', 'Planos para escritório', 'Indique e ganhe'. The user asked for the employee to see only Ponto/Holerites/Férias/Documentos without other profiles' content. Hide these for funcionário.", "affected_testIDs": ["portal-conta", "profile-voltar-portal"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio Início (empresa) EmpresaTopo", "issues": ["Shortcut label 'Fornecedores' breaks mid-word as 'Fornecedore / s' at 390px (tile too narrow for fontSize 13 bold). Use a smaller font, adjustsFontSizeToFit, or a shorter label."]},
+      {"screen": "/escritorio Fiscal via topo-atalho-notas / topo-atalho-esocial", "issues": ["The shortcut selects the right service (aria-selected is correct), but its content sits below the long 'Qual serviço fiscal?' list, so the user must scroll to see anything happen. Consider scrolling to the content automatically."]},
+      {"screen": "/folha/{eid} PresencaPainel", "issues": ["The 4 counter tiles have uneven widths (row 1 and row 2 differ because of flexGrow). Minor. 'aguardando', 'folga' and 'abonado' have no counter tile; they only appear in the list."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter415_presenca_convite.py",
+    "/app/backend/tests/test_iter415_cob_asaas_unit.py",
+    "/app/backend/tests/ui_setup_iter415.py",
+    "/app/test_reports/pytest/pytest_iter415.xml"
+  ],
+  "action_items": [
+    "Hide items from other profiles on /(tabs)/profile when perfil_inicial=funcionario (functions contracted, pagamentos, estornos, levar caso a advogado, abrir direto no Escritório, adicionais, dados/planos do escritório, indique e ganhe).",
+    "ponto_presenca: use the time of day: n==2 and now > saida -> 'saiu'; consider a state for odd punch counts after saida + margin.",
+    "convites-whatsapp: skip or report employees invited recently (convite_em) to avoid duplicate sends; pace mass sends.",
+    "Cobrança: when the app reminder ends 'sem_whatsapp'/'falhou', or WhatsApp is disconnected, set notificationDisabled=false on the Asaas customer so Asaas becomes the fallback (as the user requested).",
+    "EmpresaTopo: fix the 'Fornecedores' mid-word wrap on mobile.",
+    "Old regression suites test_ponto_iter410/411/412/413 and test_iter414 now fail with 402 folha_exige_assinatura (and stale /tmp tokens): their setups do not create subscriptions {ilimitado:true, status:'ativa'}. Update the setups (see the mk_office helper in test_iter415_presenca_convite.py)."
+  ],
+  "critical_code_review_comments": [
+    "The ponto/presenca route is declared before /ponto/{fid}. Verified that it is not swallowed (200 with the correct shape).",
+    "_wa_creds requires _zap.configurado(). ZAP is configured in the backend process (not in backend/.env), so with offices.wa.instance set the convite route goes past the 409. Tests used employees without telefone, so no real message was sent.",
+    "testIDs with accents (topo-atalho-publicações, topo-atalho-peças, topo-atalho-obrigações) come from the label's first word. They work, but ASCII ids would be more robust.",
+    "In ConviteFuncionarios a single tap sends to all employees with no confirmation dialog."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter415_presenca_convite.py (new)",
+    "/app/backend/tests/test_iter415_cob_asaas_unit.py (new)",
+    "/app/backend/tests/ui_setup_iter415.py (new)"
+  ],
+  "success_rate": {"backend": "100% (18/18 new tests; older iter410-414 suites need setup refresh, see action items)", "frontend": "~90% (all requested flows work; 1 scope issue on the funcionário Conta screen, minor design issues)"},
+  "seed_data_creation": "TEST_ users, offices, subscriptions (TEST_i415 flag), folha_empresas, funcionarios, ponto_batidas, folha_eventos and ponto_ajustes were created and then deleted by id. Verified 0 leftovers.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use `python /app/backend/tests/ui_setup_iter415.py setup|clean` (data in /tmp/iter415.json; tokens for empresa/escritorio/contabil owners and a funcionário). On web, set localStorage inss_facil_token to JSON.stringify(token): the value must be a JSON string, a raw token does not log in. A funcionário account created via criar-conta needs POST /api/me/private-ack, otherwise the 'Antes de começar' modal covers the portal. Folha routes need db.subscriptions {office_id, ilimitado:true, status:'ativa'}, else 402. Today in TZ is a Sunday; the tests use jornadas with all 7 days.",
+  "rca_of_issue": ""
+}

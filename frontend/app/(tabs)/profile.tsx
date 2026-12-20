@@ -28,6 +28,7 @@ export default function Profile() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const { user, signOut, setUser } = useAuth();
+  const func = (user as any)?.perfil_inicial === "funcionario";  // funcionário: Conta só com dados, PIN, ajuda e privacidade
   const [adhesion, setAdhesion] = useState<any>(null);
   const [office, setOffice] = useState<{ id: string; plano?: any; renova?: string } | null>(null);
   const [pf, setPf] = useState<Record<string, string>>(() => Object.fromEntries(PFIELDS.map((f) => [f.key, ((user as any)?.[f.key] as string) || ""])));
@@ -66,6 +67,11 @@ export default function Profile() {
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingHorizontal: width >= 900 ? spacing.xl : spacing.lg }]}>
+      {(user as any)?.perfil_inicial === "funcionario" ? (
+        <Pressable testID="profile-voltar-portal" onPress={() => router.replace("/portal-funcionario" as any)} style={styles.link} accessibilityRole="button">
+          <Text style={{ color: colors.brandPrimary, fontWeight: "800" }}>‹ Voltar à Área do Funcionário</Text>
+        </Pressable>
+      ) : null}
       <Text style={styles.title} accessibilityRole="header">Conta</Text>
       <View style={styles.head}>
         <Avatar size={88} />
@@ -107,25 +113,25 @@ export default function Profile() {
           </View>
         ) : null}
         <ListRow testID="profile-contact" title="Contatos e endereço" onPress={() => router.push("/contact")} />
-        <ListRow testID="profile-funcoes" title="Minhas funções contratadas" sub="Andamento, resultados, próximo passo e plano" onPress={() => router.push("/minhas-funcoes" as any)} />
+        {!func ? <><ListRow testID="profile-funcoes" title="Minhas funções contratadas" sub="Andamento, resultados, próximo passo e plano" onPress={() => router.push("/minhas-funcoes" as any)} /></> : null}
         <ListRow testID="profile-docs" title="Meus documentos" onPress={() => router.push("/documents")} />
         <ListRow testID="profile-portal-funcionario" title="Área do Funcionário" sub="Bater ponto, contracheques, férias, informes e PPP" onPress={() => router.push("/portal-funcionario" as any)} />
-        {compraApple() || Platform.OS === "android" ? <ListRow testID="profile-assinar-loja" title="Assinatura" sub={Platform.OS === "android" ? "Pelo Google Play" : "Compra no App com a Apple"} onPress={() => router.push("/assinar-loja" as any)} /> : null}
-        {compraNoApp() ? <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} /> : null}
+        {!func ? <>{compraApple() || Platform.OS === "android" ? <ListRow testID="profile-assinar-loja" title="Assinatura" sub={Platform.OS === "android" ? "Pelo Google Play" : "Compra no App com a Apple"} onPress={() => router.push("/assinar-loja" as any)} /> : null}</> : null}
+        {!func ? <>{compraNoApp() ? <ListRow testID="profile-billing" title="Pagamentos e boletos" onPress={() => router.push("/billing")} /> : null}</> : null}
         <ListRow testID="profile-pin" title="PIN e senha" sub="Entrar com CPF e PIN ou CPF e senha" onPress={() => router.push("/pin-config" as any)} />
-        <ListRow testID="profile-estornos" title="Meus serviços e estornos" sub="Desistência em 7 dias e acompanhamento" onPress={() => router.push("/estornos" as any)} />
-        <ListRow testID="profile-levar-advogado" title="Levar meu caso a um advogado" sub="Você escolhe o que compartilhar" onPress={() => router.push("/levar-advogado" as any)} />
-        {adhesion ? <ListRow testID="profile-open-adhesion" title="Meu contrato" sub={`${adhesion.installments}x de ${Number(adhesion.installment_value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`} onPress={() => router.push("/(onboarding)/adhesion")} /> : null}
+        {!func ? <><ListRow testID="profile-estornos" title="Meus serviços e estornos" sub="Desistência em 7 dias e acompanhamento" onPress={() => router.push("/estornos" as any)} /></> : null}
+        {!func ? <><ListRow testID="profile-levar-advogado" title="Levar meu caso a um advogado" sub="Você escolhe o que compartilhar" onPress={() => router.push("/levar-advogado" as any)} /></> : null}
+        {!func ? <>{adhesion ? <ListRow testID="profile-open-adhesion" title="Meu contrato" sub={`${adhesion.installments}x de ${Number(adhesion.installment_value || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`} onPress={() => router.push("/(onboarding)/adhesion")} /> : null}</> : null}
       </View>
 
       <View>
         <SectionLabel>Preferências</SectionLabel>
-        {(user as any)?.perfil_inicial !== "cliente" ? <IrDiretoEscritorio /> : null}
-        {compraNoApp() && (user as any)?.perfil_inicial !== "cliente" ? <ListRow testID="profile-adicionais" title="Adicionais" sub="Comprar créditos e serviços adicionais" onPress={() => router.push("/adicionais" as any)} /> : null}
-        <ListRow testID="profile-office" title="Dados do escritório" sub="Equipe, clientes, casos e marca própria" onPress={() => router.push("/escritorio" as any)} />
-        {compraNoApp() ? <ListRow testID="profile-plans" title="Planos para escritório" sub="Escritório, Pro e Multi" onPress={goPlans} /> : null}
-        {compraNoApp() ? <ListRow testID="profile-referral" title="Indique e ganhe" onPress={() => router.push("/referral")} /> : null}
-        <ListRow testID="profile-govbr" title="Como usar o Meu INSS" onPress={() => router.push("/govbr")} />
+        {!func ? <>{(user as any)?.perfil_inicial !== "cliente" ? <IrDiretoEscritorio /> : null}</> : null}
+        {!func ? <>{compraNoApp() && (user as any)?.perfil_inicial !== "cliente" ? <ListRow testID="profile-adicionais" title="Adicionais" sub="Comprar créditos e serviços adicionais" onPress={() => router.push("/adicionais" as any)} /> : null}</> : null}
+        {!func ? <><ListRow testID="profile-office" title="Dados do escritório" sub="Equipe, clientes, casos e marca própria" onPress={() => router.push("/escritorio" as any)} /></> : null}
+        {!func ? <>{compraNoApp() ? <ListRow testID="profile-plans" title="Planos para escritório" sub="Escritório, Pro e Multi" onPress={goPlans} /> : null}</> : null}
+        {!func ? <>{compraNoApp() ? <ListRow testID="profile-referral" title="Indique e ganhe" onPress={() => router.push("/referral")} /> : null}</> : null}
+        {!func ? <><ListRow testID="profile-govbr" title="Como usar o Meu INSS" onPress={() => router.push("/govbr")} /></> : null}
         <ListRow testID="profile-privacy" title="Privacidade e dados" onPress={openPrivacy} />
         <ListRow testID="profile-ia" title="Uso de inteligência artificial" sub={(user as any)?.ia_consent_at ? "Aceito · toque para ver ou retirar" : "Aceite pendente"} onPress={() => router.push("/consentimento-ia" as any)} />
         {user?.role === "admin" ? <ListRow testID="profile-admin" title="Painel da equipe" onPress={() => router.push("/admin")} /> : null}

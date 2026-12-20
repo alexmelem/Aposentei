@@ -11,11 +11,12 @@ export default function TabsLayout() {
   const { user } = useAuth();
   const prof = ["escritorio", "membro", "contabil", "empresa"].includes((user as any)?.perfil_inicial);
   const espaco = { empresa: "Empresa", contabil: "Contabilidade" }[(user as any)?.perfil_inicial as string] || "Escritório";  // nome da aba pelo perfil
-  const cliente = (user as any)?.perfil_inicial === "cliente";  // acesso simples: Início, Documentos e Conta  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
+  const cliente = (user as any)?.perfil_inicial === "cliente";
+  const func = (user as any)?.perfil_inicial === "funcionario";  // funcionário: só a Área do Funcionário (Ponto, Holerites, Férias e Documentos), sem as abas dos outros perfis  // acesso simples: Início, Documentos e Conta  // computador e tablet deitado: menu na lateral, com o nome ao lado do ícone
   return (
     <Tabs
       // computador: menu da esquerda com as áreas do app e as funções gerais (CRM, Calendário, Serviços, Clientes, Calculadoras)
-      tabBar={lado ? (p: any) => <MenuLateral {...p} prof={prof} cliente={cliente} perfil={(user as any)?.perfil_inicial} /> : undefined}
+      tabBar={func ? () => null : lado ? (p: any) => <MenuLateral {...p} prof={prof} cliente={cliente} perfil={(user as any)?.perfil_inicial} /> : undefined}
       screenOptions={{
         headerShown: false,
         tabBarPosition: lado ? "left" : "bottom",
@@ -29,7 +30,7 @@ export default function TabsLayout() {
         tabBarIconStyle: lado ? {} : { marginTop: 4 },
         tabBarItemStyle: lado ? { minHeight: 52, height: 52, flex: 0, justifyContent: "center" } : { alignSelf: "center", minHeight: 56 },
         tabBarButton: lado ? ({ style, ...p }: any) => <Pressable {...p} style={[style, { minHeight: 52, height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 16 }]} /> : undefined,
-        tabBarStyle: lado ? { backgroundColor: colors.surface, borderRightColor: colors.divider, borderRightWidth: 1, width: 200, minWidth: 200, maxWidth: 200, paddingTop: 24 }
+        tabBarStyle: func ? { display: "none" } : lado ? { backgroundColor: colors.surface, borderRightColor: colors.divider, borderRightWidth: 1, width: 200, minWidth: 200, maxWidth: 200, paddingTop: 24 }
           : { backgroundColor: colors.surface, borderTopColor: colors.divider, borderTopWidth: 1, minHeight: 64 },
       }}
     >

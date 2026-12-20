@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useAuth } from "@/src/utils/auth";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { PontoFuncionario } from "@/src/components/folha/PontoFuncionario";
@@ -17,6 +18,9 @@ const ABAS: [string, string, string][] = [["ponto", "Ponto", "fingerprint"], ["c
 
 /** Área do Funcionário: quem entrou com CPF e PIN bate o ponto e vê contracheques, férias, informes e PPP de cada empresa onde está na folha. */
 export default function PortalFuncionario() {
+  const router = useRouter();
+  const { user } = useAuth() as any;
+  const soFunc = user?.perfil_inicial === "funcionario";  // funcionário: esta é a página inicial, sem as abas dos outros perfis
   const [d, setD] = useState<any>(null);
   const [aba, setAba] = useState("ponto");
   const [vSel, setVSel] = useState<string | null>(null);
@@ -30,7 +34,7 @@ export default function PortalFuncionario() {
   const pedirEscolha = vs.length > 1 && (escolhendo || !v);
   return (
     <View style={s.root}>
-      <ScreenHeader title="Área do Funcionário" />
+      <ScreenHeader title="Área do Funcionário" noBack={soFunc} acao={soFunc ? { texto: "Conta", icone: "account-outline", testID: "portal-conta", onPress: () => router.push("/(tabs)/profile" as any) } : undefined} />
       <ScrollView contentContainerStyle={s.scroll} testID="portal-funcionario" keyboardShouldPersistTaps="handled">
         {d?.aguardando ? <Text style={[s.p, { color: colors.warning, fontWeight: "700" }]} testID="portal-aguardando">Encontramos seu CPF em {d.aguardando} empresa(s), mas os dados não conferem com o cadastro. A empresa foi avisada para corrigir ou liberar seu acesso.</Text> : null}
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : d.erro ? <Text style={s.err}>{d.erro}</Text> : !vs.length ? (d.aguardando ? null :

@@ -136,7 +136,7 @@ function Gate() {
     });
     else if (user && inAdmin && user.role !== "admin") router.replace(home as any);
     else if (user && !user.real_role && !["admin", "doctor", "lawyer"].includes(user.role || "") && !profileOk(user) && !["complete-phone", "perfil-inicial"].includes(segments[0] as string) && !(segments[0] === "(onboarding)" && segments[1] === "quiz")) router.replace("/complete-phone" as any);
-    else if (user && !staff && profileOk(user) && !(user as any).ia_consent_at && !iaAdiado.v && !["consentimento-ia", "complete-phone", "perfil-inicial", "convite", "parceiro", "parceiro-convite"].includes(segments[0] as string)) router.push("/consentimento-ia" as any);  // aceite da IA antes da primeira análise (Apple)
+    else if (user && !staff && profileOk(user) && !(user as any).ia_consent_at && !iaAdiado.v && (user as any).perfil_inicial !== "funcionario" && !["consentimento-ia", "complete-phone", "perfil-inicial", "convite", "parceiro", "parceiro-convite"].includes(segments[0] as string)) router.push("/consentimento-ia" as any);  // aceite da IA antes da primeira análise (Apple)
     else if (user && profileOk(user) && segments[0] === "complete-phone") AsyncStorage.getItem("apos_login").then((d) => {
       if (d) { AsyncStorage.removeItem("apos_login"); router.replace(d as any); } else router.replace(home as any);
     });
