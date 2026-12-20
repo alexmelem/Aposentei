@@ -141,9 +141,11 @@ def tipo_batida(n: int) -> str:
 
 
 def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, admissao: str, demissao: str, hoje: date,
-            tolerancia: int = TOLERANCIA, decisoes: dict = None, feriados: dict = None) -> dict:
+            tolerancia: int = TOLERANCIA, decisoes: dict = None, feriados: dict = None, atraso_falta: bool = False, banco: bool = False) -> dict:
     """marcas: 'AAAA-MM-DD' -> ['HH:MM', ...]; decisoes: data -> 'aceito' | 'justificado'.
-    Divergência do horário (extra, atraso, falta, batida faltando, almoço curto) vale como foi batida; só não conta se a empresa justificar. Tolerância por dia definida pela empresa (padrão 10 min, art. 58 §1º)."""
+    Divergência do horário (extra, atraso, falta, batida faltando, almoço curto) vale como foi batida; só não conta se a empresa justificar. Tolerância por dia definida pela empresa (padrão 10 min, art. 58 §1º).
+    atraso_falta: a empresa escolheu que chegar depois da tolerância conta como falta do dia (com banco de horas, o dia inteiro vira débito no banco);
+    sem isso, só os minutos de atraso são descontados (ou vão ao banco)."""
     j = {**JORNADA_PADRAO, **(jornada or {})}
     esp_dia = minutos_dia(j)
     marcas = agrupar_noturno(j, marcas)
@@ -179,6 +181,11 @@ def espelho(comp: str, jornada: dict, marcas: dict, abonos: set, ferias: set, ad
             st, div = "batida faltando", True
         elif not ms and prev and dt < hoje:
             st, falta, div = "falta", 1, True
+        elif ms and not incompleto and atraso_falta and prev and turno and ms[0] - _min(turno["entrada"]) > tol:
+            if banco:  # banco de horas: o dia inteiro sai do banco, sem desconto na folha
+                st, atr, div = "falta por atraso (débito no banco)", prev, True
+            else:
+                st, falta, div = "falta por atraso", 1, True
         elif ms and not incompleto:
             dif = trab - prev
             if dif > tol:

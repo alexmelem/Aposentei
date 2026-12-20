@@ -35345,6 +35345,7 @@ class PontoLocalIn(BaseModel):
     banco_horas: bool = False  # extras e horas negativas vão para o banco de horas em vez da folha
     facultativos: bool = False  # Carnaval e Corpus Christi como folga
     feriados_locais: List[FeriadoLocalIn] = Field(default_factory=list, max_length=40)  # cidade e estado
+    atraso_regra: str = Field(default="desconto", pattern=r"^(desconto|falta)$")  # chegou depois da tolerância: desconta só o atraso ou conta falta do dia
     lembretes: bool = True  # avisa o funcionário que passou do horário sem bater o ponto  # a empresa estica a tolerância diária (padrão 10 min da CLT; acordo coletivo pode prever mais)
 
 
@@ -35395,7 +35396,8 @@ async def _pt_espelho(f: dict, comp: str) -> dict:
     async for x in db.ponto_dias.find({"office_id": f["office_id"], "func_id": f["func_id"], "data": {"$regex": f"^{comp}-"}}, {"_id": 0, "data": 1, "decisao": 1, "motivo": 1}):
         dec[x["data"]], mot[x["data"]] = x["decisao"], x.get("motivo")
     esp = _pt.espelho(comp, f.get("jornada"), marcas, abonos, await _pt_ferias(f["office_id"], f["func_id"]), f.get("admissao") or "", f.get("demissao") or "",
-                      datetime.now(TZ).date(), (e.get("ponto") or {}).get("tolerancia_min", _pt.TOLERANCIA), dec, _pt_feriados(e, int(comp[:4])))
+                      datetime.now(TZ).date(), (e.get("ponto") or {}).get("tolerancia_min", _pt.TOLERANCIA), dec, _pt_feriados(e, int(comp[:4])),
+                      (e.get("ponto") or {}).get("atraso_regra") == "falta", bool((e.get("ponto") or {}).get("banco_horas")))
     for d in esp["dias"]:
         if d["decisao"]:
             d["motivo"] = mot.get(d["data"])
@@ -35672,7 +35674,7 @@ async def ponto_presenca(eid: str, ctx=Depends(office_ctx)):
         out.append({"func_id": f["func_id"], "nome": f.get("nome"), "cargo": f.get("cargo"), "status": st, "batidas": [h.replace("+1", "") for h in bats],
                     "entrada": (t or {}).get("entrada"), "saida": (t or {}).get("saida"), "portal": bool(f.get("portal_user_id"))})
     cont = {k: sum(1 for x in out if x["status"] == k) for k in ("trabalhando", "almoco", "saiu", "sem_saida", "faltou", "aguardando", "folga", "feriado", "abonado")}
-    return {"agora": agora.strftime("%H:%M"), "data": hoje, "tolerancia_min": tol, "feriado": feriado, "contagem": cont, "funcionarios": out}
+    return {"agora": agora.strftime("%H:%M"), "data": hoje, "tolerancia_min": tol, "feriado": feriado, "atraso_regra": (e.get("ponto") or {}).get("atraso_regra") or "desconto", "contagem": cont, "funcionarios": out}
 
 
 class ConviteFuncIn(BaseModel):

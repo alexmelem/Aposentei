@@ -32,7 +32,7 @@ export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; com
   const salvarLocal = () => run(() => api(`/folha/empresas/${eid}/ponto/local`, { method: "PUT", body: JSON.stringify({
     lat: cfg.lat ? Number(String(cfg.lat).replace(",", ".")) : null, lng: cfg.lng ? Number(String(cfg.lng).replace(",", ".")) : null, raio_m: Number(cfg.raio_m) || 200,
     endereco: cfg.endereco || null, tolerancia_min: Math.min(60, Number(cfg.tolerancia_min) || 0), banco_horas: !!cfg.banco_horas,
-    facultativos: !!d?.local?.facultativos, feriados_locais: d?.local?.feriados_locais || [], lembretes: d?.local?.lembretes ?? true }) }).then(() => setCfg(null)), "Local e tolerância salvos.");
+    facultativos: !!d?.local?.facultativos, feriados_locais: d?.local?.feriados_locais || [], lembretes: d?.local?.lembretes ?? true, atraso_regra: cfg.atraso_regra || "desconto" }) }).then(() => setCfg(null)), "Local e tolerância salvos.");
   const recarregarDet = async (fid: string) => { const r = await api<any>(`/folha/empresas/${eid}/ponto/${fid}?mes=${comp}`); setDet({ ...r, fid }); };
   const decidirDia = (fid: string, data: string, decisao: string, motivo?: string) => run(async () => {
     await api(`/folha/empresas/${eid}/ponto/${fid}/dias/${data}`, { method: "POST", body: JSON.stringify({ decisao, motivo: motivo || null }) }); setJust(null); await recarregarDet(fid);
@@ -51,8 +51,8 @@ export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; com
       <Text style={ps.p}>Os funcionários batem o ponto pelo celular, na Área do Funcionário (entram com CPF e PIN). Cada batida guarda hora, localização e selfie, e gera comprovante.</Text>
       {!cfg ? (
         <View style={ps.between}>
-          <Text style={[ps.p, { flex: 1 }]} testID="ponto-local-resumo">{l.lat != null ? `Local: ${l.endereco || `${l.lat}, ${l.lng}`} · raio ${l.raio_m} m` : "Local de trabalho não definido: as batidas ficam sem conferência de distância."} · tolerância {l.tolerancia_min ?? 10} min/dia{l.banco_horas ? " · banco de horas ativo" : ""}</Text>
-          <Pressable testID="ponto-local-editar" onPress={() => setCfg({ lat: l.lat ?? "", lng: l.lng ?? "", raio_m: String(l.raio_m || 200), endereco: l.endereco || "", tolerancia_min: String(l.tolerancia_min ?? 10), banco_horas: !!l.banco_horas })} style={ps.chip}><Text style={ps.chipT}>{l.lat != null ? "Alterar" : "Definir local"}</Text></Pressable>
+          <Text style={[ps.p, { flex: 1 }]} testID="ponto-local-resumo">{l.lat != null ? `Local: ${l.endereco || `${l.lat}, ${l.lng}`} · raio ${l.raio_m} m` : "Local de trabalho não definido: as batidas ficam sem conferência de distância."} · tolerância {l.tolerancia_min ?? 10} min/dia{l.banco_horas ? " · banco de horas ativo" : ""} · atraso após a tolerância: {l.atraso_regra === "falta" ? (l.banco_horas ? "falta (dia inteiro debitado do banco)" : "conta falta do dia") : (l.banco_horas ? "minutos debitados do banco" : "desconta só o atraso")}</Text>
+          <Pressable testID="ponto-local-editar" onPress={() => setCfg({ lat: l.lat ?? "", lng: l.lng ?? "", raio_m: String(l.raio_m || 200), endereco: l.endereco || "", tolerancia_min: String(l.tolerancia_min ?? 10), banco_horas: !!l.banco_horas, atraso_regra: l.atraso_regra || "desconto" })} style={ps.chip}><Text style={ps.chipT}>{l.lat != null ? "Alterar" : "Definir local"}</Text></Pressable>
         </View>
       ) : (
         <View style={{ gap: spacing.xs }} testID="ponto-local-form">
@@ -71,6 +71,17 @@ export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; com
           <Pressable testID="ponto-local-banco" onPress={() => setCfg({ ...cfg, banco_horas: !cfg.banco_horas })} style={[ps.chip, cfg.banco_horas && ps.chipOn, { alignSelf: "flex-start" }]} accessibilityRole="checkbox" accessibilityState={{ checked: !!cfg.banco_horas }}>
             <Text style={[ps.chipT, cfg.banco_horas && ps.chipTOn]}>Usar banco de horas</Text>
           </Pressable>
+          <Text style={ps.lbl}>Quem chega depois da tolerância</Text>
+          <View style={ps.row} accessibilityRole="radiogroup">
+            {([["desconto", cfg.banco_horas ? "Debita só o atraso do banco" : "Desconta só o atraso na folha"], ["falta", cfg.banco_horas ? "Conta falta: debita o dia inteiro do banco" : "Conta como falta do dia"]] as const).map(([k, t]) => (
+              <Pressable key={k} testID={`ponto-atraso-${k}`} onPress={() => setCfg({ ...cfg, atraso_regra: k })} style={[ps.chip, cfg.atraso_regra === k && ps.chipOn]} accessibilityRole="radio" accessibilityState={{ checked: cfg.atraso_regra === k }}>
+                <Text style={[ps.chipT, cfg.atraso_regra === k && ps.chipTOn]}>{t}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={ps.p}>{cfg.atraso_regra === "falta"
+            ? (cfg.banco_horas ? "Com banco de horas: o dia do atraso inteiro sai do saldo do banco, sem desconto direto na folha." : "O dia em que a entrada passar da tolerância conta como falta e é descontado na folha (pode afetar o DSR). Confira se a convenção coletiva permite.")
+            : (cfg.banco_horas ? "Com banco de horas: os minutos de atraso viram débito no banco." : "Só os minutos de atraso são descontados na folha.")} A empresa ainda pode justificar o dia no espelho.</Text>
           <Text style={ps.p}>Banco de horas: extras viram crédito e horas negativas viram débito, em vez de irem para a folha. Faltas continuam descontadas. Quando quiser, pague ou desconte o saldo na folha.</Text>
           <Text style={ps.p}>Tolerância: atrasos e extras até esse limite por dia não contam. A CLT prevê 10 min; acima disso, só com acordo ou convenção coletiva (até 60).</Text>
           <View style={ps.row}>

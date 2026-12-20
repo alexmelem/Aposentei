@@ -19,7 +19,7 @@ export function FeriadosPonto({ eid, local, onSalvo }: { eid: string; local: any
     setBusy(true); setMsg(null);
     try {
       await api(`/folha/empresas/${eid}/ponto/local`, { method: "PUT", body: JSON.stringify({ lat: local.lat ?? null, lng: local.lng ?? null, raio_m: local.raio_m || 200, endereco: local.endereco || null,
-        tolerancia_min: local.tolerancia_min ?? 10, banco_horas: !!local.banco_horas, facultativos: !!local.facultativos, feriados_locais: local.feriados_locais || [], lembretes: local.lembretes ?? true, ...mud }) });
+        tolerancia_min: local.tolerancia_min ?? 10, banco_horas: !!local.banco_horas, facultativos: !!local.facultativos, feriados_locais: local.feriados_locais || [], lembretes: local.lembretes ?? true, atraso_regra: local.atraso_regra || "desconto", ...mud }) });
       setMsg({ ok: true, t: ok }); onSalvo(); load(); return true;
     } catch (e) { setMsg({ ok: false, t: msgErro(e) }); return false; } finally { setBusy(false); }
   };

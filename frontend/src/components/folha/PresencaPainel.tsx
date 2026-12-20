@@ -28,6 +28,8 @@ export function PresencaPainel({ eid }: { eid: string }) {
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
   if (!d) return <ActivityIndicator color={colors.brandPrimary} />;
   if (d.erro) return <Text style={ps.err}>{d.erro}</Text>;
+  if (d.atraso_regra !== "falta") ST.faltou = ["Atrasado, sem batida", "account-alert-outline", colors.error];  // regra da empresa: atraso só desconta os minutos
+  else ST.faltou = ["Faltou / atrasado", "account-alert-outline", colors.error];
   const lista = d.funcionarios.filter((f: any) => !filtro || f.status === filtro).sort((a: any, b: any) => ORDEM.indexOf(a.status) - ORDEM.indexOf(b.status));
   return (
     <View style={ps.card} testID="presenca-painel">
