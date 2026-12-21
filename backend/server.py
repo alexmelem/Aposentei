@@ -820,9 +820,9 @@ async def senha_entrar(body: SenhaEntrarIn, req: Request):
         raise HTTPException(status_code=429, detail="muitas_tentativas")
     u = await _user_por_cpf(body.cpf)
     ok = verify_password(body.senha or "", (u or {}).get("password_hash") or _SENHA_DUMMY)
-    bloq = bool(u and u.get("senha_bloqueio") and _aware(u["senha_bloqueio"]) > t)
+    bloq = bool(u and u.get("senha_bloqueio") and _aware(u["senha_bloqueio"]) > t and not u.get("is_demo"))  # conta das lojas: revisores não se bloqueiam entre si
     if not u or not u.get("password_hash") or bloq or not ok:
-        if u and u.get("password_hash") and not bloq:
+        if u and u.get("password_hash") and not bloq and not u.get("is_demo"):
             jan = u.get("senha_janela")
             if not jan or (t - _aware(jan)) > timedelta(minutes=15):
                 await db.users.update_one({"user_id": u["user_id"]}, {"$set": {"senha_janela": t, "senha_falhas": 1}})
@@ -1768,6 +1768,16 @@ async def _seed_admin():
         },
         upsert=True,
     )
+
+
+async def _seed_dono():
+    """Dono do app com acesso à página da equipe interna em qualquer ambiente (preview e produção): e-mail e senha vêm das variáveis seguras."""
+    senha = os.environ.get("OWNER_ADMIN_PASSWORD") or ""
+    for email in [x.strip().lower() for x in (os.environ.get("OWNER_ADMIN_EMAIL") or "").split(",") if x.strip()]:
+        await db.users.update_one({"email": email}, {
+            "$set": {"role": "admin", **({"password_hash": hash_password(senha), "provider": "email"} if senha else {})},
+            "$unset": {"deletion_requested_at": "", "bloqueado_em": ""},
+            "$setOnInsert": {"user_id": f"user_{uuid.uuid4().hex[:12]}", "email": email, "name": "Alex Melem", "picture": None, "created_at": now_utc()}}, upsert=True)
 
 
 class ProfileIn(BaseModel):
@@ -10513,7 +10523,7 @@ async def _seed_demo():
         return
     now = now_utc()
     await db.users.update_one({"email": email}, {
-        "$set": {"password_hash": hash_password(password), "role": "user", "is_demo": True, "phone": "11999990000"},
+        "$set": {"password_hash": hash_password(password), "role": "user", "is_demo": True, "phone": "11999990000", "perfil_inicial": "escritorio"},
         "$unset": {"deletion_requested_at": ""},
         "$setOnInsert": {"user_id": "user_demo_revisao", "email": email, "name": "Cliente Demonstração", "picture": None, "provider": "email", "source": "demo",
                          "cpf": "52998224725", "whatsapp": "11999990000", "cep": "01310100", "logradouro": "Avenida Paulista", "numero": "1000",
@@ -10522,6 +10532,20 @@ async def _seed_demo():
                          "endereco": "Avenida Paulista, 1000, Bela Vista, São Paulo/SP, CEP 01310-100",
                          "private_app_ack_at": now, "terms_ack_at": now, "terms_ack_version": "2026-06", "created_at": now}}, upsert=True)
     uid = (await db.users.find_one({"email": email}, {"_id": 0, "user_id": 1}))["user_id"]
+    # dez/2026: acesso livre para a revisão das lojas — um espaço de cada perfil com assinatura Pró ativa (sem cobrança)
+    for k, nm in (("escritorio", "Demonstração · Jurídico"), ("contabil", "Demonstração · Contador"), ("empresa", "Demonstração · Empresa")):
+        oid = f"of_demo_{k}"
+        await db.offices.update_one({"office_id": oid}, {"$set": {"active": True, "is_demo": True},
+                                    "$setOnInsert": {"office_id": oid, "name": nm, "kind": k, "owner_user_id": uid, "created_at": now}}, upsert=True)
+        await db.office_members.update_one({"office_id": oid, "user_id": uid}, {"$set": {"status": "ativo", "role": "proprietario"},
+                                           "$setOnInsert": {"email": email, "created_at": now}}, upsert=True)
+        pl = {"escritorio": "ilim_escritorio_pro", "contabil": "ilim_contador_pro", "empresa": "ilim_empresa_pro"}[k]
+        if k in ("escritorio", "contabil"):
+            await db.office_clients.update_one({"client_id": f"oc_demo_{k}"}, {"$setOnInsert": {
+                "client_id": f"oc_demo_{k}", "office_id": oid, "name": "Maria da Silva (exemplo)", "contact": "11999990000", "situation": "Cliente de exemplo para conhecer os serviços.",
+                "analysis": None, "created_by": uid, "created_at": now, "is_demo": True}}, upsert=True)
+        await db.subscriptions.update_one({"office_id": oid}, {"$set": {"plano": pl, "ilimitado": True, "status": "ativa", "cancelada_em": None, "is_demo": True,
+                                          "ciclo_inicio": now, "ciclo_fim": now + timedelta(days=365), "periodicidade": "anual"}}, upsert=True)
     if not await db.triages.find_one({"user_id": uid}, {"_id": 1}):
         await db.triages.insert_one({"triage_id": "tri_demo_revisao", "user_id": uid, "answers": {}, "recommended_benefit": "auxilio_doenca", "created_at": now,
                                      "qa": [{"q": "Você está doente ou se machucou e por isso não consegue trabalhar agora?", "a": "Sim"},
@@ -11528,7 +11552,7 @@ async def espaco_ativo(body: EspacoAtivoIn, req: Request, user=Depends(get_user)
         raise HTTPException(status_code=403, detail=RECUSA_ESPACO)
     await _gravar_espaco_ativo(req, user, body.office_id)
     # dez/2026: perfis autônomos — trocar para o espaço próprio de outro perfil também troca o perfil da conta (tela inicial e menus acompanham)
-    if vinc[1].get("owner_user_id") == user["user_id"] and vinc[1].get("kind") in OFFICE_KINDS and user.get("perfil_inicial") in OFFICE_KINDS:
+    if vinc[1].get("owner_user_id") == user["user_id"] and vinc[1].get("kind") in OFFICE_KINDS and user.get("perfil_inicial") in OFFICE_KINDS and not user.get("is_demo"):  # conta das lojas é compartilhada
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil_inicial": vinc[1]["kind"]}})
     return {"ok": True, "office_id": body.office_id}
 
@@ -22399,7 +22423,7 @@ async def admin_ia_margem(admin=Depends(require_admin)):
         if k:
             custo[k] = custo.get(k, 0) + r["c"]
     receita = {}
-    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}}, {"_id": 0, "office_id": 1, "plano": 1}):
+    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa", "teste_24h": {"$ne": True}, "is_demo": {"$ne": True}}, {"_id": 0, "office_id": 1, "plano": 1}):
         if sb.get("plano") in _cob.ILIMITADOS:
             k = kinds.get(sb["office_id"]) or _cob.ILIMITADOS[sb["plano"]]["kind"]
             receita[k] = receita.get(k, 0) + _cob.tabela_mensal(sb["plano"])
@@ -27785,7 +27809,7 @@ async def _custos_estado() -> dict:
     salvos = ((await db.app_settings.find_one({"key": "custos_fixos"}, {"_id": 0})) or {}).get("itens") or {}
     fixos = _custos.com_valores(salvos)
     cont: dict = {}
-    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa"}, {"_id": 0, "plano": 1}):
+    async for sb in db.subscriptions.find({"ilimitado": True, "status": "ativa", "is_demo": {"$ne": True}}, {"_id": 0, "plano": 1}):
         pl = _cob.ILIMITADOS.get(sb.get("plano") or "") or {}
         if pl.get("codigo"):
             cont[(pl["kind"], pl["codigo"])] = cont.get((pl["kind"], pl["codigo"]), 0) + 1
@@ -33694,7 +33718,7 @@ def _mes_ini(n_atras: int = 0) -> datetime:
 
 
 async def _ids_teste() -> list:
-    return [o["office_id"] async for o in db.offices.find({"name": {"$regex": "^TEST"}}, {"_id": 0, "office_id": 1})]
+    return [o["office_id"] async for o in db.offices.find({"$or": [{"name": {"$regex": "^TEST"}}, {"is_demo": True}]}, {"_id": 0, "office_id": 1})]  # testes e demonstração das lojas
 
 
 @api.get("/admin/baas/taxas")
@@ -33738,7 +33762,7 @@ async def admin_resumo(admin=Depends(require_admin)):
         return (round(r[0]["t"], 2), r[0]["n"]) if r else (0.0, 0)
     rec, n_ped = await receita(ini, now_utc() + timedelta(days=1))
     rec_ant, _ = await receita(ant, ini)
-    subs = await db.subscriptions.find({"status": "ativa", "cancelada_em": None, "office_id": real}, {"_id": 0, "plano": 1, "pago_ate": 1, "teste_24h": 1}).to_list(20000)
+    subs = await db.subscriptions.find({"status": "ativa", "cancelada_em": None, "office_id": real, "is_demo": {"$ne": True}}, {"_id": 0, "plano": 1, "pago_ate": 1, "teste_24h": 1}).to_list(20000)
     hoje = now_utc()
     atrasadas = sum(1 for x in subs if x.get("pago_ate") and _aware(x["pago_ate"]) < hoje)
     por_plano = {}
@@ -37647,11 +37671,15 @@ async def startup():
     app.state.weekly_task = asyncio.create_task(_weekly_loop())
     asyncio.create_task(_base_carregar_salva())
     app.state.reminder_task = asyncio.create_task(_reminder_loop())
+    for _sd in (_seed_admin, _seed_dono):  # cada seed no seu try: um erro não impede os outros
+        try:
+            await _sd()
+        except Exception as e:
+            logger.error("seed %s falhou: %s", _sd.__name__, e)
     try:
-        await _seed_admin()
         await _seed_demo()
     except Exception as e:
-        logger.error("lawyer seed failed: %s", e)
+        logger.error("seed _seed_demo falhou: %s", e)
     # limpezas antigas (contas de teste e planos legados) já rodaram uma vez; não ficam mais no início do servidor
     try:
         if not EMERGENT_LLM_KEY.startswith("sk-emergent-") and not os.environ.get("IA_MODELOS"):

@@ -1,0 +1,51 @@
+{
+  "summary": "Retest of the owner admin login, demo reviewer login, demo sample clients, demo exclusion from admin metrics, and the startup seed try blocks. Backend: 20 of 21 pytest pass (iter429 and iter430 suites, without the wrong-password tests). The only failure is a minor metrics gap. Owner: /admin-login with alexmelem@hotmail.com / Melem2003! goes to /choose-profile; 'Equipe de Suporte Administrativo' opens /admin (Painel da equipe). Demo: /pin > Com senha > CPF 529.982.247-25 + Revisao2026 lands directly on the 'Painel do escritório' (Aposentei! Jurídico); no profile, terms or AI-consent step was shown. Sample client 'Maria da Silva (exemplo)' appears in the client strip (faixa-cli-oc_demo_escritorio / oc_demo_contabil) in Jurídico and Contador, but not in Empresa (intended). Choosing the client and tapping a service works. In Jurídico, 'Requerimento de aposentadoria por idade' creates a case and opens /espaco-servico/peca-administrativa-previdenciaria ('Incluído na sua assinatura · usa 0 crédito'). In Contador, 'Leitura de CNIS e Grade de Vínculos' creates a case and opens /trilha. Admin /admin/resumo: 'Assinantes ativos' = 60; the database has 63 active subscriptions including demo and 60 without it, so the 3 demo subscriptions are excluded. 'Espaços' = 8 and '8 novo(s) no mês' still count the 3 demo offices; /admin/escritorios also lists them. Code review: _seed_admin and _seed_dono each run in their own try, and _seed_demo has a separate try.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/resumo", "issue": "'escritorios' (8) and 'escritorios_novos_mes' (8) include the 3 demo offices (only 5 are real). _ids_teste() only excludes names starting with ^TEST, not offices with is_demo=True. Reference: server.py:33720, 33776-33781"},
+      {"endpoint": "GET /api/admin/escritorios, GET /api/admin/empresas/gestao", "issue": "These list the of_demo_* offices, because the filter only excludes names starting with ^TEST. of_demo_empresa will show in the company portfolio and health view."},
+      {"endpoint": "POST /api/espacos/ativo (demo account)", "issue": "Switching to Contador or Empresa saves perfil_inicial and espaco_ativo on the shared demo user (server.py:11553-11556). The NEXT reviewer login then opens the last-used space (seen: a fresh login landed on 'Painel da contabilidade'). It only resets to escritorio at the next backend restart (_seed_demo)."},
+      {"endpoint": "POST /api/auth/senha/entrar (demo account)", "issue": "Risk: 5 wrong passwords in 15 minutes lock the shared reviewer account (senha_bloqueio). One store reviewer's typos could block the next reviewer. Consider exempting is_demo or using a softer lock."},
+      {"endpoint": "startup", "issue": "The _seed_demo except block logs the wrong label: 'lawyer seed failed' (server.py:37682). It should say 'demo seed failed'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico (peca-administrativa-previdenciaria)", "issue": "The text says 'Os próprios do benefício já vêm marcados', but none of the 5 document chips look selected and the button reads 'Pedir 0 documento(s) ao cliente' (disabled). Needs a check: either the pre-marking is broken or the text is misleading.", "testID": "espaco-servico-resumo", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/admin Resumo (390px)", "issues": ["'R$ 19.206,00' wraps, leaving '0' alone on a second line in the Receita do mês card", "Header title is cut off ('Painel da equ…')", "The banner says '5 cliente(s) com pagamento em atraso' while the card 'Espaços com assinatura atrasada' shows 0, which looks contradictory to the owner"]},
+      {"screen": "Escritório / Contabilidade (demo)", "issues": ["A 'Comprar mais' (credits) button is visible to store reviewers. Check that it uses the store purchase flow (compraNoApp), otherwise Apple/Google may flag it."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter430_dono_demo_retest.py",
+    "/app/backend/tests/test_iter429_dono_demo.py",
+    "/app/backend/tests/cleanup_iter430_demo_cases.py",
+    "/app/test_reports/pytest/pytest_iter430.xml"
+  ],
+  "action_items": [
+    "Exclude is_demo offices from /admin/resumo 'escritorios' and 'escritorios_novos_mes' (e.g. add is_demo offices to _ids_teste()). Optionally also exclude them from /admin/escritorios and /admin/empresas/gestao by default.",
+    "Demo account is shared: on each login of an is_demo user, reset perfil_inicial='escritorio' and espaco_ativo='of_demo_escritorio', or do not save perfil_inicial in /espacos/ativo for is_demo users.",
+    "Consider exempting is_demo from the 5-failure password lock, or shortening it, so reviewers cannot lock each other out.",
+    "Fix the startup log label for _seed_demo ('lawyer seed failed' -> 'demo seed failed').",
+    "Low: check that the document chips are pre-marked on the espaco-servico requerimento page ('Pedir 0 documento(s)')."
+  ],
+  "critical_code_review_comments": [
+    "_seed_dono: upsert by lowercase email; sets role admin and the password from OWNER_ADMIN_PASSWORD on every startup; clears deletion_requested_at and bloqueado_em. OK.",
+    "_seed_demo: office_clients uses $setOnInsert (does not overwrite a reviewer's edits). The subscription uses $set every startup, so ciclo_inicio and ciclo_fim are re-stamped on each restart. Harmless.",
+    "Startup seeds: _seed_admin and _seed_dono run in a loop with try per seed; _seed_demo has its own try. Confirmed.",
+    "is_demo subscriptions are excluded from: admin_resumo subs, _custos_estado, the AI cost vs revenue margin (22426), and user lists (6707, 7417). NOT excluded from: the office counts in admin_resumo, admin_escritorios, admin_empresas_gestao, and _aviso_creditos_once (demo e-mail sends appear to be blocked by the is_demo check at 2458).",
+    "server.py is about 37.7k lines; it needs to be split into modules (repeated note)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter430_dono_demo_retest.py", "/app/backend/tests/cleanup_iter430_demo_cases.py"],
+  "success_rate": {"backend": "95% (20/21; the 1 failure is the minor demo-office count)", "frontend": "100% of requested flows (owner to /admin, demo CPF+senha login, sample client chosen and service opened in Jurídico and Contador)"},
+  "seed_data_creation": "The UI tests created 2 cases for the demo sample client: cs_a445177b775f (of_demo_escritorio) and cs_77014264bea1 (of_demo_contabil). Both were soft-deleted via DELETE /api/office/cases/{id}, so deleted_at is set and the rows remain. Demo perfil_inicial and espaco_ativo were restored to escritorio / of_demo_escritorio. No demo or seed data was deleted or changed otherwise.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Demo login: /pin > [data-testid=pin-modo-senha] > pin-cpf 52998224725 > pin-senha Revisao2026 > pin-acao, then the home screen ('Ir ao Escritório' or 'Ir à Contabilidade'). Choose the client with office-tab-Serviços > faixa-cliente-trocar > faixa-cli-oc_demo_escritorio, then tap the service text; this creates a case via POST /office/cases. Clean up with tests/cleanup_iter430_demo_cases.py <office_id>:<case_id>. Switching spaces changes demo perfil_inicial; always switch back to of_demo_escritorio.",
+  "rca_of_issue": "Demo offices still count in 'Espaços' because admin_resumo filters offices with real={'$nin': _ids_teste()}, and _ids_teste() only matches names starting with ^TEST. The demo offices are named 'Demonstração · …' with is_demo=True, so they are not excluded. Only the subscriptions query got the is_demo filter."
+}

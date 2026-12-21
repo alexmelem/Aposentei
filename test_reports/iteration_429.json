@@ -1,0 +1,42 @@
+{
+  "summary": "Tested the owner admin seed (_seed_dono) and the demo account with 3 Pró spaces (_seed_demo). Backend: 11/11 pytest pass. Owner alexmelem@hotmail.com / Melem2003! logs in with role admin (uppercase email also works). GET /api/admin/perfil-funcoes returns 200. Team admin still works and a non-admin gets 403. Demo /offices/mine lists of_demo_escritorio, of_demo_contabil and of_demo_empresa, all with role proprietario. In all 3 spaces leituras.assinatura and boas-vindas.assinatura are true, and every service from /espaco/servicos has pode=true (36, 33 and 21 services). Frontend: admin-login with the owner account goes to choose-profile; tapping 'Equipe de Suporte Administrativo' opens /admin (Painel da equipe). The demo account signs in on /pin with CPF 529.982.247-25 + 'Com senha' + Revisao2026. It then sees the terms consent, profile choice and AI consent, and reaches the Jurídico office with '0 usados · 60 restam' and no plan prompts. Switching to Contador and Empresa in Conta > Trocar works, and the PDV opens in Empresa. Billing code review: the demo subscriptions have no pago_ate, so ciclo_cobranca and renovar_anuais skip them; 0 billing_orders or cobranca_avisos exist for of_demo_*. Main gap: there is NO 'Entrar com e-mail e senha' screen (/(auth)/login does not exist; /login redirects to /pin), so reviewers cannot sign in with revisao@aposentei.com.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "startup seeds", "issue": "_seed_admin, _seed_dono and _seed_demo share one try block (server.py ~37670). If _seed_admin raises, the owner and demo seeds are silently skipped, and the log only says 'lawyer seed failed'."},
+      {"endpoint": "GET /api/admin (Resumo)", "issue": "The 3 demo Pró subscriptions count in the admin 'Assinantes ativos' metric (ilim_contador_pro:1 · ilim_empresa_pro:1 · ilim_escritorio_pro:1). They should be excluded with is_demo."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Store reviewer login", "issue": "The review request and test_credentials.md say the demo logs in via 'Entrar com e-mail e senha' (/(auth)/login). That screen does not exist: app/(auth) only has pin.tsx, admin-login.tsx and ajuda.tsx, and /login redirects to /pin (CPF + PIN/senha only). Today the only working path is CPF 529.982.247-25 + 'Com senha' + Revisao2026. Using the e-mail on admin-login gives 'Esta conta não é da equipe administrativa.' Either give reviewers the CPF in the App Store/Play review notes, or add an e-mail + password entry.", "affected_testIDs": ["pin-cpf", "pin-modo-senha", "pin-senha", "pin-acao"]},
+      {"flow": "Demo Jurídico services", "issue": "The demo spaces have 0 clients, so every Jurídico service (e.g. office-servico-leitura-cnis-e-vinculos) shows 'Escolha o cliente ... ou cadastre um'. There is no plan prompt, but a reviewer cannot use a service without first registering a client. Consider seeding a sample client in of_demo_escritorio and of_demo_contabil.", "affected_testIDs": ["office-servico-leitura-cnis-e-vinculos"]}
+    ],
+    "design_issues": [
+      {"screen": "Demo first login", "issues": ["On first entry a reviewer must get through 3 gates: the PrivateAppAck terms (seed terms_ack_version '2026-06' is not TERMS_VERSION), the perfil-inicial chooser (perfil_inicial='anterior') and the consentimento-ia screen. This is acceptable, but the seed could set perfil_inicial='escritorio' to shorten the path."]},
+      {"screen": "/admin Resumo", "issues": ["'R$ 19.206,00' wraps mid-number ('19.206,0' / '0') in the 2-column card at 390px."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter429_dono_demo.py", "/app/backend/tests/check_iter429_demo_subs.py", "/app/test_reports/pytest/pytest_iter429.xml"],
+  "action_items": [
+    "HIGH: Decide the reviewer login path. Either add an e-mail + password entry (e.g. under 'Outras formas de entrar' on /pin, calling POST /api/auth/login), or update the store review notes and test_credentials.md to CPF 529.982.247-25 + 'Com senha' + Revisao2026.",
+    "Seed a sample client (and optionally a case) in of_demo_escritorio and of_demo_contabil, so reviewers can open services without registering a client first.",
+    "Exclude is_demo subscriptions and offices from the admin metrics (Assinantes ativos, Espaços).",
+    "Put each startup seed (_seed_admin, _seed_dono, _seed_demo) in its own try/except with a specific log message.",
+    "Optional: in _seed_demo set perfil_inicial='escritorio' and terms_ack_version=TERMS_VERSION to reduce the gates on first entry."
+  ],
+  "critical_code_review_comments": [
+    "_seed_dono resets the owner password_hash and role admin on every startup (by design). Any password change made in the app is reverted on restart.",
+    "The demo Pró subscriptions do not set marca_propria or peca{incluida} the way a real Pró purchase does (cobranca.py ~652). /espaco/servicos still shows all services allowed, but Pró-only extras may differ from a paying Pró account.",
+    "Billing: ciclo_cobranca skips the 'plano' account when pago_ate is missing. 'adicionais' only applies when there are seats or extras (none on demo), and renovar_anuais requires pago_ate > now, so no charges are created for of_demo_*. Confirmed: 0 billing_orders and 0 cobranca_avisos."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter429_dono_demo.py", "/app/backend/tests/check_iter429_demo_subs.py"],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "~85% (admin login, demo spaces, switching and PDV work; the e-mail + password login screen in the request does not exist)"},
+  "seed_data_creation": "None. Side effects on demo data from UI testing: the demo accepted the PrivateAppAck terms and the AI consent, and its perfil_inicial changed to 'empresa' through space switching. perfil_inicial was restored to 'anterior' afterwards; the consents remain accepted. The admin owner chose a profile (act-as is client-side only).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "There is no /(auth)/login screen. The demo signs in on /pin with CPF 52998224725, 'Com senha' (testID pin-modo-senha) and Revisao2026. Switch spaces in escritorio > office-tab-Conta > espaco-trocar > espaco-item-of_demo_{escritorio|contabil|empresa}. Owner admin-login leads to /choose-profile, where 'Equipe' opens /admin.",
+  "rca_of_issue": "Owner login: the seed reads OWNER_ADMIN_EMAIL and OWNER_ADMIN_PASSWORD from the backend process env (both present) and upserts role admin with the password, so login now works. Verified after the 18:05 startup."
+}
