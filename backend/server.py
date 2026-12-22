@@ -29831,6 +29831,94 @@ def _per_conclusao(rs: dict) -> dict:
     return {"texto": texto, "passos": passos}
 
 
+_CNIS_FAZER = {
+    "PEXT": "Pedir o acerto do vínculo no Meu INSS (Atualizar CNIS) com carteira de trabalho, contrato ou ficha de registro (Decreto 3.048/1999, art. 19).",
+    "PREM-EXT": "Apresentar contracheques ou ficha financeira para confirmar as remunerações (Decreto 3.048/1999, art. 19).",
+    "PRPPS": "Pedir a Certidão de Tempo de Contribuição (CTC) ao regime próprio e averbar no INSS (Lei 8.213/1991, art. 94 e 96).",
+    "PSC-MEN-SM-EC103": "Complementar a contribuição até o mínimo, agrupar competências ou usar excedente (EC 103/2019, art. 29).",
+    "PREC-MENOR-MIN": "Complementar o recolhimento até o salário mínimo com guia (GPS) da diferença.",
+}
+_CNIS_FAZER_PAD = "Pedir o acerto no Meu INSS (Atualizar CNIS) com os comprovantes do vínculo e das remunerações."
+
+
+async def _per_quadro_cnis(dc: dict) -> dict:
+    """Pendências do CNIS para correção: siglas do vínculo e das remunerações, vínculo sem data de saída e sem salários."""
+    lt = await _cnis_leitura(dc)
+    lin = []
+    for v in (lt.get("vinculos") or [])[:80]:
+        if not isinstance(v, dict):
+            continue
+        emp = str(v.get("empregador") or "Vínculo")
+        per = f"{v.get('inicio') or '?'} a {v.get('fim') or 'sem data de saída'}"
+        if _RE_BEN_INC.search(emp) or re.search(r"benef[ií]cio", emp, re.I):
+            continue
+        for sg in dict.fromkeys(str(x).strip("-").upper() for x in v.get("indicadores") or []):
+            if sg in _cnis_txt.SIGLA_TXT:
+                lin.append({"item": emp, "sub": per, "status": sg, "tom": "erro" if sg in _cnis_txt.NAO_SOMA or sg == "PRPPS" else "alerta",
+                            "encontrado": _cnis_txt.SIGLA_TXT[sg], "fazer": _CNIS_FAZER.get(sg, _CNIS_FAZER_PAD)})
+        cont = {}
+        for r in v.get("remuneracoes") or []:
+            for sg in (r or {}).get("indicadores") or []:
+                sg = str(sg).strip("-").upper()
+                if sg in _cnis_txt.SIGLA_TXT:
+                    cont.setdefault(sg, []).append(str(r.get("competencia") or ""))
+        for sg, cs in cont.items():
+            lin.append({"item": emp, "sub": per, "status": sg, "tom": "erro" if sg in _cnis_txt.NAO_SOMA else "alerta",
+                        "encontrado": f"{len(cs)} competência(s) ({', '.join(cs[:4])}{'…' if len(cs) > 4 else ''}): {_cnis_txt.SIGLA_TXT[sg]}", "fazer": _CNIS_FAZER.get(sg, _CNIS_FAZER_PAD)})
+        if not v.get("fim") and v.get("ultima"):
+            lin.append({"item": emp, "sub": per, "status": "Sem saída", "tom": "alerta", "encontrado": f"Vínculo sem data de saída no CNIS (última remuneração em {v['ultima']}).",
+                        "fazer": "Incluir a data de saída com a carteira de trabalho ou o termo de rescisão (acerto de vínculo no Meu INSS)."})
+        if not v.get("remuneracoes") and not re.search(r"contribuinte|facultativ|individual", emp, re.I):
+            lin.append({"item": emp, "sub": per, "status": "Sem salários", "tom": "alerta", "encontrado": "Vínculo sem remunerações no CNIS: pode valer só o salário mínimo na média.",
+                        "fazer": "Apresentar contracheques, ficha financeira ou RAIS para incluir os salários (Decreto 3.048/1999, art. 19)."})
+    return {"titulo": "Pendências do CNIS para correção", "rotulo": f"{len(lin)} ponto(s)" if lin else "CNIS", "linhas": lin[:60],
+            "colunas": ["Vínculo", "Pendência", "O que foi encontrado", "Como corrigir / base legal"]}
+
+
+async def _per_quadro_ppp(dc: dict, d: dict) -> dict:
+    """Pontos fortes e fracos de cada PPP e LTCAT lido no Tempo de contribuição (agentes, EPI, mudanças no ambiente, data do laudo)."""
+    lin = []
+    resp = d.get("ppp_respostas") or {}
+    for doc in await _tempo_docs_raw(dc):
+        if doc["k"] not in ("ppp", "ltcat") or not isinstance(doc.get("leitura_tempo"), dict):
+            continue
+        lt, nome = doc["leitura_tempo"], ("PPP" if doc["k"] == "ppp" else "LTCAT")
+        emp = f"{nome} · {lt.get('empregador') or doc.get('filename') or 'documento'}"
+        for i, x in enumerate(lt.get("periodos") or []):
+            if not isinstance(x, dict):
+                continue
+            per = f"{x.get('inicio') or '?'} a {x.get('fim') or 'atual'}" + (f" · {x['funcao']}" if x.get("funcao") else "")
+            ag = ", ".join(a for a in x.get("agentes") or [] if a) or "sem agente nocivo informado"
+            if x.get("especial"):
+                lin.append({"item": emp, "sub": per, "status": "Ponto forte", "tom": "ok", "encontrado": f"Exposição que dá tempo especial ({x.get('grau') or '25'} anos): {ag}. {x.get('motivo') or ''}".strip(),
+                            "fazer": "Usar como prova do tempo especial (Lei 8.213/1991, art. 57 e 58)."})
+            else:
+                lin.append({"item": emp, "sub": per, "status": "Ponto fraco", "tom": "alerta", "encontrado": f"Não comprova tempo especial: {ag}. {x.get('motivo') or ''}".strip(),
+                            "fazer": "Conferir se o PPP retrata o trabalho real; se não, pedir a correção à empresa ou perícia judicial."})
+            if x.get("epi_eficaz") is True:
+                ruido = bool(re.search(r"ru[ií]do", ag, re.I))
+                lin.append({"item": emp, "sub": per, "status": "Ponto fraco" if not ruido else "Atenção", "tom": "alerta",
+                            "encontrado": "O documento declara EPI eficaz." + (" Para ruído, o EPI não afasta o tempo especial." if ruido else ""),
+                            "fazer": "STF, Tema 555 (ARE 664.335): para ruído, o EPI não descaracteriza; para os demais agentes, questionar a eficácia real do EPI."})
+            r = resp.get(f"{doc['doc_id']}:{i}") or {}
+            if r:
+                sg = _ppp_sugestao({"especial": bool(x.get("especial"))}, r)
+                if sg["nivel"] != "ok":
+                    lin.append({"item": emp, "sub": per, "status": "Questionário", "tom": "alerta", "encontrado": "Respostas do questionário indicam divergência com o PPP.", "fazer": sg["texto"]})
+        for m in lt.get("mudancas_ambiente") or []:
+            if isinstance(m, dict) and m.get("descricao"):
+                lin.append({"item": emp, "sub": m.get("data") or "", "status": "Ponto fraco", "tom": "alerta", "encontrado": f"Mudança no ambiente de trabalho: {m['descricao']}",
+                            "fazer": "O laudo só vale para os períodos em que o ambiente avaliado era o mesmo; para os demais, buscar outro laudo ou perícia."})
+        if doc["k"] == "ltcat" and lt.get("data_laudo"):
+            lin.append({"item": emp, "sub": f"Laudo de {lt['data_laudo']}", "status": "Atenção", "tom": "neutro", "encontrado": "Data do laudo: confira se é anterior, contemporânea ou posterior aos períodos.",
+                        "fazer": "Laudo extemporâneo vale se não houve mudança relevante no ambiente (TNU, Súmula 68)."})
+        if lt.get("prejudica_motivo"):
+            lin.append({"item": emp, "sub": "", "status": "Ponto fraco", "tom": "erro", "encontrado": str(lt["prejudica_motivo"])[:230],
+                        "fazer": "Documento opcional: avaliar não usar no pedido, porque pode reduzir o tempo ou o valor."})
+    return {"titulo": "PPP e LTCAT: pontos fortes e fracos", "rotulo": "Tempo especial", "linhas": lin[:60],
+            "colunas": ["Documento / período", "Avaliação", "O que foi encontrado", "O que fazer / base legal"]}
+
+
 async def _per_pdf(dc: dict):
     d = await _per_carregar(dc)
     rs = _per_resumo(d)
@@ -29856,6 +29944,7 @@ async def _per_pdf(dc: dict):
     if rs.get("data_base"):
         rel["subtitulo"] = f"Análise na data-base de {'/'.join(reversed(rs['data_base'].split('-')))}: documentos e períodos considerados só até essa data."
     nome, cpf, esc = await _per_titular(dc)
+    rel["quadros"] = [q for q in (await _per_quadro_cnis(dc), await _per_quadro_ppp(dc, d)) if q.get("linhas")]
     pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Tempo de contribuição", cliente=nome, cpf=cpf, escritorio=esc, emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="tempo-contribuicao.pdf"'})
 

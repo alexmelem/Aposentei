@@ -1126,3 +1126,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter 432: relatório com fonte única (sans) no cabeçalho e no texto; excluir caso apaga casos_periodos e casos_salarios; seed restaura cliente e caso de exemplo da conta de revisão.
 
 - Moeda da época no CNIS (moeda.py): Cr$, NCr$, Cz$, NCz$, CR$ convertidos para R$ (valor_original/moeda guardados); migração no startup; correção até a DIB pelo IGP-DI/INPC.
+
+- Relatório do Tempo: quadros "Pendências do CNIS para correção" (_per_quadro_cnis) e "PPP e LTCAT: pontos fortes e fracos" (_per_quadro_ppp).
