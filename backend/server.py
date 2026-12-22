@@ -10543,7 +10543,11 @@ async def _seed_demo():
         if k in ("escritorio", "contabil"):
             await db.office_clients.update_one({"client_id": f"oc_demo_{k}"}, {"$setOnInsert": {
                 "client_id": f"oc_demo_{k}", "office_id": oid, "name": "Maria da Silva (exemplo)", "contact": "11999990000", "situation": "Cliente de exemplo para conhecer os serviços.",
-                "analysis": None, "created_by": uid, "created_at": now, "is_demo": True}}, upsert=True)
+                "analysis": None, "created_by": uid, "created_at": now, "is_demo": True}, "$set": {"deleted_at": None}}, upsert=True)
+            # caso de exemplo sempre disponível para os revisores das lojas (volta mesmo se alguém excluir)
+            await db.office_cases.update_one({"case_id": f"cs_demo_{k}"}, {"$set": {"deleted_at": None}, "$setOnInsert": {
+                "case_id": f"cs_demo_{k}", "office_id": oid, "client_id": f"oc_demo_{k}", "title": "Aposentadoria (exemplo)", "processo": "",
+                "created_at": now, "created_by": uid, "is_demo": True}}, upsert=True)
         await db.subscriptions.update_one({"office_id": oid}, {"$set": {"plano": pl, "ilimitado": True, "status": "ativa", "cancelada_em": None, "is_demo": True,
                                           "ciclo_inicio": now, "ciclo_fim": now + timedelta(days=365), "periodicidade": "anual"}}, upsert=True)
     if not await db.triages.find_one({"user_id": uid}, {"_id": 1}):
@@ -11974,6 +11978,9 @@ async def case_excluir(case_id: str, ctx=Depends(office_ctx)):
         raise HTTPException(status_code=403, detail={"codigo": "CS-01", "texto": "Seu perfil não pode excluir casos."})
     await _case_of(case_id, ctx)
     await db.office_cases.update_one(_repo(ctx).f({"case_id": case_id}), {"$set": {"deleted_at": now_utc(), "deleted_by": ctx["user_id"]}})
+    chave = {"chave": f"o:{ctx['office_id']}", "caso_id": case_id}  # o tempo e os salários do caso saem junto (não ficam guardados)
+    await db.casos_periodos.delete_one(chave)
+    await db.casos_salarios.delete_one(chave)
     return {"ok": True}
 
 

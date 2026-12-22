@@ -1122,3 +1122,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Regras recolhidas no Tempo com status; Média: blocos recolhidos, troca de regra por PUT /salarios/regra; SalarioIn tolerante.
 - Relatório: cabeçalho Aposentei! + escritório (sem Legal Design), nome/CPF do cliente, tabela com larguras, "Conclusão e Recomendações".
 - Guias de uso ampliados (perícia, simulação, BPC, pensão, exigência, fiscal/PDV).
+
+- Iter 432: relatório com fonte única (sans) no cabeçalho e no texto; excluir caso apaga casos_periodos e casos_salarios; seed restaura cliente e caso de exemplo da conta de revisão.

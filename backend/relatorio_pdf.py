@@ -49,10 +49,10 @@ RAIO = [6, 6, 6, 6]
 AZUL, AZUL_V, FUNDO, BORDA, AMARELO, AMARELO_T, VERDE_T = MARINHO, MARINHO, PAPEL, LINHA, OURO_C, MARINHO, VERDE
 W = A4[0] - 64  # margens de 32
 P = lambda n, **k: ParagraphStyle(n, fontName=k.pop("font", F), textColor=k.pop("cor", TINTA), splitLongWords=0, **k)  # noqa: E731  # nunca parte a palavra no meio
-ST = {"t": P("t", fontSize=21, leading=25, font=FS, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#EFEAE0")),
+ST = {"t": P("t", fontSize=21, leading=25, font=FB, cor=C.white), "sub": P("sub", fontSize=9.5, leading=13, cor=H("#EFEAE0")),
       "marca": P("marca", fontSize=8.5, leading=12, font=FB, cor=OURO_C), "ref": P("ref", fontSize=7.5, leading=10, cor=H("#EFEAE0"), alignment=2),
       "fl": P("fl", fontSize=6.8, leading=9, font=FB, cor=OURO_C), "fv": P("fv", fontSize=9, leading=12, cor=C.white),
-      "sec": P("sec", fontSize=13.5, leading=17, font=FS), "secr": P("secr", fontSize=7, leading=9, font=FB, cor=OURO, alignment=2),
+      "sec": P("sec", fontSize=13.5, leading=17, font=FB), "secr": P("secr", fontSize=7, leading=9, font=FB, cor=OURO, alignment=2),
       "b": P("b", fontSize=8.6, leading=11.6), "bb": P("bb", fontSize=8.8, leading=11.6, font=FB), "s": P("s", fontSize=7.6, leading=10, cor=CINZA),
       "kl": P("kl", fontSize=7, leading=9, font=FB, cor=TINTA), "kv": P("kv", fontSize=14, leading=17, font=FB, cor=TINTA),
       "kn": P("kn", fontSize=7.2, leading=9.4, cor=CINZA), "pt": P("pt", fontSize=15, leading=19, font=FB, cor=TINTA), "pts": P("pts", fontSize=9, leading=12, cor=CINZA),
@@ -493,10 +493,10 @@ def _numcanvas(rodape, topo=None):
                     pass
             marca = str(topo.get("marca") or "")
             fs = 17
-            while fs > 10 and stringWidth(marca, FSB, fs) > L - x - 32:
+            while fs > 10 and stringWidth(marca, FB, fs) > L - x - 32:
                 fs -= 0.5
             self.setFillColor(C.white)
-            self.setFont(FSB, fs)
+            self.setFont(FB, fs)
             self.drawString(x, A - 40, marca)
             self.setFillColor(H("#C9CED6"))
             self.setFont(F, 8.4)
