@@ -12,6 +12,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PECA_SLUGS, PecaGuiada } from "@/src/components/pecas/PecaGuiada";
+import { AtrasadosNaPeca } from "@/src/components/pecas/AtrasadosNaPeca";
 import { PrevDocs } from "@/src/components/servico/PrevDocs";
 import { DocLampada } from "@/src/components/DocLampada";
 import { Dica } from "@/src/components/ui/Dica";
@@ -154,6 +155,7 @@ export default function EspacoServico() {
                 ))}
               </View>
             </>) : null}
+            {casoId && slug === "peca-judicial-previdenciaria" ? <AtrasadosNaPeca key={`atr-${casoId}`} casoId={casoId} /> : null}
             {casoId ? <PecaGuiada key={`${casoId}-${transf}`} slug={slug} gerar={`/office/cases/${casoId}/pecas`} listar={`/office/cases/${casoId}/pecas`} arquivo={(id) => `/office/pecas/${id}/arquivo`} extra={{ ...(transf ? { transf_id: transf } : {}), ...(especie ? { especie_chave: especie, especie: servico } : {}) }} pedeRelato={!transf} revisar simplificado={!!pg.trava?.simplificado} testID="espaco-peca" /> : null}
           </>) : null}
           {doCliente ? (

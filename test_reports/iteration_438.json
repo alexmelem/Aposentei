@@ -1,0 +1,56 @@
+{
+  "summary": "Retest of the 3 iter437 bugs plus HISCRE dedupe and prescription. ALL 3 BUGS ARE FIXED. (1) POST /api/casos/{caso}/documentos kind=extrato_pagamento on an office case returns 200. The AI (EXT_PROMPT) read the real HISCRE PDF, got 3 months x R$700 and discounted R$2.100. A PDF with no months is not stored (no leitura_ext) and not charged (no leitura: consumo). A second calculation reuses the stored reading and is not charged again. (2) A peça generated via /office/cases/{id}/pecas/job has a 'Valor da causa' section with 'Dá-se à causa o valor de R$ X' where X equals atrasados valor_causa, pendencias do not mention valor da causa, and the PDF from /office/pecas/{id}/arquivo has 'Cálculo de atrasados' pages appended with the same value. (3) POST /api/espaco/servico/peca-judicial-previdenciaria/usar returns 200 on the demo office (Pró, non-isento; status ilimitado, servico 'acao-justica'), and peca_escritorio accepts that consumo. HISCRE dedupe takes the max per month across extratos (250+250 in one extrato vs 400 in another gives 500; 450 vs 300 gives 450; month 13 works). Prescription with ajuizamento 15/09/2024: 08/2019 is prescribed and 09/2019 is paid at 16/30. UI on a 390px viewport: the atr-hiscre-env-pdf/-foto/-camera buttons are visible (44px tall). The PDF upload reached status 'Analisado', and Calcular showed 'Já pago (HISCRE)' R$ 1.600,00 (2x800 read by the AI) and valor da causa R$ 429.717,57. espaco-servico/peca-judicial-previdenciaria: 'Usar o serviço' leads to 'Crédito consumido', and peca-atrasados shows the same R$ 429.717,57. NEW ISSUE: GET /espaco/servico/{slug}/pagina 'consumido' is always null for peca-judicial-previdenciaria (and every slug in _COBRA_COMO), because the consumo is now stored as 'acao-justica'. The page asks to 'Usar o serviço' again on every visit. Regression: iter435+436+437+438 gave 56/56 passed and 0 skipped, after I fixed test-isolation problems in iter436 and iter437. Deprecated packages detected: none.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/espaco/servico/{slug}/pagina", "issue": "This is a regression caused by the bug-3 fix. Reproduced: after usar on peca-judicial-previdenciaria returned servico='acao-justica', pagina returned consumido=None. Cause: the lookup at server.py:17248 filters servico==slug, but usar stores _slug_cobranca(slug)='acao-justica'. The frontend 'recente' flag (espaco-servico/[slug].tsx:66) is never true, so after a reload or return to the page the user must tap 'Usar o serviço' again. Each tap is a new consumo: the monthly usage counter goes up on ilimitado plans, and debitado plans may be charged again. The status list here also lacks 'ilimitado_extra'."},
+      {"endpoint": "POST /api/office/cases/{id}/pecas (+ /questionario)", "issue": "The consumo check servico $in [slug, _slug_cobranca(slug)] (server.py:18833 and 18060) accepts ANY 'acao-justica' consumo from the last 24h. Consuming recurso-judicial-previdenciario, parecer-juridico, peca-judicial-fiscal and others therefore also unlocks peca-judicial-previdenciaria generation (this unlocks other services across slugs). Suggest storing the requested slug on the consumo (e.g. servico_pedido) and matching on it."},
+      {"endpoint": "GET /api/office/pecas/{id}/arquivo", "issue": "The appended 'Cálculo de atrasados' is recomputed on every download from the saved pedido (_peca_arquivo -> _atrasados_pdf), using the HISCRE docs and BCB INPC/SELIC series of that moment. The 'Valor da causa' paragraph is frozen at generation. If a HISCRE is added or removed, or the indices update, the attached demonstrativo no longer matches the petição text. The sha256 in peca_downloads also changes for the same version. Suggest storing a snapshot of the result (or the PDF bytes) at generation time."},
+      {"endpoint": "_atrasados prescription", "issue": "prescr = date(aj.year-5, aj.month, min(aj.day, 28)). An ajuizamento on the 29th-31st is moved to the 28th, so 1-3 extra days are counted in the prescription month (e.g. 31/10/2024 counts 28..31/10/2019). Use the real last day of the month (calendar.monthrange)."},
+      {"endpoint": "_hiscre_pagos", "issue": "An AI read that returns no months is correctly not stored and not charged. However it is retried on every Calcular, with no negative cache, so an unreadable extrato costs platform AI calls and latency on each calculation."},
+      {"endpoint": "peca_escritorio vs espaco_servico_usar", "issue": "Low risk today because _office_cobranca returns office_id. peca_escritorio (server.py:18833) checks consumos by ctx['office_id'], while usar and the questionario check use ctx.get('cobra_office_id') or ctx['office_id']. Keep them consistent."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico/[slug] (peca-judicial-previdenciaria)", "issue": "The page always shows 'Usar o serviço' again on revisit, even within 24h of consuming, because the backend pagina.consumido is null (see the backend issue).", "testID": "espaco-servico-outro", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Salários > Atrasados (CalculoAtrasados) at 390px", "issues": ["The placeholders in the 2-column grid are cut off: 'Vazio = calcula na', 'Para os juros de m', 'Limite dos honorá'. Shorten them or use a single column on narrow screens."]},
+      {"screen": "espaco-servico/peca-judicial-previdenciaria", "issues": ["Step 2 of 'Como usar a petição' still says 'Complete o valor da causa e os campos [A PREENCHER]' even when the atrasados calculation fills it in.", "AtrasadosNaPeca: .catch(() => setC(null)) shows 'Sem cálculo de atrasados neste caso' on a network or 5xx error, which is misleading."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter438_retest_hiscre_valor_causa_usar.py",
+    "/app/backend/tests/test_iter437_atrasados_juros_hiscre_peca.py",
+    "/app/backend/tests/test_iter436_atrasados_rmi_titular.py",
+    "/app/backend/tests/scripts_iter438_latencia.py",
+    "/app/test_reports/pytest/iter438_all.xml"
+  ],
+  "action_items": [
+    "Fix GET /espaco/servico/{slug}/pagina so that 'consumido' finds consumos stored as _slug_cobranca(slug) for that specific slug (store the requested slug on the consumo). Include 'ilimitado_extra'.",
+    "Stop any 'acao-justica' consumo from unlocking all _COBRA_COMO slugs in peca_escritorio and the questionario 402 check: match on the requested slug.",
+    "Snapshot the atrasados result used by the petição at generation time and use it for the appended PDF, so the PDF matches the 'Valor da causa' text.",
+    "Prescription marker: use the real last day of the month instead of min(day, 28).",
+    "Optional: cache empty HISCRE reads (e.g. mark the doc 'sem_meses' with a timestamp) so they are not retried by AI on every calculation.",
+    "UI polish: shorten the CalculoAtrasados placeholders; hide 'Complete o valor da causa' when an atrasados calculation exists; show an error state (not 'sem cálculo') in AtrasadosNaPeca when the request fails."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 39k lines; atrasados, HISCRE and peça logic should live in their own modules.",
+    "Editing any .py under /app/backend (including tests) triggers a uvicorn reload. Tests started within about 20s of an edit time out on login (ReadTimeout). This is not an app bug, but testers and E1 should wait after edits.",
+    "Synchronous POST /office/cases/{id}/pecas can exceed the ingress timeout (502 HTML) while the server keeps generating, which leaves orphan peças. The frontend correctly uses /pecas/job, and the iter437 test now does too."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter438_retest_hiscre_valor_causa_usar.py (new)",
+    "/app/backend/tests/scripts_iter438_latencia.py (new)",
+    "/app/backend/tests/test_iter437_atrasados_juros_hiscre_peca.py: the _hj() helper makes TestUltimoPdf independent of TestHiscre under xdist loadscope (it gave KeyError 'hj'); TestPecaGerada now uses /pecas/job with polling; the teardown deletes peças of the TEST case",
+    "/app/backend/tests/test_iter436_atrasados_rmi_titular.py: the teardown deletes atrasados_calc written on demo cs_demo_escritorio during the run (at >= t0). Before this fix, every run left a calculation on the demo case."
+  ],
+  "success_rate": {"backend": "100% (56/56 across iter435-438). 1 new non-blocking regression: pagina.consumido", "frontend": "95%: HISCRE upload, calculation with discount, usar serviço and AtrasadosNaPeca all work; the 'liberado' state is lost on revisit"},
+  "seed_data_creation": "None kept. I deleted, by id, the TEST_ clients, cases, docs, peças and consumos I created (svc:TEST_i438_*, leitura:* from my HISCRE reads, and 4 orphan peças from iter437 on deleted TEST cases). I also removed an atrasados_calc that the iter436 regression had written on cs_demo_escritorio (now 0). Not touched: orphan peça pc_f7a118adf4 (18:47, on a deleted case, created before my run).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Demo login: POST /api/auth/senha/entrar with cpf 529.982.247-25 and senha Revisao2026, then POST /api/espacos/ativo with office_id of_demo_escritorio. Web UI: open /pin, tap 'Com senha', fill pin-cpf and pin-senha, tap 'Entrar'. Setting the token in localStorage does not log in. UI test case: run python backend/tests/ui_setup_iter437.py setup (and clean afterwards). CalculoAtrasados is at /salarios?caso=<id>; tap sal-atrasados to expand it. Peça page: /espaco-servico/peca-judicial-previdenciaria?caso=<id>. Wait about 20s after editing backend .py files (auto-reload). Peça generation via job takes about 60s."
+}

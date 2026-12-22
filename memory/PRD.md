@@ -1147,3 +1147,9 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 
 - Iter 435 fix: _per_rel usa _per_resumo_rmi (regras de transição no tópico 02 e conclusão); anexos sem numeração; último mês dos atrasados proporcional.
 - Básico R$ 69,90 (migr_basico_6990 na config). Autorização externa Asaas recusa saída de subconta não aprovada/bloqueada (office_id via _BAAS_OID). Orientação para concluir selfie pelo app do Asaas quando não há link.
+
+## Dez/2026 (iter436) — Atrasados e conferência do titular
+- Atrasados: RMI calculada na DER (tempo e salários até a DER, correção até a DER), piso do salário mínimo de cada ano, 1º reajuste proporcional incluindo o mês da DER; PDF "Cálculo de atrasados" (POST /api/casos/{id}/atrasados/relatorio-link → GET /api/atrasados/pdf/{ticket}).
+- Conferir antes de ler: _pre_titular confere CPF/nome no texto do PDF antes da IA (sem crédito); após leitura com IA, documento de outra pessoa não cobra (cobranca_pendente até "Usar mesmo assim"). CNIS de outra pessoa: 409 FC-20, não grava nem cobra; ?forcar=true usa mesmo assim (botão na ficha).
+- Iter437: Atrasados com juros de mora (0,5% a.m. desde a citação até 11/2021; SELIC depois), honorários % (Súmula 111, até a sentença), desconto do HISCRE (extrato_pagamento do caso, lido com IA, 1 crédito por extrato novo), valor da causa (vencidas + 12 vincendas). Último cálculo em db.atrasados_calc (GET /api/casos/{id}/atrasados/ultimo); petição judicial (peca-judicial-previdenciaria) usa o valor da causa e anexa o PDF dos atrasados ao final (pypdf).
+- Iter438/439: peças do Jurídico sem linha no catálogo (peca-judicial-previdenciaria etc.) cobram como acao-justica, com slug_pedido no consumo (página e liberação olham o slug pedido); peça guarda snapshot do cálculo (atrasados_r) para o anexo bater com o valor da causa; seção "Valor da causa" preenchida com o cálculo; HISCRE ilegível marcado (não volta à IA).

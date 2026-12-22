@@ -39,7 +39,7 @@ export function EnviarDoc({ kind, onSent, testID, caso }: { kind: string; onSent
         if (caso === "meu-caso" && !["cnis", "cadunico", "renda", "receitas", "residencia", "rg_cpf"].includes(kind)) await lerEmFundo(d.doc_id, file.name).catch(() => undefined);
         await onSent(d);
         if (kind === "cnis" && !d.lido) { marca(id, { status: "erro", erro: "Não conseguimos ler os vínculos. Envie o PDF baixado do Meu INSS (com remunerações)." }); return; }
-        marca(id, { status: "ok", erro: d.aviso || undefined });  // ex.: CNIS de outra pessoa
+        marca(id, d.aviso ? { status: "erro", erro: d.aviso } : { status: "ok" });  // ex.: CNIS de outra pessoa
         return;
       }
       await new Promise<void>((fim) => {  // a leitura segue em segundo plano; espera terminar antes do próximo

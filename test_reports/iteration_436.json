@@ -1,0 +1,42 @@
+{
+  "summary": "Iter436: tested Atrasados (RMI at DER, yearly minimum-wage floor, totals/13º/prescription, PDF report) and the 'Conferir antes de ler' identity pre-check (tempo-docs + CNIS). Backend: 17/18 new tests pass, plus 12/12 from iter435 (29/30 overall). One calculation bug: the first-year proportional INPC adjustment skips the DER month (off by one), so atrasados come out too low. All pre-check flows work: no AI read and no credit when the doc belongs to someone else, forcar charges once, cobranca_pendente flow works, CNIS of another person gives 409 FC-06 with nothing saved, and the case documentos aviso 'CNIS: ...' is returned. Frontend CalculoAtrasados (mobile 390px): calculate with informed RMI, piso text, prescription warning, list of installments, AT-01 error text, RMI calculated at DER (rmi-origem text) and the PDF button all work; the PDF opens in a new tab (GET 200 application/pdf).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{id}/atrasados (and PDF)", "issue": "The first proportional reajuste uses the INPC from (DER month + 1) to December, so it leaves out the DER month. Portaria Interministerial MPS/MF 6/2025 counts the DIB month itself: DIB 01/2024 = 4.77%, DIB 02/2024 = 4.17%, DIB 03/2024 = 3.34%. Repro: der 2024-02-10, rmi 3000, ate 2025-03-31 gives evolucao 2025 reajustado 3100.11 (that is 3.34%); the expected value is ~3125.10 (4.17%). Every later year compounds the error, so atrasados are underestimated. Fix: server.py:23896 `ini = b.der.month if y - 1 == b.der.year else 1`.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/casos/{id}/atrasados (no rmi)", "issue": "rmi_origem comes back with media=0 when the case has no salaries before the DER. The demo case has 0 salary items, so the RMI is simply the minimum wage (1412 for 2024; 1621 for 2026 under 'Pedágio de 100%'). This is accepted silently and nothing warns the user that there are no salaries. Suggest adding an aviso field like 'sem salários até a DER: RMI no piso', or asking for the salaries first."},
+      {"endpoint": "POST /api/casos/{id}/atrasados", "issue": "When the informed RMI is below the minimum (800, raised to 880 in 2016), rmi_piso=true but evolucao[2016].piso=false, because valor == reajustado after the rise. The UI text 'Em 2017, 2018... ficou no piso' leaves out 2016. Cosmetic inconsistency."},
+      {"endpoint": "_pre_titular (server.py:30400)", "issue": "The pre-check only rejects a CPF mismatch when the client name is also missing from the text. A PDF with the client's name but a different CPF (a namesake) passes the free pre-check and is read by the AI. The post-read _doc_do_cliente check still catches it without charging, but the platform pays for the AI read. This is a documented design choice, but it does not match the review spec ('CPF differs')."},
+      {"endpoint": "server.py:24282 vs 24344", "issue": "Error code FC-06 is used both for 415 'Envie uma foto ou PDF' (upload) and for 409 'CNIS de outra pessoa'. caso_documento_enviar matches on codigo FC-06 only inside the cnis/ler call, so it does not break now, but the codes should be distinct."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "LinhaTempoCnis (Ficha do cliente > Ler CNIS)", "issue": "On 409 FC-06 (CNIS of another person) only the error text appears. There is no 'Usar mesmo assim' button calling /cnis/ler?forcar=true, so a legitimate CNIS that fails only on the name (e.g. abbreviated name in the client record) cannot be used from the UI. Same gap after the case documentos 'CNIS: ...' aviso.", "testID": "n/a (src/components/office/LinhaTempoCnis.tsx:45)", "priority": "MEDIUM"},
+      {"component": "AutoDocsTempo top aviso", "issue": "When outro_titular=true the resumo ('parece ser de outra pessoa... nenhum crédito foi gasto') is shown in the success style s.ok (green) in autodocs-aviso. It should use the warning color. The per-doc line and the 'Usar mesmo assim' button are correct.", "testID": "autodocs-aviso", "priority": "LOW"},
+      {"component": "CalculoAtrasados PDF button", "issue": "gerarPdf uses the current form values (corpo()), not the values of the result on screen. If the user edits the fields after 'Calcular' and then taps the PDF button, the PDF does not match the totals shown.", "testID": "atr-pdf", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter436_atrasados_rmi_titular.py", "/app/test_reports/pytest/pytest_iter436.xml"],
+  "action_items": [
+    "Fix the first-year proportional reajuste in _atrasados (server.py:23896): include the DER month (ini = b.der.month). Then rerun tests/test_iter436...::test_reajuste_proporcional_1o_ano (expects 3125.10 ± 1.5 for DER 02/2024, rmi 3000).",
+    "Add a 'Usar mesmo assim' (forcar=true) action in LinhaTempoCnis for FC-06, and in the case CNIS upload aviso.",
+    "Optional: warn in the atrasados response/UI when rmi_origem.media == 0 (no salaries before the DER), and use warning color for outro_titular in AutoDocsTempo."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 38.8k lines; atrasados/PDF logic (~150 lines) could move to its own module.",
+    "_atrasados_rmi swallows every exception from _sal_saida (except Exception -> {}), so real bugs show up as AT-03 'não cumpria nenhuma regra'. Log the exception at least.",
+    "Salaries are filtered with competência < DER month and data_base=DER is passed to the tempo calculation, which matches the spec."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter436_atrasados_rmi_titular.py (new)"],
+  "success_rate": {"backend": "96.7% (29/30 incl. iter435)", "frontend": "100% of tested CalculoAtrasados flows"},
+  "seed_data_creation": "Tests create a TEST_ office client 'TEST_ Joana Pereira Lima' (cpf set directly to 11144477735), a TEST_i436 case and TEST_ PPP/CNIS PDFs. All are removed in teardown by id, including consumos keyed by doc id and office_client_cnis for that client. Verified: no leftovers.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n 0 tests/test_iter436_atrasados_rmi_titular.py tests/test_iter435_relatorio_atrasados.py. The demo case cs_demo_escritorio has 0 salary items (media 0) and gives AT-03 for DER 2016/2020; DER 2024-03-10 gives Pedágio 50% RMI 1412. Web UI: /pin > 'Com senha' > CPF 52998224725 + Revisao2026, then /salarios?caso=cs_demo_escritorio > sal-atrasados-toggle. Setting the localStorage token directly does not work (storage.secureSet format); log in through the UI.",
+  "rca_of_issue": "Reajuste off-by-one: in the loop at server.py:23895-23900, `ini = (b.der.month + 1)` accumulates INPC from the month after the DER. Official INSS proportional tables include the DIB month (DIB jan gets the full yearly INPC). Repro and fix are in action_items."
+}

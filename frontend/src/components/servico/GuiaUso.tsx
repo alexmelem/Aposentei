@@ -8,7 +8,7 @@ type Guia = { titulo: string; passos: string[]; kind?: string };
 const G: [RegExp, Guia][] = [
   [/judicial|acao-justica|peticao/, { titulo: "Como usar a petição", passos: [
     "Revise o texto com o advogado responsável, que assina e protocola.",
-    "Complete o valor da causa e os campos [A PREENCHER].",
+    "Complete os campos [A PREENCHER] (o valor da causa vem do cálculo de atrasados, se houver).",
     "Junte os documentos citados na seção de provas, na ordem indicada.",
     "O protocolo é feito pelo advogado no sistema do tribunal."] }],
   [/recurso/, { titulo: "Como usar o seu recurso", passos: [

@@ -1,0 +1,51 @@
+{
+  "summary": "Atrasados with juros de mora, honorários, HISCRE discount, valor da causa, PDF and petição with the attached calculation. Backend: 17/19 passed in the new test_iter437 suite. Juros, honorários, valor_causa, AT-06/AT-07, honorários 0-30, the HISCRE discount (seeded directly in Mongo: monthly min, duplicate months across 2 extratos not double-counted, descontar=false), /atrasados/ultimo, the PDF content and the petição PDF merge (inserted peça and a real AI peça) all work. Regression suites iter435 and iter436 pass (29/30); the one failure was a stale assertion in iter436, now fixed. 3 big problems found: (1) you cannot upload a HISCRE to an office case (CD-03), so the discount never applies through the app; (2) the AI-generated petição always says '[A PREENCHER: valor da causa ...]' because pecas.py overwrites that section, so the valor da causa never gets into the text; (3) on the espaco-servico page, 'Usar o serviço' for peca-judicial-previdenciaria fails with 422 servico_fora_do_catalogo_do_perfil, because the slug is missing from the billing catalog. Frontend: the CalculoAtrasados inputs and KPIs work, and the UI values match E1's figures (juros 9.259,60, honorários 33.687,17, valor da causa 433.402,09). AtrasadosNaPeca shows the valor da causa once the service counts as used, but I had to fake that with a consumos record. Deprecated packages detected: none. SafeAreaView issues detected: none.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{caso_id}/documentos (kind=extrato_pagamento, office case)", "issue": "Returns 422 CD-03 'Este tipo de documento não está na pasta do cliente'. 'extrato_pagamento'/'hiscre' is not in ficha_cliente.CHECKLIST/KINDS and has no _KIND_FICHA mapping (server.py:29517-29536). _hiscre_pagos reads office_client_docs kind in [extrato_pagamento, hiscre], but nothing in the app can create those records, so the HISCRE discount never works for escritório cases. Reproduced in the UI (atr-hiscre-env-pdf shows the CD-03 error).", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas (peca-judicial-previdenciaria)", "issue": "fatos correctly contain 'VALOR DA CAUSA: R$ 433.402,09', but the generated peça's 'Valor da causa' section is always '[A PREENCHER: valor da causa declarado pelo responsável técnico]'. pecas.py:101 tells the AI the section is only the placeholder, and pecas.py:153-154 overwrites it after generation. Feature (3), petição with the valor da causa, is not met in the text; only the PDF annex works.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/espaco/servico/peca-judicial-previdenciaria/usar", "issue": "Returns 422 'servico_fora_do_catalogo_do_perfil' for the demo Jurídico office, which is not isento. catalogo.carregar() has no 'peca-judicial-previdenciaria' in any profile (only peca-judicial-recurso), so _cob.consumir raises KeyError. The UI shows 'Não foi possível usar o serviço agora.', so non-isento offices can never reach AtrasadosNaPeca or montar the petição from this screen.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/office/cases/{case_id}/pecas", "issue": "AI generation takes about 45-65 s. 2 of 4 calls returned the ingress 502 HTML page, yet the peça was created on the server (orphans pc_060e3dcc99 and pc_c2bc745cd3, which I deleted). The user sees an error, and a retry then hits 409 peca_ja_gerada. Needs async/polling or a shorter generation."},
+      {"endpoint": "_hiscre_pagos", "issue": "Dedup key is the JSON of the whole month entry. Two different extratos with the same competência but any other field different get discounted twice. Two different benefits with the same month and bruto in one extrato are merged into one. The office path also does not skip problema='ilegivel' docs (the PF path does). A failed AI read stores {} for good and still charges 1 credit."},
+      {"endpoint": "_peca_arquivo", "issue": "The annex is recalculated at download time, under suppress(Exception). If the case data, the HISCRE or the INPC/SELIC series change, the annex differs from the VALOR DA CAUSA written in fatos. Any error (e.g. AT-03 when rmi is null) silently drops the annex with no warning."},
+      {"endpoint": "_atrasados prescription", "issue": "prescr = ajuizamento - 5y, same day. A competência is prescribed when its 1st day is before prescr, so the whole month (e.g. 09/2019 for ajuizamento 15/09/2024) is dropped even though most of it, and its payment date, fall inside the 5 years."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "CalculoAtrasados HISCRE upload", "issue": "Uploading a PDF shows 'Este tipo de documento não está na pasta do cliente...' (backend CD-03).", "testID": "atr-hiscre-env-pdf", "priority": "HIGH"},
+      {"component": "espaco-servico/peca-judicial-previdenciaria", "issue": "'Usar o serviço' fails: 'Não foi possível usar o serviço agora.' (backend 422 servico_fora_do_catalogo_do_perfil).", "testID": "n/a (Usar o serviço button)", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Petição with valor da causa", "issue": "AtrasadosNaPeca says 'Este valor entra na petição', but the generated text keeps '[A PREENCHER: valor da causa...]'. The 'Como usar a petição' step 2 also still says 'Complete o valor da causa'.", "affected_testIDs": ["peca-atrasados", "espaco-peca"]}
+    ],
+    "design_issues": [
+      {"screen": "CalculoAtrasados", "issues": ["The testID 'atr-hiscre-env' from the review request is not rendered: EnviarDoc only uses it as a prefix (atr-hiscre-env-pdf, -foto, -camera, -lista)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter437_atrasados_juros_hiscre_peca.py", "/app/backend/tests/ui_setup_iter437.py", "/app/test_reports/pytest/pytest_iter437.xml"],
+  "action_items": [
+    "Allow kind 'extrato_pagamento' (HISCRE) in office case uploads: add it to ficha_cliente CHECKLIST/KINDS (or map it in _KIND_FICHA) so ficha_doc_enviar stores it in office_client_docs; then re-test atr-hiscre-env-pdf.",
+    "Make the petição text use the calculated valor da causa: in pecas.py, when fatos contain the atrasados VALOR DA CAUSA (or pass atr['valor_causa'] into montar), fill the 'Valor da causa' section with it instead of the [A PREENCHER] placeholder (lines 101 and 153-154).",
+    "Add 'peca-judicial-previdenciaria' to the billing catalog for the escritorio profile (or map it in _perfil_servico/FERRAMENTA_SLUG) so POST /api/espaco/servico/peca-judicial-previdenciaria/usar works for non-isento offices.",
+    "Make the AI peça generation survive the ingress timeout (about 60 s): background job + polling, or idempotent retry that returns the existing peça.",
+    "Make the _hiscre_pagos dedup key per extrato/benefício (e.g. benefício+competência), not the whole JSON row.",
+    "Surface an error, or store a snapshot, when the atrasados annex cannot be generated in _peca_arquivo.",
+    "test_iter435/436 write db.atrasados_calc on the demo case cs_demo_escritorio (pedido der 2024-02-10 rmi 3000 is currently stored), so the demo petição shows test values. Clean it up in the tests or use a TEST_ case."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 39k lines; the atrasados code (~250 lines) should move to its own module.",
+    "Juros math checked: juros = corrigido*0.5%*n is equivalent to applying juros before the SELIC factor, since the factors multiply. Months are counted from max(competência, citação) to 11/2021.",
+    "valor_causa excludes honorários, as specified (CPC 292)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter437_atrasados_juros_hiscre_peca.py (new)", "/app/backend/tests/ui_setup_iter437.py (new)", "/app/backend/tests/test_iter436_atrasados_rmi_titular.py (stale 'PRESCRITA' marker replaced with 'SITUAÇÃO'/'DEVIDA': no parcela is prescribed in that body, and the old column header is gone)"],
+  "success_rate": {"backend": "89% (17/19; 1 real bug, 1 skipped by ingress 502 timeout)", "frontend": "60% (calc inputs/KPIs/validation OK; HISCRE upload and 'Usar o serviço' fail; AtrasadosNaPeca OK only with a seeded consumo)"},
+  "seed_data_creation": "TEST_ clients/cases created through the API and deleted. TEST_doc office_client_docs with leitura_ext inserted and deleted. Temporary consumos records for peca-judicial-previdenciaria inserted and deleted by _id. 4 AI pecas created and deleted by peca_id (2 were orphans from the 502s).",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run pytest -n 0 tests/test_iter437_atrasados_juros_hiscre_peca.py (TestPecaGerada uses real AI, about 50 s; it inserts and deletes its own consumos record). UI: log in at /pin > Com senha > CPF 52998224725 / Revisao2026, then use python tests/ui_setup_iter437.py setup|clean and /salarios?caso=<id> (tap sal-atrasados). Editing files under /app/backend/tests triggers a backend reload.",
+  "rca_of_issue": "CD-03: caso_documento_enviar maps kind via _KIND_FICHA and checks _ficha.KINDS, which has no extrato_pagamento. Valor da causa placeholder: pecas.montar hard-sets the 'Valor da causa' section. Usar serviço: catalogo.carregar() has no 'peca-judicial-previdenciaria', so cobranca raises KeyError, returned as 422."
+}

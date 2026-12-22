@@ -40,10 +40,14 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
   const abrirServico = (slug: string) => router.push({ pathname: "/espaco-servico/[slug]", params: { slug, cliente: cid } } as any);
   const baixarPdf = async () => Linking.openURL(`${API_URL}/api/office/clients/${cid}/pendencias.pdf?token=${encodeURIComponent((await getToken()) || "")}`);
 
-  const ler = async () => {
-    setBusy(true); setErro("");
-    try { onAtualizar(await api(`/office/clients/${cid}/cnis/ler`, { method: "POST" })); }
-    catch (e: any) { setErro(msgErro(e, "Não foi possível ler o CNIS agora. Tente de novo.")); } finally { setBusy(false); }
+  const [outro, setOutro] = useState(false);
+  const ler = async (forcar = false) => {
+    setBusy(true); setErro(""); setOutro(false);
+    try { onAtualizar(await api(`/office/clients/${cid}/cnis/ler${forcar ? "?forcar=true" : ""}`, { method: "POST" })); }
+    catch (e: any) {
+      setErro(msgErro(e, "Não foi possível ler o CNIS agora. Tente de novo."));
+      try { setOutro(JSON.parse(String(e?.message)).codigo === "FC-20"); } catch { setOutro(String(e?.message || "").includes("FC-20")); }
+    } finally { setBusy(false); }
   };
   const regularizar = async (vid: number, v: boolean) => {
     try { onAtualizar(await api(`/office/clients/${cid}/cnis/vinculos/${vid}/regularizado`, { method: "POST", body: JSON.stringify({ regularizado: v }) })); }
@@ -56,7 +60,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
       {!cnis ? (
         <View style={{ gap: spacing.sm }}>
           <Text style={s.p}>{temCnis ? "O CNIS já foi enviado. Leia o extrato para ver cada vínculo, as pendências e os salários mês a mês (usa o saldo de leituras (1 crédito cobre várias leituras))." : "Envie o CNIS no checklist de documentos para montar a linha do tempo."}</Text>
-          {temCnis ? <Pressable testID="ficha-cnis-ler" onPress={ler} disabled={busy} style={s.cta} accessibilityRole="button">
+          {temCnis ? <Pressable testID="ficha-cnis-ler" onPress={() => ler()} disabled={busy} style={s.cta} accessibilityRole="button">
             {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.ctaT}>Ler CNIS e montar a linha do tempo</Text>}
           </Pressable> : null}
         </View>
@@ -154,11 +158,16 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
           {req ? <Pressable testID="ficha-usar-pedido" onPress={() => abrirServico(req)} style={[s.cta, { flexGrow: 1 }]} accessibilityRole="button"><Text style={s.ctaT}>Fazer o pedido de benefício com estes dados</Text></Pressable> : null}
           <Pressable testID="ficha-pdf-pendencias" onPress={baixarPdf} style={[s.outline, { flexGrow: 1 }]} accessibilityRole="button"><Text style={s.outlineT}>Baixar relatório de pendências (PDF)</Text></Pressable>
         </View>
-        <Pressable testID="ficha-cnis-reler" onPress={ler} disabled={busy} style={s.outline} accessibilityRole="button">
+        <Pressable testID="ficha-cnis-reler" onPress={() => ler()} disabled={busy} style={s.outline} accessibilityRole="button">
           {busy ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.outlineT}>Ler de novo (CNIS mais recente)</Text>}
         </Pressable>
       </>)}
       {erro ? <Text style={[s.p, { color: colors.error }]} testID="ficha-cnis-erro">{erro}</Text> : null}
+      {outro ? (
+        <Pressable testID="ficha-cnis-forcar" onPress={() => ler(true)} disabled={busy} style={s.outline} accessibilityRole="button">
+          <Text style={s.outlineT}>É do cliente: usar mesmo assim</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

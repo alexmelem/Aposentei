@@ -17245,7 +17245,7 @@ async def espaco_servico_pagina(slug: str, ctx=Depends(office_ctx)):
     it_cat = next((x for x in _cob.CATALOGO.get(_perfil_servico(ctx, slug), []) if x["slug"] == slug), {})  # v12: nome comercial e descrição do catálogo
     nome = it_cat.get("nome") or trava.get("nome") or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug and x["perfil_catalogo"] == ctx["office"]["kind"]), None) \
         or next((x["nome"] for x in _esp.SERVICOS if x["slug"] == slug), None) or slug.replace("-", " ").capitalize()  # nome legível mesmo para serviço de outro perfil
-    ult = await db.consumos.find_one({"office_id": ctx["office_id"], "servico": slug, "status": {"$in": ["debitado", "teste_gratis", "ilimitado"]}}, {"_id": 0}, sort=[("at", DESCENDING)])
+    ult = await db.consumos.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], **_filtro_consumo(slug), "status": {"$in": ["debitado", "teste_gratis", "ilimitado", "ilimitado_extra"]}}, {"_id": 0}, sort=[("at", DESCENDING)])
     saldo = await _cob.saldo(db, ctx.get("cobra_office_id") or ctx["office_id"])
     return {"slug": slug, "nome": nome, "descricao": it_cat.get("descricao"), "trava": trava, "creditos": await _espaco_custo(ctx, slug), "saldo": saldo["total"], "isento": bool(ctx.get("isento")),
             "consumido": _iso_all({k: v for k, v in ult.items() if k in ("key", "creditos", "at")}) if ult else None,
@@ -17272,6 +17272,19 @@ async def espaco_teste_gratis(ctx=Depends(office_ctx)):
     return {"slug": slug, "nome": it.get("nome") or slug, "creditos": it.get("creditos"), "disponivel": not usado, "usado_em": _iso_all(usado).get("at") if usado else None}
 
 
+# peças do Jurídico que não têm linha própria no catálogo de créditos: cobram como a petição inicial (acao-justica)
+_COBRA_COMO = {sl: "acao-justica" for sl in ("peca-judicial-previdenciaria", "recurso-judicial-previdenciario", "peca-judicial-fiscal", "parecer-juridico",
+                                             "recurso-pericia-e-parecer", "parecer-exigencia-mob")}
+
+
+def _slug_cobranca(slug: str) -> str:
+    return slug if any(x["slug"] == slug for x in _cob.CATALOGO.get("escritorio", [])) else _COBRA_COMO.get(slug, slug)
+
+
+def _filtro_consumo(slug: str) -> dict:
+    return {"slug_pedido": slug} if _slug_cobranca(slug) != slug else {"servico": slug}
+
+
 class EspacoUsarIn(BaseModel):
     key: str = Field(min_length=8, max_length=120)
 
@@ -17289,13 +17302,15 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
     else:
         perfil = _perfil_servico(ctx, slug)
         try:
-            r = await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], f"svc:{body.key}", slug, False, False, ctx["user_id"], perfil)
+            r = await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], f"svc:{body.key}", _slug_cobranca(slug), False, False, ctx["user_id"], perfil)
         except KeyError:
             raise HTTPException(status_code=422, detail="servico_fora_do_catalogo_do_perfil")
         except LookupError:
             raise HTTPException(status_code=409, detail="servico_provisorio")
         except _cob.SaldoInsuficiente:
             raise HTTPException(status_code=402, detail="saldo_insuficiente")
+        if _slug_cobranca(slug) != slug:  # cobrado como outro serviço: guarda qual foi pedido (página e liberação da peça olham este slug)
+            await db.consumos.update_many({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "key": f"svc:{body.key}"}, {"$set": {"slug_pedido": slug}})
     return {"consumo": r, "exigencias": _exg.exigencias(slug)}
 
 
@@ -17923,7 +17938,7 @@ async def _com_kinds(p: dict) -> dict:
 
 def _peca_out(p: dict) -> dict:
     if p.get("office_id"):
-        return _iso_all({k: v for k, v in p.items() if k not in ("fatos",)})
+        return _iso_all({k: v for k, v in p.items() if k not in ("fatos", "atrasados_r")})
     # cliente: teses, códigos e modo de aplicação são internos; ele vê o texto, o que falta e o que escolheu
     c = p.get("carimbo") or {}
     out = {k: v for k, v in p.items() if k not in ("fatos", "candidatas", "teses_usadas", "lacunas", "carimbo", "questionario", "degradado", "resposta", "doc_kinds")}
@@ -18048,7 +18063,7 @@ async def peca_escritorio_questionario(case_id: str, body: PecaIn, ctx=Depends(o
     if not tipo:
         raise HTTPException(status_code=422, detail="servico_sem_questionario")
     await _case_of(case_id, ctx)
-    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "servico": body.slug, "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]},
+    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], **_filtro_consumo(body.slug), "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]},
                                                                   "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_consumido")  # auditoria dez/2026: o questionário usa IA, vem depois do crédito do serviço
     if await db.peca_questionarios.count_documents({"office_id": ctx["office_id"], "at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
@@ -18524,6 +18539,18 @@ async def pecas_minhas(user=Depends(get_user)):
     return out
 
 
+def _juntar_pdfs(partes: list) -> bytes:
+    import io
+    from pypdf import PdfReader, PdfWriter
+    w = PdfWriter()
+    for b_ in partes:
+        for pg in PdfReader(io.BytesIO(b_)).pages:
+            w.add_page(pg)
+    out = io.BytesIO()
+    w.write(out)
+    return out.getvalue()
+
+
 async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
     await _com_kinds(p)
     """CV-04/CV-05: o nome do arquivo traz a versão e todo download fica registrado com o resumo de integridade."""
@@ -18544,6 +18571,12 @@ async def _peca_arquivo(p: dict, formato: str, quem: str) -> Response:
         data, mime, disp = _render_docx(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), _pc.faixa(p), marca, cenarios=cen), DOCX_MIME, f'attachment; filename="{nome}.docx"'
     else:
         data, mime, disp = _render_pdf(p["titulo"], _pc.paragrafos(p, bool(p.get("office_id"))), faixa=_pc.faixa(p), marca=marca), "application/pdf", f'inline; filename="{nome}.pdf"'
+        if p.get("atrasados") and p.get("office_id") and p.get("case_id"):  # petição com o demonstrativo dos atrasados anexado ao final
+            try:
+                anexo = await _atrasados_pdf({"chave": f"o:{p['office_id']}", "caso_id": p["case_id"], "office_id": p["office_id"], "user_id": p.get("user_id")}, AtrasadosIn(**p["atrasados"]), p.get("atrasados_r"))
+                data = await run_in_threadpool(_juntar_pdfs, [data, anexo])
+            except Exception as e:  # noqa: BLE001
+                logger.warning("anexo de atrasados falhou na peça %s: %s", p["peca_id"], e)
     await db.peca_downloads.insert_one({"peca_id": p["peca_id"], "versao": p.get("versao"), "formato": formato, "por": quem, "em": now_utc(),
                                         "sha256": _hashlib.sha256(data).hexdigest(), "validada": bool(p.get("validada"))})
     return Response(content=data, media_type=mime, headers={"Content-Disposition": disp})
@@ -18803,7 +18836,7 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         if not pr["pronto"]:  # bloqueado até completar o Tempo e a Média (ou enviar o CNIS)
             raise HTTPException(status_code=422, detail={"codigo": "PV-01", "texto": " ".join(f["texto"] for f in pr["faltas"]), "faltas": pr["faltas"]})
     await _peca_liberada(ctx)
-    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx["office_id"], "servico": body.slug, "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]}, "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
+    if not ctx.get("isento") and not await db.consumos.find_one({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], **_filtro_consumo(body.slug), "status": {"$in": ["debitado", "ilimitado", "ilimitado_extra", "teste_gratis"]}, "at": {"$gt": now_utc() - timedelta(hours=24)}}, {"_id": 1}):
         raise HTTPException(status_code=402, detail="servico_nao_consumido")
     if await db.pecas.count_documents({"office_id": ctx["office_id"], "created_at": {"$gt": now_utc() - timedelta(hours=24)}}) >= 30:
         raise HTTPException(status_code=429, detail="limite_pecas_dia")  # um crédito não libera IA sem limite
@@ -18823,6 +18856,18 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
         tr = {"simplificado": True, "texto": "Análise documental: o que os documentos mostram para o objetivo informado. Não é parecer jurídico."}
     if case_id:  # regras do RGPS avaliadas no Tempo e valores da Média do caso entram no parecer e na peça
         fatos += await _regras_caso_txt({"chave": f"o:{ctx['office_id']}", "caso_id": case_id, "office_id": ctx["office_id"], "user_id": ctx["user_id"]})
+    atr = await db.atrasados_calc.find_one({"chave": f"o:{ctx['office_id']}", "caso_id": case_id}, {"_id": 0}) if case_id and body.slug == JUD_SLUG_MS else None
+    if atr:  # cálculo dos atrasados do caso: dá o valor da causa e vai anexado ao PDF da petição (refeito agora e guardado na peça)
+        pd_ = atr["pedido"]
+        with suppress(HTTPException):
+            atr_r = await _atrasados({"chave": f"o:{ctx['office_id']}", "caso_id": case_id, "office_id": ctx["office_id"], "user_id": ctx["user_id"]}, AtrasadosIn(**pd_))
+            atr = {**atr, "valor_causa": atr_r["valor_causa"], "total_corrigido": atr_r["total_corrigido"], "juros": atr_r["total_juros"], "descontado": atr_r["total_descontado"],
+                   "rmi": atr_r["rmi"], "valor_atual_mensal": atr_r["valor_atual_mensal"], "r": atr_r}
+        fatos += (f"\nCálculo de atrasados do caso (Anexo — Cálculo de atrasados): DER {pd_['der'][8:10]}/{pd_['der'][5:7]}/{pd_['der'][:4]}, RMI {_atr_brl(atr['rmi'])}"
+                  + (f" ({atr['regra']})" if atr.get("regra") else "") + f", parcelas vencidas corrigidas {_atr_brl(atr['total_corrigido'])}, juros de mora {_atr_brl(atr['juros'])}"
+                  + (f", descontados {_atr_brl(atr['descontado'])} de benefícios já pagos (HISCRE)" if atr.get("descontado") else "")
+                  + f". VALOR DA CAUSA: {_atr_brl(atr['valor_causa'])} (vencidas corrigidas com juros + 12 vincendas de {_atr_brl(atr['valor_atual_mensal'])}; CPC, art. 292, §§ 1º e 2º). "
+                  "Use exatamente este valor na seção do valor da causa, peça o pagamento dos atrasados desde a DER e cite o demonstrativo anexo.")
     if tr.get("simplificado"):  # sem advogado/OAB: relatório simplificado no lugar do parecer ou da peça (não conta como peça do caso)
         r = await _relatorio_simplificado(fatos + (f"\nObjetivo da análise declarado pelo usuário: {body.relato.strip()[:1500]}" if body.relato else ""), body.slug, tr["texto"])
         await db.relatorios_simplificados.insert_one({"rel_id": f"rs_{uuid.uuid4().hex[:10]}", "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug,
@@ -18845,10 +18890,17 @@ async def peca_escritorio(case_id: str, body: PecaIn, ctx=Depends(office_ctx)):
     except Exception as e:
         logger.warning("peca escritorio falhou: %s", e)
         raise HTTPException(status_code=502, detail="ia_indisponivel")
+    if atr:  # a seção "Valor da causa" sai com o valor do cálculo de atrasados (em vez do campo a preencher)
+        for sec in corpo.get("secoes") or []:
+            if sec.get("titulo") == "Valor da causa":
+                sec["paragrafos"] = [f"Dá-se à causa o valor de {_atr_brl(atr['valor_causa'])}, correspondente às parcelas vencidas desde a DER, corrigidas e com juros, "
+                                     f"somadas a 12 parcelas vincendas (CPC, art. 292, §§ 1º e 2º), conforme o demonstrativo de cálculo dos atrasados anexo."]
+                sec["origens"] = ["calculo"]
+        corpo["pendencias"] = [x for x in corpo.get("pendencias") or [] if "valor da causa" not in str(x).lower()]
     n = await db.pecas.count_documents({"office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug}) + 1
     p = {"peca_id": f"pc_{uuid.uuid4().hex[:10]}", "user_id": ctx["user_id"], "office_id": ctx["office_id"], "case_id": case_id, "slug": body.slug, "tipo": tipo,
          "versao": n, "motor_id": motor_id, "transf_id": body.transf_id, "fatos": fatos, **corpo, "especie": especie, "especie_chave": _especie_chave(especie),
-         "base_peca_id": None, "created_at": now_utc()}
+         "base_peca_id": None, "created_at": now_utc(), "atrasados": atr["pedido"] if atr else None, "atrasados_r": (atr or {}).get("r")}
     await db.pecas.insert_one(dict(p))
     if body.q_id:  # só fecha o questionário depois que a peça existe
         await db.peca_questionarios.update_one({"q_id": body.q_id}, {"$set": {"concluido": True}})
@@ -23831,26 +23883,117 @@ async def baixas_confirmar(b: BaixasConfirmarIn, ctx=Depends(office_ctx)):
 class AtrasadosIn(BaseModel):
     der: date  # quando a pessoa pediu (ou deveria ter pedido) o benefício
     ate: date  # até quando calcular (data futura da conta / do cumprimento)
-    rmi: Optional[float] = Field(None, gt=0, le=100000)  # valor inicial; vazio = melhor valor estimado da Média
+    rmi: Optional[float] = Field(None, gt=0, le=100000)  # valor inicial; vazio = calculado na DER
     ajuizamento: Optional[date] = None  # com data da ação: parcelas de mais de 5 anos antes ficam prescritas (Lei 8.213/1991, art. 103, parágrafo único)
+    citacao: Optional[date] = None  # juros de mora desde a citação (CPC, art. 240)
+    honorarios_pct: Optional[float] = Field(None, ge=0, le=30)  # % sobre as parcelas vencidas até a sentença (Súmula 111 do STJ)
+    sentenca: Optional[date] = None  # vazio = parcelas até a data final
+    descontar: bool = True  # desconta o que o HISCRE mostra como já pago no período
 
 
 @api.post("/casos/{caso_id}/atrasados")
-async def caso_atrasados(caso_id: str, b: AtrasadosIn, user=Depends(get_user)):
-    """Quanto a pessoa deveria ter recebido desde a DER (pedido negado): parcelas mês a mês com reajuste anual pelo INPC, 13º salário,
-    correção pelo INPC até 11/2021 e pela SELIC desde 12/2021 (EC 113/2021, art. 3º). Estimativa de apoio para a ação judicial; os juros de mora e honorários ficam à parte."""
+async def caso_atrasados(caso_id: str, b: AtrasadosIn, req: Request, user=Depends(get_user)):
+    """Quanto a pessoa deveria ter recebido desde a DER (pedido negado): parcelas mês a mês com reajuste anual pelo INPC e piso do mínimo, 13º salário,
+    desconto do que já foi pago (HISCRE), correção pelo INPC até 11/2021 e pela SELIC desde 12/2021 (EC 113/2021, art. 3º), juros de mora desde a citação e honorários."""
     dc = await _caso_dono(caso_id, user)
+    r = await _atrasados(dc, b, await _atr_cota(dc, req, user))
+    await db.atrasados_calc.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {
+        "pedido": b.model_dump(mode="json"), "valor_causa": r["valor_causa"], "total_corrigido": r["total_corrigido"], "juros": r["total_juros"],
+        "honorarios": r["honorarios"], "total_geral": r["total_geral"], "descontado": r["total_descontado"], "rmi": r["rmi"], "regra": (r.get("rmi_origem") or {}).get("regra"),
+        "valor_atual_mensal": r["valor_atual_mensal"], "at": now_utc()}}, upsert=True)
+    return r
+
+
+@api.get("/casos/{caso_id}/atrasados/ultimo")
+async def caso_atrasados_ultimo(caso_id: str, user=Depends(get_user)):
+    """Último cálculo de atrasados do caso: a petição usa o valor da causa e anexa o demonstrativo."""
+    dc = await _caso_dono(caso_id, user)
+    return {"calculo": await db.atrasados_calc.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "chave": 0})}
+
+
+async def _atr_cota(dc: dict, req: Request, user: dict) -> dict:
+    if dc.get("office_id"):
+        ctx = await office_ctx(req, user)
+        return {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}
+    return {"user_id": user["user_id"]}
+
+
+async def _hiscre_pagos(dc: dict, cota: Optional[dict]) -> tuple:
+    """Benefícios já pagos no período, mês a mês, lidos do Histórico de Créditos (HISCRE) do caso (1 crédito por extrato novo; o mesmo arquivo não cobra de novo).
+    cota=None: só usa leituras já feitas (PDF aberto por link). Devolve ({(ano, mês): valor bruto}, nomes dos benefícios, quantos extratos)."""
+    if dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
+        ds = await db.office_client_docs.find({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id"), "kind": {"$in": ["extrato_pagamento", "hiscre"]}, "deleted_at": None, "problema": {"$ne": "ilegivel"}},
+                                              {"_id": 0}).sort("created_at", 1).to_list(12) if (c or {}).get("client_id") else []
+        col = db.office_client_docs
+    else:
+        ds = await db.documents.find({"user_id": dc["user_id"], "kind": "extrato_pagamento", "deleted_at": None, "problema": {"$ne": "ilegivel"}}, {"_id": 0}).sort("created_at", 1).to_list(12)
+        col = db.documents
+    pagos, bens = {}, []
+    for d in ds:
+        lt = d.get("leitura_ext") if isinstance(d.get("leitura_ext"), dict) else None
+        if lt is None:
+            if cota is None:
+                continue
+            await _motor_limite_leitura(cota)
+            lt = await _ler_doc({**d, "doc_id": f"ficha:{d['doc_id']}"}, EXT_PROMPT, "leitura_ext") or {}
+            if not lt.get("meses"):  # leitura sem meses: não cobra e marca, para não mandar à IA de novo a cada cálculo
+                await col.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ext": {"meses": [], "ilegivel": True}}})
+                continue
+            await col.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ext": lt}})
+            await _cobrar_leitura_ia(cota, "atrasados-hiscre", [(d["doc_id"].encode(), "")])
+        if lt.get("beneficio"):
+            bens.append(str(lt["beneficio"])[:80])
+        doc_m = {}
+        for x in lt.get("meses") or []:
+            if not isinstance(x, dict):
+                continue
+            mm = re.match(r"^\s*(\d{1,2})/(\d{4})", str(x.get("competencia") or ""))
+            if not mm:
+                continue
+            with suppress(Exception):
+                k = (int(mm.group(2)), int(mm.group(1)))
+                doc_m[k] = doc_m.get(k, 0) + float(x.get("bruto") or 0)
+        for k, v in doc_m.items():  # extratos que se repetem ou se sobrepõem: o mês vale uma vez (o maior valor), nunca em dobro
+            pagos[k] = max(pagos.get(k, 0), v)
+    return pagos, list(dict.fromkeys(bens)), len(ds)
+
+
+async def _atrasados_rmi(dc: dict, der: date) -> dict:
+    """RMI na DER: requisitos e tempo contados até a DER, só salários anteriores a ela e corrigidos até a DER; vale a regra de maior valor já cumprida na DER."""
+    try:
+        o = await _sal_saida(dc, der=der)
+    except Exception:  # noqa: BLE001
+        o = {}
+    ok = [x for x in (o.get("beneficios") or {}).get("itens") or [] if x.get("cumpre") and x.get("valor")]
+    if not ok:
+        raise HTTPException(status_code=422, detail={"codigo": "AT-03", "texto": f"Na DER ({der.strftime('%d/%m/%Y')}) o cliente ainda não cumpria nenhuma regra com os dados do Tempo e da Média. "
+                                                                              "Confira os períodos e salários ou informe o valor inicial (RMI)."})
+    m = max(ok, key=lambda x: x["valor"])
+    return {"valor": m["valor"], "regra": m["regra"], "fundamento": m.get("fundamento") or "", "media": m.get("media"), "coeficiente": m.get("coeficiente"),
+            "correcao": ((o.get("correcao") or {}).get("fonte") or "")}
+
+
+JUROS_POUPANCA_AM = 0.5  # % ao mês, juros simples da poupança (Lei 9.494/1997, art. 1º-F, red. Lei 11.960/2009; Tema 810 do STF) até 11/2021
+
+
+async def _atrasados(dc: dict, b: AtrasadosIn, cota: Optional[dict] = None) -> dict:
     if b.ate <= b.der:
         raise HTTPException(status_code=422, detail={"codigo": "AT-01", "texto": "A data final precisa ser depois da DER."})
     if (b.ate.year - b.der.year) > 40:
         raise HTTPException(status_code=422, detail={"codigo": "AT-02", "texto": "Período longo demais: confira as datas."})
-    rmi = b.rmi
+    if b.citacao and not (b.der <= b.citacao <= b.ate):
+        raise HTTPException(status_code=422, detail={"codigo": "AT-06", "texto": "A data da citação precisa ficar entre a DER e a data final."})
+    if b.sentenca and not (b.der <= b.sentenca <= b.ate):
+        raise HTTPException(status_code=422, detail={"codigo": "AT-07", "texto": "A data da sentença precisa ficar entre a DER e a data final."})
+    rmi, origem = b.rmi, None
     if not rmi:
-        o = await _sal_saida(dc)
-        ok = [x for x in (o.get("beneficios") or {}).get("itens") or [] if x.get("cumpre") and x.get("valor")]
-        rmi = max((x["valor"] for x in ok), default=0)
-        if not rmi:
-            raise HTTPException(status_code=422, detail={"codigo": "AT-03", "texto": "Informe o valor inicial (RMI) ou complete o Tempo e a Média para o app estimar."})
+        origem = await _atrasados_rmi(dc, b.der)
+        rmi = origem["valor"]
+    piso_der = _sal.sm((b.der.year, b.der.month)) or 0
+    if rmi < piso_der:  # nenhum benefício substitutivo do salário fica abaixo do mínimo (CF, art. 201, § 2º)
+        rmi = piso_der
+    pagos, bens, n_hiscre = (await _hiscre_pagos(dc, cota)) if b.descontar else ({}, [], 0)
     inpc, selic = await _serie_bcb("inpc_mensal", 188), await _serie_bcb("selic_mensal", 4390)
     ult = max(inpc) if inpc else (b.ate.year, b.ate.month)
 
@@ -23867,39 +24010,154 @@ async def caso_atrasados(caso_id: str, b: AtrasadosIn, user=Depends(get_user)):
             f *= 1 + taxa / 100
         return f
 
+    def juros_pct(a, m):  # juros simples da poupança da citação (ou do vencimento, se depois) até 11/2021; a partir de 12/2021 a SELIC já inclui os juros
+        if not b.citacao:
+            return 0.0
+        ini = max((a, m), (b.citacao.year, b.citacao.month))
+        fim = min((2021, 11), (b.ate.year, b.ate.month))
+        n = (fim[0] - ini[0]) * 12 + fim[1] - ini[1]
+        return max(0, n) * JUROS_POUPANCA_AM / 100
+
     prescr = None
     if b.ajuizamento:
-        prescr = date(b.ajuizamento.year - 5, b.ajuizamento.month, min(b.ajuizamento.day, 28))
-    lin, valor, total_n, total_c = [], float(rmi), 0.0, 0.0
+        import calendar as _cal
+        prescr = date(b.ajuizamento.year - 5, b.ajuizamento.month, min(b.ajuizamento.day, _cal.monthrange(b.ajuizamento.year - 5, b.ajuizamento.month)[1]))
+    lim_hon = b.sentenca or b.ate
+    lin, base_r, total_n, total_c, total_d, total_j, base_hon = [], float(rmi), 0.0, 0.0, 0.0, 0.0, 0.0
+    anos, piso_ult = [], piso_der
     y, m = b.der.year, b.der.month
     while (y, m) <= (b.ate.year, b.ate.month):
         if m == 1 and (y, m) != (b.der.year, b.der.month):  # reajuste anual: INPC acumulado do ano anterior (proporcional no 1º ano)
-            ini = (b.der.month + 1) if y - 1 == b.der.year else 1
+            ini = b.der.month if y - 1 == b.der.year else 1  # 1º reajuste inclui o mês da DER (tabela da portaria anual do INSS)
             ac = 1.0
             for mm in range(ini, 13):
                 ac *= 1 + (inpc.get((y - 1, mm)) or 0) / 100
-            valor = round(valor * ac, 2)
+            base_r = round(base_r * ac, 2)
+        piso_ult = _sal.sm((y, m)) or piso_ult  # ano ainda sem mínimo publicado: repete o último
+        valor = max(base_r, piso_ult)  # piso: o salário mínimo de cada ano
+        if not anos or anos[-1]["ano"] != y or anos[-1]["valor"] != round(valor, 2):
+            inf = not anos and bool(b.rmi and b.rmi < rmi)  # RMI informada abaixo do mínimo da DER: mostra o valor informado
+            anos.append({"ano": y, "desde": f"{m:02d}/{y}", "reajustado": round(b.rmi if inf else base_r, 2), "minimo": round(piso_ult, 2), "valor": round(valor, 2), "piso": valor > base_r or inf})
         dias = (_mais_meses(date(y, m, 1), 1) - date(y, m, 1)).days
         d0 = b.der.day if (y, m) == (b.der.year, b.der.month) else 1
         d1 = b.ate.day if (y, m) == (b.ate.year, b.ate.month) else dias
+        if prescr and (y, m) == (prescr.year, prescr.month):  # mês do marco da prescrição: só os dias a partir dele
+            d0 = max(d0, prescr.day)
         parc = valor * max(0, d1 - d0 + 1) / dias
-        itens = [("Benefício", parc)]
+        itens = [("Benefício", parc, pagos.get((y, m), 0.0))]
         if m == 12 or (y, m) == (b.ate.year, b.ate.month):  # 13º proporcional aos meses do ano
             meses = 12 - ((b.der.month - 1) if y == b.der.year else 0) - ((12 - b.ate.month) if y == b.ate.year else 0)
-            itens.append(("13º salário", valor * meses / 12))
-        for rot, v in itens:
-            pres = bool(prescr and date(y, m, 1) < prescr)
+            itens.append(("13º salário", valor * meses / 12, pagos.get((y, 13), 0.0)))
+        for rot, v, pg in itens:
+            pres = bool(prescr and (y, m) < (prescr.year, prescr.month))
             f = fator(y, m)
-            lin.append({"competencia": f"{m:02d}/{y}", "tipo": rot, "valor": round(v, 2), "fator": round(f, 6), "corrigido": round(v * f, 2), "prescrito": pres})
+            desc = min(pg, v)  # benefício inacumulável já pago no mês (Lei 8.213/1991, art. 124): sai da parcela
+            corr = (v - desc) * f
+            jur = corr * juros_pct(y, m)
+            lin.append({"competencia": f"{m:02d}/{y}", "tipo": rot, "valor": round(v, 2), "descontado": round(desc, 2), "fator": round(f, 6),
+                        "corrigido": round(corr, 2), "juros": round(jur, 2), "prescrito": pres})
             if not pres:
-                total_n += v
-                total_c += v * f
+                total_n += v - desc
+                total_d += desc
+                total_c += corr
+                total_j += jur
+                if date(y, m, 1) <= lim_hon:
+                    base_hon += corr + jur
         m += 1
         if m > 12:
             y, m = y + 1, 1
+    hon = base_hon * (b.honorarios_pct or 0) / 100
+    vincendas = round(valor * 12, 2)
     return {"rmi": round(float(rmi), 2), "der": b.der.isoformat(), "ate": b.ate.isoformat(), "parcelas": lin[-600:], "total_nominal": round(total_n, 2), "total_corrigido": round(total_c, 2),
-            "prescritas": sum(1 for x in lin if x["prescrito"]), "valor_atual_mensal": round(valor, 2),
-            "nota": "Correção pelo INPC até 11/2021 e pela SELIC a partir de 12/2021 (EC 113/2021). Reajuste anual pelo INPC. Juros de mora, honorários e descontos de benefícios já recebidos não estão incluídos."}
+            "total_descontado": round(total_d, 2), "total_juros": round(total_j, 2), "honorarios": round(hon, 2), "honorarios_base": round(base_hon, 2),
+            "honorarios_pct": b.honorarios_pct or 0, "total_geral": round(total_c + total_j + hon, 2),
+            "vincendas_12": vincendas, "valor_causa": round(total_c + total_j + vincendas, 2),
+            "hiscre": {"extratos": n_hiscre, "beneficios": bens, "meses_descontados": sum(1 for x in lin if x["descontado"] > 0)},
+            "prescritas": sum(1 for x in lin if x["prescrito"]), "valor_atual_mensal": round(valor, 2), "rmi_origem": origem, "rmi_informada": bool(b.rmi), "rmi_piso": bool(b.rmi and b.rmi < rmi), "evolucao": anos,
+            "ajuizamento": b.ajuizamento.isoformat() if b.ajuizamento else None, "citacao": b.citacao.isoformat() if b.citacao else None,
+            "sentenca": b.sentenca.isoformat() if b.sentenca else None, "pedido": b.model_dump(mode="json"),
+            "sem_salarios": bool(origem and not origem.get("media") and origem.get("coeficiente")),
+            "nota": "RMI na DER com o tempo e os salários até a DER. Reajuste anual pelo INPC, com piso no salário mínimo de cada ano. "
+                    + ("Desconto dos benefícios já pagos conforme o HISCRE. " if n_hiscre else "")
+                    + "Correção pelo INPC até 11/2021 e pela SELIC a partir de 12/2021 (EC 113/2021). "
+                    + (f"Juros de mora de {JUROS_POUPANCA_AM:.1f}% ao mês (poupança) desde a citação até 11/2021; depois, a SELIC já inclui os juros. ".replace(".", ",", 1) if b.citacao else "Sem data de citação: juros de mora não calculados. ")
+                    + (f"Honorários de {b.honorarios_pct:g}% sobre as parcelas vencidas até {'a sentença' if b.sentenca else 'a data final'} (Súmula 111 do STJ). " if b.honorarios_pct else "")
+                    + "Valor da causa: parcelas vencidas corrigidas, com juros, mais 12 parcelas vincendas (CPC, art. 292, §§ 1º e 2º)."}
+
+
+@api.post("/casos/{caso_id}/atrasados/relatorio-link")
+async def caso_atrasados_link(caso_id: str, b: AtrasadosIn, req: Request, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    await _atrasados(dc, b, await _atr_cota(dc, req, user))  # erro de dados aparece aqui (e o HISCRE novo já fica lido), antes de abrir o PDF
+    t = jwt.encode({"c": caso_id, "k": dc["chave"], "u": user["user_id"], "aud": "atr_pdf", "b": b.model_dump(mode="json"),
+                    "exp": datetime.now(timezone.utc) + timedelta(minutes=5)}, JWT_SECRET, algorithm="HS256")
+    return {"url": f"/api/atrasados/pdf/{t}"}
+
+
+def _atr_brl(v) -> str:
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+async def _atrasados_pdf(dc: dict, b: AtrasadosIn, r: Optional[dict] = None) -> bytes:
+    """Demonstrativo dos atrasados para juntar à petição: RMI na DER, evolução anual com piso, parcelas mês a mês com desconto, fator, correção e juros, honorários e valor da causa.
+    r: cálculo já feito (a peça guarda o da geração, para o anexo bater com o valor da causa do texto)."""
+    r = r or await _atrasados(dc, b)
+    brl = _atr_brl
+    br = lambda s: "/".join(reversed(s.split("-"))) if s else ""
+    o = r.get("rmi_origem") or {}
+    params = [{"rotulo": "DER (data do requerimento)", "valor": br(r["der"])}, {"rotulo": "Calculado até", "valor": br(r["ate"])},
+              {"rotulo": "RMI na DER", "valor": brl(r["rmi"]) + (" (informada abaixo do mínimo da DER: elevada ao piso)" if r.get("rmi_piso") else " (informada pelo usuário)" if r["rmi_informada"] else "")}]
+    if o:
+        params += [{"rotulo": "Regra da RMI", "valor": f"{o['regra']}" + (f" · {o['coeficiente']}% da média de {brl(o['media'])}" if o.get("coeficiente") and o.get("media") else "")},
+                   {"rotulo": "Fundamento", "valor": o.get("fundamento") or "—"}]
+        if o.get("correcao"):
+            params.append({"rotulo": "Salários corrigidos até a DER", "valor": o["correcao"]})
+    params.append({"rotulo": "Prescrição quinquenal", "valor": f"Ação em {br(r['ajuizamento'])}: {r['prescritas']} parcela(s) anteriores a 5 anos ficaram fora (Lei 8.213/1991, art. 103, parágrafo único)."
+                   if r.get("ajuizamento") else "Data da ação não informada: todas as parcelas foram somadas."})
+    h = r["hiscre"]
+    params.append({"rotulo": "Benefícios já pagos (HISCRE)", "valor": (f"{h['meses_descontados']} mês(es) descontados, total {brl(r['total_descontado'])}" + (f" ({', '.join(h['beneficios'])})" if h["beneficios"] else "")
+                                                                     + " (Lei 8.213/1991, art. 124).") if h["extratos"] else "Nenhum Histórico de Créditos enviado: nada descontado."})
+    params.append({"rotulo": "Juros de mora", "valor": f"Desde a citação em {br(r['citacao'])}: 0,5% ao mês até 11/2021; depois, incluídos na SELIC (EC 113/2021). Total {brl(r['total_juros'])}."
+                   if r.get("citacao") else "Data da citação não informada: juros não calculados."})
+    params.append({"rotulo": "Honorários", "valor": f"{r['honorarios_pct']:g}% sobre {brl(r['honorarios_base'])} (parcelas vencidas até {br(r['sentenca']) if r.get('sentenca') else 'a data final'}; Súmula 111 do STJ) = {brl(r['honorarios'])}."
+                   if r["honorarios_pct"] else "Percentual não informado: honorários não calculados."})
+    evol = [{"rotulo": f"Desde {a['desde']}", "valor": f"{brl(a['valor'])}" + (f" (piso do salário mínimo; reajustado seria {brl(a['reajustado'])})" if a["piso"] else f" (mínimo do ano {brl(a['minimo'])})")}
+            for a in r["evolucao"]]
+    totais = [{"rotulo": "Parcelas vencidas corrigidas", "valor": brl(r["total_corrigido"])}, {"rotulo": "Juros de mora", "valor": brl(r["total_juros"])},
+              {"rotulo": "Honorários", "valor": brl(r["honorarios"])}, {"rotulo": "Total da condenação", "valor": brl(r["total_geral"])},
+              {"rotulo": "12 parcelas vincendas", "valor": f"{brl(r['vincendas_12'])} (12 × {brl(r['valor_atual_mensal'])})"},
+              {"rotulo": "Valor da causa", "valor": f"{brl(r['valor_causa'])} (vencidas corrigidas com juros + 12 vincendas; CPC, art. 292, §§ 1º e 2º)"}]
+    nome, cpf, esc = await _per_titular(dc)
+    rel = {"titulo": "Cálculo de atrasados", "subtitulo": f"Da DER {br(r['der'])} até {br(r['ate'])}",
+           "resumo": [{"rotulo": "Total da condenação", "valor": brl(r["total_geral"]), "nota": "corrigido + juros + honorários"},
+                      {"rotulo": "Valor da causa", "valor": brl(r["valor_causa"]), "nota": "vencidas + 12 vincendas"},
+                      {"rotulo": "RMI na DER", "valor": brl(r["rmi"]), "nota": (o.get("regra") or "valor informado")[:60]},
+                      {"rotulo": "Já pago (HISCRE)", "valor": brl(r["total_descontado"]), "nota": f"{h['meses_descontados']} mês(es) descontados"}],
+           "blocos": [{"titulo": "Parâmetros do cálculo", "itens": params}, {"titulo": "Totais", "itens": totais},
+                      {"titulo": "Evolução da renda mensal (reajuste INPC e piso do mínimo)", "itens": evol}],
+           "tabela": {"titulo": "Parcelas mês a mês", "colunas": ["Comp.", "Parcela", "Devido", "Descontado", "Fator", "Corrigido", "Juros", "Situação"],
+                      "larguras": [0.8, 0.9, 1, 1, 0.9, 1.1, 0.9, 0.8],
+                      "linhas": [[x["competencia"], x["tipo"].replace(" salário", ""), brl(x["valor"]), brl(x["descontado"]) if x["descontado"] else "—", f"{x['fator']:.6f}".replace(".", ","),
+                                  brl(x["corrigido"]), brl(x["juros"]) if x["juros"] else "—", "Prescrita" if x["prescrito"] else "Devida"] for x in r["parcelas"]]
+                      + [["Total", "", "", brl(r["total_descontado"]), "", brl(r["total_corrigido"]), brl(r["total_juros"]), ""]]},
+           "conclusao": {"texto": f"De {br(r['der'])} a {br(r['ate'])}, as parcelas vencidas somam {brl(r['total_corrigido'])} corrigidas, {brl(r['total_juros'])} de juros de mora e "
+                                  f"{brl(r['honorarios'])} de honorários, total de {brl(r['total_geral'])}. Valor da causa: {brl(r['valor_causa'])}.",
+                         "passos": ["Conferir a RMI com a carta de indeferimento e os salários do CNIS.", "Juntar este demonstrativo à petição inicial como cálculo do valor da causa.",
+                                    "Atualizar o cálculo na data da sentença ou do cumprimento, com a data da citação, se ainda não houver."]},
+           "base_legal": ["Lei 8.213/1991, arts. 41-A, 49, 103 e 124", "CF, art. 201, § 2º", "EC 113/2021, art. 3º", "Lei 9.494/1997, art. 1º-F", "CPC, arts. 85, 240 e 292", "Súmula 111 do STJ"],
+           "aviso": r["nota"] + " Estimativa de apoio, não substitui a conferência do contador judicial."}
+    return await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Cálculo de atrasados", cliente=nome, cpf=cpf, escritorio=esc, emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+
+
+@api.get("/atrasados/pdf/{ticket}")
+async def caso_atrasados_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="atr_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "AT-05", "texto": "Link vencido. Gere o relatório de novo."})
+    dc = {"chave": t["k"], "caso_id": t["c"], "user_id": t["u"], **({"office_id": t["k"][2:]} if t["k"].startswith("o:") else {})}
+    pdf = await _atrasados_pdf(dc, AtrasadosIn(**t["b"]))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="calculo-atrasados.pdf"'})
 
 
 @api.get("/office/clients/{cid}/ficha")
@@ -24254,13 +24512,18 @@ async def ficha_doc_apagar(cid: str, doc_id: str, ctx=Depends(office_ctx)):
 
 
 @api.post("/office/clients/{cid}/cnis/ler")
-async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
-    """Lê o CNIS mais recente do cliente (1 crédito de leitura; o mesmo arquivo não cobra de novo) e monta a linha do tempo."""
+async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx), forcar: bool = Query(False)):
+    """Lê o CNIS mais recente do cliente (1 crédito de leitura; o mesmo arquivo não cobra de novo) e monta a linha do tempo.
+    Antes, confere se o CNIS é do cliente (CPF ou nome): se não for, não lê, não grava e não cobra (forcar=true usa mesmo assim)."""
     _no_apoio(ctx)
     await _cliente_do_escritorio(cid, ctx)
     d = await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "kind": "cnis", "deleted_at": None}), {"_id": 0}, sort=[("created_at", DESCENDING)])
     if not d:
         raise HTTPException(status_code=422, detail={"codigo": "FC-04", "texto": "Envie o CNIS do cliente no checklist de documentos."})
+    cl_ = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "name": 1, "cpf": 1}) or {}
+    outro = "" if forcar else await _pre_titular(d, cl_.get("name") or "", cl_.get("cpf") or "")
+    if outro:
+        raise HTTPException(status_code=409, detail={"codigo": "FC-20", "texto": f"{outro} O CNIS não foi lido e nenhum crédito foi gasto."})
     cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
         await _motor_limite_leitura(cota)
@@ -24271,6 +24534,9 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
     ant = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "doc_id": 1, "regularizados": 1}) or {}
     if not (out or {}).get("vinculos"):
         raise HTTPException(status_code=422, detail={"codigo": "FC-05", "texto": "Não conseguimos ler os vínculos. Envie o CNIS completo baixado do Meu INSS (com remunerações)."})
+    outro = "" if forcar else _doc_do_cliente({"titular_cpf": out.get("cpf"), "titular_nome": out.get("nome")}, cl_.get("name") or "", cl_.get("cpf") or "")
+    if outro:  # CNIS de outra pessoa (visto só depois da leitura, ex.: foto): não entra no cliente e não gasta crédito
+        raise HTTPException(status_code=409, detail={"codigo": "FC-20", "texto": f"{outro} O CNIS não foi usado e nenhum crédito foi gasto."})
     await _cobrar_leitura_ia(cota, "ficha-cnis", [(d["doc_id"].encode(), "")])  # só cobra quando a leitura deu certo
     await db.office_client_cnis.update_one(_repo(ctx).f({"client_id": cid}), {"$set": {**_repo(ctx).f({"client_id": cid}), "doc_id": d["doc_id"], "leitura": out,
                                                                                         "regularizados": ant.get("regularizados") or [] if ant.get("doc_id") == d["doc_id"] else [], "lido_em": now_utc()}}, upsert=True)
@@ -29307,15 +29573,13 @@ async def caso_documento_enviar(caso_id: str, req: Request, file: UploadFile = F
             raise HTTPException(status_code=422, detail={"codigo": "CD-03", "texto": "Este tipo de documento não está na pasta do cliente. Use a ficha do cliente para anexá-lo."})
         r = await ficha_doc_enviar(c["client_id"], file, k, ctx)
         if k == "cnis":
-            with suppress(HTTPException):
-                await ficha_cnis_ler(c["client_id"], ctx)
+            try:
+                await ficha_cnis_ler(c["client_id"], ctx, forcar=False)
                 lido, n = True, len(await _cnis_vinculos(dc))
+            except HTTPException as e:
+                if isinstance(e.detail, dict) and e.detail.get("codigo") == "FC-20":
+                    return {"doc_id": r["doc_id"], "kind": k, "lido": False, "vinculos": 0, "aviso": "CNIS: " + e.detail["texto"]}
             if lido:
-                cn_ = await _cnis_leitura(dc)
-                cli_ = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": c["client_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
-                outro = _doc_do_cliente({"titular_cpf": cn_.get("cpf"), "titular_nome": cn_.get("nome")}, cli_.get("name") or "", cli_.get("cpf") or "")
-                if outro:
-                    return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n, "aviso": "CNIS: " + outro}
                 await _cnis_autopreencher(dc, c["client_id"])
         return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n}
     out = await upload_document(file=file, kind=_TEMPO_KIND_PF.get(kind, kind), user=user)
@@ -29694,28 +29958,36 @@ async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, forcar: bool = 
     if not d:
         raise HTTPException(status_code=404, detail={"codigo": "TD-01", "texto": "Documento não encontrado neste caso."})
     lt = d.get("leitura_tempo")
+    col = db.office_client_docs if d.get("ofc") else db.documents
+    if d.get("ofc"):
+        ctx = await office_ctx(req, user)
+        cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}
+    else:
+        cota = {"user_id": user["user_id"]}
+    nome_c, cpf_c, _e_ = await _per_titular(dc)
+    cobrar = bool(d.get("cobranca_pendente"))  # leitura feita, mas o documento era de outra pessoa: só cobra se usar mesmo assim
     if not lt:
-        if d.get("ofc"):
-            ctx = await office_ctx(req, user)
-            cota = {"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")}
-        else:
-            cota = {"user_id": user["user_id"]}
+        pre = "" if forcar else await _pre_titular(d, nome_c, cpf_c)
+        if pre:  # conferido no texto do PDF, antes da IA: nada é lido e nenhum crédito é gasto
+            resumo = f"{pre} Nada foi lido e nenhum crédito foi gasto. Se for mesmo do cliente, toque em “Usar mesmo assim”."
+            await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo_resumo": resumo[:600], "nao_recomendado": pre[:300]}})
+            return {"mudancas": [], "resumo": resumo, "nao_recomendado": pre[:300], "outro_titular": True, "sem_custo": True, "periodos": await caso_periodos(caso_id, user)}
         await _motor_limite_leitura(cota)
         lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, _TEMPO_DOCS[d["k"]][1] + _TITULAR_SUFIXO, "leitura_tempo") or {"vazio": True}
-        await _cobrar_leitura_ia(cota, f"tempo-{d['k']}", [(doc_id.encode(), "")])
+        cobrar = True
     per = await _per_carregar(dc)
     feitos = set(per.get("docs_aplicados") or [])
     msgs = []
     if isinstance(lt, dict) and not forcar and doc_id not in feitos:  # antes de usar: o documento é do cliente (mesmo nome ou CPF)?
-        nome_c, cpf_c, _e_ = await _per_titular(dc)
         dono = _doc_do_cliente(lt, nome_c, cpf_c)
         if dono:
-            col_ = db.office_client_docs if d.get("ofc") else db.documents
-            resumo = f"{dono} Confira antes de usar. Se for mesmo do cliente, toque em “Usar mesmo assim”."
-            await col_.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600], "nao_recomendado": dono[:300]}})
-            return {"mudancas": [], "resumo": resumo, "nao_recomendado": dono[:300], "outro_titular": True, "periodos": await caso_periodos(caso_id, user)}
+            resumo = f"{dono} Nenhum crédito foi gasto. Confira antes de usar. Se for mesmo do cliente, toque em “Usar mesmo assim”."
+            await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600], "nao_recomendado": dono[:300], "cobranca_pendente": cobrar}})
+            return {"mudancas": [], "resumo": resumo, "nao_recomendado": dono[:300], "outro_titular": True, "sem_custo": True, "periodos": await caso_periodos(caso_id, user)}
+    if cobrar:
+        await _cobrar_leitura_ia(cota, f"tempo-{d['k']}", [(doc_id.encode(), "")])
+        await col.update_one({"doc_id": doc_id}, {"$unset": {"cobranca_pendente": ""}})
     preju = str(lt.get("prejudica_motivo") or "").strip() if isinstance(lt, dict) else ""
-    col = db.office_client_docs if d.get("ofc") else db.documents
     if preju and doc_id not in feitos and not forcar:  # documento opcional que pode prejudicar: não aplica e explica o motivo
         resumo = (f"Recomendamos não utilizar este {_TEMPO_DOCS[d['k']][0]}: {preju[:300]} Ele não é obrigatório; sem ele a análise fica mais favorável. "
                   "Se quiser usar mesmo assim, toque em “Usar mesmo assim”.")
@@ -30291,6 +30563,48 @@ def _doc_do_cliente(lt: dict, nome: str, cpf: str) -> str:
         precisa = min(2, len(cn), len(tn))
         if not (primeiro_doc & primeiro_cli) or len(tn & cn) < precisa:
             return f"Este documento parece ser de outra pessoa: está em nome de {str(lt.get('titular_nome'))[:60]}, e o cliente é {nome[:60]}."
+    return ""
+
+
+_CPF_RE = re.compile(r"(?<![\d.])(\d{3})\.?(\d{3})\.?(\d{3})-?(\d{2})(?![\d])")
+
+
+def _cpf_dv_ok(c: str) -> bool:
+    if len(c) != 11 or c == c[0] * 11:
+        return False
+    for n in (9, 10):
+        s = sum(int(c[i]) * (n + 1 - i) for i in range(n)) * 10 % 11
+        if s % 10 != int(c[n]):
+            return False
+    return True
+
+
+async def _pre_titular(d: dict, nome: str, cpf: str) -> str:
+    """Antes da leitura com IA (sem gastar crédito): procura no texto do PDF o CPF e o nome do cliente. Devolve o motivo se o documento não for dele.
+    PDF de foto (sem texto) não é conferido aqui: a conferência fica para depois da leitura, e aí o crédito não é cobrado se não for do cliente."""
+    if not (nome or cpf) or not d.get("storage_path"):
+        return ""
+    import io
+    try:
+        content, _m = await run_in_threadpool(_get_object_sync, d["storage_path"])
+        if content[:4] != b"%PDF":
+            return ""
+        from pypdf import PdfReader
+        text = await run_in_threadpool(lambda: "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages[:8]))
+    except Exception:  # noqa: BLE001
+        return ""
+    if len(text.strip()) < 200:
+        return ""
+    c_cli = _so_digitos(cpf or "")
+    cpfs = [c for c in dict.fromkeys("".join(m.groups()) for m in _CPF_RE.finditer(text)) if _cpf_dv_ok(c)]
+    if len(c_cli) == 11 and (c_cli in cpfs or c_cli in _so_digitos(text)):
+        return ""
+    cn, tt = _nome_tokens(nome), _nome_tokens(text)
+    nome_ok = bool(cn) and bool(_nome_tokens((str(nome).split() or [""])[0]) & tt) and len(cn & tt) >= min(2, len(cn))
+    if len(c_cli) == 11 and cpfs and not nome_ok:
+        return f"Este documento parece ser de outra pessoa: o CPF do documento ({cpfs[0][:3]}.***.***-{cpfs[0][-2:]}) é diferente do CPF do cliente."
+    if cn and not nome_ok:
+        return f"Este documento parece ser de outra pessoa: o nome do cliente ({nome[:60]}) não aparece no documento."
     return ""
 
 
@@ -31148,13 +31462,17 @@ def _sal_ate_dii(per: dict, itens: list, pers: list, regra: str, campo: str = "i
     return {"media_100": r.get("media_100") or 0, "anos": (rp["tempo"]["dias_sem"] or 0) / 365.25, "salarios": len(its), "data": dii}
 
 
-async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] = None) -> dict:
+async def _sal_saida(dc: dict, d: Optional[dict] = None, extra: Optional[dict] = None, der: Optional[date] = None) -> dict:
+    """der: calcula como se o pedido fosse naquela data (tempo e requisitos até a DER, salários anteriores a ela, correção até a DER)."""
     d = d or await _sal_carregar(dc)
-    pers = (await _per_carregar(dc)).get("periodos") or []
+    per = await _per_carregar(dc)
     hoje = datetime.now(TZ).date()
+    if der:
+        per, hoje = {**per, "data_base": der.isoformat()}, der
+        d = {**d, "dib": der.isoformat(), "itens": [x for x in d.get("itens") or [] if (_sal.comp(x["competencia"]) or (9999, 0)) < (der.year, der.month)]}
+    pers = per.get("periodos") or []
     itens = sorted(d.get("itens") or [], key=lambda x: ((_sal.comp(x["competencia"]) or (0, 0)), x.get("empresa") or ""))
     lac = _sal.lacunas(pers, itens, hoje)
-    per = await _per_carregar(dc)
     pn = per.get("pensao") or {}
     calc = itens
     if pn.get("ativo") and pn.get("obito"):  # pensão: a média e as contagens usam só os salários do instituidor até o óbito
