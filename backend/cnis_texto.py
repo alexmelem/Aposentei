@@ -98,7 +98,8 @@ def ler(txt: str) -> dict | None:
     for v in vins:  # sem "Últ. Remun." no extrato: a última competência listada do próprio vínculo
         if not v["ultima"] and v["remuneracoes"]:
             v["ultima"] = max(v["remuneracoes"], key=lambda x: (x["competencia"][3:], x["competencia"][:2]))["competencia"]
-    return {"nascimento": m.group(1) if m else "", "vinculos": vins, "fonte": "texto_do_extrato"}
+    cpf = re.search(r"CPF:?\s*(\d{3}\.?\d{3}\.?\d{3}-?\d{2})", txt)
+    return {"nascimento": m.group(1) if m else "", "cpf": re.sub(r"\D", "", cpf.group(1)) if cpf else "", "vinculos": vins, "fonte": "texto_do_extrato"}
 
 
 # siglas do CNIS que mudam o cálculo (IN PRES/INSS 128/2022, Anexo I; Portaria DIRBEN 991/2022)

@@ -11,7 +11,7 @@ type P = { pid: string; inicio: string; fim: string; empresa: string; tipo: stri
 type Dep = { nome: string; parentesco: string; nascimento: string; uniao_anos: number };
 type Pen = { ativo?: boolean; obito?: string; nome?: string; aposentado?: boolean; valor_aposentadoria?: number; acidente_trabalho?: boolean; dependentes?: Dep[] };
 const PARENTESCO: [string, string][] = [["conjuge", "Cônjuge"], ["filho", "Filho(a)"], ["filho_invalido", "Filho(a) inválido"], ["pais", "Pai ou mãe"], ["irmao", "Irmão(ã)"]];
-type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; regra_escolhida?: string; pensao?: Pen; idx_especial: Record<string, Record<string, number>> };
+type Dados = { modo: "periodos" | "direto"; periodos: P[]; tempo_direto_dias: number; nascimento: string; sexo: string; deficiencia_alvo: string; originais_ids: string[]; resumo: any; historico?: Hist[]; incapacidade?: Inc; regra_escolhida?: string; pensao?: Pen; idx_especial: Record<string, Record<string, number>>; data_base?: string };
 type Inc = { total_permanente?: boolean; temporaria?: boolean; sequela?: boolean; acidente_data?: string; categoria?: string; pericia_data?: string; pericia_hora?: string; dcb?: string; inicio?: string; acidente_trabalho?: boolean; doenca_grave?: boolean; ajuda_terceiro?: boolean; desempregado?: boolean; origem?: string };
 type Hist = { hid: string; documento: string; arquivo: string; quando: string; texto: string; pids: string[]; desfeito: boolean };
 type Form = { modo: "novo" | "alterar" | "ajustar" | "dividir"; empresa: string; inicio: string; fim: string; tipo: string; grau: string; def: string; temDef: boolean; defIni: string; corte: string; inicio2: string; tipo2: string; grau2: string; def2: string };
@@ -27,7 +27,7 @@ const OP_TIPOS: [string, string][] = [["comum", "Comum"], ["especial", "Especial
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return String(e?.message || "Não foi possível salvar."); } };
 
 /** Tempo de contribuição do caso, no modelo da tela de períodos: tabela com origem rastreável e ações ao lado. Apoio à conferência, não cálculo oficial. */
-export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }: { casoId: string; comResumo?: boolean; onAbrirMedia?: () => void }) {
+export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia, docsAbertos = false }: { casoId: string; comResumo?: boolean; onAbrirMedia?: () => void; docsAbertos?: boolean }) {
   const { width } = useWindowDimensions();
   const largo = width >= 960;
   const [d, setD] = useState<Dados | null>(null);
@@ -45,11 +45,13 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const [pen, setPen] = useState({ obito: "", nome: "", valor: "" });  // pensão por morte: dados do instituidor
   const [dep, setDep] = useState({ nome: "", parentesco: "conjuge", nasc: "", uniao: "" });
   const [verExtras, setVerExtras] = useState<boolean | null>(null);
+  const [verRegras, setVerRegras] = useState(false);
+  const [dBase, setDBase] = useState("");
   const url = `/casos/${encodeURIComponent(casoId)}/periodos`;
   useEffect(() => {
     api<Dados>(url).then((x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setDac(br(x.incapacidade?.acidente_data || ""));
       setPen({ obito: br(x.pensao?.obito || ""), nome: x.pensao?.nome || "", valor: x.pensao?.valor_aposentadoria ? String(x.pensao.valor_aposentadoria).replace(".", ",") : "" });
-      setPer2({ data: br(x.incapacidade?.pericia_data || ""), hora: x.incapacidade?.pericia_hora || "", dcb: br(x.incapacidade?.dcb || "") }); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); }).catch((e) => setErro(erroTxt(e)));
+      setPer2({ data: br(x.incapacidade?.pericia_data || ""), hora: x.incapacidade?.pericia_hora || "", dcb: br(x.incapacidade?.dcb || "") }); setDireto(x.tempo_direto_dias ? String(x.tempo_direto_dias) : ""); setDBase(br(x.data_base || "")); }).catch((e) => setErro(erroTxt(e)));
   }, [url]);
   const selP = useMemo(() => d?.periodos.find((p) => p.pid === sel) || null, [d, sel]);
   const salvar = useCallback(async (mud: Partial<Dados>) => {
@@ -77,6 +79,10 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const escolherRegra = async (regra: string) => {
     setBusy(true); setErro("");
     try { setD(await api<Dados>(`${url}/regra`, { method: "PUT", body: JSON.stringify({ regra }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+  };
+  const salvarDataBase = async (v: string) => {
+    setBusy(true); setErro("");
+    try { const x = await api<Dados>(`${url}/data-base`, { method: "PUT", body: JSON.stringify({ data_base: v }) }); setD(x); setDBase(br(x.data_base || "")); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const salvarPen = async (mud: Pen) => {
     if (!d) return;
@@ -162,8 +168,10 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
   const abertos = verExtras ?? !!(inc.total_permanente || inc.temporaria || inc.sequela || pn.ativo);
   const versao = `${JSON.stringify(inc)}|${JSON.stringify(pn)}|${r.tempo?.texto}|${r.melhor}|${d.periodos.length}|${d.deficiencia_alvo}|${d.nascimento}|${d.regra_escolhida}`;
 
+  const docsBloco = <AutoDocsTempo casoId={casoId} abertoInicial={docsAbertos} onAplicado={(x) => { setD(x); setNasc(br(x.nascimento)); setDii(br(x.incapacidade?.inicio || "")); setSel(""); }} />;
   return (
     <View style={s.wrap} testID="periodos">
+      {docsAbertos ? docsBloco : null}
       <Text style={s.h}>Como deseja informar o tempo de contribuição?</Text>
       {sel2(d.modo, (m) => salvar({ modo: m as Dados["modo"] }), [["periodos", "Informar os períodos trabalhados em cada empresa"], ["direto", "Informar diretamente o tempo de contribuição"]], "per-modo")}
       <View style={s.dados} testID="per-dados">
@@ -176,6 +184,13 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
         </View>
         <View style={s.rowDica}><Text style={s.lab}>Aposentadoria da pessoa com deficiência</Text><Dica t="Escolha o grau da aposentadoria pretendida. O grau de cada período fica no próprio vínculo (Alterar). Vínculos sem deficiência são convertidos pelos índices oficiais." /></View>
         {sel2(d.deficiencia_alvo || "", (x) => salvar({ deficiencia_alvo: x }), [["", "Não se aplica"], ["leve", "Leve"], ["moderada", "Moderada"], ["grave", "Grave"]], "per-alvo")}
+        <View style={s.rowDica}><Text style={s.lab}>Data da análise</Text><Dica t="Deixe vazio para analisar até hoje. Com uma data anterior, o tempo, a carência, a idade e as regras contam só o que existia até essa data (vínculos e documentos posteriores ficam de fora)." /></View>
+        <View style={s.lin2}>
+          <TextInput style={[s.in, { flex: 1, minWidth: 180 }]} placeholder="Hoje (ou DD/MM/AAAA)" placeholderTextColor={colors.muted} value={dBase} keyboardType="number-pad" testID="per-data-base"
+            onChangeText={(t) => { const m = mascara(t); setDBase(m); if (m.length === 10 && iso(m) && iso(m) !== (d.data_base || "")) salvarDataBase(iso(m)); if (!m && d.data_base) salvarDataBase(""); }} />
+          {d.data_base ? <Pressable onPress={() => salvarDataBase("")} style={s.ac} testID="per-data-base-hoje" accessibilityRole="button"><Text style={s.acT}>Voltar para hoje</Text></Pressable> : null}
+        </View>
+        {d.data_base ? <Text style={[s.p, s.penAviso]} testID="per-data-base-aviso">Análise na data de {br(d.data_base)}: só entra o que existia até esse dia.</Text> : null}
       </View>
       <Pressable onPress={() => setVerExtras(!abertos)} style={s.extrasBt} testID="per-extras" accessibilityRole="button" accessibilityState={{ expanded: abertos }}>
         <Text style={s.lab}>{abertos ? "▾" : "▸"} Outros benefícios: incapacidade, auxílio-acidente e pensão por morte</Text>
@@ -406,9 +421,19 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
       <View style={s.resultados} testID="per-resultados">
         <Text style={s.h}>Resultados</Text>
         {comResumo ? <ResumoTempo casoId={casoId} versao={versao} onAbrirMedia={onAbrirMedia} /> : null}
+        {(r.avisos || []).map((x: string) => <Text key={x} style={[s.info, { color: colors.onSurface }]} testID="per-aviso-beneficio">⚠ {x}</Text>)}
         {r.ec103 ? <Text style={s.info} testID="per-ec103">ⓘ Tempo em 13/11/2019 (EC 103/2019): {r.ec103.texto} ({r.ec103.contribuicoes} contribuições)</Text> : null}
         <View style={s.regras} testID="per-regras">
-          <View style={s.rowDica}><Text style={s.lab}>Escolha a regra que quer usar</Text><Dica t="Toque na regra para usá-la no caso: a Média passa a usar a média dessa regra. A de borda verde é a mais vantajosa: a de maior RMI entre as regras já cumpridas na DER (data do pedido informada em Média e rendimentos; sem ela, hoje). Uma regra de valor maior que só se cumpre depois da DER não é indicada; ela aparece em “Melhor data do pedido”. Sem salários lançados, a indicada é a primeira regra cumprida." termos={["RMI", "DER", "Direito adquirido", "Regra de transição"]} testID="per-regras-dica" /></View>
+          {(() => { const alvoR = (r.regras || []).find((x: any) => x.regra === (d.regra_escolhida || r.melhor)) || (r.regras || []).find((x: any) => !x.cumpre); const temDados = !!d.nascimento && (d.periodos.length > 0 || d.modo === "direto"); return (
+            <Pressable onPress={() => setVerRegras(!verRegras)} style={s.histCab} testID="per-regras-abrir" accessibilityRole="button" accessibilityState={{ expanded: verRegras }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={s.lab}>{verRegras ? "▾" : "▸"} Escolha a regra que quer usar</Text>
+                {!temDados ? <Text style={s.p} testID="per-regras-status">Preencha o nascimento e os períodos para ver se a regra está cumprida.</Text>
+                  : alvoR ? <Text style={[s.p, { fontWeight: "700", color: alvoR.cumpre ? colors.success : colors.warning }]} testID="per-regras-status">{alvoR.cumpre ? `✓ ${alvoR.regra}: cumprida` : `${alvoR.regra}: não cumprida · falta ${alvoR.falta}`}</Text> : null}
+              </View>
+            </Pressable>); })()}
+          {verRegras ? (<>
+          <View style={s.rowDica}><Text style={s.lab}>Regras</Text><Dica t="Toque na regra para usá-la no caso: a Média passa a usar a média dessa regra. A de borda verde é a mais vantajosa: a de maior RMI entre as regras já cumpridas na DER (data do pedido informada em Média e rendimentos; sem ela, hoje). Uma regra de valor maior que só se cumpre depois da DER não é indicada; ela aparece em “Melhor data do pedido”. Sem salários lançados, a indicada é a primeira regra cumprida." termos={["RMI", "DER", "Direito adquirido", "Regra de transição"]} testID="per-regras-dica" /></View>
           {r.melhor_motivo ? <Text style={s.p} testID="per-melhor-motivo">{r.melhor ? "★ Mais vantajosa: " : "ⓘ "}{r.melhor_motivo}.</Text> : null}
           {(r.regras || []).map((x: any, i: number) => { const esc = d.regra_escolhida === x.regra; return (
             <Pressable key={x.regra} onPress={() => escolherRegra(esc ? "" : x.regra)} disabled={busy} style={[s.regra, esc && s.regraEsc, x.regra === r.melhor && s.regraMelhor]} testID={`per-regra-${i}`}
@@ -419,12 +444,13 @@ export function PeriodosContribuicao({ casoId, comResumo = false, onAbrirMedia }
               </View>
               <Text style={s.p}>{x.cumpre ? "✓ Requisitos atingidos" : `Falta: ${x.falta}`} · Necessário: {x.necessario}</Text>
             </Pressable>); })}
+          </>) : null}
         </View>
         <Pressable onPress={relatorio} disabled={busy} testID="per-relatorio" accessibilityRole="button" style={s.relat}>
           <Text style={s.relatT}>📄 Gerar relatório (com e sem projeção)</Text>
         </Pressable>
       </View>
-      <AutoDocsTempo casoId={casoId} onAplicado={(x) => { setD(x); setDii(br(x.incapacidade?.inicio || "")); setSel(""); }} />
+      {docsAbertos ? null : docsBloco}
       <Text style={s.aviso}>Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão.</Text>
     </View>
   );

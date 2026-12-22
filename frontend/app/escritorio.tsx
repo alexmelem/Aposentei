@@ -160,7 +160,12 @@ export default function Escritorio() {
   const [voltarServicos, setVoltarServicos] = useState(false);
   const [cliNovoNome, setCliNovoNome] = useState("");  // cliente recém-cadastrado pelo passo 1 de Serviços  // cadastro aberto pelo passo 1 de Serviços: ao salvar, volta para lá
   const [outro, setOutro] = useState(false);
-  const { perfil: perfilParam, servico: servicoParam, aba: abaParam, tour: tourParam, tipo: tipoParam, fiscal: fiscalParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string; tour?: string; tipo?: string; fiscal?: string }>();
+  const { perfil: perfilParam, servico: servicoParam, aba: abaParam, tour: tourParam, tipo: tipoParam, fiscal: fiscalParam, caso: casoParam, docs: docsParam } = useLocalSearchParams<{ perfil?: string; servico?: string; aba?: string; tour?: string; tipo?: string; fiscal?: string; caso?: string; docs?: string }>();
+  useEffect(() => {  // serviço do Jurídico que leva ao Tempo de contribuição: já abre o cliente e o caso escolhidos
+    const c = casoParam && cases.find((x) => x.case_id === casoParam);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (c) { setCliAtivo(c.client_id); setCasoAba(c.case_id); }
+  }, [casoParam, cases]);
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (fiscalParam) setFiscalSel(fiscalParam); }, [fiscalParam]);  // serviço de integração tocado no catálogo
   // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -296,7 +301,7 @@ export default function Escritorio() {
           </View>
         </View>
       ) : null}
-      <ScrollView ref={rolagem as any} contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1800, alignSelf: "center" }}>
+      <ScrollView ref={rolagem as any} contentContainerStyle={{ padding: wide ? spacing.xl : spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", alignSelf: "center" }}>
         {d && !faltaEspaco ? <CreditosPill /> : null}
         {d && !faltaEspaco && (clients.length > 0 || ["Serviços", "Pecas", "Tempo", "Vínculos"].includes(tab)) && ["Tempo", "Vínculos", "Serviços", "Pecas", "Agenda", "Acompanhamento", "Relatorios"].includes(tab) ? (
           <View style={styles.faixaCli} testID="faixa-cliente">
@@ -402,7 +407,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${cliAtivo || ""}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} cliente={cliAtivo} caso={casoSel} onEscolherCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }}
+          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${cliAtivo || ""}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} cliente={cliAtivo} caso={casoSel} onEscolherCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }} docsAbertos={docsParam === "1"}
             onAbrirCasos={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} /> : null}
           {tab === "Acompanhamento" ? <LinhaDoTempo cid={cliAtivo} onEscolher={() => setTrocarCli(true)} onIr={(a, caso) => { if (caso) escolherCaso(caso); setFichaCli(a === "Clientes" ? cliAtivo : null); setTab((TABS as readonly string[]).includes(a) ? (a as Aba) : "Clientes"); }} /> : null}
           {tab === "Relatorios" ? <RelatoriosCliente cid={cliAtivo} onEscolher={() => setTrocarCli(true)} /> : null}

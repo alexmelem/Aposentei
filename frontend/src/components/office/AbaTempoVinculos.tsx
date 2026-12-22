@@ -4,8 +4,8 @@ import { PeriodosContribuicao } from "@/src/components/PeriodosContribuicao";
 import { SalariosContribuicao } from "@/src/components/SalariosContribuicao";
 
 /** Tempo de contribuição e Média e rendimentos do cliente e do caso escolhidos na faixa superior (a escolha fica só lá). */
-export function AbaTempoVinculos({ tipo, casos, clientes, cliente, caso, onAbrirCasos, onIrMedia, onIrTempo, onEscolherCliente }: {
-  tipo: "tempo" | "vinculos"; casos: any[]; clientes: any[]; cliente?: string | null; caso?: string | null; onAbrirCasos: () => void; onIrMedia?: (caso: string) => void; onIrTempo?: (caso: string) => void; onEscolherCliente: () => void;
+export function AbaTempoVinculos({ tipo, casos, clientes, cliente, caso, onAbrirCasos, onIrMedia, onIrTempo, onEscolherCliente, docsAbertos }: {
+  tipo: "tempo" | "vinculos"; casos: any[]; clientes: any[]; cliente?: string | null; caso?: string | null; onAbrirCasos: () => void; onIrMedia?: (caso: string) => void; onIrTempo?: (caso: string) => void; onEscolherCliente: () => void; docsAbertos?: boolean;
 }) {
   const ativos = casos.filter((c) => !["encerrado", "arquivado"].includes(c.status));
   const atual = (cliente && ativos.find((c) => c.case_id === caso && c.client_id === cliente)?.case_id) || "";
@@ -19,7 +19,7 @@ export function AbaTempoVinculos({ tipo, casos, clientes, cliente, caso, onAbrir
           {clientes.length && !cliente ? <Pressable onPress={onEscolherCliente} style={s.bt} testID={`${tid}-escolher`} accessibilityRole="button"><Text style={s.btT}>Escolher o cliente</Text></Pressable>
             : <Pressable onPress={onAbrirCasos} style={s.bt} testID={`${tid}-abrir`} accessibilityRole="button"><Text style={s.btT}>{clientes.length ? "Abrir um caso" : "Cadastrar cliente"}</Text></Pressable>}
         </View>
-      ) : tipo === "tempo" ? <PeriodosContribuicao key={atual} casoId={atual} comResumo onAbrirMedia={() => onIrMedia?.(atual)} />
+      ) : tipo === "tempo" ? <PeriodosContribuicao key={atual} casoId={atual} comResumo docsAbertos={docsAbertos} onAbrirMedia={() => onIrMedia?.(atual)} />
         : <SalariosContribuicao key={atual} casoId={atual} onAbrirTempo={onIrTempo ? () => onIrTempo(atual) : undefined} />}
     </View>
   );

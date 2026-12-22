@@ -22,7 +22,7 @@ export type ItemServico = { slug: string; nome: string; resumo: string; at: Atal
 // serviços que abrem telas próprias (antes ficavam em "Ferramentas")
 const PROPRIOS: ItemServico[] = [
   { slug: "cumprimento-sentenca", nome: "Cálculo de cumprimento de sentença", resumo: "A IA lê a sentença e os documentos do processo; o motor calcula o valor atualizado pelo Manual da JF e pelo CPC, com memória em PDF. 1 crédito por documento lido; o cálculo é uso livre.", at: null, rota: "/cumprimento-sentenca", tipo: "prev" },
-  { slug: "ler-cnis-ppp", nome: "Ler CNIS e PPP", resumo: "Leitura do CNIS e do PPP com vínculos, salários e agentes nocivos.", at: null, rota: "/office-tools", tipo: "prev" },
+  { slug: "ler-cnis-ppp", nome: "Ler CNIS e PPP", resumo: "Leitura do CNIS e do PPP com vínculos, salários e agentes nocivos.", at: null, rota: "/escritorio?aba=Tempo&docs=1", tipo: "prev" },
   { slug: "peca-administrativa-previdenciaria", nome: "Peça administrativa previdenciária", resumo: "Requerimento ou defesa no INSS montados a partir da análise do caso.", at: null, rota: "/espaco-servico/peca-administrativa-previdenciaria", tipo: "prev" },
   { slug: "recurso-administrativo-previdenciario", nome: "Recurso administrativo", resumo: "Recurso ao CRPS a partir da análise do caso. Envie a decisão do INSS para análise.", at: null, rota: "/espaco-servico/recurso-administrativo-previdenciario", tipo: "prev" },
   { slug: "parecer-exigencia-mob", nome: "Parecer sobre exigência e MOB", resumo: "Analisa a carta de exigência ou o MOB e indica o que responder e com quais documentos.", at: null, rota: "/espaco-servico/parecer-exigencia-mob", tipo: "prev" },

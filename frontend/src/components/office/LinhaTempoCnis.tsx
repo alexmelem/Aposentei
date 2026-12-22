@@ -55,7 +55,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
       <Text style={s.h}>Linha do tempo do CNIS</Text>
       {!cnis ? (
         <View style={{ gap: spacing.sm }}>
-          <Text style={s.p}>{temCnis ? "O CNIS já foi enviado. Leia o extrato para ver cada vínculo, as pendências e os salários mês a mês (usa 1 crédito de leitura)." : "Envie o CNIS no checklist de documentos para montar a linha do tempo."}</Text>
+          <Text style={s.p}>{temCnis ? "O CNIS já foi enviado. Leia o extrato para ver cada vínculo, as pendências e os salários mês a mês (usa o saldo de leituras (1 crédito cobre várias leituras))." : "Envie o CNIS no checklist de documentos para montar a linha do tempo."}</Text>
           {temCnis ? <Pressable testID="ficha-cnis-ler" onPress={ler} disabled={busy} style={s.cta} accessibilityRole="button">
             {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.ctaT}>Ler CNIS e montar a linha do tempo</Text>}
           </Pressable> : null}

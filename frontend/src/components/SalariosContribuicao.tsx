@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Recolhivel } from "@/src/components/servico/Recolhivel";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
@@ -148,12 +149,12 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       ) : d.regra_escolhida ? (
         <View style={s.banner} testID="sal-regra-tempo">
           <Text style={s.lab}>Regra escolhida no Tempo: {d.regra_escolhida}</Text>
-          <Text style={s.p}>A média abaixo segue essa regra ({REGRA_CURTA.find(([k]) => k === d.regra)?.[1] || d.regra}). Para trocar, escolha outra regra no Tempo de contribuição.</Text>
+          <Text style={s.p}>A média abaixo segue essa regra ({REGRA_CURTA.find(([k]) => k === d.regra)?.[1] || d.regra}). Para trocar, abra “Regra da aposentadoria ou do pedido” abaixo.</Text>
         </View>
       ) : null}
       <View style={[s.totais, !largo && { flexDirection: "column" }]} testID="sal-totais">
         <View style={[s.totMain, largo && { flex: 1.2 }]} testID="sal-c-media">
-          <View style={s.rowDica}><Text style={s.totT}>{d.correcao ? "Média corrigida até a DIB" : "Média apurada"}</Text><Dica t="A média é calculada pelo motor do app: não gasta crédito. Só a leitura de documento por IA (foto ou escaneado) gasta 1 crédito por arquivo." termos={["Média", "DIB", "Teto"]} testID="sal-media-gl" /></View>
+          <View style={s.rowDica}><Text style={s.totT}>{d.correcao ? "Média corrigida até a DIB" : "Média apurada"}</Text><Dica t="A média é calculada pelo motor do app: não gasta crédito. Só a leitura de documento por IA (foto ou escaneado) usa o saldo de leituras (1 crédito cobre várias leituras)." termos={["Média", "DIB", "Teto"]} testID="sal-media-gl" /></View>
           <Text style={s.totV}>{r.regra_texto.startsWith("Rural") ? "1 salário mínimo" : brl(mediaFinal)}</Text>
           <Text style={s.p}>{`100%: ${brl(d.correcao ? d.correcao.media_100 : r.media_100)} · 80% maiores: ${brl(d.correcao ? d.correcao.media_80 : r.media_80)}`}</Text>
           {d.correcao ? <Text style={s.p}>Sem correção: {brl(r.media)}{d.correcao.completa ? "" : ` · faltam índices de ${d.correcao.meses_sem_indice.slice(0, 3).join(", ")}`}</Text> : <Text style={s.p}>Informe a DIB para corrigir</Text>}
@@ -167,7 +168,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       </View>
       <Text style={s.h}>Como deseja informar os salários de contribuição?</Text>
       {op(aba, (t) => { setAba(t as "mes" | "lote"); setPainel(t === "lote" ? "lote" : ""); }, [["mes", "Por competência (mês a mês)"], ["lote", "Lançar em lote / colar planilha ou CNIS"]], "sal-aba")}
-      {pen ? null : <><Text style={s.lab}>Regra da aposentadoria ou do pedido</Text>
+      {pen ? null : <Recolhivel titulo="Regra da aposentadoria ou do pedido" resumo={`Em uso: ${REGRA_CURTA.find(([k]) => k === d.regra)?.[1] || d.regra}${d.elegibilidade?.[d.regra] ? (d.elegibilidade[d.regra].cumpre ? " · cumprida" : " · ainda não cumprida") : ""}`} testID="sal-regras-bloco"><View style={{ gap: spacing.sm }}>
       {d.regra_indicada && !d.regra_escolhida ? (
         <View style={[s.banner, { gap: 6 }]} testID="sal-regra-indicada">
           <Text style={s.lab}>★ Regra da média indicada pelo sistema: {REGRA_CURTA.find(([k]) => k === d.regra_indicada)?.[1] || d.regra_indicada}</Text>
@@ -175,13 +176,14 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
           {!d.regra_auto && d.regra !== d.regra_indicada ? <Pressable onPress={() => rodar(api<Dados>(`${url}/regra-auto`, { method: "POST" }))} disabled={busy} testID="sal-regra-voltar" accessibilityRole="button" style={[s.ac, { alignSelf: "flex-start" }]}><Text style={s.acT}>Usar a regra indicada</Text></Pressable> : null}
         </View>
       ) : null}
-      {op(d.regra, (t) => salvar(d.itens, t), REGRA_CURTA.map(([k, t]) => [k, `${k === d.regra_indicada ? "★" : d.elegibilidade?.[k]?.cumpre ? "✓" : "○"} ${t}`] as [string, string]), "sal-regra")}
+      {op(d.regra, (t) => { if (t !== d.regra) rodar(api<Dados>(`${url}/regra`, { method: "PUT", body: JSON.stringify({ regra: t }) })); }, REGRA_CURTA.map(([k, t]) => [k, `${k === d.regra_indicada ? "★" : d.elegibilidade?.[k]?.cumpre ? "✓" : "○"} ${t}`] as [string, string]), "sal-regra")}
       {d.elegibilidade?.[d.regra] ? (
         <Text style={[s.info, d.elegibilidade[d.regra].cumpre ? s.eleOk : s.eleNao]} testID="sal-elegibilidade">
           {d.elegibilidade[d.regra].cumpre ? "✓ " : "⚠ "}{d.elegibilidade[d.regra].texto}{d.elegibilidade[d.regra].cumpre ? "" : ". A média é mostrada, mas esta regra ainda não pode ser usada."}
         </Text>
       ) : null}
-      <Dica t="A média muda conforme a regra: após a Reforma usa 100% dos salários desde 07/1994; no direito adquirido até 13/11/2019 e na pessoa com deficiência, os 80% maiores; no rural, o benefício é de um salário mínimo." termos={["Direito adquirido", "Salário de benefício"]} testID="sal-dica-regra" /></>}
+      <Dica t="A média muda conforme a regra: após a Reforma usa 100% dos salários desde 07/1994; no direito adquirido até 13/11/2019 e na pessoa com deficiência, os 80% maiores; no rural, o benefício é de um salário mínimo." termos={["Direito adquirido", "Salário de benefício"]} testID="sal-dica-regra" /></View></Recolhivel>}
+      <Recolhivel titulo={pen ? "Data do óbito ou do pedido (DIB)" : "Data do pedido (DIB) para corrigir os salários"} resumo={d.dib ? `DIB: ${d.dib.split("-").reverse().join("/")}` : "Sem DIB: salários sem correção"} testID="sal-dib-bloco"><View style={{ gap: spacing.sm }}>
       <View style={s.rowDica}><Text style={s.lab}>{pen ? "Data do óbito ou do pedido (DIB) para corrigir os salários" : "Data do pedido (DIB) para corrigir os salários"}</Text><Dica t="Cada salário é corrigido até o mês anterior à DIB pelo índice oficial da Previdência (INPC; IGP-DI de 05/1996 a 01/2004), como o INSS faz na média. A DIB também é a DER usada para conferir as regras no Tempo." termos={["DIB", "DER", "DIP"]} testID="sal-dib-gl" /></View>
       <TextInput style={s.in} value={dibTxt ?? (d.dib ? d.dib.split("-").reverse().join("/") : "")} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="sal-dib"
         onChangeText={(t) => {
@@ -192,7 +194,9 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
           if (iso !== null && iso !== d.dib) api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: iso }) }).then(setD).catch((e) => setErroDib(erroTxt(e)));
         }} />
       {erroDib ? <Text style={s.erro} testID="sal-dib-erro">{erroDib}</Text> : null}
+      </View></Recolhivel>
       {d.lacunas.total ? (
+        <Recolhivel titulo={`${d.lacunas.total} mês(es) de vínculo sem salário lançado`} resumo="Toque para ver e preencher" testID="sal-lacunas-bloco">
         <View style={s.lacuna} testID="sal-lacunas">
           <Text style={s.lab}>{d.lacunas.total} mês(es) de vínculo registrado sem salário lançado</Text>
           <Text style={s.p}>Ex.: {d.lacunas.amostra.slice(0, 4).map((x) => `${x.competencia} (${x.empresa || "vínculo"})`).join(", ")}{d.lacunas.sem_tabela ? ` · ${d.lacunas.sem_tabela} sem tabela de mínimo` : ""}</Text>
@@ -202,6 +206,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
             <Text style={[s.acT, { color: colors.onBrandPrimary }]}>Preencher com o salário mínimo</Text>
           </Pressable>
         </View>
+        </Recolhivel>
       ) : null}
       <View style={[s.area, largo && { flexDirection: "row", alignItems: "flex-start" }]}>
         <View style={{ flex: 1, gap: spacing.sm, minWidth: 0 }}>

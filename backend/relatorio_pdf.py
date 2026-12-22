@@ -110,8 +110,9 @@ def _barra(pct, w, cor=MARINHO, h=6):
 
 
 def _mascara(cpf: str) -> str:
+    """CPF do titular formatado (vem do cadastro ou do CNIS lido)."""
     d = "".join(c for c in str(cpf or "") if c.isdigit())
-    return f"***.{d[3:6]}.{d[6:9]}-**" if len(d) == 11 else ""
+    return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}" if len(d) == 11 else ""
 
 
 def _espaco(txt: str) -> str:  # rótulo em versalete espaçado, como no modelo
@@ -523,7 +524,7 @@ def _numcanvas(rodape, topo=None):
 
 
 def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cliente: str = "", doc_id: str = "", emissao: str = "", descricao: str = "",
-          cpf: str = "", faixa: str = "", provas: bool = False, extra: str = "") -> bytes:
+          cpf: str = "", faixa: str = "", provas: bool = False, extra: str = "", escritorio: str = "") -> bytes:
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=32, rightMargin=32, topMargin=104, bottomMargin=48, title=r.get("titulo") or "Relatório")
     sec = _Sec()
@@ -612,7 +613,11 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
         cols = tab["colunas"]
         cw = [W / len(cols)] * len(cols)
         cab, est = _cabeca_tabela(cols, cw)
-        story += sec(tab.get("titulo") or "Detalhe") + [_tab([cab] + [[_p(str(c)) for c in ln] for ln in tab["linhas"][:300]], cw, est, repeatRows=1)]
+        if tab.get("larguras") and len(tab["larguras"]) == len(cols):  # proporções por coluna: texto longo não fica cortado
+            tot = sum(tab["larguras"])
+            cw = [W * x / tot for x in tab["larguras"]]
+            cab, est = _cabeca_tabela(cols, cw)
+        story += sec(tab.get("titulo") or "Detalhe") + [_tab([cab] + [[_p(str(c), "s" if len(cols) > 4 else "b") for c in ln] for ln in tab["linhas"][:300]], cw, est, repeatRows=1)]
     if r.get("documentos_enviados"):
         story += sec("Documentos na pasta do cliente", "Já analisados") + [_card([_p(f"{OKC} {n} — já está na pasta, não precisa enviar de novo") for n in r["documentos_enviados"]])]
     # fluxograma de regularização
@@ -626,14 +631,20 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     anexo = [a for a in r.get("anexo") or [] if isinstance(a, dict) and a.get("topico")]
     if anexo:
         story += _anexo(anexo, sec)
+    cc = r.get("conclusao") or {}
+    if cc.get("texto") or cc.get("passos"):  # fecho do relatório: resumo do que foi encontrado e o passo a passo
+        corpo = [_p(cc["texto"], "b")] if cc.get("texto") else []
+        for i, pz in enumerate(cc.get("passos") or [], 1):
+            corpo += [Spacer(1, 5), Paragraph(f"<b>{i}.</b> {_e(str(pz))}", ST["b"])]
+        story += sec("Conclusão e Recomendações", "Próximos passos") + [_card(corpo, borda=VERDE, larg=1.2, fundo=VERDE_C, pad=10)]
     nota = " ".join(x for x in ([r["aviso"]] if r.get("aviso") else []) + ([f"Base normativa: {'; '.join(r['base_legal'])}."] if r.get("base_legal") else []))
     nota = nota or "Estudo técnico-administrativo elaborado exclusivamente com base nos documentos apresentados, sem caráter de parecer jurídico nem substituição de advogado."
     story += [Spacer(1, 12), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 0.6, LINHA)], rowHeights=[6]),
               Paragraph(f"<b>Nota legal e informativa:</b> {_e(nota)}" + ("" if r.get("empresarial") else " A concessão do benefício compete ao INSS."), ST["nota"]),
               Spacer(1, 4), _p("Plataforma privada de apoio administrativo" + ("" if r.get("empresarial") else " • Sem vínculo com o INSS • Fontes oficiais: gov.br/inss"), "s")]
     ap = nome_marca == "Aposentei!"
-    rodape = " • ".join(x for x in ("APOSENTEI! Inteligência Previdenciária & Legal Design" if ap else nome_marca, "{pag}", r.get("titulo") or faixa or "Relatório", cliente) if x)
-    topo = {"logo": logo_png, "marca": "APOSENTEI! • LEGAL DESIGN & INTELIGÊNCIA PREVIDENCIÁRIA" if ap else nome_marca.upper(), "extra": extra,
+    rodape = " • ".join(x for x in ("Aposentei!" if ap else nome_marca, escritorio, "{pag}", r.get("titulo") or faixa or "Relatório", cliente) if x)
+    topo = {"logo": logo_png, "marca": " • ".join(x for x in ("APOSENTEI!" if ap else nome_marca.upper(), escritorio.upper()) if x), "extra": extra,
             "linha": " • ".join(x for x in (str(faixa or "Relatório").upper(), f"REF. {doc_id}" if doc_id else "", f"TITULAR: {cliente}" if cliente else "", emissao) if x)}
     def _fundo(cv, _doc):  # papel off-white por baixo do conteúdo
         cv.saveState()

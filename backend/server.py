@@ -21213,20 +21213,20 @@ def _bloco_cruzamento(leitura: Optional[dict]) -> Optional[dict]:
     return {"titulo": "Cruzamento dos documentos", "itens": itens[:60]} if itens else None
 
 
-MARGEM_IA = 0.30  # interno: o crédito cobre o custo médio da IA + 30%
+MARGEM_IA = 1.00  # interno: o crédito cobre o custo médio da IA + 100% de margem
 _LPC = {"n": 1, "em": None}
 _ROTAS_LEITURA = "ler|leitura|extract|analyze|cnis|ppp|ficha|documento"
 
 
 async def _leituras_por_credito() -> int:
-    """Quantas leituras de documento com IA 1 crédito cobre: menor preço do crédito ÷ (custo médio das leituras em 90 dias × 1,3). Recalcula 1 vez por dia."""
+    """Quantas leituras de documento com IA 1 crédito cobre: menor preço do crédito ÷ (custo médio das leituras em 90 dias × 2, margem de 100%). Recalcula 1 vez por dia."""
     if _LPC["em"] and (now_utc() - _LPC["em"]).total_seconds() < 86400:
         return _LPC["n"]
     r = await db.ai_custos.aggregate([{"$match": {"at": {"$gt": now_utc() - timedelta(days=90)}, "rota": {"$regex": _ROTAS_LEITURA}}},
                                       {"$group": {"_id": None, "m": {"$avg": "$custo_brl"}, "q": {"$sum": 1}}}]).to_list(1)
     media = r[0]["m"] if r and r[0]["q"] >= 20 and r[0]["m"] else 0.10
     valor = min(p / c for c, p in _cob.PACOTES.items())
-    _LPC.update(n=max(1, min(20, int(valor / (media * (1 + MARGEM_IA))))), em=now_utc(), media=media)
+    _LPC.update(n=max(1, min(200, int(valor / (media * (1 + MARGEM_IA))))), em=now_utc(), media=media)
     return _LPC["n"]
 
 
@@ -28574,8 +28574,14 @@ def _per_resumo(d: dict) -> dict:
     from datetime import date as _d
     marco = _d(2019, 11, 13)
     hoje = datetime.now(TZ).date()
+    with suppress(ValueError, TypeError):  # análise numa data anterior: só conta o que existia até a data-base
+        if d.get("data_base"):
+            hoje = min(hoje, _d.fromisoformat(d["data_base"]))
     dias, sem, meses, tipos = {}, set(), set(), {}
     alvo, sexo = d.get("deficiencia_alvo") or "", d.get("sexo") or ""
+    avisos = []
+    validos = [p for p in d.get("periodos") or [] if not p.get("desconsiderar") and p.get("inicio") and p.get("fim")]
+    contrib = [p for p in validos if not _e_beneficio_inc(p) and p["inicio"] <= hoje.isoformat()]
     for p in d.get("periodos") or []:
         if p.get("desconsiderar"):
             continue
@@ -28585,6 +28591,16 @@ def _per_resumo(d: dict) -> dict:
             continue
         if fim < ini:
             continue
+        if _e_beneficio_inc(p):  # Lei 8.213/1991, art. 55, II: benefício por incapacidade só conta se intercalado com contribuições
+            antes = any(c["inicio"] < p["inicio"] for c in contrib)  # vínculo aberto antes do benefício (pode continuar durante ele)
+            depois = any(c["fim"] > p["fim"] for c in contrib)  # e contribuição que segue depois do fim do benefício
+            br_ = lambda x: "/".join(reversed(x.split("-")))
+            if not (antes and depois):
+                avisos.append(f"{p.get('empresa') or 'Benefício por incapacidade'} ({br_(p['inicio'])} a {br_(p['fim'])}) não entrou no tempo nem na carência: "
+                              f"o auxílio-doença ou a aposentadoria por invalidez só conta quando intercalado com períodos de contribuição "
+                              f"({'falta contribuição antes' if not antes else 'falta contribuição depois'}) (Lei 8.213/1991, art. 55, II).")
+                continue
+            avisos.append(f"{p.get('empresa') or 'Benefício por incapacidade'} ({br_(p['inicio'])} a {br_(p['fim'])}) contado: intercalado com contribuições (Lei 8.213/1991, art. 55, II).")
         x = ini
         while x <= fim and x <= hoje:
             dias[x] = max(dias.get(x, 0), _fator(p, sexo, alvo, x))
@@ -28634,7 +28650,16 @@ def _per_resumo(d: dict) -> dict:
                       "necessario": f"{anos_nec} anos" + (f" (deficiência {alvo})" if alvo else ""), "falta": fmt(max(0, nec_tempo - total)) if total < nec_tempo else ""},
             "carencia": {"meses": car, "necessario": 180, "falta": max(0, 180 - car)},
             "idade": idade and {**idade, "atingido": idade["anos"] >= idade["necessario"]},
-            "ec98": None if ec98 is None else {"texto": fmt(ec98), "dias": int(ec98)}, "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})}}
+            "ec98": None if ec98 is None else {"texto": fmt(ec98), "dias": int(ec98)}, "ec103": None if ec is None else {"texto": fmt(ec), "dias": int(ec), "contribuicoes": len({m for m in meses if (m[0], m[1]) <= (2019, 11)})},
+            "avisos": avisos, "data_base": hoje.isoformat() if d.get("data_base") else ""}
+
+
+_RE_BEN_INC = re.compile(r"aux[ií]lio[- ]?doen|incapacidade|invalidez|\b(31|32|91|92)\s*-\s*(aux|apos)", re.I)
+
+
+def _e_beneficio_inc(p: dict) -> bool:
+    """Período que é benefício por incapacidade (auxílio-doença / aposentadoria por invalidez), lido do CNIS ou lançado com esse nome."""
+    return bool(p.get("beneficio_inc")) or bool(_RE_BEN_INC.search(str(p.get("empresa") or "")))
 
 
 _CAT_ACIDENTE = {"empregado": "empregado (inclusive doméstico)", "domestico": "empregado doméstico", "avulso": "trabalhador avulso", "especial": "segurado especial (rural)",
@@ -28807,13 +28832,34 @@ async def caso_documento_enviar(caso_id: str, req: Request, file: UploadFile = F
             with suppress(HTTPException):
                 await ficha_cnis_ler(c["client_id"], ctx)
                 lido, n = True, len(await _cnis_vinculos(dc))
+            if lido:
+                await _cnis_autopreencher(dc, c["client_id"])
         return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n}
     out = await upload_document(file=file, kind=_TEMPO_KIND_PF.get(kind, kind), user=user)
     if kind == "cnis":
         with suppress(HTTPException):
             n = len(await _cnis_vinculos(dc, sem_ia=False))
             lido = n > 0
+        if lido:
+            await _cnis_autopreencher(dc)
     return {"doc_id": out.doc_id, "kind": kind, "lido": lido, "vinculos": n}
+
+
+async def _cnis_autopreencher(dc: dict, client_id: str = ""):
+    """CNIS lido: a data de nascimento entra no Tempo de contribuição e o CPF no cadastro do cliente, quando ainda estão vazios."""
+    cn = await _cnis_leitura(dc)
+    nasc = str(cn.get("nascimento") or "")
+    if re.match(r"^\d{2}/\d{2}/\d{4}$", nasc):
+        iso_n = "-".join(reversed(nasc.split("/")))
+        await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"], "$or": [{"nascimento": ""}, {"nascimento": None}, {"nascimento": {"$exists": False}}]},
+                                           {"$set": {"nascimento": iso_n, "updated_at": now_utc()}})
+        if not await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 1}):
+            await db.casos_periodos.insert_one({"chave": dc["chave"], "caso_id": dc["caso_id"], "modo": "periodos", "periodos": [], "originais": [], "tempo_direto_dias": 0,
+                                                "nascimento": iso_n, "sexo": "", "deficiencia_alvo": "", "created_at": now_utc()})
+    cpf = re.sub(r"\D", "", str(cn.get("cpf") or ""))
+    if len(cpf) == 11 and client_id and dc.get("office_id"):
+        await db.office_clients.update_one({"office_id": dc["office_id"], "client_id": client_id, "$or": [{"cpf": ""}, {"cpf": None}, {"cpf": {"$exists": False}}]}, {"$set": {"cpf": cpf}})
+
 
 
 @api.get("/casos/{caso_id}/dados-documentos")
@@ -28895,11 +28941,21 @@ async def caso_periodos_incluir(caso_id: str, b: PerIncluirIn, user=Depends(get_
 
 TEMPO_ESP_PROMPT = (
     "Você lê um PPP (Perfil Profissiográfico Previdenciário) ou um LTCAT. Responda SOMENTE JSON: "
-    '{"empregador":"","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio","agentes":[""],"especial":true,"grau":"25","motivo":""}]}. '
+    '{"empregador":"","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio","funcao":"","atividades":"resumo das atividades descritas","agentes":[""],"epi_eficaz":null,"especial":true,"grau":"25","motivo":""}]}. '
     "Um item por período ou setor com exposição descrita. especial=true só quando a exposição dá direito a tempo especial: ruído acima de 80 dB até 05/03/1997, "
     "acima de 90 dB de 06/03/1997 a 18/11/2003 e acima de 85 dB depois; agentes químicos cancerígenos (benzeno, amianto, sílica) ou acima dos limites; "
     "agentes biológicos em contato permanente (hospital, coleta de lixo); eletricidade acima de 250 V. grau='15' para mineração subterrânea na frente de produção, "
-    "'20' para mineração subterrânea afastada da frente ou amianto, '25' nos demais. motivo: frase curta com o agente e o nível. Não invente datas.")
+    "'20' para mineração subterrânea afastada da frente ou amianto, '25' nos demais. motivo: frase curta com o agente e o nível. "
+    "Inclua também no JSON: \"data_laudo\":\"dd/mm/aaaa\", \"mudancas_ambiente\":[{\"data\":\"dd/mm/aaaa\",\"descricao\":\"\"}] e \"prejudica_motivo\":\"\". "
+    "No LTCAT, liste em mudancas_ambiente cada mudança no ambiente de trabalho citada (layout, máquinas, processo, setor, reforma, troca de equipamento) e quando ocorreu; "
+    "laudo feito depois do período trabalhado só vale para os períodos anteriores se o ambiente não mudou: nesse caso marque especial só os períodos em que o ambiente avaliado "
+    "era o mesmo e explique no motivo. prejudica_motivo: preencha só se o documento puder prejudicar o segurado (ex.: declara EPI eficaz, exposição abaixo do limite em "
+    "período que contaria como especial por categoria profissional, datas que encurtam um vínculo); deixe vazio se ele só ajuda. Não invente datas.")
+TEMPO_CTPS_PROMPT = (
+    "Você lê páginas da Carteira de Trabalho (física ou digital). Responda SOMENTE JSON: "
+    '{"vinculos":[{"empregador":"","inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio","cargo":"função anotada"}],"prejudica_motivo":""}. Liste só os contratos de trabalho '
+    "que aparecem, com o cargo/função exatamente como anotado (serve para o enquadramento por categoria profissional até 28/04/1995). fim vazio quando não houver "
+    "data de saída. prejudica_motivo: preencha só se a carteira mostrar algo que reduz o tempo já comprovado (ex.: saída anterior à do CNIS); senão deixe vazio. Não invente datas.")
 TEMPO_CERT_PROMPT = (
     "Você lê uma certidão ou declaração de tempo de órgão público (CTC, DTC ou DTS). Responda SOMENTE JSON: "
     '{"orgao":"","periodos":[{"inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa","cargo":"","professor":false}]}. '
@@ -28918,7 +28974,7 @@ TEMPO_LAUDO_PROMPT = (
     "esclerose múltipla, Parkinson, cegueira, paralisia irreversível, nefropatia grave, hepatopatia grave, espondiloartrose anquilosante, Paget avançado, contaminação por radiação); "
     "ajuda_terceiro=true se o laudo disser que precisa de ajuda permanente de outra pessoa para as atividades do dia a dia. resumo: uma frase. Não invente.")
 _TEMPO_DOCS = {"ppp": ("PPP", TEMPO_ESP_PROMPT), "ltcat": ("LTCAT", TEMPO_ESP_PROMPT), "dts": ("DTS", TEMPO_CERT_PROMPT), "dtc": ("DTC", TEMPO_CERT_PROMPT),
-               "ctc": ("CTC", TEMPO_CERT_PROMPT), "ctps": ("CTPS", SIM_CTPS_PROMPT), "laudos": ("Laudo médico", TEMPO_LAUDO_PROMPT)}
+               "ctc": ("CTC", TEMPO_CERT_PROMPT), "ctps": ("CTPS", TEMPO_CTPS_PROMPT), "laudos": ("Laudo médico", TEMPO_LAUDO_PROMPT)}
 _TEMPO_KIND_PF = {"laudos": "laudo"}  # no consumidor o laudo fica em Documentos como "laudo"
 
 
@@ -28956,23 +29012,16 @@ def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
     def novo(ini, fim, empresa, tipo="comum", grau=""):
         return {"pid": pid(), "inicio": ini, "fim": fim, "empresa": empresa[:160], "tipo": tipo, "grau": grau, "indice": _IDX_ESPECIAL[sx][grau] if tipo == "especial" else 1.0,
                 "deficiencia": "", "def_inicio": "", "origem": "documento", "documento": nome, "pagina": "", "ajustado": False}
-    if kind in ("ppp", "ltcat"):
-        emp = str(lt.get("empregador") or "")
-        for x in lt.get("periodos") or []:
-            if not isinstance(x, dict) or not x.get("especial"):
-                continue
-            ini, fim = iso(x.get("inicio")), iso(x.get("fim")) or hoje
-            grau = str(x.get("grau") or "25") if str(x.get("grau") or "25") in ("15", "20", "25") else "25"
-            if not ini or fim < ini:
-                continue
+    def marcar(ini, fim, emp, grau, mot, ps):
+        """Trecho especial [ini, fim]: divide o vínculo da empresa (ou um sem nome) no período exposto; sem vínculo, inclui o período."""
+        if True:
             alvo = [p for p in ps if p["inicio"] <= fim and p["fim"] >= ini and not p.get("desconsiderar")]
             if emp:  # PPP de uma empresa só muda o vínculo dela (ou um sem nome no mesmo período)
                 alvo = [p for p in alvo if mesma(p.get("empresa"), emp)] or [p for p in alvo if not (p.get("empresa") or "").strip()]
-            mot = f" ({str(x.get('motivo'))[:80]})" if x.get("motivo") else ""
             if not alvo:
                 ps.append(novo(ini, fim, emp or "Vínculo do " + nome, "especial", grau))
                 msgs.append(f"{emp or 'Vínculo'}: {br(ini)} a {br(fim)} incluído como especial ({grau} anos) pelo {nome}{mot}.")
-                continue
+                return ps
             for p in alvo:
                 if p.get("tipo") == "especial" and p.get("grau") == grau and p["inicio"] >= ini and p["fim"] <= fim:
                     continue
@@ -28990,6 +29039,17 @@ def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
                             q["def_inicio"] = q["inicio"]
                 ps = [y for z in ps for y in (partes if z["pid"] == p["pid"] else [z])]
                 msgs.append(f"{p.get('empresa') or 'Vínculo'}: {br(a)} a {br(b)} passou a especial ({grau} anos) pelo {nome}{mot}.")
+        return ps
+    if kind in ("ppp", "ltcat"):
+        emp = str(lt.get("empregador") or "")
+        for x in lt.get("periodos") or []:
+            if not isinstance(x, dict) or not x.get("especial"):
+                continue
+            ini, fim = iso(x.get("inicio")), iso(x.get("fim")) or hoje
+            grau = str(x.get("grau") or "25") if str(x.get("grau") or "25") in ("15", "20", "25") else "25"
+            if not ini or fim < ini:
+                continue
+            ps = marcar(ini, fim, emp, grau, f" ({str(x.get('motivo'))[:80]})" if x.get("motivo") else "", ps)
     elif kind in ("ctc", "dtc", "dts", "ctps"):
         lista = lt.get("vinculos") if kind == "ctps" else lt.get("periodos")
         for x in lista or []:
@@ -29001,6 +29061,15 @@ def _tempo_aplicar(per: dict, kind: str, lt: dict) -> tuple:
                 continue
             ps.append(novo(ini, fim, emp + (f" · {x['cargo']}" if x.get("cargo") else ""), "professor" if x.get("professor") else "comum"))
             msgs.append(f"{emp}: {br(ini)} a {br(fim)} incluído pela {nome}.")
+        if kind == "ctps":  # categoria profissional anotada na carteira: especial até 28/04/1995 (Decretos 53.831/64 e 83.080/79; Lei 9.032/95)
+            for x in lista or []:
+                cargo = str((x or {}).get("cargo") or "") if isinstance(x, dict) else ""
+                ini, fim = iso(x.get("inicio")) if cargo else "", (iso(x.get("fim")) or hoje) if cargo else ""
+                if not cargo or not ini or ini > "1995-04-28" or not _mot.ENQ_FUNCOES.search(cargo):
+                    continue
+                grau = "15" if re.search(r"mineiro|minera[cç]", cargo, re.I) and re.search(r"subsolo|frente", cargo, re.I) else "25"
+                emp = str(x.get("empregador") or nome)
+                ps = marcar(ini, min(fim, "1995-04-28"), emp, grau, f" (categoria profissional: {cargo[:60]}, até 28/04/1995)", ps)
     elif kind == "laudos" and lt.get("deficiencia") and lt.get("grau") in ("leve", "moderada", "grave"):
         ini, g = iso(lt.get("inicio")), lt["grau"]
         n = 0
@@ -29129,13 +29198,13 @@ async def tempo_docs(caso_id: str, user=Depends(get_user)):
     raw = await _tempo_docs_raw(dc)
     feitos = set((await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "docs_aplicados": 1}) or {}).get("docs_aplicados") or [])
     itens = [{"kind": k, "nome": n, "arquivos": [{"doc_id": d["doc_id"], "arquivo": d.get("filename") or n, "lido": bool(d.get("leitura_tempo")), "aplicado": d["doc_id"] in feitos,
-                                                 "resumo": d.get("leitura_tempo_resumo") or ""} for d in raw if d["k"] == k]} for k, (n, _) in _TEMPO_DOCS.items()]
+                                                 "resumo": d.get("leitura_tempo_resumo") or "", "nao_recomendado": d.get("nao_recomendado") or ""} for d in raw if d["k"] == k]} for k, (n, _) in _TEMPO_DOCS.items()]
     cn = any(x.startswith("cnis:") for x in feitos)
     return {"cnis_aplicado": cn, "itens": itens}
 
 
 @api.post("/casos/{caso_id}/tempo-docs/{doc_id}/ler")
-async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, user=Depends(get_user)):
+async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, forcar: bool = Query(False), user=Depends(get_user)):
     """Lê o documento (1 crédito de leitura; o mesmo arquivo não cobra de novo) e já aplica no tempo do caso."""
     dc = await _caso_dono(caso_id, user)
     d = next((x for x in await _tempo_docs_raw(dc) if x["doc_id"] == doc_id), None)
@@ -29154,15 +29223,83 @@ async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, user=Depends(ge
     per = await _per_carregar(dc)
     feitos = set(per.get("docs_aplicados") or [])
     msgs = []
+    preju = str(lt.get("prejudica_motivo") or "").strip() if isinstance(lt, dict) else ""
+    col = db.office_client_docs if d.get("ofc") else db.documents
+    if preju and doc_id not in feitos and not forcar:  # documento opcional que pode prejudicar: não aplica e explica o motivo
+        resumo = (f"Recomendamos não utilizar este {_TEMPO_DOCS[d['k']][0]}: {preju[:300]} Ele não é obrigatório; sem ele a análise fica mais favorável. "
+                  "Se quiser usar mesmo assim, toque em “Usar mesmo assim”.")
+        await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600], "nao_recomendado": preju[:300]}})
+        return {"mudancas": [], "resumo": resumo, "nao_recomendado": preju[:300], "periodos": await caso_periodos(caso_id, user)}
     if doc_id not in feitos:
         novo, msgs = _tempo_aplicar(per, d["k"], lt)
+        for m in (lt.get("mudancas_ambiente") or [] if isinstance(lt, dict) else [])[:6]:
+            if isinstance(m, dict) and m.get("descricao"):
+                msgs.append(f"Atenção: mudança no ambiente de trabalho{(' em ' + str(m.get('data'))) if m.get('data') else ''}: {str(m['descricao'])[:120]}. "
+                            "O LTCAT só vale para os períodos em que o ambiente avaliado era o mesmo.")
         per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs)
         feitos.add(doc_id)
         await _tempo_salvar(dc, per, feitos, user)
     resumo = " ".join(msgs) or d.get("leitura_tempo_resumo") or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos)."
-    col = db.office_client_docs if d.get("ofc") else db.documents
-    await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600]}})
+    await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600]}, "$unset": {"nao_recomendado": ""}})
     return {"mudancas": msgs, "resumo": resumo, "periodos": await caso_periodos(caso_id, user)}
+
+
+PPP_PERGUNTAS = [
+    ("atividades", "As atividades descritas no PPP são as que a pessoa realmente fazia?", ["sim", "em_parte", "nao"]),
+    ("agente_omitido", "Havia contato com algo que não aparece no PPP (ruído alto, poeira, produtos químicos, calor, eletricidade, sangue ou material biológico)?", ["nao", "sim", "nao_sei"]),
+    ("permanente", "Esse contato acontecia todos os dias, durante a jornada?", ["sim", "nao", "nao_sei"]),
+    ("epi", "O equipamento de proteção (EPI) eliminava de verdade o risco?", ["nao_sei", "sim", "nao"]),
+    ("empresa_ativa", "A empresa ainda está aberta?", ["sim", "nao", "nao_sei"]),
+]
+
+
+@api.get("/casos/{caso_id}/ppp-questionario")
+async def ppp_questionario(caso_id: str, user=Depends(get_user)):
+    """Questionário opcional do PPP: um bloco por vínculo lido (função e atividades descritas) com as perguntas que apontam revisão do PPP."""
+    dc = await _caso_dono(caso_id, user)
+    vins = []
+    for d in await _tempo_docs_raw(dc):
+        lt = d.get("leitura_tempo") if d["k"] == "ppp" else None
+        for i, x in enumerate((lt or {}).get("periodos") or []):
+            if isinstance(x, dict):
+                vins.append({"id": f"{d['doc_id']}:{i}", "empresa": (lt or {}).get("empregador") or "Empresa do PPP", "inicio": x.get("inicio") or "", "fim": x.get("fim") or "",
+                             "funcao": x.get("funcao") or "", "atividades": x.get("atividades") or "", "agentes": [a for a in x.get("agentes") or [] if a], "especial": bool(x.get("especial"))})
+    salvo = (await db.casos_periodos.find_one({"chave": dc["chave"], "caso_id": caso_id}, {"_id": 0, "ppp_respostas": 1}) or {}).get("ppp_respostas") or {}
+    return {"vinculos": vins[:20], "perguntas": [{"id": k, "texto": t, "opcoes": o} for k, t, o in PPP_PERGUNTAS], "respostas": salvo}
+
+
+class PppRespostasIn(BaseModel):
+    respostas: Dict[str, Dict[str, str]] = Field(default_factory=dict)
+
+
+def _ppp_sugestao(v: dict, r: dict) -> dict:
+    """Regra do app (sem IA): diz se vale pedir a correção do PPP à empresa ou ir à Justiça, com a base legal."""
+    motivos = []
+    if r.get("atividades") in ("nao", "em_parte"):
+        motivos.append("as atividades descritas não batem com o trabalho real")
+    if r.get("agente_omitido") == "sim":
+        motivos.append("há agente nocivo que não consta no PPP")
+    if r.get("epi") == "nao" and not v.get("especial"):
+        motivos.append("o EPI não eliminava o risco (para ruído, o EPI não afasta o tempo especial: STF, Tema 555)")
+    if not motivos:
+        return {"nivel": "ok", "texto": "Pelas respostas, o PPP parece retratar o trabalho. Não há indicação de revisão."}
+    perm = "" if r.get("permanente") != "nao" else " Atenção: sem contato diário e permanente, o tempo especial fica difícil de provar."
+    if r.get("empresa_ativa") == "nao":
+        return {"nivel": "alerta", "texto": f"Sugerimos ação judicial com perícia técnica (inclusive por similaridade, em empresa parecida), porque {', '.join(motivos)} e a empresa "
+                                            f"está fechada (Lei 8.213/1991, art. 57 e 58; CPC, art. 464).{perm}"}
+    return {"nivel": "alerta", "texto": f"Sugerimos pedir à empresa a correção do PPP, porque {', '.join(motivos)}. A empresa é obrigada a manter o PPP fiel ao LTCAT e "
+                                        f"entregá-lo atualizado (Lei 8.213/1991, art. 58, §§ 1º a 4º). Se ela recusar, cabe ação judicial com perícia técnica.{perm}"}
+
+
+@api.post("/casos/{caso_id}/ppp-questionario")
+async def ppp_questionario_responder(caso_id: str, b: PppRespostasIn, user=Depends(get_user)):
+    dc = await _caso_dono(caso_id, user)
+    q = await ppp_questionario(caso_id, user)
+    validas = {k: set(o) for k, _, o in PPP_PERGUNTAS}
+    resp = {vid: {k: v for k, v in (r or {}).items() if k in validas and v in validas[k]} for vid, r in list(b.respostas.items())[:20]}
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"ppp_respostas": resp, "updated_at": now_utc()},
+                                                                                    "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    return {"sugestoes": [{"id": v["id"], "empresa": v["empresa"], "funcao": v["funcao"], **_ppp_sugestao(v, resp.get(v["id"]) or {})} for v in q["vinculos"] if resp.get(v["id"])]}
 
 
 @api.get("/casos/{caso_id}/periodos")
@@ -29173,7 +29310,26 @@ async def caso_periodos(caso_id: str, user=Depends(get_user)):
     hist = [{k: h.get(k) for k in ("hid", "documento", "arquivo", "quando", "texto", "pids", "desfeito")} for h in d.get("historico") or []]
     res = await _per_resumo_rmi(dc, d)
     return {**{k: d.get(k) for k in ("modo", "periodos", "tempo_direto_dias", "nascimento", "sexo", "deficiencia_alvo")}, "incapacidade": d.get("incapacidade") or {}, "regra_escolhida": d.get("regra_escolhida") or "", "idx_especial": _IDX_ESPECIAL, "originais_ids": [o["pid"] for o in d.get("originais") or []],
-            "pensao": d.get("pensao") or {}, "resumo": res, "indices": _INDICES, "historico": hist[::-1]}
+            "pensao": d.get("pensao") or {}, "resumo": res, "indices": _INDICES, "historico": hist[::-1], "data_base": d.get("data_base") or ""}
+
+
+class DataBaseIn(BaseModel):
+    data_base: str = Field("", pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+
+
+@api.put("/casos/{caso_id}/periodos/data-base")
+async def caso_periodos_data_base(caso_id: str, b: DataBaseIn, user=Depends(get_user)):
+    """Análise numa data anterior: tempo, carência, idade e regras contam só até a data-base (vazia = hoje)."""
+    dc = await _caso_dono(caso_id, user)
+    if b.data_base:
+        try:
+            if date.fromisoformat(b.data_base) > datetime.now(TZ).date():
+                raise HTTPException(status_code=422, detail={"codigo": "TP-08", "texto": "A data da análise não pode ser futura."})
+        except ValueError:
+            raise HTTPException(status_code=422, detail={"codigo": "TP-05", "texto": "Essa data não existe. Confira dia e mês."})
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"data_base": b.data_base, "updated_at": now_utc()},
+                                                                                    "$setOnInsert": {"created_at": now_utc(), "modo": "periodos", "periodos": [], "originais": []}}, upsert=True)
+    return await caso_periodos(caso_id, user)
 
 
 async def _per_resumo_rmi(dc: dict, d: dict) -> dict:
@@ -29622,6 +29778,51 @@ async def caso_periodos_pdf(caso_id: str, user=Depends(get_user)):
     return await _per_pdf(await _caso_dono(caso_id, user))
 
 
+async def _per_titular(dc: dict) -> tuple:
+    """Nome e CPF do cliente do caso (o CPF vem do cadastro ou do CNIS lido) e o nome do escritório que emite o relatório."""
+    nome, cpf, esc = "", "", ""
+    if dc.get("office_id"):
+        cs_ = await db.office_cases.find_one({"case_id": dc["caso_id"], "office_id": dc["office_id"]}, {"_id": 0, "client_id": 1})
+        cl = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": (cs_ or {}).get("client_id")}, {"_id": 0, "name": 1, "cpf": 1}) if cs_ else None
+        nome, cpf = (cl or {}).get("name") or "", (cl or {}).get("cpf") or ""
+        esc = ((await db.offices.find_one({"office_id": dc["office_id"]}, {"_id": 0, "name": 1})) or {}).get("name") or ""
+    elif dc.get("user_id"):
+        u = await db.users.find_one({"user_id": dc["user_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+        nome, cpf = u.get("name") or "", u.get("cpf") or ""
+    if len(re.sub(r"\D", "", str(cpf))) != 11:
+        with suppress(Exception):
+            cpf = (await _cnis_leitura(dc)).get("cpf") or cpf
+    return nome, str(cpf or ""), esc
+
+
+def _per_conclusao(rs: dict) -> dict:
+    """Conclusão e Recomendações: o que foi encontrado (regras já cumpridas ou a primeira que se cumpre) e o passo a passo."""
+    regras = [r for r in rs.get("regras") or [] if not r.get("auxilio") and not r.get("aux_acidente")]
+    ok = [r for r in regras if r.get("cumpre")]
+    t = rs.get("tempo") or {}
+    base = f" na data-base de {'/'.join(reversed(rs['data_base'].split('-')))}" if rs.get("data_base") else ""
+    if ok:
+        melhor = rs.get("melhor") or ok[0]["regra"]
+        texto = (f"Com {t.get('texto', '')} de contribuição e {rs.get('carencia', {}).get('meses', 0)} contribuições de carência{base}, o segurado já cumpre "
+                 f"{len(ok)} regra(s): {', '.join(r['regra'] for r in ok[:4])}. A regra indicada é {melhor}.")
+        passos = ["Conferir os períodos e os salários com os documentos originais (CNIS, carteira de trabalho e PPP).",
+                  f"Lançar os salários em Média e rendimentos para confirmar o valor da regra {melhor}.",
+                  "Separar os documentos pessoais e os comprovantes dos períodos especiais ou com pendência.",
+                  "Fazer o pedido no Meu INSS (ou pelo escritório) e guardar o número do protocolo.",
+                  "Acompanhar o pedido e responder as exigências do INSS dentro do prazo."]
+    else:
+        prox = sorted([r for r in regras if r.get("falta")], key=lambda r: len(str(r.get("falta"))))
+        p1 = prox[0] if prox else None
+        texto = (f"Com {t.get('texto', '')} de contribuição{base}, nenhuma regra está cumprida ainda. "
+                 + (f"A primeira regra a ser cumprida é {p1['regra']}: falta {p1['falta']} (necessário: {p1.get('necessario', '')})." if p1 else "Complete os dados do segurado para ver o que falta."))
+        passos = ["Conferir se todos os vínculos do CNIS e da carteira de trabalho estão nos períodos (vínculos faltando aumentam o tempo).",
+                  "Verificar períodos especiais (PPP e LTCAT) e por categoria profissional até 28/04/1995, que podem antecipar a aposentadoria.",
+                  "Regularizar pendências do CNIS (vínculos sem data de saída, salários abaixo do mínimo, recolhimentos em atraso).",
+                  "Manter as contribuições em dia até cumprir a regra e refazer a análise a cada mudança.",
+                  "Planejar a data do pedido para a primeira regra cumprida."]
+    return {"texto": texto, "passos": passos}
+
+
 async def _per_pdf(dc: dict):
     d = await _per_carregar(dc)
     rs = _per_resumo(d)
@@ -29630,14 +29831,24 @@ async def _per_pdf(dc: dict):
                tipo.get(p.get("tipo"), p.get("tipo")) + (f" {p.get('grau')} anos (índice {p['indice']:g})".replace(".", ",") if p.get("tipo") == "especial" else "") + (f" · deficiência {p['deficiencia']}" if p.get("deficiencia") else ""),
                (f"{p.get('documento') or 'Documento'} pág. {p['pagina']}" if p.get("pagina") else p.get("documento") or "Documento") if p.get("origem") == "documento" and not p.get("ajustado") else "Ajuste manual"]
               for i, p in enumerate(d.get("periodos") or [])]
+    fora = {a.split(" (")[0] + "|" + a.split("(")[1].split(")")[0] for a in rs.get("avisos") or [] if "não entrou" in a}
+    for ln in linhas:  # benefício por incapacidade não intercalado: fica na tabela, marcado como não contado
+        if f"{ln[3]}|{ln[1]} a {ln[2]}" in fora:
+            ln[4] = "Benefício por incapacidade · NÃO CONTADO (não intercalado)"
     rel = {"titulo": "Tempo de contribuição: períodos e rastreabilidade",
            "resumo": [{"rotulo": "Tempo com projeção", "valor": rs["tempo"]["texto"], "nota": f"Índices aplicados. Necessário: {rs['tempo']['necessario']}"},
                       {"rotulo": "Tempo sem projeção", "valor": rs["tempo"]["sem_texto"], "nota": "Dias corridos, sem índices"},
-                      {"rotulo": "Carência", "valor": f"{rs['carencia']['meses']} contribuições", "nota": "Necessário: 180"}] + ([{"rotulo": "Idade", "valor": rs["idade"]["texto"]}] if rs["idade"] else []),
+                      {"rotulo": "Carência (contribuições)", "valor": str(rs['carencia']['meses']), "nota": "Necessário: 180"}] + ([{"rotulo": "Idade", "valor": rs["idade"]["texto"]}] if rs["idade"] else []),
            "achados": [{"nivel": "ok" if x["cumpre"] else "alerta", "texto": f"{x['regra']}: " + ("requisitos atingidos" if x["cumpre"] else f"falta {x['falta']}") + f" (necessário {x['necessario']})"} for x in rs.get("regras") or []],
-           "tabela": {"titulo": "Períodos de contribuição", "colunas": ["Nº", "Data inicial", "Data final", "Empresa / empregador", "Tipo de período", "Origem"], "linhas": linhas},
+           "tabela": {"titulo": "Períodos de contribuição", "colunas": ["Nº", "Data inicial", "Data final", "Empresa / empregador", "Tipo de período", "Origem"], "linhas": linhas,
+                      "larguras": [0.45, 0.95, 0.95, 2.4, 1.7, 1.6]},
+           "avisos_curtos": rs.get("avisos") or [],
+           "conclusao": _per_conclusao(rs),
            "aviso": "Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão."}
-    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Tempo de contribuição", emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    if rs.get("data_base"):
+        rel["subtitulo"] = f"Análise na data-base de {'/'.join(reversed(rs['data_base'].split('-')))}: documentos e períodos considerados só até essa data."
+    nome, cpf, esc = await _per_titular(dc)
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Tempo de contribuição", cliente=nome, cpf=cpf, escritorio=esc, emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="tempo-contribuicao.pdf"'})
 
 
@@ -30148,10 +30359,26 @@ class SalarioIn(BaseModel):
     ajustado: bool = False
     desconsiderar: bool = False
 
+    @field_validator("empresa", "documento", "pagina", "lote", "vinculo", mode="before")
+    @classmethod
+    def _corta(cls, v, info):  # dados lidos dos documentos (nome longo da empresa, página numérica) não podem travar o salvamento
+        lim = {"empresa": 160, "documento": 80, "pagina": 12, "lote": 40, "vinculo": 40}[info.field_name]
+        return str(v if v is not None else "")[:lim]
+
+    @field_validator("valor", mode="before")
+    @classmethod
+    def _valor(cls, v):
+        return 0 if v in (None, "") else v
+
+    @field_validator("origem", mode="before")
+    @classmethod
+    def _origem(cls, v):
+        return v if v in ("documento", "manual", "lote", "colado", "minimo") else "documento"
+
 
 class SalariosIn(BaseModel):
     itens: List[SalarioIn] = Field(default_factory=list, max_length=3000)
-    regra: str = Field("ec103", pattern=r"^(ec103|direito_adquirido|pcd|rural)$")
+    regra: Optional[str] = Field(None, pattern=r"^(ec103|direito_adquirido|pcd|rural)$")  # sem regra: mantém a atual
 
 
 class SalDibIn(BaseModel):
@@ -30628,12 +30855,27 @@ async def caso_salarios_salvar(caso_id: str, b: SalariosIn, user=Depends(get_use
     dc = await _caso_dono(caso_id, user)
     atual = await _sal_carregar(dc)
     itens = [x.model_dump() for x in b.itens]
+    b.regra = b.regra or atual.get("regra") or "ec103"
     ant = await _sal_saida(dc, atual)
     manual = b.regra != (ant.get("regra_indicada") or ant.get("regra"))  # escolheu outra que não a indicada: passa a valer a escolha; voltou à indicada: automática de novo
     await _sal_gravar(dc, atual, itens, b.regra)
     if manual != bool(atual.get("regra_manual")):
         await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"$set": {"regra_manual": manual}})
     return await _sal_saida(dc, {**atual, "itens": itens, "regra": b.regra, "regra_manual": manual})
+
+
+class RegraMediaIn(BaseModel):
+    regra: str = Field(pattern=r"^(ec103|direito_adquirido|pcd|rural)$")
+
+
+@api.put("/casos/{caso_id}/salarios/regra")
+async def caso_salarios_regra(caso_id: str, b: RegraMediaIn, user=Depends(get_user)):
+    """Troca só a regra da média (sem reenviar os salários). A escolha feita aqui passa a valer também no Tempo de contribuição."""
+    dc = await _caso_dono(caso_id, user)
+    await db.casos_salarios.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"regra": b.regra, "regra_manual": True, "updated_at": now_utc()},
+                                                                                    "$setOnInsert": {"created_at": now_utc(), "itens": [], "originais": []}}, upsert=True)
+    await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"regra_escolhida": ""}})
+    return await _sal_saida(dc)
 
 
 @api.post("/casos/{caso_id}/salarios/regra-auto")

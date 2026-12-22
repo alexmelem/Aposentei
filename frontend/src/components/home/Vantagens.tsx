@@ -9,7 +9,7 @@ export const VANTAGENS: Record<string, { titulo: string; itens: [string, string,
     ["file-search-outline", "Confere o documento, não só o número", "Diferente da calculadora do Meu INSS: mostra o que falta comprovar, com a página e o trecho de origem."],
     ["file-document-edit-outline", "Pedido e recurso prontos", "Todos na assinatura, a partir de R$ 49,90 por mês: cada serviço com IA gasta 1 crédito."]] },
   escritorio: { titulo: "O caso se decide no documento, não no cálculo", nao: "Não protocola no INSS nem na Justiça e não substitui a sua análise jurídica.", itens: [
-    ["file-find-outline", "CNIS e PPP lidos linha por linha", "48 pontos no CNIS, 58 no PPP e 32 regras de conferência."],
+    ["file-find-outline", "CNIS e PPP lidos linha por linha", "Vínculos, salários, tempo especial e pendências conferidos, com o resultado da análise pronto."],
     ["format-quote-close", "Cada ponto com página e trecho", "Onde está o que sustenta ou derruba cada período, pronto para a peça."],
     ["gavel", "Da conferência à minuta", "Você revisa e assina; todos os serviços na assinatura, limitados pelos créditos."]] },
   contabil: { titulo: "A sua folha já tem a prova. Falta transformar em documento", nao: "Não transmite ao eSocial nem substitui o seu sistema de folha.", itens: [

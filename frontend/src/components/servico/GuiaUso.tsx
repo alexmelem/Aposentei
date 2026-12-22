@@ -35,6 +35,36 @@ const G: [RegExp, Guia][] = [
     "Para cada divergência, separe o documento que corrige (carteira, contracheque, PPP).",
     "Peça a correção do CNIS no Meu INSS, em Novo pedido > Atualizar CNIS, anexando os documentos.",
     "Depois da correção, faça uma nova conferência para ver o resultado atualizado."] }],
+  [/pericia/, { titulo: "Como usar o preparo da perícia", passos: [
+    "Confira a data, a hora e o local da perícia (ficam no Calendário).",
+    "Separe laudos, exames, receitas e atestados recentes, na ordem do mais novo ao mais antigo.",
+    "Leia o roteiro de perguntas e treine as respostas com o cliente, sem exageros.",
+    "No dia, leve documento com foto e chegue com 30 minutos de antecedência."] }],
+  [/simulacao|planejamento|aposentadoria/, { titulo: "Como usar a simulação", passos: [
+    "No Tempo de contribuição, envie o CNIS, a carteira de trabalho e o PPP: os períodos entram sozinhos.",
+    "Confira o nascimento, o sexo e os períodos; abra “Escolha a regra” para ver o que falta em cada regra.",
+    "Em Média e rendimentos, confira os salários e informe a data do pedido (DIB).",
+    "Gere o relatório: no fim ele traz a Conclusão e Recomendações com o passo a passo."] }],
+  [/bpc|loas/, { titulo: "Como usar a análise do BPC", passos: [
+    "Cadastre todas as pessoas que moram na casa e a renda de cada uma.",
+    "Envie o CadÚnico atualizado e os laudos (se for por deficiência).",
+    "Confira se a renda por pessoa fica dentro do limite e o que pode ser descontado.",
+    "Faça o pedido no Meu INSS com o CadÚnico em dia e guarde o protocolo."] }],
+  [/pensao|obito/, { titulo: "Como usar a análise da pensão", passos: [
+    "Envie a certidão de óbito e o CNIS de quem faleceu.",
+    "Cadastre os dependentes com a data de nascimento e o tempo de união.",
+    "Confira o valor e a duração da cota de cada dependente no relatório.",
+    "Peça a pensão no Meu INSS em até 90 dias do óbito para receber desde a data do falecimento."] }],
+  [/exigencia|mob/, { titulo: "Como responder a exigência", passos: [
+    "Leia o que o INSS pediu e o prazo (em geral, 30 dias).",
+    "Separe cada documento indicado no parecer.",
+    "No Meu INSS, abra o pedido em Consultar pedidos e anexe os documentos em Cumprir exigência.",
+    "Guarde o comprovante e acompanhe o andamento."] }],
+  [/folha|pdv|nota|fiscal|nfse|nfe|das|gps/, { titulo: "Como usar o serviço", passos: [
+    "Confira os dados da empresa e do período antes de começar.",
+    "Preencha ou importe as informações pedidas em cada etapa (a lâmpada explica cada campo).",
+    "Revise o resumo e confirme a emissão ou o envio.",
+    "Baixe o comprovante e guarde junto com os documentos do mês."] }],
 ];
 const PADRAO: Guia = { titulo: "Como usar o resultado", passos: [
   "Leia o resultado com calma e confira os seus dados.",

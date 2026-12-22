@@ -15,7 +15,6 @@ import { BotaoAcao } from "@/src/components/BotaoAcao";
 type Aba = "captura" | "leitura" | "ppp" | "prova";
 const ABAS: { k: Aba; t: string }[] = [{ k: "captura", t: "Captura" }, { k: "leitura", t: "CNIS e PPP" }, { k: "ppp", t: "Tempo especial" }, { k: "prova", t: "Sem PPP" }];
 const NAT = [{ k: "nativo", t: "PDF com texto" }, { k: "imagem", t: "Foto ou digitalização" }, { k: "camada", t: "Digitalizado com texto escondido" }];
-const CICLO = ["nao_verificavel", "ok", "falha", "impedido"];
 const EST: Record<string, string> = { nao_verificavel: "Não encontrado no documento", ok: "Conferido", falha: "Com falha", impedido: "Documento interrompido", impedido_documento: "Documento interrompido",
   impedido_bloco: "Bloco interrompido", nao_aplicavel: "Não se aplica" };
 
@@ -109,7 +108,6 @@ function OfficeTools() {
       setErr(String(e?.message || "").includes("arquivo") ? "Envie um PDF ou uma foto de até 15 MB." : "A leitura automática não respondeu agora. Tente de novo ou marque à mão.");
     } finally { setLendo(false); }
   };
-  const pontos = Object.entries(blocos).filter(([b]) => (doc === "CNIS" ? b.startsWith("CNIS::") : b.startsWith("PPP")));
 
   return (
     <View style={s.root}>
@@ -144,8 +142,8 @@ function OfficeTools() {
             </View>
           </View>) : null}
           <View style={s.wrap}>
-            <Chip testID="tools-doc-cnis" on={doc === "CNIS"} t="CNIS (48 pontos)" onPress={() => setDoc("CNIS")} />
-            <Chip testID="tools-doc-ppp" on={doc !== "CNIS"} t="PPP (58 pontos)" onPress={() => setDoc("PPP_FORMAL+PPP_CONTEUDO")} />
+            <Chip testID="tools-doc-cnis" on={doc === "CNIS"} t="CNIS" onPress={() => setDoc("CNIS")} />
+            <Chip testID="tools-doc-ppp" on={doc !== "CNIS"} t="PPP" onPress={() => setDoc("PPP_FORMAL+PPP_CONTEUDO")} />
           </View>
           <View style={s.guia} testID="tools-photo-guide">
             <Text style={s.label}>Foto boa em 4 passos</Text>
@@ -159,39 +157,19 @@ function OfficeTools() {
             {qual.dicas.map((d: string) => <Text key={d} style={s.small}>{d}</Text>)}
           </View>) : null}
           {sug ? (<View testID="tools-ai-result" style={s.aviso}>
-            <Text style={s.label}>{nSug ? `Leitura pronta: ${nSug} ponto(s) sugeridos.` : calib ? "A leitura automática aguarda a calibração dos pontos na base. Marque os pontos à mão por enquanto."
-              : "A leitura não encontrou pontos neste arquivo. Tente outra foto ou o PDF original, ou marque à mão."}</Text>
+            <Text style={s.label}>{nSug ? "Leitura pronta. Confira e gere o resultado da análise." : "A leitura não encontrou dados suficientes neste arquivo. Tente outra foto ou o PDF original."}</Text>
             <Text style={s.small}>O relatório completo sai em PDF depois de salvar no caso. Abaixo aparece o lugar na página de onde veio cada dado.</Text>
             {nSug ? <Pressable testID="tools-ai-confirm" accessibilityRole="checkbox" accessibilityState={{ checked: conferi }} style={s.row} onPress={() => setConferi(!conferi)}>
               <View style={[s.check, conferi && s.chipOn]} /><Text style={[s.small, { flex: 1 }]}>Conferi a leitura no documento</Text>
             </Pressable> : null}
           </View>) : null}
           {sug && arqLido ? <VerPontoLido key={arqLido.remoto || arqLido.uri} arq={arqLido} sug={sug} office={String(office || "")} /> : null}
-          <Pressable testID="tools-manual-toggle" style={s.link} onPress={() => setManual(!manual)}>
-            <Text style={s.outlineT}>{manual ? "Esconder ajuste ponto a ponto" : "Ajustar pontos à mão"}</Text>
-          </Pressable>
-          {manual ? (<>
-            <Text style={s.small}>Toque em cada ponto para marcar o que foi conferido no documento. Ponto sem marca fica como não encontrado no documento.</Text>
-            {pontos.map(([b2, cods]) => (
-              <View key={b2} style={{ gap: 4 }}>
-                <Text style={s.label}>{b2.split("::")[1]}</Text>
-                <View style={s.wrap}>{cods.map((c) => {
-                  const st = marc[c] || "nao_verificavel";
-                  return <Chip key={c} testID={`tools-pt-${c}`} on={st !== "nao_verificavel"} t={`${c} · ${EST[st]}`}
-                    onPress={() => setMarc({ ...marc, [c]: CICLO[(CICLO.indexOf(st) + 1) % CICLO.length] })} />;
-                })}</View>
-              </View>
-            ))}
-          </>) : null}
           <Pressable testID="tools-read-run" style={[s.btn, !!nSug && !conferi && { opacity: 0.5 }]} disabled={busy || (!!nSug && !conferi)}
             onPress={() => { const l = leituras(); call("/office/leitura", { documento: doc, leituras: l }, { f: doc === "CNIS" ? "leitura_cnis" : "leitura_ppp", e: { leituras: l } }); }}>
             {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Gerar resumo da leitura</Text>}
           </Pressable>
           {res?.estados ? (<View testID="tools-read-result">
-            <Text style={s.t}>{res.total} pontos avaliados · detalhe no relatório</Text>
-            {Object.entries((Object.values(res.estados) as string[]).reduce((a: any, v) => ({ ...a, [v]: (a[v] || 0) + 1 }), {})).map(([k, n]) => (
-              <Text key={k} style={s.small}>{EST[k] || k}: {String(n)}</Text>
-            ))}
+            <Text style={s.t}>Análise concluída · o resultado completo está no relatório</Text>
           </View>) : null}
         </View>) : null}
 

@@ -19,8 +19,8 @@ export function DocLampada({ kind, nome, testID }: { kind: string; nome?: string
         <View style={s.box} testID={`${id}-conteudo`}>
           <Text style={s.p}>{g.oQue}</Text>
           <Text style={[s.p, s.cred]} testID={`${id}-credito`}>{kind === "cnis"
-            ? "Crédito: o CNIS em PDF baixado do Meu INSS é lido pelo motor do app: uso livre, não gasta crédito. Foto ou escaneado é lido por IA: 1 crédito por arquivo (o mesmo arquivo não cobra de novo)."
-            : "Crédito: enviar e guardar não gasta. Se o app ler o documento para preencher sozinho, a leitura usa IA: 1 crédito por arquivo, só quando dá certo (o mesmo arquivo não cobra de novo)."}</Text>
+            ? "Crédito: o CNIS em PDF baixado do Meu INSS é lido pelo motor do app: uso livre, não gasta crédito. Foto ou escaneado é lido por IA: 1 leitura do saldo (1 crédito cobre várias leituras) (o mesmo arquivo não cobra de novo)."
+            : "Crédito: enviar e guardar não gasta. Se o app ler o documento para preencher sozinho, a leitura usa IA: 1 leitura do saldo (1 crédito cobre várias leituras), só quando dá certo (o mesmo arquivo não cobra de novo)."}</Text>
           {g.passos.map((p, i) => (
             <View key={i} style={s.row}><View style={s.num}><Text style={s.numT}>{i + 1}</Text></View><Text style={[s.p, { flex: 1 }]}>{p}</Text></View>
           ))}

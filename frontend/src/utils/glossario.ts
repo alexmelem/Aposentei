@@ -1,7 +1,7 @@
 /** Significado dos termos técnicos mostrados nas lâmpadas das telas. */
 export const GLOSSARIO: Record<string, string> = {
   "Crédito": "Gasta crédito só o que usa IA ou um serviço integrado: leitura de foto ou documento escaneado, relatórios, pareceres e peças com IA, Integra Contador, notas fiscais (ACBr), FGTS e assinatura digital. O que usa só o motor do app é de uso livre (não gasta crédito): cálculos de tempo e média, simulações, regras, tabelas, PDFs montados pelo app e o CNIS em PDF do Meu INSS. O custo aparece no botão antes de usar.",
-  "Leitura de documento": "CNIS em PDF baixado do Meu INSS: lido pelo motor do app, uso livre (não gasta crédito). Foto, documento escaneado ou PDF de imagem (carteira, PPP, laudo, certidões, carnês): lido por IA, 1 crédito por arquivo. Só cobra quando a leitura dá certo, e o mesmo arquivo não cobra de novo. Enviar e guardar o arquivo, sem ler, não gasta.",
+  "Leitura de documento": "CNIS em PDF baixado do Meu INSS: lido pelo motor do app, uso livre (não gasta crédito). Foto, documento escaneado ou PDF de imagem (carteira, PPP, laudo, certidões, carnês): lido por IA, 1 leitura do saldo (1 crédito cobre várias leituras). Só cobra quando a leitura dá certo, e o mesmo arquivo não cobra de novo. Enviar e guardar o arquivo, sem ler, não gasta.",
   RMI: "Renda Mensal Inicial: o valor do primeiro pagamento do benefício.",
   DIB: "Data de Início do Benefício: a partir de quando o benefício é devido (em geral, a data do pedido).",
   DER: "Data de Entrada do Requerimento: o dia em que o pedido é feito ao INSS. As regras são conferidas nessa data.",

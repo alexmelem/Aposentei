@@ -67,7 +67,7 @@ export function PensaoExtras({ casoId, versao, onAplicado }: { casoId: string; v
       <View style={s.slot} testID="pen-obito">
         <Text style={s.lab}>Certidão de óbito: preencher sozinho</Text>
         <DocLampada kind="certidao_obito" nome="Certidão de óbito" testID="pen-obito-lamp" />
-        <Text style={s.p} testID="pen-obito-credito">A leitura usa 1 crédito de leitura (o mesmo arquivo não cobra de novo). Preenche só o que está vazio: data do óbito, nome, nascimento e sexo do instituidor, cônjuge e filhos citados.</Text>
+        <Text style={s.p} testID="pen-obito-credito">A leitura usa o saldo de leituras (1 crédito cobre várias leituras) (o mesmo arquivo não cobra de novo). Preenche só o que está vazio: data do óbito, nome, nascimento e sexo do instituidor, cônjuge e filhos citados.</Text>
         {(arqs || []).map((a) => (
           <View key={a.doc_id} style={s.arq} testID={`pen-obito-arq-${a.doc_id}`}>
             <MaterialCommunityIcons name={a.lido ? "check-circle" : "file-outline"} size={20} color={a.lido ? colors.success : colors.muted} />
@@ -109,7 +109,7 @@ export function PensaoExtras({ casoId, versao, onAplicado }: { casoId: string; v
                     <MaterialCommunityIcons name={it.ok ? "check-circle" : "circle-outline"} size={18} color={it.ok ? colors.success : colors.warning} />
                     <View style={{ flex: 1 }}><Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]}>{it.nome}</Text><Text style={s.p}>{it.como}</Text></View>
                   </View>
-                  {!it.ok && it.id === "nascimento" ? <Text style={s.p}>Ao enviar, a certidão é lida e o nascimento entra sozinho (1 crédito de leitura).</Text> : null}
+                  {!it.ok && it.id === "nascimento" ? <Text style={s.p}>Ao enviar, a certidão é lida e o nascimento entra sozinho (1 leitura do saldo).</Text> : null}
                   {lendoNasc === it.alvo ? <ActivityIndicator color={colors.brandPrimary} /> : !it.ok ? <EnviarDoc kind={it.kind} caso={casoId} onSent={(r) => docPessoa(r?.doc_id, it, g.pessoa)} testID={`pen-doc-enviar-${gi}-${it.id}`} /> : null}
                 </View>
               ))}

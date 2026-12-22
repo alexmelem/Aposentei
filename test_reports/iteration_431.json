@@ -1,0 +1,49 @@
+{
+  "summary": "Tested the new batch (backend and frontend). Backend: 14 of 15 pytest tests pass. These work: data-base (save, GET returns data_base and resumo.data_base, tempo cut at the date, future date or invalid date gives 422, empty value goes back to today), the art. 55, II rule in the requested scenario (the 2001-2002 benefit counts, the 2011-2015 '91 - AUX' does not; avisos explain), PDF via relatorio-link (200, application/pdf, client name, CPF from the CNIS reading, office name in the header, no 'Legal Design', section '05 • CONCLUSÃO E RECOMENDAÇÕES' with 5 steps), PPP questionnaire GET/POST (invalid keys are filtered out, sugestões come back, answers are saved), ler?forcar=true (a document with prejudica_motivo is not applied and is marked nao_recomendado; with forcar it is applied), PUT salarios/regra without itens (média 1681.16 → 1776.98 → back), SalarioIn accepts empresa >160 chars, numeric pagina and valor null, espaco/leituras por_credito=16, and _tempo_aplicar CTPS 'Motorista de ônibus' splits into especial 25 until 28/04/1995 and comum after. One bug found: a benefit that overlaps an open vínculo is wrongly left out (HIGH). Frontend (mobile 390 and desktop 1440, demo reviewer login via CPF + senha): Tempo tab: per-data-base works (typing 31122015 shows 31/12/2015, the aviso and the 'Voltar para hoje' button appear, status changes), rules collapsed with per-regras-status, expanding shows per-regra-0..; AutoDocs shows the saldo '1 crédito = 16 leituras', the hint 'Pode escolher vários arquivos' on every slot, and ppp-quest-abrir; the PPP questionnaire with a planted PPP reading shows the vínculo and the questions, and 'Ver a sugestão' returns the text. Média tab: regras and DIB blocks start collapsed; tapping direito_adquirido changes the rule with no 'Confira o que foi digitado' error; no horizontal overflow at 390 or 1440. /espaco-servico/leitura-cnis-ppp: espaco-ir-tempo and espaco-abrir-tempo are there and the button goes to /escritorio?aba=Tempo&caso=..&docs=1 (no upload buttons on the service page). /office-tools leitura chips show 'CNIS'/'PPP' only, without 'Ajustar pontos'. Multi-file upload with the native picker was not run (it would use AI credits); only the UI was checked.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "_per_resumo (PUT/GET /api/casos/{id}/periodos)", "issue": "Benefit check for art. 55, II uses antes = any(c.fim < p.inicio) and depois = any(c.inicio > p.fim). When the vínculo is still open as the auxílio-doença starts, as usually happens in a real CNIS, the benefit is wrongly left out. Example: comum 1990-01-01..2001-06-30, auxílio 2001-01-01..2002-12-31, comum 2003..2010 gives 7121 days instead of 7670 (549 days lost) and the aviso says 'falta contribuição antes'. When the benefit falls fully inside one continuous vínculo, no days are lost, but the aviso still wrongly says 'não entrou no tempo'. Reference: server.py:28595-28596", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "PUT /api/casos/{id}/salarios", "issue": "SalariosIn.regra defaults to 'ec103'. A PUT without regra overwrites a rule chosen by hand. The app always sends regra, so this is low risk, but other API clients would lose the choice. Consider Optional[str]=None, which keeps the saved rule (server.py:30377)"},
+      {"endpoint": "GET /api/periodos/pdf/{ticket}", "issue": "Painel executivo card: '312 CONTRIBUIÇÕES' is cut to 'CONTRIBUIÇÕE'. Cause: relatorio_pdf._kpis upper-cases values of 22 characters or less and renders them in the large ST['kv'] style inside a ~120pt card, and one long word cannot wrap. Values like '26 anos, 0 meses e 6 dias' wrap over 3 lines in large type. The header uses LiberationSerif-Bold while the body uses DejaVuSans (mixed fonts) (relatorio_pdf.py:157)"},
+      {"endpoint": "GET /api/periodos/pdf/{ticket}", "issue": "Table '04 • Períodos': the auxílio-doença period that was not counted (91 - AUX 2011-2015) is listed as 'Período normal (comum)' with no 'não contado' mark. It only shows in 02 • Atenção."},
+      {"endpoint": "DELETE /api/office/cases/{id}", "issue": "Deleting a case leaves orphan rows in casos_periodos and casos_salarios (found 4 rows from my own test cases and cleaned them manually)."},
+      {"endpoint": "POST /api/office/clients", "issue": "OfficeClientIn ignores 'cpf', so the CPF can only come from the CNIS reading (_cnis_autopreencher, called only on upload) or another edit route."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "PppQuestionario", "issue": "Option testIDs `ppp-quest-${p.id}-${o}` repeat for each vínculo (duplicate testIDs when the PPP has 2+ vínculos). Dates show as ISO '1990-01-01 a 1995-12-31' instead of DD/MM/AAAA (PppQuestionario.tsx:45,53)", "testID": "ppp-quest-atividades-nao", "priority": "low"},
+      {"component": "Home Vantagens", "issue": "The home marketing text still shows the internal points: '48 pontos no CNIS, 58 no PPP e 32 regras de conferência' (src/components/home/Vantagens.tsx:12). The user asked to stop showing internal pontos.", "testID": "", "priority": "medium"}
+    ],
+    "integration_issues": [
+      {"flow": "espaco-servico → Abrir o Tempo de contribuição", "issue": "Goes to the Tempo tab with docs=1 and AutoDocs open, but the page lands at the top, so the upload slots are far below the fold. Consider scrolling to the AutoDocs card.", "affected_testIDs": ["espaco-abrir-tempo", "autodocs"]}
+    ],
+    "design_issues": [
+      {"screen": "Tempo (mobile)", "issues": ["Bottom tab bar cuts off labels ('Peças e a…', 6th tab clipped at the edge)", "Painel shows 'Necessário: 20 anos' next to the tempo de contribuição even when the indicated rule is Pedágio 50% (35 anos). Confusing; this is not new."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter431_tempo_batch.py", "/app/backend/tests/ui_setup_iter431.py", "/app/test_reports/pytest/pytest_iter431.xml"],
+  "action_items": [
+    "HIGH: fix the intercalado check in _per_resumo (server.py:28595-28596). Use a contribution that starts before the benefit starts (c.inicio < p.inicio) and a contribution that ends after the benefit ends (c.fim > p.fim), or allow overlap. Also do not show the 'não entrou' aviso when the benefit days are fully covered by a contribution period. Regression test: tests/test_iter431_tempo_batch.py::TestBeneficioIntercalado::test_aux_doenca_sobreposto_ao_vinculo",
+    "PDF: fix the KPI card overflow ('CONTRIBUIÇÕE' cut off). Do not upper-case or enlarge long single words; move the unit ('contribuições') into the nota, or lower the kv font size. Use one font family in the header and the body.",
+    "PDF: mark benefit periods that were not counted in the '04 • Períodos' table.",
+    "Remove '48 pontos no CNIS, 58 no PPP' from src/components/home/Vantagens.tsx:12",
+    "PppQuestionario: add the vínculo id to the option testIDs and format the dates as DD/MM/AAAA",
+    "Optional: SalariosIn.regra should default to the saved rule; cascade-delete casos_periodos and casos_salarios when a case is deleted"
+  ],
+  "critical_code_review_comments": [
+    "server.py is 37,944 lines. Split it into modules (tempo/periodos, salarios, ppp).",
+    "_per_resumo: br_ is a lambda defined inside the loop; contrib is computed against data-base correctly.",
+    "EnviarDoc sends files one at a time with a status per file (fila/enviando/analisando/ok/erro). On web the multi-select uses DocumentPicker multiple:true and ImagePicker allowsMultipleSelection."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter431_tempo_batch.py (new)", "/app/backend/tests/ui_setup_iter431.py (new)"],
+  "success_rate": {"backend": "93% (14/15)", "frontend": "100% of the requested flows work; 2 minor UI issues"},
+  "seed_data_creation": "Created TEST_i431 / TEST_i431ui clients and cases in of_demo_escritorio, plus planted office_client_docs (TEST_i431*) and office_client_cnis rows (TEST_i431 flag). All of them were deleted by id, including the orphan casos_periodos and casos_salarios rows of my cases.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login on web: open /pin, tap 'Com senha', CPF 52998224725 + senha Revisao2026 (setting the token in localStorage alone did not work). The demo example case cs_a445177b775f is soft-deleted, so use `python /app/backend/tests/ui_setup_iter431.py setup|clean`. PPP and LTCAT readings can be planted in office_client_docs.leitura_tempo, so no AI is used.",
+  "rca_of_issue": "Art. 55, II: _per_resumo needs a contribution period that ends strictly before the benefit starts and one that starts strictly after it ends. CNIS vínculos usually overlap the start of the benefit, so these benefits are excluded by mistake."
+}

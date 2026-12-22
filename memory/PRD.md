@@ -1107,3 +1107,18 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter436: _seed_dono (OWNER_ADMIN_EMAIL/OWNER_ADMIN_PASSWORD, variáveis seguras) garante o dono como admin com senha em preview e produção; conta de demonstração (DEMO_EMAIL) ganha 3 espaços (Jurídico, Contador, Empresa) com assinatura Pró ativa sem cobrança (of_demo_*, is_demo) para a revisão das lojas.
 - Iter437: seeds em try separados; demo com cliente de exemplo (oc_demo_*) e perfil_inicial escritorio; métricas do painel da equipe ignoram assinaturas is_demo. Revisão das lojas: CPF 529.982.247-25 + Com senha + DEMO_PASSWORD.
 - Iter438: demo/lojas excluída das contagens do painel (_ids_teste inclui is_demo), conta demo não grava troca de perfil nem bloqueia por senha errada; log do seed demo corrigido.
+
+## Dez/2026 — Lote Tempo/Média (iter 431)
+- Envio de vários arquivos de uma vez (EnviarDoc): lista com Pendente/Analisando/Analisado, leitura um por vez.
+- Leituras por crédito: margem de 100% (MARGEM_IA=1.0, teto 200); textos falam em saldo de leituras.
+- Serviços Jurídico de leitura CNIS/PPP levam ao Tempo de contribuição (/escritorio?aba=Tempo&caso=&docs=1).
+- Pontos internos do CNIS/PPP escondidos (office-tools, Vantagens).
+- PPP: questionário opcional (/casos/{id}/ppp-questionario) sugere correção pela empresa ou ação judicial.
+- LTCAT: mudanças de ambiente e datas; documento opcional que prejudica não é aplicado (nao_recomendado, "Usar mesmo assim" = ?forcar=true).
+- CTPS: cargo lido; categoria profissional vira especial até 28/04/1995.
+- Auxílio-doença/invalidez só conta se intercalado (Lei 8.213/91, art. 55, II) — avisos no Tempo e no PDF.
+- CNIS preenche nascimento (Tempo) e CPF (cadastro do cliente do escritório).
+- Data-base da análise (PUT /casos/{id}/periodos/data-base).
+- Regras recolhidas no Tempo com status; Média: blocos recolhidos, troca de regra por PUT /salarios/regra; SalarioIn tolerante.
+- Relatório: cabeçalho Aposentei! + escritório (sem Legal Design), nome/CPF do cliente, tabela com larguras, "Conclusão e Recomendações".
+- Guias de uso ampliados (perícia, simulação, BPC, pensão, exigência, fiscal/PDV).

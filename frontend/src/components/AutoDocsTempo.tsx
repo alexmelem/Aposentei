@@ -6,8 +6,10 @@ import { api } from "@/src/utils/api";
 import { EnviarDoc } from "@/src/components/servico/EnviarDoc";
 import { DocLampada } from "@/src/components/DocLampada";
 import { Dica } from "@/src/components/ui/Dica";
+import { SaldoLeituras } from "@/src/components/servico/SaldoLeituras";
+import { PppQuestionario } from "@/src/components/servico/PppQuestionario";
 
-type Arq = { doc_id: string; arquivo: string; lido: boolean; aplicado: boolean; resumo: string };
+type Arq = { doc_id: string; arquivo: string; lido: boolean; aplicado: boolean; resumo: string; nao_recomendado?: string };
 type Item = { kind: string; nome: string; arquivos: Arq[] };
 type Lista = { cnis_aplicado: boolean; itens: Item[] };
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return String(e?.message || "Não foi possível ler o documento."); } };
@@ -15,8 +17,8 @@ const NOMES: Record<string, string> = { ppp: "PPP (um por empresa)", ltcat: "LTC
 
 /** Autopreenchimento do tempo, recolhido: um espaço por documento (CNIS, PPP, LTCAT, DTS, DTC, CTC, CTPS, laudo), com lâmpada em cada.
  * O documento lido já muda o tempo (normal, especial ou da pessoa com deficiência) e vale para todas as telas do caso. */
-export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; onAplicado: (periodos: any) => void; texto?: string }) {
-  const [aberto, setAberto] = useState(false);
+export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false }: { casoId: string; onAplicado: (periodos: any) => void; texto?: string; abertoInicial?: boolean }) {
+  const [aberto, setAberto] = useState(abertoInicial);
   const [l, setL] = useState<Lista | null>(null);
   const [lendo, setLendo] = useState("");
   const [aviso, setAviso] = useState("");
@@ -24,10 +26,10 @@ export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; o
   const base = `/casos/${encodeURIComponent(casoId)}`;
   const carregar = useCallback(() => api<Lista>(`${base}/tempo-docs`).then(setL).catch((e) => setErro(erroTxt(e))), [base]);
   useEffect(() => { if (aberto) carregar(); }, [aberto, carregar]);
-  const ler = async (docId: string) => {
+  const ler = async (docId: string, forcar = false) => {
     setLendo(docId); setErro(""); setAviso("");
     try {
-      const r = await api<{ resumo: string; periodos: any }>(`${base}/tempo-docs/${encodeURIComponent(docId)}/ler`, { method: "POST" });
+      const r = await api<{ resumo: string; periodos: any }>(`${base}/tempo-docs/${encodeURIComponent(docId)}/ler${forcar ? "?forcar=true" : ""}`, { method: "POST" });
       setAviso(r.resumo); onAplicado(r.periodos); await carregar();
     } catch (e) { setErro(erroTxt(e)); } finally { setLendo(""); }
   };
@@ -46,13 +48,14 @@ export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; o
       {aberto ? (
         <View style={{ gap: spacing.sm }}>
           <Dica termos={["CNIS", "PPP", "LTCAT", "CTC", "CTPS", "Leitura de documento"]} testID="autodocs-gl" />
-          <Text style={s.p} testID="autodocs-creditos">A leitura de cada documento usa 1 crédito de leitura (o mesmo arquivo não cobra de novo). O CNIS em PDF do Meu INSS é lido pelo motor do app (sem IA); escaneado ou foto, pela IA.</Text>
+          <Text style={s.p} testID="autodocs-creditos">A leitura com IA usa o saldo de leituras: 1 crédito cobre várias leituras (o mesmo arquivo não conta de novo). O CNIS em PDF do Meu INSS é lido pelo motor do app (sem IA); escaneado ou foto, pela IA.</Text>
+          <SaldoLeituras escritorio={casoId !== "meu-caso"} testID="autodocs-saldo" />
           {aviso ? <Text style={s.ok} testID="autodocs-aviso">{aviso}</Text> : null}
           {erro ? <Text style={s.erro} testID="autodocs-erro">{erro}</Text> : null}
           <View style={s.slot} testID="autodocs-cnis">
             <View style={s.slotCab}><Text style={s.lab}>CNIS · Extrato previdenciário</Text>{l?.cnis_aplicado ? <Text style={s.tag}>✓ Já aplicado</Text> : null}</View>
             <DocLampada kind="cnis" testID="autodocs-lamp-cnis" />
-            <EnviarDoc kind="cnis" caso={casoId} onSent={(r) => { if (!r || r.lido) cnisEnviado(); }} testID="autodocs-enviar-cnis" />
+            <EnviarDoc kind="cnis" caso={casoId} onSent={(r) => (!r || r.lido ? cnisEnviado() : undefined)} testID="autodocs-enviar-cnis" />
           </View>
           {!l ? <ActivityIndicator color={colors.brandPrimary} /> : l.itens.map((it) => (
             <View key={it.kind} style={s.slot} testID={`autodocs-${it.kind}`}>
@@ -63,16 +66,20 @@ export function AutoDocsTempo({ casoId, onAplicado, texto }: { casoId: string; o
                   <MaterialCommunityIcons name={a.aplicado ? "check-circle" : "file-outline"} size={20} color={a.aplicado ? colors.success : colors.muted} />
                   <View style={{ flex: 1 }}>
                     <Text style={[s.p, { color: colors.onSurface }]} numberOfLines={1}>{a.arquivo}</Text>
-                    {a.resumo ? <Text style={s.p}>{a.resumo}</Text> : null}
+                    {a.resumo ? <Text style={[s.p, a.nao_recomendado ? { color: colors.warning, fontWeight: "700" } : null]} testID={a.nao_recomendado ? `autodocs-nao-usar-${a.doc_id}` : undefined}>{a.resumo}</Text> : null}
+                    {a.nao_recomendado && !a.aplicado ? (
+                      <Pressable onPress={() => ler(a.doc_id, true)} disabled={!!lendo} style={[s.bt2, { alignSelf: "flex-start", marginTop: 4 }]} testID={`autodocs-forcar-${a.doc_id}`} accessibilityRole="button"><Text style={s.bt2T}>Usar mesmo assim</Text></Pressable>
+                    ) : null}
                   </View>
-                  {!a.lido || !a.aplicado ? (
+                  {(!a.lido || !a.aplicado) && !a.nao_recomendado ? (
                     <Pressable onPress={() => ler(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-ler-${a.doc_id}`} accessibilityRole="button">
-                      {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Analisar · 1 crédito</Text>}
+                      {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Analisar</Text>}
                     </Pressable>
                   ) : null}
                 </View>
               ))}
-              <EnviarDoc kind={it.kind} caso={casoId} onSent={(r) => { if (r?.doc_id) ler(r.doc_id); else carregar(); }} testID={`autodocs-enviar-${it.kind}`} />
+              <EnviarDoc kind={it.kind} caso={casoId} onSent={(r) => (r?.doc_id ? ler(r.doc_id) : carregar())} testID={`autodocs-enviar-${it.kind}`} />
+              {it.kind === "ppp" ? <PppQuestionario casoId={casoId} /> : null}
             </View>
           ))}
         </View>

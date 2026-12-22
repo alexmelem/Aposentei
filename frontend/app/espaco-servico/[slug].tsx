@@ -3,7 +3,6 @@ import { OfficialBanner } from "@/src/components/OfficialNotice";
 import { IcNoServico, temIcNoServico } from "@/src/components/office/IcNoServico";
 import { Simulador } from "@/src/components/servico/Simulador";
 import { CorrecaoVinculos } from "@/src/components/servico/CorrecaoVinculos";
-import { ConferenciaPpp } from "@/src/components/office/ConferenciaPpp";
 import { AnaliseEspecial } from "@/src/components/servico/AnaliseEspecial";
 import { PreparoPericia } from "@/src/components/servico/PreparoPericia";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -23,8 +22,9 @@ import { compraNoApp } from "@/src/utils/compras";
 
 // ferramenta que cobra sozinha ao gerar o resultado: sem o botão "Usar crédito" (não cobra duas vezes)
 const COBRA_NA_FERRAMENTA = ["leitura-cnis-ppp", "mapa-tecnico-tempo-especial", "simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador", "correcao-vinculos", "preparacao-pericia", "preparacao-pericia-trabalhador"];
-const FERRAMENTA: Record<string, string> = { "leitura-cnis": "/office-tools", "leitura-cnis-ppp": "/office-tools", "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools",
-  "revisao-beneficio-trabalhador": "/office-tools" };
+const FERRAMENTA: Record<string, string> = { "correcao-vinculos": "/office-tools", "simulacao-aposentadoria": "/office-tools", "revisao-beneficio-trabalhador": "/office-tools" };
+// leitura do CNIS e do PPP e mapa do tempo especial: o envio dos documentos e o preenchimento ficam no Tempo de contribuição do caso (não numa tela à parte)
+const NO_TEMPO = ["leitura-cnis", "leitura-cnis-ppp", "mapa-tecnico-tempo-especial"];
 type Ex = { kind: string; label: string; formato: string; obrigatorio: boolean };
 
 /** Escritório, contábil e empresa: o serviço consome crédito; consumido, mostra o documento exigido e abre a ferramenta. */
@@ -125,7 +125,7 @@ export default function EspacoServico() {
               <Text style={s.btnT}>{pg.isento || pg.ilimitado ? (temCnis ? "Usar o serviço · análise com IA" : "Usar o serviço") : pg.teste_gratis ? "Usar grátis (teste)" : `Usar ${pg.creditos} crédito${pg.creditos > 1 ? "s" : ""}${temCnis ? " · análise com IA" : ""}`}</Text>
             </Pressable>
           )}
-          {temCnis && !pg.isento && pg.creditos > 0 ? <Dica t="O crédito paga a análise com IA (conferência dos vínculos, pendências e relatório). A leitura do CNIS em PDF baixado do Meu INSS é feita pelo motor do app e é de uso livre. Foto ou escaneado é lido por IA: 1 crédito de leitura por arquivo (o mesmo arquivo não cobra de novo)." rotulo="O que o crédito paga?" testID="espaco-servico-cnis-aviso" /> : null}
+          {temCnis && !pg.isento && pg.creditos > 0 ? <Dica t="O crédito paga a análise com IA (conferência dos vínculos, pendências e relatório). A leitura do CNIS em PDF baixado do Meu INSS é feita pelo motor do app e é de uso livre. Foto ou escaneado é lido por IA e usa o saldo de leituras: 1 crédito cobre várias leituras (o mesmo arquivo não conta de novo)." rotulo="O que o crédito paga?" testID="espaco-servico-cnis-aviso" /> : null}
           {err ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-erro">{err}</Text> : null}
           {compraNoApp() && (err?.startsWith("Saldo") || err?.startsWith("Uso dos") || err?.startsWith("Os créditos") || pg?.bloqueado) ? <Pressable testID="espaco-servico-planos" onPress={() => router.push((err?.startsWith("Os créditos") ? "/escritorio" : "/planos") as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : err?.startsWith("Os créditos") ? "Comprar usos adicionais" : "Pagar a assinatura"}</Text></Pressable> : null}
           {ex.length ? (<>
@@ -165,10 +165,18 @@ export default function EspacoServico() {
           {temIcNoServico(slug) && pg.trava?.pode ? <IcNoServico slug={slug} /> : null}
           {pg.motor && pg.trava?.pode ? <MotorServico key={casoId || "sem-caso"} slug={slug} base="/office/motores" caseId={casoId || undefined} clienteId={cliente || undefined} testID="espaco-motor" onResultado={() => setVersao((v) => v + 1)} inicial={doCliente?.dados} /> : null}
           {slug === "planejamento-empresario" && pg.trava?.pode ? <PropostasLista versao={versao} /> : null}
-          {!pg.motor && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
+          {!pg.motor && !NO_TEMPO.includes(slug) && slug !== "diagnostico-caso" && slug !== "folha-pagamento" && (feito || (recente && !outro)) ? <Pressable testID="espaco-servico-abrir" onPress={() => router.push((FERRAMENTA[slug] || (pg.papel ? "/office-empresa" : "/escritorio")) as any)} style={s.btn}><Text style={s.btnT}>Abrir o serviço e enviar os documentos</Text></Pressable> : null}
           {["preparacao-pericia", "preparacao-pericia-trabalhador"].includes(slug) ? <PreparoPericia url="/office/pericia" caseId={casoId || undefined} testID="espaco-per" /> : null}
-          {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <AnaliseEspecial key={casoId || "sem-caso"} modo="espaco" slug={slug} caseId={casoId || undefined} testID="espaco-especial" /> : null}
-          {["leitura-cnis-ppp", "mapa-tecnico-tempo-especial"].includes(slug) ? <ConferenciaPpp caseId={casoId || undefined} testID="espaco-ppp" /> : null}
+          {NO_TEMPO.includes(slug) && pg.trava?.pode ? (
+            <View style={s.card} testID="espaco-ir-tempo">
+              <Text style={s.h2}>Enviar os documentos e preencher no Tempo de contribuição</Text>
+              <Text style={s.lead}>{alvo ? "O CNIS, o PPP, o LTCAT e a carteira de trabalho são enviados e lidos no Tempo de contribuição do caso: os vínculos, o tempo especial e os salários entram sozinhos no Tempo e na Média." : "Escolha o cliente / caso acima para abrir o Tempo de contribuição dele."}</Text>
+              <Pressable testID="espaco-abrir-tempo" disabled={!alvo} onPress={() => router.push({ pathname: "/escritorio", params: { aba: "Tempo", caso: alvo || "", docs: "1" } } as any)} style={[s.btn, !alvo && { opacity: 0.5 }]} accessibilityRole="button">
+                <Text style={s.btnT}>Abrir o Tempo de contribuição</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {slug === "mapa-tecnico-tempo-especial" && alvo ? <AnaliseEspecial key={casoId || "sem-caso"} modo="espaco" slug={slug} caseId={casoId || undefined} testID="espaco-especial" /> : null}
           {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}
           {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" prefill={doCliente?.prefill} /> : null}
           {slug === "folha-pagamento" ? <Pressable testID="espaco-folha-abrir" onPress={() => router.push("/folha" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a folha de pagamento</Text></Pressable> : null}
