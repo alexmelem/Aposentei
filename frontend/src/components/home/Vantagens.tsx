@@ -7,7 +7,7 @@ export const VANTAGENS: Record<string, { titulo: string; itens: [string, string,
   consumidor: { titulo: "O seu tempo de contribuição pode valer mais", nao: "O app não faz o pedido por você no INSS nem substitui o advogado: você decide e protocola com o material pronto.", itens: [
     ["calendar-arrow-left", "Aposentar antes e receber mais", "Corrigir o cadastro antecipa a aposentadoria e aumenta o valor do benefício."],
     ["file-search-outline", "Confere o documento, não só o número", "Diferente da calculadora do Meu INSS: mostra o que falta comprovar, com a página e o trecho de origem."],
-    ["file-document-edit-outline", "Pedido e recurso prontos", "Todos na assinatura, a partir de R$ 49,90 por mês: cada serviço com IA gasta 1 crédito."]] },
+    ["file-document-edit-outline", "Pedido e recurso prontos", "Todos na assinatura, a partir de R$ 69,90 por mês: cada serviço com IA gasta 1 crédito."]] },
   escritorio: { titulo: "O caso se decide no documento, não no cálculo", nao: "Não protocola no INSS nem na Justiça e não substitui a sua análise jurídica.", itens: [
     ["file-find-outline", "CNIS e PPP lidos linha por linha", "Vínculos, salários, tempo especial e pendências conferidos, com o resultado da análise pronto."],
     ["format-quote-close", "Cada ponto com página e trecho", "Onde está o que sustenta ou derruba cada período, pronto para a peça."],

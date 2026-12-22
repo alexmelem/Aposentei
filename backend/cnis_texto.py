@@ -101,7 +101,8 @@ def ler(txt: str) -> dict | None:
     cpf = re.search(r"CPF:?\s*(\d{3}\.?\d{3}\.?\d{3}-?\d{2})", txt)
     import moeda as _moeda  # remuneração antiga (cruzeiro, cruzado...) vira Real, guardando o valor e a moeda da época
     vins = _moeda.converter_leitura({"vinculos": vins})["vinculos"]
-    return {"nascimento": m.group(1) if m else "", "cpf": re.sub(r"\D", "", cpf.group(1)) if cpf else "", "vinculos": vins, "fonte": "texto_do_extrato"}
+    nm = re.search(r"Nome:?\s*([A-ZÀ-Ú][A-ZÀ-Ú ]{4,80}?)\s{2,}|Nome:?\s*([A-ZÀ-Ú][A-ZÀ-Ú ]{4,80})\n", txt)
+    return {"nome": ((nm.group(1) or nm.group(2)) if nm else "").strip(), "nascimento": m.group(1) if m else "", "cpf": re.sub(r"\D", "", cpf.group(1)) if cpf else "", "vinculos": vins, "fonte": "texto_do_extrato"}
 
 
 # siglas do CNIS que mudam o cálculo (IN PRES/INSS 128/2022, Anexo I; Portaria DIRBEN 991/2022)

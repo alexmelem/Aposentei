@@ -36,7 +36,7 @@ _SM = [((1994, 7), 64.79), ((1994, 9), 70.0), ((1995, 5), 100.0), ((1996, 5), 11
 
 PROMPT_CNIS = (
     "Você lê o CNIS (extrato previdenciário do INSS). Responda SOMENTE JSON, sem comentários: "
-    '{"nascimento":"dd/mm/aaaa","cpf":"só números","vinculos":[{"empregador":"","cnpj":"","inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio","indicadores":["PEXT"],'
+    '{"nome":"nome do segurado","nascimento":"dd/mm/aaaa","cpf":"só números","vinculos":[{"empregador":"","cnpj":"","inicio":"dd/mm/aaaa","fim":"dd/mm/aaaa ou vazio","indicadores":["PEXT"],'
     '"remuneracoes":[{"competencia":"mm/aaaa","valor":0.0,"indicadores":[]}]}]}. '
     "Um item por vínculo ou período de contribuição (contribuinte individual, MEI ou facultativo entram com empregador 'Contribuinte individual'). "
     "Em 'indicadores' copie as siglas que o extrato mostra no vínculo (ex.: PEXT, AEXT-VI, IREM-INDPEND, PADM-EMPR) e em cada remuneração as siglas da competência "

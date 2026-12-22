@@ -1140,3 +1140,10 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Baixa por CPF/CNPJ: GET /office/financeiro/baixas-sugeridas (Conta Digital /payments + /pix/transactions, extrato com CPF/CNPJ na descrição) x cadastro do cliente; POST /confirmar com autorização por item (baixas_doc único; recusadas não voltam). Componente BaixasSugeridas no Financeiro.
 
 - Ficha do cliente: seções recolhidas (Recolhivel); PedidoDocs duplicado removido de ClientesServicos; upload com sha256 não duplica; pasta deduplica por nome+tipo+tamanho.
+
+- Relatório previdenciário (estrutura "prev"): 01 painel (KPIs numa linha), 02 regras (requisitos, falta, valor, previsão via _per_previsoes), 03 tempo por tipo, 04 média, 05 conclusão, anexos (períodos, CNIS, PPP, remunerações). Planejamento usa o mesmo padrão + cenários.
+- Titular do documento: _doc_do_cliente (CPF igual ou nome) antes de aplicar tempo-docs e no CNIS do escritório (aviso).
+- Atrasados: POST /casos/{id}/atrasados (DER até data futura, reajuste INPC, 13º, INPC até 11/2021 e SELIC depois, prescrição 5 anos); CalculoAtrasados na Média.
+
+- Iter 435 fix: _per_rel usa _per_resumo_rmi (regras de transição no tópico 02 e conclusão); anexos sem numeração; último mês dos atrasados proporcional.
+- Básico R$ 69,90 (migr_basico_6990 na config). Autorização externa Asaas recusa saída de subconta não aprovada/bloqueada (office_id via _BAAS_OID). Orientação para concluir selfie pelo app do Asaas quando não há link.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Recolhivel } from "@/src/components/servico/Recolhivel";
+import { CalculoAtrasados } from "@/src/components/servico/CalculoAtrasados";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL } from "@/src/utils/api";
@@ -208,6 +209,9 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
         </View>
         </Recolhivel>
       ) : null}
+      <Recolhivel titulo="Atrasados para ação judicial (DER)" resumo="Quanto deveria ter recebido desde o pedido negado" testID="sal-atrasados">
+        <CalculoAtrasados casoId={casoId} />
+      </Recolhivel>
       <View style={[s.area, largo && { flexDirection: "row", alignItems: "flex-start" }]}>
         <View style={{ flex: 1, gap: spacing.sm, minWidth: 0 }}>
           <View style={s.tabCab}>

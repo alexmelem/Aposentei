@@ -11,6 +11,7 @@ def _e(t, quote=True):
     """Escapa o texto e abre ponto de quebra depois de “/” entre palavras (evita palavra cortada no meio: “Contra-tantes”)."""
     return _re_q.sub(r"(?<=[A-Za-zÀ-ú)])/(?=[A-Za-zÀ-ú(])", "/ ", _esc(str(t), quote=quote))
 
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.lib import colors as C
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -141,6 +142,45 @@ def _tom_nivel(n):
     return {"ok": "ok", "erro": "erro"}.get(n, "alerta")
 
 
+def _sec_anexo(t):
+    """Título de anexo sem a numeração dos tópicos principais."""
+    return [Spacer(1, 10), Paragraph(_e(t.upper()), ST["sec"]), Spacer(1, 4)]
+
+
+def _estrutura_prev(r, res, sec):
+    """Ordem fixa do relatório previdenciário (tempo de contribuição e planejamento)."""
+    st = sec("Painel executivo", "Visão panorâmica") + _kpis(res)
+    rg = r.get("regras_q") or []
+    if rg:
+        st += sec("Regras de aposentadoria", "Requisitos, o que falta, valor e quando") + _quadro(rg, ("Regra", "Situação", "Requisitos: preenchido e o que falta", "Valor estimado e quando"))
+    tp = r.get("tempo_tipos") or {}
+    if tp.get("linhas"):
+        cols = tp["colunas"]
+        cw = [W * x / sum(tp["larguras"]) for x in tp["larguras"]]
+        cab, est = _cabeca_tabela(cols, cw)
+        st += sec("Tempo de contribuição usado", "Por tipo de tempo") + [_tab([cab] + [[_p(str(c), "b") for c in ln] for ln in tp["linhas"]], cw, est, repeatRows=1)]
+    md = r.get("media_resumo") or []
+    if md:
+        st += sec("Média e valor do benefício", "Resumo do cálculo") + _kpis(md)
+    if r.get("avisos_curtos"):
+        st += [Spacer(1, 6), _card([_p(f"{ATC}  {x}", "b") for x in r["avisos_curtos"]], borda=LARANJA, fundo=LARANJA_C, pad=8)]
+    cc = r.get("conclusao") or {}
+    if cc.get("texto") or cc.get("passos"):
+        corpo = [_p(cc["texto"], "b")] if cc.get("texto") else []
+        for i, pz in enumerate(cc.get("passos") or [], 1):
+            corpo += [Spacer(1, 5), Paragraph(f"<b>{i}.</b> {_e(str(pz))}", ST["b"])]
+        st += sec("Conclusão e Recomendações", "Passo a passo") + [_card(corpo, borda=VERDE, larg=1.2, fundo=VERDE_C, pad=10)]
+    for k, a in enumerate(r.get("anexos") or [], 1):  # anexos: o detalhe completo (períodos, CNIS, PPP, remunerações)
+        if a.get("quadro"):
+            st += _sec_anexo(f"Anexo {k} · {a['titulo']}") + _quadro(a["quadro"], tuple(a["colunas"]))
+        elif a.get("linhas"):
+            cols = a["colunas"]
+            cw = [W * x / sum(a.get("larguras") or [1] * len(cols)) for x in (a.get("larguras") or [1] * len(cols))]
+            cab, est = _cabeca_tabela(cols, cw)
+            st += _sec_anexo(f"Anexo {k} · {a['titulo']}") + [_tab([cab] + [[_p(str(c), "s" if len(cols) > 4 else "b") for c in ln] for ln in a["linhas"][:400]], cw, est, repeatRows=1)]
+    return st
+
+
 def _kpis(res):
     """Painel executivo: até 4 indicadores em cartões azul-marinho com filete colorido no topo."""
     linhas = []
@@ -154,7 +194,11 @@ def _kpis(res):
             if len(v) > 34:  # valor longo: o número curto no cartão, o restante vira a nota
                 corte = min([i for i in (v.find(" ("), v.find("; "), v.find(", ")) if i > 0] or [34])
                 v, nota = v[:corte].rstrip(" ,;"), (v[corte:].strip(" ,;()") + (f" · {nota}" if nota else ""))[:140]
-            corpo = [Paragraph(_espaco(x.get("rotulo") or ""), ST["kl"]), Spacer(1, 2), Paragraph(_e(v).upper() if len(v) <= 22 else _e(v), ST["kv"])]
+            vv = v.upper() if len(v) <= 22 else v
+            fs = 14
+            while fs > 7.5 and stringWidth(vv, FB, fs) > cw - 20:  # valor numa linha só: a fonte diminui até caber no cartão
+                fs -= 0.5
+            corpo = [Paragraph(_espaco(x.get("rotulo") or ""), ST["kl"]), Spacer(1, 2), Paragraph(_e(vv), ParagraphStyle("kvf", parent=ST["kv"], fontSize=fs, leading=fs + 3))]
             if nota:
                 corpo += [Spacer(1, 1), _p(nota, "kn")]
             cels.append(_tab([[c] for c in corpo], [cw], [("BACKGROUND", (0, 0), (-1, -1), C.white), ("BOX", (0, 0), (-1, -1), 0.8, LINHA),
@@ -531,112 +575,115 @@ def gerar(r: dict, *, logo_png: bytes | None, nome_marca: str = "Aposentei!", cl
     ach = [a for a in r.get("achados") or [] if isinstance(a, dict)]
     res = [x for x in r.get("resumo") or [] if isinstance(x, dict)]
     story = [_cabecalho(r, nome_marca, cliente, cpf, doc_id, emissao, descricao, faixa, logo_png)]
-    # 1. painel executivo: indicadores + linha do tempo + síntese
-    pend = sum(1 for a in ach if a.get("nivel") != "ok")
-    if ach and len(res) < 4:
-        res = res + [{"rotulo": "Auditoria técnica", "valor": f"{len(ach) - pend} OK • {pend} pend.", "nota": "pontos conferidos nos documentos"}]
-    if res or r.get("linha_tempo") or r.get("sintese"):
-        story += sec("Painel executivo" + (" & linha do tempo contributiva" if r.get("linha_tempo") else ""), "Visão panorâmica")
-        story += _kpis(res)
-        if r.get("linha_tempo"):
-            story += [Spacer(1, 4), *_linha_tempo(r["linha_tempo"])]
-        if r.get("sintese") and r.get("status_direito"):
-            story += [Spacer(1, 6), Paragraph(f"<font color='#5E6772'>Síntese:</font> {_e(r['sintese'])}", ST["b"])]
-    for sc in list(r.get("secoes") or []):
-        if (sc.get("titulo") or "").lower() == "em poucas palavras" and any(str(x).strip() for x in sc.get("paragrafos") or []):
-            story += [Spacer(1, 6), _card([Paragraph("<b>EM POUCAS PALAVRAS</b>", ParagraphStyle("epp", parent=ST["fl"], textColor=MARINHO)), Spacer(1, 3),
-                                           _p(_curto(" ".join(str(x) for x in sc["paragrafos"]), 600), "b")], borda=OURO_C, larg=1.2, fundo=H("#FFFBEA"), pad=9)]
-            r = {**r, "secoes": [x for x in r["secoes"] if x is not sc]}
-    tcq = r.get("tempo_contribuicao") or {}
-    if tcq.get("periodos"):
-        story += sec("Tempo de contribuição: períodos calculados", "Demonstrativo") + _tempo(tcq)
-    # 2. matriz de elegibilidade por regra
-    ra = r.get("regras_analise") or []
-    if ra:
-        story += sec("Regras de aposentadoria: o que foi cumprido", "Requisito por requisito") + _matriz(ra)
-    for q in r.get("quadros") or []:
-        if q.get("linhas"):
-            story += sec(q["titulo"], q.get("rotulo") or "Quadro") + _quadro(q["linhas"], tuple(q["colunas"]) if q.get("colunas") else ("Item", "Situação", "O que foi encontrado", "O que fazer / base legal"))
-    cp = r.get("cumprimento") or {}
-    if cp.get("itens"):
-        valor = f"R$ {cp['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês" if cp.get("valor") else "valor pelo fator previdenciário"
-        lin = [Paragraph(f"<b>{_e(cp.get('regra') or '')}</b> — {valor}" + (f" ({cp['percentual']}% da média)" if cp.get("percentual") is not None else "") + f" · {_e(cp.get('data') or '')}", ST["b"])]
-        for it in cp["itens"]:
-            lin += [Spacer(1, 5), _linha([Paragraph(f"<b>{_e(it['rotulo'])}</b>: tem {_e(it['tem'])} · precisa {_e(it['precisa'])}", ST["b"]), _pill("Cumprido" if it["ok"] else "Falta", "ok" if it["ok"] else "alerta", 70)], [W - 100, 76]),
-                    Spacer(1, 2), _barra(it["pct"], W - 24, VERDE if it["ok"] else LARANJA)]
-        story += sec("A regra mais vantajosa", "Melhor benefício") + [_card(lin)]
-    ina = [x for x in r.get("inaplicaveis") or [] if isinstance(x, dict)]
-    if ina:
-        cw = [W * 0.30, W * 0.27, W * 0.43]
-        cab, est = _cabeca_tabela(["Regra", "Fundamento", "Por que não se aplica"], cw)
-        story += sec(f"Regras analisadas e inaplicáveis ({len(ina)})", "Análise completa") + [
-            _tab([cab] + [[Paragraph(f"<b>{_e(x['nome'])}</b>", ST["s"]), _p(x.get("fundamento") or "—", "s"), _p(x.get("motivo") or "", "s")] for x in ina], cw,
-                 est + [("TOPPADDING", (0, 1), (-1, -1), 3), ("BOTTOMPADDING", (0, 1), (-1, -1), 3)], repeatRows=1),
-            Spacer(1, 3), _p(f"Total de regras analisadas: {len(ra) + len(ina)} ({len(ra)} aplicáveis ao caso e {len(ina)} inaplicáveis).", "s")]
-    if r.get("avisos_curtos"):
-        story += sec("Atenção", "Pontos que mudam o resultado") + [_card([_p(f"{ATC}  {x}", "b") for x in r["avisos_curtos"]], borda=LARANJA, fundo=H("#FFF8EC"), pad=8)]
-    graf = r.get("grafico") or []
-    if graf:
-        story += sec("Comparativo de regras: data e valor", "Lado a lado") + [KeepTogether([_comparar(graf, cp.get("regra"))])]
-    # 3. auditoria de provas & fundamentação legal
-    crit = [c for c in r.get("criterios") or [] if isinstance(c, dict)]
-    if ach or crit or (r.get("ltcat") or {}).get("efeito"):
-        story += sec("Auditoria visual de provas & fundamentação legal", "Diagnóstico técnico") + _auditoria(ach, crit, r.get("ltcat"))
-        lt = r.get("ltcat") or {}
-        if lt.get("pontos"):
-            story += [Spacer(1, 6), _card([_p("LTCAT — pontos do laudo", "h")] + [Paragraph(f"<font color='{'#166534' if pt.get('favoravel') else '#991B1B' if pt.get('favoravel') is False else '#B45309'}'><b>{OKC if pt.get('favoravel') else ATC}</b></font> {_e(pt.get('texto') or '')}"
-                                                                                       + (f" <font color='#5E6772'>({_e(pt['base_legal'])})</font>" if pt.get("base_legal") else ""), ST["b"]) for pt in lt["pontos"]])]
-    # blocos e seções de texto
-    for b in r.get("blocos") or []:
-        if b.get("titulo") == "Resumo executivo" and res:
-            continue
-        its = [x for x in b.get("itens") or [] if isinstance(x, dict)]
-        if its:
-            cw = [W * 0.34, W * 0.66]
-            cab, est = _cabeca_tabela(["Item", "Detalhe"], cw)
-            story += sec(b["titulo"]) + [_tab([cab] + [[Paragraph(f"<b>{_e(x['rotulo'])}</b>", ST["b"]), _p(str(x["valor"]), "b")] for x in its], cw, est, repeatRows=1)]
-    for sc in r.get("secoes") or []:
-        pars = [x for x in sc.get("paragrafos") or [] if str(x).strip()]
-        tt = (sc.get("titulo") or "").lower()
-        if pars and r.get("parecer") and ("ementa" in tt or "conclus" in tt):  # visual law: ementa e conclusão em caixa de destaque
-            dour = "ementa" in tt
-            story += sec(sc.get("titulo") or "", "Síntese" if dour else "Resultado") + [_card([_p(str(x), "bb" if dour else "b") for x in pars], borda=OURO_C if dour else VERDE, larg=1.4,
-                                                                                         fundo=H("#FFFBEA") if dour else VERDE_C, pad=10)]
-            continue
-        if pars and r.get("parecer") and "assinatura" in tt:
-            story += [Spacer(1, 18)] + [Paragraph(_e(str(x)), ParagraphStyle("ass", parent=ST["b"], alignment=1)) for x in pars]
-            continue
-        if pars:
-            story += sec(sc.get("titulo") or "Texto") + [_card([_p(str(x)) if i == 0 else _tab([[Spacer(1, 4)], [_p(str(x))]], [W - 20]) for i, x in enumerate(pars)])]
-    tab = r.get("tabela") or {}
-    if tab.get("linhas"):
-        cols = tab["colunas"]
-        cw = [W / len(cols)] * len(cols)
-        cab, est = _cabeca_tabela(cols, cw)
-        if tab.get("larguras") and len(tab["larguras"]) == len(cols):  # proporções por coluna: texto longo não fica cortado
-            tot = sum(tab["larguras"])
-            cw = [W * x / tot for x in tab["larguras"]]
+    if r.get("estrutura") == "prev":  # relatório previdenciário: 01 painel, 02 regras, 03 tempo, 04 média, 05 conclusão e os anexos no fim
+        story += _estrutura_prev(r, res, sec)
+    else:
+        # 1. painel executivo: indicadores + linha do tempo + síntese
+        pend = sum(1 for a in ach if a.get("nivel") != "ok")
+        if ach and len(res) < 4:
+            res = res + [{"rotulo": "Auditoria técnica", "valor": f"{len(ach) - pend} OK • {pend} pend.", "nota": "pontos conferidos nos documentos"}]
+        if res or r.get("linha_tempo") or r.get("sintese"):
+            story += sec("Painel executivo" + (" & linha do tempo contributiva" if r.get("linha_tempo") else ""), "Visão panorâmica")
+            story += _kpis(res)
+            if r.get("linha_tempo"):
+                story += [Spacer(1, 4), *_linha_tempo(r["linha_tempo"])]
+            if r.get("sintese") and r.get("status_direito"):
+                story += [Spacer(1, 6), Paragraph(f"<font color='#5E6772'>Síntese:</font> {_e(r['sintese'])}", ST["b"])]
+        for sc in list(r.get("secoes") or []):
+            if (sc.get("titulo") or "").lower() == "em poucas palavras" and any(str(x).strip() for x in sc.get("paragrafos") or []):
+                story += [Spacer(1, 6), _card([Paragraph("<b>EM POUCAS PALAVRAS</b>", ParagraphStyle("epp", parent=ST["fl"], textColor=MARINHO)), Spacer(1, 3),
+                                               _p(_curto(" ".join(str(x) for x in sc["paragrafos"]), 600), "b")], borda=OURO_C, larg=1.2, fundo=H("#FFFBEA"), pad=9)]
+                r = {**r, "secoes": [x for x in r["secoes"] if x is not sc]}
+        tcq = r.get("tempo_contribuicao") or {}
+        if tcq.get("periodos"):
+            story += sec("Tempo de contribuição: períodos calculados", "Demonstrativo") + _tempo(tcq)
+        # 2. matriz de elegibilidade por regra
+        ra = r.get("regras_analise") or []
+        if ra:
+            story += sec("Regras de aposentadoria: o que foi cumprido", "Requisito por requisito") + _matriz(ra)
+        for q in r.get("quadros") or []:
+            if q.get("linhas"):
+                story += sec(q["titulo"], q.get("rotulo") or "Quadro") + _quadro(q["linhas"], tuple(q["colunas"]) if q.get("colunas") else ("Item", "Situação", "O que foi encontrado", "O que fazer / base legal"))
+        cp = r.get("cumprimento") or {}
+        if cp.get("itens"):
+            valor = f"R$ {cp['valor']:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " por mês" if cp.get("valor") else "valor pelo fator previdenciário"
+            lin = [Paragraph(f"<b>{_e(cp.get('regra') or '')}</b> — {valor}" + (f" ({cp['percentual']}% da média)" if cp.get("percentual") is not None else "") + f" · {_e(cp.get('data') or '')}", ST["b"])]
+            for it in cp["itens"]:
+                lin += [Spacer(1, 5), _linha([Paragraph(f"<b>{_e(it['rotulo'])}</b>: tem {_e(it['tem'])} · precisa {_e(it['precisa'])}", ST["b"]), _pill("Cumprido" if it["ok"] else "Falta", "ok" if it["ok"] else "alerta", 70)], [W - 100, 76]),
+                        Spacer(1, 2), _barra(it["pct"], W - 24, VERDE if it["ok"] else LARANJA)]
+            story += sec("A regra mais vantajosa", "Melhor benefício") + [_card(lin)]
+        ina = [x for x in r.get("inaplicaveis") or [] if isinstance(x, dict)]
+        if ina:
+            cw = [W * 0.30, W * 0.27, W * 0.43]
+            cab, est = _cabeca_tabela(["Regra", "Fundamento", "Por que não se aplica"], cw)
+            story += sec(f"Regras analisadas e inaplicáveis ({len(ina)})", "Análise completa") + [
+                _tab([cab] + [[Paragraph(f"<b>{_e(x['nome'])}</b>", ST["s"]), _p(x.get("fundamento") or "—", "s"), _p(x.get("motivo") or "", "s")] for x in ina], cw,
+                     est + [("TOPPADDING", (0, 1), (-1, -1), 3), ("BOTTOMPADDING", (0, 1), (-1, -1), 3)], repeatRows=1),
+                Spacer(1, 3), _p(f"Total de regras analisadas: {len(ra) + len(ina)} ({len(ra)} aplicáveis ao caso e {len(ina)} inaplicáveis).", "s")]
+        if r.get("avisos_curtos"):
+            story += sec("Atenção", "Pontos que mudam o resultado") + [_card([_p(f"{ATC}  {x}", "b") for x in r["avisos_curtos"]], borda=LARANJA, fundo=H("#FFF8EC"), pad=8)]
+        graf = r.get("grafico") or []
+        if graf:
+            story += sec("Comparativo de regras: data e valor", "Lado a lado") + [KeepTogether([_comparar(graf, cp.get("regra"))])]
+        # 3. auditoria de provas & fundamentação legal
+        crit = [c for c in r.get("criterios") or [] if isinstance(c, dict)]
+        if ach or crit or (r.get("ltcat") or {}).get("efeito"):
+            story += sec("Auditoria visual de provas & fundamentação legal", "Diagnóstico técnico") + _auditoria(ach, crit, r.get("ltcat"))
+            lt = r.get("ltcat") or {}
+            if lt.get("pontos"):
+                story += [Spacer(1, 6), _card([_p("LTCAT — pontos do laudo", "h")] + [Paragraph(f"<font color='{'#166534' if pt.get('favoravel') else '#991B1B' if pt.get('favoravel') is False else '#B45309'}'><b>{OKC if pt.get('favoravel') else ATC}</b></font> {_e(pt.get('texto') or '')}"
+                                                                                           + (f" <font color='#5E6772'>({_e(pt['base_legal'])})</font>" if pt.get("base_legal") else ""), ST["b"]) for pt in lt["pontos"]])]
+        # blocos e seções de texto
+        for b in r.get("blocos") or []:
+            if b.get("titulo") == "Resumo executivo" and res:
+                continue
+            its = [x for x in b.get("itens") or [] if isinstance(x, dict)]
+            if its:
+                cw = [W * 0.34, W * 0.66]
+                cab, est = _cabeca_tabela(["Item", "Detalhe"], cw)
+                story += sec(b["titulo"]) + [_tab([cab] + [[Paragraph(f"<b>{_e(x['rotulo'])}</b>", ST["b"]), _p(str(x["valor"]), "b")] for x in its], cw, est, repeatRows=1)]
+        for sc in r.get("secoes") or []:
+            pars = [x for x in sc.get("paragrafos") or [] if str(x).strip()]
+            tt = (sc.get("titulo") or "").lower()
+            if pars and r.get("parecer") and ("ementa" in tt or "conclus" in tt):  # visual law: ementa e conclusão em caixa de destaque
+                dour = "ementa" in tt
+                story += sec(sc.get("titulo") or "", "Síntese" if dour else "Resultado") + [_card([_p(str(x), "bb" if dour else "b") for x in pars], borda=OURO_C if dour else VERDE, larg=1.4,
+                                                                                             fundo=H("#FFFBEA") if dour else VERDE_C, pad=10)]
+                continue
+            if pars and r.get("parecer") and "assinatura" in tt:
+                story += [Spacer(1, 18)] + [Paragraph(_e(str(x)), ParagraphStyle("ass", parent=ST["b"], alignment=1)) for x in pars]
+                continue
+            if pars:
+                story += sec(sc.get("titulo") or "Texto") + [_card([_p(str(x)) if i == 0 else _tab([[Spacer(1, 4)], [_p(str(x))]], [W - 20]) for i, x in enumerate(pars)])]
+        tab = r.get("tabela") or {}
+        if tab.get("linhas"):
+            cols = tab["colunas"]
+            cw = [W / len(cols)] * len(cols)
             cab, est = _cabeca_tabela(cols, cw)
-        story += sec(tab.get("titulo") or "Detalhe") + [_tab([cab] + [[_p(str(c), "s" if len(cols) > 4 else "b") for c in ln] for ln in tab["linhas"][:300]], cw, est, repeatRows=1)]
-    if r.get("documentos_enviados"):
-        story += sec("Documentos na pasta do cliente", "Já analisados") + [_card([_p(f"{OKC} {n} — já está na pasta, não precisa enviar de novo") for n in r["documentos_enviados"]])]
-    # fluxograma de regularização
-    rot = [p for p in r.get("roteiro") or [] if isinstance(p, dict)]
-    if rot:
-        story += sec(f"Fluxograma visual de regularização ({len(rot)} etapa{'s' if len(rot) > 1 else ''})", "Plano de execução") + _fluxo(rot)
-    if r.get("texto"):
-        story += sec("Texto pronto") + [_card(_p(r["texto"]))]
-    if provas:
-        story += [Spacer(1, 8), _card(Paragraph(f"<b>{OKC} Prova documental indicada página por página nos anexos deste PDF</b>", ST["b"]), fundo=OURO_C, borda=OURO, pad=7)]
-    anexo = [a for a in r.get("anexo") or [] if isinstance(a, dict) and a.get("topico")]
-    if anexo:
-        story += _anexo(anexo, sec)
-    cc = r.get("conclusao") or {}
-    if cc.get("texto") or cc.get("passos"):  # fecho do relatório: resumo do que foi encontrado e o passo a passo
-        corpo = [_p(cc["texto"], "b")] if cc.get("texto") else []
-        for i, pz in enumerate(cc.get("passos") or [], 1):
-            corpo += [Spacer(1, 5), Paragraph(f"<b>{i}.</b> {_e(str(pz))}", ST["b"])]
-        story += sec("Conclusão e Recomendações", "Próximos passos") + [_card(corpo, borda=VERDE, larg=1.2, fundo=VERDE_C, pad=10)]
+            if tab.get("larguras") and len(tab["larguras"]) == len(cols):  # proporções por coluna: texto longo não fica cortado
+                tot = sum(tab["larguras"])
+                cw = [W * x / tot for x in tab["larguras"]]
+                cab, est = _cabeca_tabela(cols, cw)
+            story += sec(tab.get("titulo") or "Detalhe") + [_tab([cab] + [[_p(str(c), "s" if len(cols) > 4 else "b") for c in ln] for ln in tab["linhas"][:300]], cw, est, repeatRows=1)]
+        if r.get("documentos_enviados"):
+            story += sec("Documentos na pasta do cliente", "Já analisados") + [_card([_p(f"{OKC} {n} — já está na pasta, não precisa enviar de novo") for n in r["documentos_enviados"]])]
+        # fluxograma de regularização
+        rot = [p for p in r.get("roteiro") or [] if isinstance(p, dict)]
+        if rot:
+            story += sec(f"Fluxograma visual de regularização ({len(rot)} etapa{'s' if len(rot) > 1 else ''})", "Plano de execução") + _fluxo(rot)
+        if r.get("texto"):
+            story += sec("Texto pronto") + [_card(_p(r["texto"]))]
+        if provas:
+            story += [Spacer(1, 8), _card(Paragraph(f"<b>{OKC} Prova documental indicada página por página nos anexos deste PDF</b>", ST["b"]), fundo=OURO_C, borda=OURO, pad=7)]
+        anexo = [a for a in r.get("anexo") or [] if isinstance(a, dict) and a.get("topico")]
+        if anexo:
+            story += _anexo(anexo, sec)
+        cc = r.get("conclusao") or {}
+        if cc.get("texto") or cc.get("passos"):  # fecho do relatório: resumo do que foi encontrado e o passo a passo
+            corpo = [_p(cc["texto"], "b")] if cc.get("texto") else []
+            for i, pz in enumerate(cc.get("passos") or [], 1):
+                corpo += [Spacer(1, 5), Paragraph(f"<b>{i}.</b> {_e(str(pz))}", ST["b"])]
+            story += sec("Conclusão e Recomendações", "Próximos passos") + [_card(corpo, borda=VERDE, larg=1.2, fundo=VERDE_C, pad=10)]
     nota = " ".join(x for x in ([r["aviso"]] if r.get("aviso") else []) + ([f"Base normativa: {'; '.join(r['base_legal'])}."] if r.get("base_legal") else []))
     nota = nota or "Estudo técnico-administrativo elaborado exclusivamente com base nos documentos apresentados, sem caráter de parecer jurídico nem substituição de advogado."
     story += [Spacer(1, 12), _tab([[""]], [W], [("LINEABOVE", (0, 0), (-1, -1), 0.6, LINHA)], rowHeights=[6]),

@@ -60,6 +60,9 @@ export default function ContaDigital() {
               ) : null}
               {d.status === "REJECTED" ? <Text style={ui.err}>O Asaas recusou o cadastro. Veja as pendências abaixo ou fale com o suporte do Asaas.</Text> : null}
               {!aprovada ? <Text style={ui.p}>Conta em análise. Cobranças e transferências ficam liberadas quando o Asaas aprovar.</Text> : null}
+              {!aprovada && d.status !== "REJECTED" && !(d.documentos || []).some((x: any) => x.url) ? (
+                <Text style={ui.p} testID="cd-app-asaas">Se o Asaas pedir selfie ou foto do documento e não aparecer o link aqui, conclua pelo aplicativo oficial do Asaas, entrando com o e-mail da conta. Depois toque em Atualizar status.</Text>
+              ) : null}
               {(d.documentos || []).length ? (<>
                 <Text style={ui.t}>Documentos para o Asaas validar a conta</Text>
                 <Text style={ui.p}>Envie cada documento pedido (PDF, JPG ou PNG, até 10 MB). Os que pedem selfie ou foto do documento abrem pelo link seguro do Asaas.</Text>

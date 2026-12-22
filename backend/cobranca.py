@@ -29,7 +29,7 @@ PECA_KINDS = ("escritorio", "contabil", "empresa")  # dez/2026: à venda para to
 TESTE_PLANO = {"escritorio": "ilim_escritorio", "contabil": "ilim_contador", "empresa": "ilim_empresa"}  # link de teste de 24 h  # adicional da folha: só na assinatura do contador e da empresa
 IA_FRANQUIA = 150
 CREDITO_AVULSO = 9.98  # v4: preço de 1 crédito nos pacotes adicionais (5 por R$ 49,90)
-# dez/2026 (v3): todos os perfis com as mesmas três assinaturas — Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês
+# dez/2026 (v3): todos os perfis com as mesmas três assinaturas — Básico R$ 69,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês
 # (anual = tabela × 12 × 0,80). Uso de IA limitado por créditos, com pacote adicional. No Pró, marca própria e peças adicionais já vêm incluídas.
 # dez/2026 (especificação v1.0): planos profissionais vêm de core/precos.py (autoridade única de preço); o consumidor segue na tabela própria
 from core import precos as _P  # noqa: E402

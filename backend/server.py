@@ -4690,6 +4690,10 @@ async def _carregar_precos():
         ex = {**(p.get("extras") or {}), **{k: _cob.ADICIONAL_MES for k in ("marca_propria", "ia", "folha", "peca")}}
         await db.config.update_one({"_id": "precos"}, {"$set": {"extras": ex, "migr_adicionais_4990": True}})
         p["extras"] = ex
+    if p and not p.get("migr_basico_6990"):  # dez/2026: o plano Básico passa a custar R$ 69,90 (uma vez; depois o admin pode mudar)
+        pl = {**(p.get("planos") or {}), "Básico": 69.90}
+        await db.config.update_one({"_id": "precos"}, {"$set": {"planos": pl, "migr_basico_6990": True}})
+        p["planos"] = pl
     if p:
         _cob.aplicar_precos(p)
 
@@ -8102,7 +8106,7 @@ SUPPORT_PROMPT = (
     "Fale em português do Brasil, com frases curtas, simples e com carinho. Responda em no máximo 4 frases. Nunca prometa aprovação nem valor de benefício. "
     "O Aposentei! é plataforma de tecnologia: não presta advocacia, não indica advogado ou médico e não cobra percentual de atrasados. "
     "Os serviços ficam nos caminhos da tela inicial; a lista atual vem em SERVIÇOS DO APLICATIVO, sempre com preço em real e nunca em crédito. "
-    "Há assinatura (Básico R$ 49,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês; semestral com 10% e anual com 20% de desconto) e, só para o consumidor, compra avulsa. "
+    "Há assinatura (Básico R$ 69,90, Intermediário R$ 149,90 e Pró R$ 229,90 por mês; semestral com 10% e anual com 20% de desconto) e, só para o consumidor, compra avulsa. "
     "O QUE NÃO EXISTE MAIS NO APP (nunca ofereça nem diga que existe): mural de pedidos, diretório ou contratação de advogado, advogado conveniado, Apoio Jurídico, "
     "consulta médica, médico cadastrado, laudo feito por médico do app, teleconsulta e planos antigos com percentual de atrasados. "
     "Se a conversa anterior ou os dados do cliente falarem nisso, explique com calma que esses serviços foram encerrados e mostre o serviço atual que ajuda. "
@@ -23824,6 +23828,80 @@ async def baixas_confirmar(b: BaixasConfirmarIn, ctx=Depends(office_ctx)):
     return {"parcelas_baixadas": feitas, "recusadas": recusadas, "ignoradas": ignoradas, "itens": await _baixas_sugeridas(ctx)}
 
 
+class AtrasadosIn(BaseModel):
+    der: date  # quando a pessoa pediu (ou deveria ter pedido) o benefício
+    ate: date  # até quando calcular (data futura da conta / do cumprimento)
+    rmi: Optional[float] = Field(None, gt=0, le=100000)  # valor inicial; vazio = melhor valor estimado da Média
+    ajuizamento: Optional[date] = None  # com data da ação: parcelas de mais de 5 anos antes ficam prescritas (Lei 8.213/1991, art. 103, parágrafo único)
+
+
+@api.post("/casos/{caso_id}/atrasados")
+async def caso_atrasados(caso_id: str, b: AtrasadosIn, user=Depends(get_user)):
+    """Quanto a pessoa deveria ter recebido desde a DER (pedido negado): parcelas mês a mês com reajuste anual pelo INPC, 13º salário,
+    correção pelo INPC até 11/2021 e pela SELIC desde 12/2021 (EC 113/2021, art. 3º). Estimativa de apoio para a ação judicial; os juros de mora e honorários ficam à parte."""
+    dc = await _caso_dono(caso_id, user)
+    if b.ate <= b.der:
+        raise HTTPException(status_code=422, detail={"codigo": "AT-01", "texto": "A data final precisa ser depois da DER."})
+    if (b.ate.year - b.der.year) > 40:
+        raise HTTPException(status_code=422, detail={"codigo": "AT-02", "texto": "Período longo demais: confira as datas."})
+    rmi = b.rmi
+    if not rmi:
+        o = await _sal_saida(dc)
+        ok = [x for x in (o.get("beneficios") or {}).get("itens") or [] if x.get("cumpre") and x.get("valor")]
+        rmi = max((x["valor"] for x in ok), default=0)
+        if not rmi:
+            raise HTTPException(status_code=422, detail={"codigo": "AT-03", "texto": "Informe o valor inicial (RMI) ou complete o Tempo e a Média para o app estimar."})
+    inpc, selic = await _serie_bcb("inpc_mensal", 188), await _serie_bcb("selic_mensal", 4390)
+    ult = max(inpc) if inpc else (b.ate.year, b.ate.month)
+
+    def fator(a, m):  # correção do mês (a, m) até a data final
+        f = 1.0
+        y, mm = a, m
+        while (y, mm) < (b.ate.year, b.ate.month):
+            mm += 1
+            if mm > 12:
+                y, mm = y + 1, 1
+            taxa = selic.get((y, mm)) if (y, mm) >= (2021, 12) else inpc.get((y, mm))
+            if taxa is None:  # mês ainda sem índice publicado: repete o último conhecido
+                taxa = (selic.get(max(selic)) if (y, mm) >= (2021, 12) and selic else inpc.get(ult, 0)) or 0
+            f *= 1 + taxa / 100
+        return f
+
+    prescr = None
+    if b.ajuizamento:
+        prescr = date(b.ajuizamento.year - 5, b.ajuizamento.month, min(b.ajuizamento.day, 28))
+    lin, valor, total_n, total_c = [], float(rmi), 0.0, 0.0
+    y, m = b.der.year, b.der.month
+    while (y, m) <= (b.ate.year, b.ate.month):
+        if m == 1 and (y, m) != (b.der.year, b.der.month):  # reajuste anual: INPC acumulado do ano anterior (proporcional no 1º ano)
+            ini = (b.der.month + 1) if y - 1 == b.der.year else 1
+            ac = 1.0
+            for mm in range(ini, 13):
+                ac *= 1 + (inpc.get((y - 1, mm)) or 0) / 100
+            valor = round(valor * ac, 2)
+        dias = (_mais_meses(date(y, m, 1), 1) - date(y, m, 1)).days
+        d0 = b.der.day if (y, m) == (b.der.year, b.der.month) else 1
+        d1 = b.ate.day if (y, m) == (b.ate.year, b.ate.month) else dias
+        parc = valor * max(0, d1 - d0 + 1) / dias
+        itens = [("Benefício", parc)]
+        if m == 12 or (y, m) == (b.ate.year, b.ate.month):  # 13º proporcional aos meses do ano
+            meses = 12 - ((b.der.month - 1) if y == b.der.year else 0) - ((12 - b.ate.month) if y == b.ate.year else 0)
+            itens.append(("13º salário", valor * meses / 12))
+        for rot, v in itens:
+            pres = bool(prescr and date(y, m, 1) < prescr)
+            f = fator(y, m)
+            lin.append({"competencia": f"{m:02d}/{y}", "tipo": rot, "valor": round(v, 2), "fator": round(f, 6), "corrigido": round(v * f, 2), "prescrito": pres})
+            if not pres:
+                total_n += v
+                total_c += v * f
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+    return {"rmi": round(float(rmi), 2), "der": b.der.isoformat(), "ate": b.ate.isoformat(), "parcelas": lin[-600:], "total_nominal": round(total_n, 2), "total_corrigido": round(total_c, 2),
+            "prescritas": sum(1 for x in lin if x["prescrito"]), "valor_atual_mensal": round(valor, 2),
+            "nota": "Correção pelo INPC até 11/2021 e pela SELIC a partir de 12/2021 (EC 113/2021). Reajuste anual pelo INPC. Juros de mora, honorários e descontos de benefícios já recebidos não estão incluídos."}
+
+
 @api.get("/office/clients/{cid}/ficha")
 async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
     cli = await _cliente_do_escritorio(cid, ctx)
@@ -28975,6 +29053,8 @@ def _per_resumo(d: dict) -> dict:
     with suppress(ValueError, TypeError):  # análise numa data anterior: só conta o que existia até a data-base
         if d.get("data_base"):
             hoje = min(hoje, _d.fromisoformat(d["data_base"]))
+        if d.get("_futuro"):  # projeção interna (quando cada regra se completa), nunca vem do usuário
+            hoje = _d.fromisoformat(d["_futuro"])
     dias, sem, meses, tipos = {}, set(), set(), {}
     alvo, sexo = d.get("deficiencia_alvo") or "", d.get("sexo") or ""
     avisos = []
@@ -29231,6 +29311,11 @@ async def caso_documento_enviar(caso_id: str, req: Request, file: UploadFile = F
                 await ficha_cnis_ler(c["client_id"], ctx)
                 lido, n = True, len(await _cnis_vinculos(dc))
             if lido:
+                cn_ = await _cnis_leitura(dc)
+                cli_ = await db.office_clients.find_one({"office_id": dc["office_id"], "client_id": c["client_id"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+                outro = _doc_do_cliente({"titular_cpf": cn_.get("cpf"), "titular_nome": cn_.get("nome")}, cli_.get("name") or "", cli_.get("cpf") or "")
+                if outro:
+                    return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n, "aviso": "CNIS: " + outro}
                 await _cnis_autopreencher(dc, c["client_id"])
         return {"doc_id": r["doc_id"], "kind": k, "lido": lido, "vinculos": n}
     out = await upload_document(file=file, kind=_TEMPO_KIND_PF.get(kind, kind), user=user)
@@ -29616,11 +29701,19 @@ async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, forcar: bool = 
         else:
             cota = {"user_id": user["user_id"]}
         await _motor_limite_leitura(cota)
-        lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, _TEMPO_DOCS[d["k"]][1], "leitura_tempo") or {"vazio": True}
+        lt = await _ler_doc({**d, "doc_id": f"ficha:{doc_id}"}, _TEMPO_DOCS[d["k"]][1] + _TITULAR_SUFIXO, "leitura_tempo") or {"vazio": True}
         await _cobrar_leitura_ia(cota, f"tempo-{d['k']}", [(doc_id.encode(), "")])
     per = await _per_carregar(dc)
     feitos = set(per.get("docs_aplicados") or [])
     msgs = []
+    if isinstance(lt, dict) and not forcar and doc_id not in feitos:  # antes de usar: o documento é do cliente (mesmo nome ou CPF)?
+        nome_c, cpf_c, _e_ = await _per_titular(dc)
+        dono = _doc_do_cliente(lt, nome_c, cpf_c)
+        if dono:
+            col_ = db.office_client_docs if d.get("ofc") else db.documents
+            resumo = f"{dono} Confira antes de usar. Se for mesmo do cliente, toque em “Usar mesmo assim”."
+            await col_.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600], "nao_recomendado": dono[:300]}})
+            return {"mudancas": [], "resumo": resumo, "nao_recomendado": dono[:300], "outro_titular": True, "periodos": await caso_periodos(caso_id, user)}
     preju = str(lt.get("prejudica_motivo") or "").strip() if isinstance(lt, dict) else ""
     col = db.office_client_docs if d.get("ofc") else db.documents
     if preju and doc_id not in feitos and not forcar:  # documento opcional que pode prejudicar: não aplica e explica o motivo
@@ -30176,6 +30269,31 @@ async def caso_periodos_pdf(caso_id: str, user=Depends(get_user)):
     return await _per_pdf(await _caso_dono(caso_id, user))
 
 
+_TITULAR_SUFIXO = (" Inclua também no JSON: \"titular_nome\" e \"titular_cpf\" (nome e CPF do trabalhador/segurado a quem o documento pertence, "
+                   "vazios se não aparecerem) e \"tipo_documento\" (o que o documento é de fato, ex.: PPP, LTCAT, carteira de trabalho, CTC, outro).")
+
+
+def _nome_tokens(n: str) -> set:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(n or "")).encode("ascii", "ignore").decode().lower()
+    return {w for w in re.findall(r"[a-z]+", t) if len(w) > 2 and w not in ("das", "dos", "de", "da", "do")}
+
+
+def _doc_do_cliente(lt: dict, nome: str, cpf: str) -> str:
+    """Confere se o documento é do cliente: o mesmo CPF basta; sem CPF, o nome precisa bater (primeiro nome e um sobrenome). Devolve o motivo se não for."""
+    c_doc, c_cli = _so_digitos(lt.get("titular_cpf") or ""), _so_digitos(cpf or "")
+    if len(c_doc) == 11 and len(c_cli) == 11:
+        return "" if c_doc == c_cli else f"Este documento parece ser de outra pessoa: o CPF do documento ({c_doc[:3]}.***.***-{c_doc[-2:]}) é diferente do CPF do cliente."
+    tn, cn = _nome_tokens(lt.get("titular_nome")), _nome_tokens(nome)
+    if tn and cn:
+        primeiro_doc = _nome_tokens(str(lt.get("titular_nome")).split()[0] if str(lt.get("titular_nome")).split() else "")
+        primeiro_cli = _nome_tokens(str(nome).split()[0] if str(nome).split() else "")
+        precisa = min(2, len(cn), len(tn))
+        if not (primeiro_doc & primeiro_cli) or len(tn & cn) < precisa:
+            return f"Este documento parece ser de outra pessoa: está em nome de {str(lt.get('titular_nome'))[:60]}, e o cliente é {nome[:60]}."
+    return ""
+
+
 async def _per_titular(dc: dict) -> tuple:
     """Nome e CPF do cliente do caso (o CPF vem do cadastro ou do CNIS lido) e o nome do escritório que emite o relatório."""
     nome, cpf, esc = "", "", ""
@@ -30309,11 +30427,41 @@ async def _per_quadro_ppp(dc: dict, d: dict) -> dict:
             "colunas": ["Documento / período", "Avaliação", "O que foi encontrado", "O que fazer / base legal"]}
 
 
-async def _per_pdf(dc: dict):
+def _curto(t: str) -> str:
+    """'41 anos, 9 meses e 6 dias' -> '41a 9m 6d' (cabe numa linha do painel)."""
+    n = re.findall(r"(\d+)\s*(ano|mes|mês|dia)", str(t or ""))
+    return " ".join(f"{a}{u[0]}" for a, u in n) if n else str(t or "")
+
+
+def _per_previsoes(d: dict) -> dict:
+    """Quando cada regra ainda não cumprida se completa, contribuindo do jeito de hoje (projeção mês a mês, até 20 anos)."""
+    hoje = datetime.now(TZ).date()
+    ps = [dict(p) for p in d.get("periodos") or [] if not p.get("desconsiderar")]
+    aberto = max((p for p in ps if p.get("fim")), key=lambda p: p["fim"], default=None)
+    out, faltam = {}, None
+    for m in range(1, 241):
+        alvo = _mais_meses(hoje, m)
+        ps2 = [({**p, "fim": alvo.isoformat()} if aberto is not None and p is aberto else p) for p in ps]
+        if aberto is not None:  # a contribuição continua no último vínculo
+            ps2 = [({**p, "fim": alvo.isoformat()} if p.get("pid") == aberto.get("pid") and p.get("inicio") == aberto.get("inicio") else p) for p in ps]
+        rr = _per_resumo({**d, "periodos": ps2, "_futuro": alvo.isoformat(), "data_base": ""})
+        for x in rr.get("regras") or []:
+            if x.get("cumpre") and x["regra"] not in out:
+                out[x["regra"]] = alvo.strftime("%m/%Y")
+        faltam = [x["regra"] for x in rr.get("regras") or [] if not x.get("cumpre") and x["regra"] not in out]
+        if not faltam:
+            break
+    return out
+
+
+async def _per_rel(dc: dict) -> dict:
+    """Relatório previdenciário no padrão: 01 painel, 02 regras, 03 tempo por tipo, 04 média, 05 conclusão e anexos."""
     d = await _per_carregar(dc)
-    rs = _per_resumo(d)
-    tipo = {"comum": "Período normal (comum)", "especial": "Especial", "professor": "Professor (magistério)", "rural": "Rural"}
-    linhas = [[f"{i + 1:03d}", "/".join(reversed(p["inicio"].split("-"))), "/".join(reversed(p["fim"].split("-"))), p.get("empresa") or "—",
+    rs = await _per_resumo_rmi(dc, d)  # inclui as regras de transição (pedágios, pontos, idade progressiva)
+    br = lambda x: "/".join(reversed(str(x or "")[:10].split("-")))  # noqa: E731
+    moeda = lambda v: f"R$ {float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")  # noqa: E731
+    tipo = {"comum": "Comum", "especial": "Especial", "professor": "Professor (magistério)", "rural": "Rural"}
+    linhas = [[f"{i + 1:03d}", br(p["inicio"]), br(p["fim"]), p.get("empresa") or "—",
                tipo.get(p.get("tipo"), p.get("tipo")) + (f" {p.get('grau')} anos (índice {p['indice']:g})".replace(".", ",") if p.get("tipo") == "especial" else "") + (f" · deficiência {p['deficiencia']}" if p.get("deficiencia") else ""),
                (f"{p.get('documento') or 'Documento'} pág. {p['pagina']}" if p.get("pagina") else p.get("documento") or "Documento") if p.get("origem") == "documento" and not p.get("ajustado") else "Ajuste manual"]
               for i, p in enumerate(d.get("periodos") or [])]
@@ -30321,22 +30469,66 @@ async def _per_pdf(dc: dict):
     for ln in linhas:  # benefício por incapacidade não intercalado: fica na tabela, marcado como não contado
         if f"{ln[3]}|{ln[1]} a {ln[2]}" in fora:
             ln[4] = "Benefício por incapacidade · NÃO CONTADO (não intercalado)"
-    rel = {"titulo": "Tempo de contribuição: períodos e rastreabilidade",
-           "resumo": [{"rotulo": "Tempo com projeção", "valor": rs["tempo"]["texto"], "nota": f"Índices aplicados. Necessário: {rs['tempo']['necessario']}"},
-                      {"rotulo": "Tempo sem projeção", "valor": rs["tempo"]["sem_texto"], "nota": "Dias corridos, sem índices"},
-                      {"rotulo": "Carência (contribuições)", "valor": str(rs['carencia']['meses']), "nota": "Necessário: 180"}] + ([{"rotulo": "Idade", "valor": rs["idade"]["texto"]}] if rs["idade"] else []),
-           "achados": [{"nivel": "ok" if x["cumpre"] else "alerta", "texto": f"{x['regra']}: " + ("requisitos atingidos" if x["cumpre"] else f"falta {x['falta']}") + f" (necessário {x['necessario']})"} for x in rs.get("regras") or []],
-           "tabela": {"titulo": "Períodos de contribuição", "colunas": ["Nº", "Data inicial", "Data final", "Empresa / empregador", "Tipo de período", "Origem"], "linhas": linhas,
-                      "larguras": [0.45, 0.95, 0.95, 2.4, 1.7, 1.6]},
-           "avisos_curtos": rs.get("avisos") or [],
-           "conclusao": _per_conclusao(rs),
+    # 03 · tempo por tipo
+    from datetime import date as _dd
+    grupos = {}
+    for p in d.get("periodos") or []:
+        if p.get("desconsiderar") or not p.get("inicio") or not p.get("fim"):
+            continue
+        k = ("Pessoa com deficiência" if p.get("deficiencia") else tipo.get(p.get("tipo"), "Comum") + (f" {p.get('grau')} anos" if p.get("tipo") == "especial" else ""))
+        dias = (_dd.fromisoformat(p["fim"]) - _dd.fromisoformat(p["inicio"])).days + 1
+        g = grupos.setdefault(k, [0, 0.0, 0])
+        g[0] += dias; g[1] += dias * float(p.get("indice") or 1); g[2] += 1
+    anos = lambda n: (lambda a, m: f"{a} ano{'s' if a != 1 else ''} e {m} {'mês' if m == 1 else 'meses'}")(int(n // 365.25), int((n % 365.25) // 30.44))  # noqa: E731
+    tempo_tipos = {"colunas": ["Tipo de tempo", "Períodos", "Tempo puro", "Com conversão"], "larguras": [2.4, 0.8, 1.6, 1.6],
+                   "linhas": [[k, str(v[2]), anos(v[0]), anos(v[1])] for k, v in sorted(grupos.items(), key=lambda x: -x[1][0])] + [["Total usado", "", rs["tempo"]["sem_texto"], rs["tempo"]["texto"]]]}
+    # 02 · regras: requisitos, preenchido, falta, valor e quando
+    o = await _sal_saida(dc)
+    vals = {x["regra"]: x for x in (o.get("beneficios") or {}).get("itens") or []}
+    prev = await run_in_threadpool(_per_previsoes, d) if any(not x.get("cumpre") for x in rs.get("regras") or []) else {}
+    regras_q = []
+    sem_media = not (o["resumo"].get("competencias"))
+    for x in [r for r in rs.get("regras") or [] if not re.search(r"aux[ií]lio|incapacidade", r["regra"], re.I)]:  # só regras de aposentadoria
+        v = vals.get(x["regra"]) or {}
+        dep = re.search(r"especial|rural|magist|defici", str(x.get("falta") or ""), re.I)
+        quando = ("Já pode pedir" if x.get("cumpre") else f"Previsão: {prev[x['regra']]}" if prev.get(x["regra"])
+                  else f"Depende de comprovar tempo {({'magist': 'de magistério', 'defici': 'com deficiência'}).get(dep.group(0).lower(), dep.group(0).lower())}" if dep else "Sem previsão em 20 anos")
+        regras_q.append({"item": x["regra"], "status": "Cumprida" if x.get("cumpre") else "Falta", "tom": "ok" if x.get("cumpre") else "alerta",
+                         "encontrado": f"Necessário: {x.get('necessario', '')}. Preenchido: {rs['tempo']['texto']} de contribuição, {rs['carencia']['meses']} de carência"
+                                       + (f", {rs['idade']['texto']} de idade" if rs.get("idade") else "") + ("." if x.get("cumpre") else f". Falta: {x.get('falta')}."),
+                         "fazer": f"{('Piso: ' + moeda(v['valor']) + ' (sem salários lançados)') if sem_media and v.get('valor') else (moeda(v['valor']) + ' por mês') if v.get('valor') else 'Valor depende da média'} · {quando}"})
+    res_ = o.get("correcao") or o["resumo"]
+    media_resumo = [{"rotulo": "Média dos salários", "valor": "Sem salários" if sem_media else moeda(res_.get("media")), "nota": "corrigida até a DIB" if o.get("correcao") else "valores sem correção (informe a DIB)"},
+                    {"rotulo": "Competências na média", "valor": str(o["resumo"].get("na_media") or o["resumo"].get("competencias") or 0)},
+                    {"rotulo": "Regra da média", "valor": {"ec103": "EC 103/2019", "direito_adquirido": "Direito adquirido", "pcd": "LC 142/2013", "rural": "Rural"}.get(o.get("regra"), str(o.get("regra") or ""))},
+                    {"rotulo": "Melhor valor estimado", "valor": moeda(max((x.get("valor") or 0 for x in vals.values() if x.get("cumpre")), default=0)) if any(x.get("cumpre") for x in vals.values()) else "—"}]
+    rems = [[ln.get("competencia", ""), moeda(ln.get("soma")), moeda(ln.get("considerado", ln.get("soma"))), "sim" if ln.get("na_media", True) else "não"] for ln in (o["resumo"].get("linhas") or [])]
+    melhor = max((x for x in vals.values() if x.get("cumpre")), key=lambda x: x.get("valor") or 0, default=None)
+    rel = {"titulo": "Análise previdenciária: regras, tempo e valor", "estrutura": "prev",
+           "resumo": [{"rotulo": "Tempo de contribuição", "valor": _curto(rs["tempo"]["texto"]), "nota": "com conversão do tempo especial"},
+                      {"rotulo": "Carência", "valor": f"{rs['carencia']['meses']} meses", "nota": "necessário: 180"},
+                      {"rotulo": "Idade", "valor": _curto(rs["idade"]["texto"]) if rs.get("idade") else "—"},
+                      {"rotulo": "Melhor regra hoje", "valor": moeda(melhor["valor"]) if melhor else "Nenhuma cumprida", "nota": (melhor or {}).get("regra") or (f"Próxima: {min(prev.values(), key=lambda m: m[3:] + m[:2])}" if prev else "")}],
+           "regras_q": regras_q, "tempo_tipos": tempo_tipos, "media_resumo": media_resumo, "avisos_curtos": rs.get("avisos") or [], "conclusao": _per_conclusao(rs),
+           "anexos": [a for a in ({"titulo": "Períodos de contribuição (todos os vínculos)", "colunas": ["Nº", "Início", "Fim", "Empresa / empregador", "Tipo de período", "Origem"], "linhas": linhas, "larguras": [0.45, 0.95, 0.95, 2.4, 1.7, 1.6]},
+                                  {"titulo": "Remunerações completas", "colunas": ["Competência", "Salário", "Considerado", "Na média"], "linhas": rems, "larguras": [1, 1.3, 1.3, 0.8]})
+                      if a["linhas"]],
            "aviso": "Este sistema revela o direito que já existe no histórico do segurado com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não garante concessão."}
+    for q in (await _per_quadro_cnis(dc), await _per_quadro_ppp(dc, d)):
+        if q.get("linhas"):
+            rel["anexos"].insert(1, {"titulo": q["titulo"], "quadro": q["linhas"], "colunas": q["colunas"]})
     if rs.get("data_base"):
-        rel["subtitulo"] = f"Análise na data-base de {'/'.join(reversed(rs['data_base'].split('-')))}: documentos e períodos considerados só até essa data."
+        rel["subtitulo"] = f"Análise na data-base de {br(rs['data_base'])}: documentos e períodos considerados só até essa data."
+    return rel
+
+
+async def _per_pdf(dc: dict, extra=None, faixa: str = "Análise previdenciária", arquivo: str = "analise-previdenciaria.pdf"):
+    rel = await _per_rel(dc)
+    if extra:
+        extra(rel)
     nome, cpf, esc = await _per_titular(dc)
-    rel["quadros"] = [q for q in (await _per_quadro_cnis(dc), await _per_quadro_ppp(dc, d)) if q.get("linhas")]
-    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Tempo de contribuição", cliente=nome, cpf=cpf, escritorio=esc, emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
-    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="tempo-contribuicao.pdf"'})
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa=faixa, cliente=nome, cpf=cpf, escritorio=esc, emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{arquivo}"'})
 
 
 # ---------------------------------------------------------------- Relatório da invalidez (requisitos, valor e acréscimo de 25%) para entregar ao cliente
@@ -31819,9 +32011,22 @@ async def caso_planejamento_pdf(ticket: str):
     o = await _plan_saida(dc)
     if o["falta"]:
         raise HTTPException(status_code=422, detail={"codigo": "PL-02", "texto": "Informe " + ", ".join(o["falta"]) + " em Tempo de contribuição para gerar o relatório."})
-    nome, _ = await _caso_nome(dc)
-    pdf = await run_in_threadpool(lambda: _plan.pdf(nome, "Emitido em " + datetime.now(TZ).strftime("%d/%m/%Y"), o["resultados"], o["avisos"], _logo_bytes()))
-    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="planejamento-previdenciario.pdf"'})
+    moeda = lambda v: f"R$ {float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if v else "—"  # noqa: E731
+
+    def plano(rel):  # mesmo padrão do relatório previdenciário + os cenários de contribuição do planejamento
+        cen = []
+        for c in o["resultados"] or []:
+            pr, mx = c.get("primeira") or {}, c.get("maior") or {}
+            cen.append({"item": c.get("nome") or "Cenário", "sub": f"contribuição de {moeda(c.get('mensal'))} por mês", "status": "Cenário", "tom": "neutro",
+                        "encontrado": f"Primeira aposentadoria: {pr.get('data', '—')} · {pr.get('regra', '')} · {moeda(pr.get('valor'))}",
+                        "fazer": f"Maior valor: {moeda(mx.get('valor'))} em {mx.get('data', '—')} · custo até lá {moeda(mx.get('custo_ate'))}"})
+        rel["titulo"] = "Planejamento previdenciário: regras, tempo, valor e cenários"
+        rel["regras_q"] = (rel.get("regras_q") or []) + cen
+        rel["avisos_curtos"] = (rel.get("avisos_curtos") or []) + [str(x) for x in o.get("avisos") or []][:6]
+        lin = [[r["regra"], r["data"], r["idade"], moeda(r["valor"]), moeda(r["custo_ate"])] for c in o["resultados"] or [] for r in (c.get("regras") or [])[:12]]
+        if lin:
+            rel["anexos"].insert(0, {"titulo": "Planejamento: regras por cenário", "colunas": ["Regra", "Data", "Idade", "Valor", "Custo até a data"], "linhas": lin, "larguras": [2.4, 0.9, 1.2, 1, 1.1]})
+    return await _per_pdf(dc, plano, "Planejamento previdenciário", "planejamento-previdenciario.pdf")
 
 
 def _plan_resumo_txt(o: dict) -> str:
@@ -34280,7 +34485,7 @@ async def _baas(method: str, path: str, key: str, body: Optional[dict] = None, p
     if method == "POST" and path in _SAIDAS_BAAS:
         aid = f"aut_{uuid.uuid4().hex[:16]}"
         corpo = body or {}
-        await db.baas_autorizacoes.insert_one({"aut_id": aid, "path": path, "valor": float(corpo.get("value") or 0) or None, "destino": corpo.get("pixAddressKey") or corpo.get("identificationField")
+        await db.baas_autorizacoes.insert_one({"aut_id": aid, "office_id": _BAAS_OID.get(), "path": path, "valor": float(corpo.get("value") or 0) or None, "destino": corpo.get("pixAddressKey") or corpo.get("identificationField")
                                                or corpo.get("payload"), "conta": _hashlib.sha256(key.encode()).hexdigest()[:16], "status": "enviando", "asaas_id": None, "criado_em": now_utc()})
         try:
             d = await _baas_http(method, path, key, body, params, base)
@@ -34337,8 +34542,12 @@ async def _baas_conta(oid: str) -> Optional[dict]:
     return await db.baas_contas.find_one({"office_id": oid}, {"_id": 0})
 
 
+_BAAS_OID: _cv.ContextVar = _cv.ContextVar("baas_oid", default=None)
+
+
 def _baas_key(c: dict) -> str:
     enc = c["enc"]
+    _BAAS_OID.set(c["office_id"])  # a autorização externa confere se a conta desta operação está aprovada
     return _fin_aes().decrypt(enc[:12], enc[12:], ("baas:" + c["office_id"]).encode()).decode()
 
 
@@ -35068,6 +35277,9 @@ async def asaas_autorizacao_externa(req: Request):
             reg = await asyncio.wait_for(db.baas_autorizacoes.find_one(q, {"_id": 0}, sort=[("criado_em", -1)]), 3)
         if not reg:
             return nao("Transação não encontrada no sistema")
+        cta = await asyncio.wait_for(db.baas_contas.find_one({"office_id": reg.get("office_id")}, {"_id": 0, "status": 1, "bloqueada": 1}), 3) if reg.get("office_id") else {"status": "APPROVED"}
+        if not cta or cta.get("status") != "APPROVED" or cta.get("bloqueada"):  # sem aprovação documental concluída, nenhuma saída de dinheiro
+            return nao("Subconta sem aprovação documental concluída")
         if reg.get("status") == "aprovada" and reg.get("asaas_id") not in (None, obj["id"]):
             return nao("Autorização já usada")
         if reg.get("valor") is not None and abs(float(reg["valor"]) - float(obj.get("value") or 0)) > 0.009:

@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the iter435 batch: reports with 5 topics plus annexes (Tempo and Planejamento PDFs), the _doc_do_cliente ownership check, POST /casos/{id}/atrasados, and the 'Atrasados para ação judicial (DER)' UI in Média e rendimentos on the demo office case. Backend: 11 of 12 pytest tests pass. Both PDFs keep the order 01 Painel, 02 Regras, 03 Tempo usado, 04 Média, 05 Conclusão, then Anexo 1…; section 02 has no Auxílio rules; the planejamento title is right. CRITICAL: in both PDFs, section 02 and the Conclusão leave out every transition rule (Pedágio 50% and 100%, Pontos, Idade progressiva, Especial pontos). For the demo case the Painel shows 'Melhor regra hoje: Pedágio de 100%', but section 02 lists only 6 rules marked 'FALTA' and the Conclusão says 'nenhuma regra está cumprida ainda'. The Planejamento PDF also contradicts itself: its scenarios say 'Primeira aposentadoria: já cumpre · Pedágio'. All _doc_do_cliente unit cases pass. Atrasados: totals, prescription, 13º, AT-01, AT-03, auth and validation all work. Frontend: the full atrasados flow works on mobile (toggle, masked inputs, calcular disabled until dates are valid, total R$ 244.338,64, 83 parcelas, show/hide toggle, AT-01 error shown in atr-erro). No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/casos/{id}/periodos/relatorio-link -> GET /api/periodos/pdf/{t} (and planejamento PDF)", "issue": "Section 02 'Regras de aposentadoria' and 05 'Conclusão' are built from _per_resumo(d), which has no transition rules. Those rules are only added by _per_resumo_rmi (merged from _sal_saida beneficios). For cs_demo_escritorio, Pedágio de 100% and 50% are met (GET /periodos resumo shows cumpre=True), yet the PDF says '6 COM PENDÊNCIA' and 'nenhuma regra está cumprida ainda', while the Painel KPI 'Melhor regra hoje' says Pedágio de 100%. Reference: server.py:30454 (rs = _per_resumo(d)), 30485, 30506.", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "POST /api/casos/{id}/atrasados", "issue": "With no rmi, the code uses the best value from _sal_saida, which is calculated at today's DIB (R$ 1.621 = 2026 piso). It then applies yearly INPC increases from the 2021 DER on top of that, so the total is overstated. There is also no salário-mínimo floor per year (CF art. 201 §2º). server.py:23843-23849, 23872-23877."},
+      {"endpoint": "POST /api/casos/{id}/atrasados", "issue": "The last month is not prorated by ate.day. Example: der 2026-12-10, ate 2026-12-20, rmi 3000 gives Benefício 2129.03 (22 days) where 11 days ≈ 1064.52 is expected. server.py:23879."},
+      {"endpoint": "Tempo doc reading (server.py:29698-29710)", "issue": "The ownership check runs after the full AI reading. The reading credit is charged (_cobrar_leitura_ia) even when the document belongs to another person. The request asked for the identification BEFORE the full analysis."},
+      {"endpoint": "POST /api/casos/{id}/documentos (CNIS, server.py:29305-29312)", "issue": "When the CNIS is someone else's, auto-fill is skipped but the CNIS reading stays saved in office_client_cnis. _per_titular falls back to the CNIS CPF when the client has no CPF, so that wrong CPF then becomes the reference for later ownership checks and for the PDF header."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Relatório PDF (Tempo/Planejamento)", "issues": [
+        "'Regra da média' KPI value is cut with [:30], so it shows 'Regras após a Reforma' with the note '(EC 103/'. server.py:30497.",
+        "Annexes keep the section counter, giving '06 • ANEXO 1' and '07 • ANEXO 2'. Annexes should have their own numbering without the 06/07 prefix.",
+        "Grammar in section 03: '10 anos e 1 meses' should be singular for 1 (server.py:30476 anos lambda)."
+      ]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter435_relatorio_atrasados.py", "/app/test_reports/pytest/pytest_iter435.xml"],
+  "action_items": [
+    "In _per_rel, use rs = await _per_resumo_rmi(dc, d) (or merge its transition and direito-adquirido rules) so that section 02, _per_conclusao and _per_previsoes include Pedágio 50%/100%, Pontos, Idade progressiva and Especial pontos. The Conclusão must not say 'nenhuma regra está cumprida' when the Painel shows a rule that is met. Retest with the demo case (expect 'PEDÁGIO DE 100%' in section 02).",
+    "Atrasados without rmi: compute the RMI at the DER (or state clearly that the estimate uses today's value without retroactive increases), and apply the salário-mínimo floor each year.",
+    "Atrasados: prorate the final month by ate.day.",
+    "Remove the [:30] cut in the 'Regra da média' KPI. Number the annexes separately from sections 01-05.",
+    "Optional: run a cheap titular-only check before the full AI reading, or don't charge the credit when the document belongs to another person. Don't persist or use another person's CNIS as the client's data."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 38.7k lines, far over the 700-line guideline. The new features add more inline logic (caso_atrasados, _per_rel).",
+    "Two different rule sources (_per_resumo vs _sal_saida beneficios) are mixed in one report. The Painel KPI uses one and sections 02 and 05 use the other, which is what causes the contradiction.",
+    "The _doc_do_cliente rule (same CPF, or first name plus at least min(2, n) tokens) is reasonable. A married-name change will be flagged, but the user can choose 'Usar mesmo assim'."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter435_relatorio_atrasados.py (new)"],
+  "success_rate": {"backend": "92% (11/12; the failing test is the transition-rules / conclusion consistency check)", "frontend": "100% (atrasados flow)"},
+  "seed_data_creation": "A temporary TEST_i435 client and case were created for the AT-03 check and deleted in fixture teardown. Demo case periods were left unchanged (nascimento 1966-05-10, sexo M, 2 periods).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: /pin > 'Com senha' > CPF 52998224725 + Revisao2026. Then /escritorio > office-tab-Vínculos > aba-vinculos-escolher > faixa-cli-oc_demo_escritorio > sal-atrasados-toggle. PDF headings are upper-case in pdftotext ('01 • PAINEL EXECUTIVO'). Run: cd /app/backend && pytest -n 0 tests/test_iter435_relatorio_atrasados.py.",
+  "rca_of_issue": "Missing transition rules in the report: _per_rel calls the synchronous _per_resumo(d). That function only returns the permanent rules and the incapacity rules. Transition and direito-adquirido rules are added in _per_resumo_rmi from _sal_saida()['beneficios']['itens'], and _per_rel only uses those items for the 'Melhor regra hoje' KPI (vals). Reproduce: GET /api/casos/cs_demo_escritorio/periodos shows Pedágio de 100% cumpre=True, but the PDF section 02 has only 6 rules and the Conclusão says 'nenhuma regra está cumprida ainda'."
+}
