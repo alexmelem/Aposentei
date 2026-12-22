@@ -60,6 +60,9 @@ export const CANAL: string = (() => {
 
 export const savedRef = (): string => { try { return (typeof window !== "undefined" && window.sessionStorage?.getItem("aposentei_ref")) || ""; } catch { return ""; } };
 
+/** Avisos de uso do motor pesado (Empresa): o saldo na tela se atualiza depois de cada cálculo. */
+export const usoMotorOuvintes = new Set<() => void>();
+
 export async function api<T = any>(path: string, opts: RequestInit = {}): Promise<T> {
   const token = await getToken();
   const headers: Record<string, string> = { "Content-Type": "application/json", ...(opts.headers as any) };
@@ -68,6 +71,7 @@ export async function api<T = any>(path: string, opts: RequestInit = {}): Promis
   headers["X-Canal"] = CANAL;
   headers["X-Superficie"] = Platform.OS === "web" ? "site" : "app"; // Regra 07, passo 6: o aplicativo só opera espaço consumidor
   const res = await fetch(`${API_URL}/api${path}`, { ...opts, headers });
+  if (opts.method === "POST" && /^\/folha\/empresas\/[^/]+\/(importar|competencias\/[^/]+\/(status|esocial)|ponto\/[^/]+\/lancar|plr|rpa)(\?|$)/.test(path)) usoMotorOuvintes.forEach((f) => f());
   const text = await res.text();
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }

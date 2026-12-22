@@ -5,6 +5,7 @@ import { api } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { brl, dmyToIso, ps } from "./estiloPonto";
 import { numBR } from "./estiloPonto";
+import { SaldoMotor } from "@/src/components/servico/SaldoMotor";
 
 const tipoPix = (c: string) => { const t = c.trim(); if (!t) return null; if (t.includes("@")) return "EMAIL"; const d = t.replace(/\D/g, ""); if (/^[0-9a-f-]{32,36}$/i.test(t) && t.includes("-")) return "EVP"; if (d.length === 14) return "CNPJ"; if (d.length === 11 && !/^\(?\d{2}\)?\s?9/.test(t)) return "CPF"; if (d.length >= 10) return "PHONE"; return "EVP"; };
 const VAZIO = { nome: "", cpf: "", nit: "", servico: "", valor: "", data: "", iss_pct: "", iss_retido: false, municipio: "", email: "", pix_chave: "" };
@@ -44,6 +45,7 @@ export function RpaEmpresa({ eid, comp, abrir }: { eid: string; comp: string; ab
   const cancelar = (rid: string) => run(() => api(`/folha/empresas/${eid}/rpa/${rid}/cancelar`, { method: "POST" }), "RPA cancelado.");
   return (
     <View style={ps.card} testID="rpa-empresa">
+      <SaldoMotor funcao="rpa" />
       <View style={ps.between}>
         <Text style={ps.h}>RPA · autônomos do mês</Text>
         {!f ? <Pressable testID="rpa-novo" onPress={() => { setF({ ...VAZIO, data: new Date().toLocaleDateString("pt-BR") }); setMsg(null); }} style={ps.chip}><Text style={ps.chipT}>+ RPA</Text></Pressable> : null}

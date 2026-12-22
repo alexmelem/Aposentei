@@ -5,6 +5,7 @@ import { colors, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 import { uploadForm } from "@/src/utils/upload";
 import { s } from "@/app/folha/index";
+import { SaldoMotor } from "@/src/components/servico/SaldoMotor";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -30,6 +31,7 @@ export function EsocialInss({ eid, comp }: { eid: string; comp: string }) {
   };
   return (
     <View style={s.card} testID="folha-esocial">
+      <SaldoMotor funcao="folha-esocial" />
       <Text style={s.t}>Conferir INSS com o eSocial</Text>
       <Text style={s.small}>Envie o retorno do eSocial do mês (evento S-5001 em XML, vários juntos ou ZIP) ou uma planilha CSV com cpf;inss. Mostramos quem tem diferença no desconto.</Text>
       <Pressable testID="folha-esocial-enviar" disabled={busy} onPress={enviar} style={[s.chip, { alignSelf: "flex-start" }]}><Text style={s.chipT}>{busy ? "Lendo..." : "Enviar arquivo do eSocial"}</Text></Pressable>

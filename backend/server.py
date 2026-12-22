@@ -81,6 +81,32 @@ _IA_USO = _cv.ContextVar("ia_uso", default=None)  # qual IA escreveu o último t
 _AI_CTX = _cv.ContextVar("ai_ctx", default=None)  # rota, usuário e espaço da requisição: atribui o custo de IA ao serviço e ao cliente
 
 
+_ROTAS_PESADAS = [(re.compile(r"^/api/folha/empresas/[^/]+/importar$"), "folha-importar"), (re.compile(r"^/api/folha/empresas/[^/]+/competencias/[^/]+/status$"), "folha-fechar"),
+                  (re.compile(r"^/api/folha/empresas/[^/]+/competencias/[^/]+/esocial$"), "folha-esocial"), (re.compile(r"^/api/folha/empresas/[^/]+/ponto/[^/]+/lancar$"), "ponto-lancar"),
+                  (re.compile(r"^/api/folha/empresas/[^/]+/plr$"), "plr"), (re.compile(r"^/api/folha/empresas/[^/]+/rpa$"), "rpa")]
+
+
+@app.middleware("http")
+async def _motor_custo_mw(request, call_next):
+    """Mede o tempo dos cálculos pesados do motor (Empresa) para a métrica de usos por crédito."""
+    f = next((n for rx, n in _ROTAS_PESADAS if request.method == "POST" and rx.match(request.url.path)), None) if request.url.path.startswith("/api/folha/") else None
+    if not f or (f == "folha-fechar" and request.query_params.get("status") != "fechada"):
+        return await call_next(request)
+    pend: list = []
+    _MP_REQ.set(pend)
+    t0 = time.perf_counter()
+    resp = await call_next(request)
+    if resp.status_code == 200:
+        await _motor_custo({"office_id": pend[0]["office_id"] if pend else None}, f, t0)
+    else:  # falhou depois de contar: o uso não vale (e o pacote extra volta)
+        for x in pend:
+            await db.consumos.delete_one({"office_id": x["office_id"], "key": x["key"]})
+            if x["status"] != "ilimitado" and x["n"]:
+                with suppress(Exception):
+                    await _cob.estornar(db, x["office_id"], f"falha {f}", consumo_key=x["key"])
+    return resp
+
+
 @app.middleware("http")
 async def _ai_ctx_mw(request, call_next):
     _AI_CTX.set({"path": request.url.path, "office_id": request.headers.get("x-office-id"), "user_id": None})
@@ -21291,6 +21317,78 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
             await db.ilim_pf_usos.insert_one({"user_id": cota["user_id"], "slug": f"leitura:{h}", "mes": _cob.inicio_mes(), "creditos": n, "at": now_utc(), "office_id": await _pf_office(cota["user_id"])})
 
 
+# ---- motor pesado da Empresa: mesma métrica da IA (crédito ÷ custo médio × 2) com franquia do plano e pacotes extras
+MOTOR_PESADO = {"folha-fechar": "Fechamento da folha", "folha-importar": "Importação da planilha da folha", "folha-esocial": "Recálculo do INSS com o eSocial",
+                "ponto-lancar": "Ponto levado para a folha", "plr": "Cálculo da PLR", "rpa": "Cálculo do RPA"}
+_MP_REQ: _cv.ContextVar = _cv.ContextVar("motor_pesado_req", default=None)
+CUSTO_MS_BRL = 0.00002  # interno: custo de infraestrutura por milissegundo de processamento (servidor + banco)
+_UPC = {"n": 1, "em": None}
+
+
+async def _usos_motor_por_credito() -> int:
+    """Quantos cálculos pesados 1 crédito cobre: menor preço do crédito ÷ (custo médio medido em 90 dias × 2, margem de 100%). Recalcula 1 vez por dia."""
+    if _UPC["em"] and (now_utc() - _UPC["em"]).total_seconds() < 86400:
+        return _UPC["n"]
+    r = await db.motor_custos.aggregate([{"$match": {"at": {"$gt": now_utc() - timedelta(days=90)}}},
+                                         {"$group": {"_id": None, "m": {"$avg": "$custo_brl"}, "q": {"$sum": 1}}}]).to_list(1)
+    media = r[0]["m"] if r and r[0]["q"] >= 20 and r[0]["m"] else 0.05
+    valor = min(p / c for c, p in _cob.PACOTES.items())
+    _UPC.update(n=max(1, min(500, int(valor / (media * (1 + MARGEM_IA))))), em=now_utc(), media=media)
+    return _UPC["n"]
+
+
+async def _motor_pesado(ctx: dict, funcao: str, chave: str) -> float:
+    """Cálculo pesado no espaço Empresa: a cada N usos (N = usos por crédito) gasta 1 crédito da franquia do mês; acabou a franquia, usa o pacote extra.
+    O mesmo cálculo repetido (mesma chave) não conta de novo. Devolve o início para medir o custo."""
+    t0 = time.perf_counter()
+    if ctx.get("isento") or (ctx.get("office") or {}).get("kind") != "empresa":
+        return t0
+    oid = ctx.get("cobra_office_id") or ctx["office_id"]
+    sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1}) or {}
+    if not (sub.get("ilimitado") and sub.get("status") == "ativa"):
+        return t0
+    h = _hashlib.sha256(chave.encode()).hexdigest()[:24]
+    if await db.consumos.find_one({"office_id": oid, "key": f"motor:{funcao}:{h}"}, {"_id": 1}):
+        return t0
+    upc = await _usos_motor_por_credito()
+    feitas = await db.consumos.count_documents({"office_id": oid, "key": {"$regex": f"^motor:{funcao}:"}, "at": {"$gte": _cob.inicio_mes()}})
+    n = _cob.CUSTO_LEITURA_IA if feitas % upc == 0 else 0
+    lim, st = _cob.LIMITE_MES.get(sub.get("plano") or "", 0), "ilimitado"
+    if n and lim and await _cob.creditos_usados_mes(db, oid) + n > lim:
+        try:
+            st = await _cob.debitar_extra(db, oid, n, f"motor:{funcao}")
+        except _cob.LimiteUso:
+            raise HTTPException(status_code=402, detail={"codigo": "MO-10", "texto": f"Os créditos do mês para {MOTOR_PESADO.get(funcao, 'este cálculo')} acabaram. "
+                                                                                       "Compre um pacote adicional para continuar agora.", "funcao": funcao})
+    with suppress(DuplicateKeyError):
+        await db.consumos.insert_one({"office_id": oid, "key": f"motor:{funcao}:{h}", "servico": f"motor:{funcao}", "creditos": 0, "status": st, "custo_normal": n, "at": now_utc()})
+        pend = _MP_REQ.get()
+        if pend is not None:  # o middleware desfaz o uso se a requisição falhar depois daqui
+            pend.append({"office_id": oid, "key": f"motor:{funcao}:{h}", "status": st, "n": n})
+    return t0
+
+
+async def _motor_custo(ctx: dict, funcao: str, t0: float):
+    """Mede o custo do cálculo pesado (tempo de processamento × custo interno) para a métrica de usos por crédito."""
+    ms = (time.perf_counter() - t0) * 1000
+    with suppress(Exception):
+        await db.motor_custos.insert_one({"office_id": ctx.get("office_id"), "funcao": funcao, "ms": round(ms, 1), "custo_brl": round(ms * CUSTO_MS_BRL, 6), "at": now_utc()})
+
+
+@api.get("/espaco/motor-uso")
+async def espaco_motor_uso(funcao: str = Query(pattern=r"^[a-z-]{2,30}$"), ctx=Depends(office_ctx)):
+    """Saldo de uma função pesada do motor (Empresa): quantos usos ainda cabem no crédito atual e quantos créditos sobram no mês."""
+    oid = ctx.get("cobra_office_id") or ctx["office_id"]
+    sub = await db.subscriptions.find_one({"office_id": oid}, {"_id": 0, "ilimitado": 1, "status": 1, "plano": 1, "usos_extras": 1}) or {}
+    ativa = bool(sub.get("ilimitado") and sub.get("status") == "ativa") and (ctx.get("office") or {}).get("kind") == "empresa"
+    upc = await _usos_motor_por_credito()
+    feitas = await db.consumos.count_documents({"office_id": oid, "key": {"$regex": f"^motor:{funcao}:"}, "at": {"$gte": _cob.inicio_mes()}})
+    usados, lim = (await _cob.creditos_usados_mes(db, oid), _cob.LIMITE_MES.get(sub.get("plano") or "", 0)) if ativa else (0, 0)
+    return {"funcao": funcao, "nome": MOTOR_PESADO.get(funcao, funcao), "assinatura": ativa, "isento": bool(ctx.get("isento")), "por_credito": upc, "feitas_mes": feitas,
+            "restam_no_credito": (upc - feitas % upc) % upc, "creditos_usados": usados, "creditos_limite": lim, "creditos_restantes": max(0, lim - usados) if lim else None,
+            "avulsos": ((sub.get("usos_extras") or 0) + await _pacote_saldo(oid)) if ativa else 0, "pacotes": _cob.pacotes_uso(sub.get("plano")) if ativa else []}
+
+
 async def _motor_limite_leitura(q: dict):
     if await db.motor_leituras.count_documents({**q, "em": {"$gt": now_utc() - timedelta(hours=24)}}) >= 40:
         raise HTTPException(status_code=429, detail={"codigo": "MO-06", "texto": "Limite de leituras do dia atingido. Preencha à mão ou tente amanhã."})
@@ -22692,6 +22790,7 @@ def _data_iso(v) -> Optional[str]:
 async def folha_importar(eid: str, competencia: str = Form(...), file: UploadFile = File(...), ctx=Depends(office_ctx)):
     """Importa a planilha (CSV ou XLSX): uma linha por funcionário; cria ou atualiza pelo CPF (ou nome) e grava os lançamentos do mês."""
     e = await _folha_emp(ctx, eid)
+    await _motor_pesado(ctx, "folha-importar", f"{eid}:{competencia}:{file.filename}:{file.size}")
     c = await _folha_comp(ctx, e, competencia)
     if c["status"] != "aberta":
         raise HTTPException(status_code=409, detail="competencia_fechada")
@@ -22791,6 +22890,8 @@ async def folha_status(eid: str, comp: str, status: str = Query(pattern=r"^(aber
     antes = {"conferida": ("aberta",), "fechada": ("aberta", "conferida"), "guias_pagas": ("fechada",), "aberta": ("conferida", "fechada", "guias_pagas", "aberta")}
     if c["status"] not in antes[status]:  # guias pagas só depois de fechar (o fechamento é o uso do plano)
         raise HTTPException(status_code=409, detail="ordem_de_status")
+    if status == "fechada":  # mesma competência fechada de novo (depois de reabrir) não conta outro uso
+        await _motor_pesado(ctx, "folha-fechar", f"{eid}:{comp}")
     upd = {"status": status, f"{status}_em": now_utc()}
     if status == "fechada" and c["status"] in ("aberta", "conferida"):  # adicional mensal da folha: fechar não conta uso do plano
         upd["resultado"] = _fp.calcular_folha(e, await _folha_funcs(ctx, eid, comp), c.get("lancamentos") or {}, comp)
@@ -23144,6 +23245,7 @@ def _esocial_inss(raw: bytes) -> dict:
 async def folha_esocial(eid: str, comp: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
     """Recálculo do INSS: compara o desconto de cada funcionário com o que o eSocial calculou (S-5001) e aponta as diferenças."""
     e = await _folha_emp(ctx, eid)
+    await _motor_pesado(ctx, "folha-esocial", f"{eid}:{comp}:{file.filename}:{file.size}")
     c = await _folha_comp(ctx, e, comp)
     raw = await file.read()
     if len(raw) > 10 * 1024 * 1024:
@@ -26545,6 +26647,8 @@ async def folha_plr(b: PlrIn, eid: str, ctx=Depends(office_ctx)):
     """Calcula (prévia) ou lança a PLR: rateio, IR exclusivo da tabela anual da PLR (soma os pagamentos do ano) e as regras da Lei 10.101 (até 2 pagamentos no ano, com 1 trimestre de intervalo)."""
     _no_apoio(ctx)
     e = await _folha_emp(ctx, eid)
+    if b.confirmar:  # a prévia não conta; a confirmação conta 1 uso (mesma PLR não conta de novo)
+        await _motor_pesado(ctx, "plr", f"{eid}:{b.model_dump_json(exclude={'confirmar'})}")
     d = b.data_pagamento
     funcs = [f for f in await _folha_funcs(ctx, eid) if f.get("ativo", True) and not f.get("demissao") and f["admissao"] <= d.isoformat() and (not b.func_ids or f["func_id"] in b.func_ids)]
     if not funcs:
@@ -37407,6 +37511,7 @@ async def ponto_lancar_folha(eid: str, comp: str, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     _pt_comp_ok(comp)
     e = await _folha_emp(ctx, eid)
+    await _motor_pesado(ctx, "ponto-lancar", f"{eid}:{comp}")
     c = await _folha_comp(ctx, e, comp)
     if c["status"] != "aberta":
         raise HTTPException(status_code=409, detail="competencia_conferida" if c["status"] == "conferida" else "competencia_fechada")
@@ -37606,6 +37711,7 @@ async def rpa_calcular(eid: str, b: RpaIn, ctx=Depends(office_ctx)):
 async def rpa_novo(eid: str, b: RpaIn, ctx=Depends(office_ctx)):
     _no_apoio(ctx)
     await _folha_emp(ctx, eid)
+    await _motor_pesado(ctx, "rpa", f"{eid}:{b.model_dump_json()}")
     cpf = _so_digitos(b.cpf)
     if len(cpf) != 11:
         raise HTTPException(status_code=422, detail={"codigo": "RP-01", "texto": "Confira o CPF do autônomo."})

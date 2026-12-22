@@ -1,0 +1,50 @@
+{
+  "summary": "Motor pesado da Empresa (usos por crédito + franquia + pacotes). Backend: 14 pytest (11 pass, 3 fail). GET /api/espaco/motor-uso is correct for all 6 functions (Empresa: assinatura true, por_credito 29, limite 36). It returns assinatura false for a Contador office and 422 for an invalid funcao. RPA idempotency works: the first call writes motor:rpa:<hash> with custo_normal 1, the same body writes nothing, and a different body writes custo_normal 0. motor_custos is written after a 200. folha-fechar: a 409 writes no consumos record, and reopening then closing again does not charge twice. MO-10 402 works (API and PLR UI). FAILS: ponto-lancar, importar and PLR charge a use even when the request fails (409/422). Frontend: saldo-motor-rpa/plr/ponto-lancar/folha-esocial render with the correct text. saldo-motor-folha-fechar does NOT render on the normal folha screen; it is only in the 'bloq' branch. The RPA live preview counts every debounced keystroke as a use (4 uses for typing '2500'). SaldoMotor does not refresh after a use. The purchase box text still talks about IA. No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/folha/empresas/{eid}/ponto/{comp}/lancar", "issue": "_motor_pesado is called before the c['status'] != 'aberta' check. A 409 competencia_fechada still inserts a consumos doc (custo_normal 1 on the first use of the month). server.py:37501", "priority": "HIGH"},
+      {"endpoint": "POST /api/folha/empresas/{eid}/importar", "issue": "Charges before the 409 competencia_fechada check and before file size/parse validation. Reproduced: a 409 inserted motor:folha-importar. server.py:22781", "priority": "HIGH"},
+      {"endpoint": "POST /api/folha/empresas/{eid}/plr", "issue": "Charges before the validations (422 PL-01 'Nenhum funcionário ativo', Lei 10.101 rules). Reproduced: a 422 inserted motor:plr. Also, the preview (confirmar=false) and the confirmation (confirmar=true) have different bodies, so one PLR counts as 2 uses. Exclude 'confirmar' from the key, or charge only once. server.py:26638", "priority": "HIGH"},
+      {"endpoint": "POST /api/folha/empresas/{eid}/competencias/{comp}/esocial", "issue": "Same pattern: charges before the 413 arquivo_grande check and before parsing (code review, not reproduced). server.py:23236", "priority": "MEDIUM"}
+    ],
+    "minor": [
+      {"endpoint": "middleware _motor_custo_mw", "issue": "office_id comes from the X-Office-Id header. office_ctx ignores that header and the frontend api.ts never sends it, so motor_custos.office_id will be null in real use. server.py:90"},
+      {"endpoint": "_usos_motor_por_credito", "issue": "Measured cost is about 12-14 ms × 0.00002 = R$0.0003 per call. Once 20 samples exist, por_credito jumps from 29 (default media 0.05) to the 500 cap. Confirm this is the intended business result. The metric also uses min(PACOTES) at about R$3.98 per credit, while the pacotes offered by pacotes_uso cost R$5 per credit."},
+      {"endpoint": "_motor_pesado", "issue": "count_documents followed by insert is not atomic. Concurrent requests can each compute n=1, or each n=0."},
+      {"endpoint": "MO-10 text", "issue": "MOTOR_PESADO name is .lower()'ed, which produces 'cálculo da plr', 'cálculo do rpa' and 'recálculo do inss com o esocial'. Acronyms get lowercased."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/folha/[eid].tsx", "issue": "<SaldoMotor funcao='folha-fechar'/> is only rendered inside the `if (bloq)` branch (line 105), above ScreenHeader. On the normal folha screen (adicional active), saldo-motor-folha-fechar is missing: count=0 verified at 390x844. Move it to the main return, near the status/close actions, and remove it from the bloq branch.", "testID": "saldo-motor-folha-fechar", "priority": "HIGH"},
+      {"component": "RpaEmpresa live preview", "issue": "The debounced (400 ms) useEffect calls /rpa/calcular on every valor/iss change, with placeholder nome/cpf. Each distinct body is a new charged use. Typing '2500' slowly made 4 calls and wrote 4 motor:rpa consumos (the first cost 1 credit). Either do not charge the preview (charge on POST /rpa emitir instead) or compute the preview without _motor_pesado. A 402 on the preview is also swallowed silently (setCalc(null)). src/components/folha/RpaEmpresa.tsx:29", "testID": "rpa-valor", "priority": "HIGH"},
+      {"component": "SaldoMotor", "issue": "No caller passes `versao`, so the box never refreshes after a use. After 4 RPA uses it still showed '0 este mês' until reload. Pass a counter (e.g. after a calc, close or import) or refetch after the action.", "testID": "saldo-motor-rpa", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Créditos esgotados → compra (motor)", "issue": "ComprarLeituras for motor functions says 'Os créditos de IA do mês acabaram' and 'Sem comprar, você pode preencher à mão: o cálculo segue liberado'. This is wrong for the motor: MO-10 blocks the calculation. Add title/text props for the motor case. Its unit text is also lowercased ('usos de cálculo da plr').", "affected_testIDs": ["saldo-motor-plr-comprar"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_motor_pesado_empresa.py", "/app/test_reports/pytest/pytest_motor_pesado.xml"],
+  "action_items": [
+    "Move the _motor_pesado call AFTER validation in ponto-lancar (after the aberta check), importar (after the 409, file size and parse checks), plr (after the PL-01 and Lei 10.101 checks) and esocial (after the size and parse checks). Best: charge only when the response will be 200.",
+    "PLR: preview plus confirmation must count as 1 use (drop 'confirmar' from the hash key).",
+    "RPA: the live preview must not consume uses. Charge only on emitir, or use a stable key without valor for the preview.",
+    "Render <SaldoMotor funcao='folha-fechar'/> in the main folha screen, not in the bloq branch.",
+    "Refresh SaldoMotor after each use (pass versao).",
+    "ComprarLeituras: use motor-specific title/text (not 'créditos de IA' / 'cálculo segue liberado'). Keep acronyms (PLR, RPA, INSS, eSocial) in the UI text and the backend MO-10 text.",
+    "Middleware: take office_id from the resolved session office, not from the X-Office-Id header."
+  ],
+  "critical_code_review_comments": [
+    "server.py has 38k lines (the guideline limit is 700). The motor/credit logic is duplicated between _cobrar_leitura_ia and _motor_pesado; extract a shared helper.",
+    "The demo account token has no 'sid', so the active space (POST /espacos/ativo) is stored on the user. Every reviewer and test session sharing the demo account switches space for all of them. Testing with of_demo_contabil moved the whole demo user. My test restores of_demo_empresa at the end."
+  ],
+  "updated_files": ["/app/backend/tests/test_motor_pesado_empresa.py"],
+  "success_rate": {"backend": "79% (11/14)", "frontend": "60% (4 of 5 saldo boxes visible, 402 message shown; preview over-charging and stale saldo)"},
+  "seed_data_creation": "None kept. I created TEST_ folha companies, consumos (motor:* and TEST_fill) and motor_custos samples, then deleted each one by id or key. Demo user espaco_ativo was restored to of_demo_empresa.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "X-Office-Id is ignored. Switch space with POST /api/espacos/ativo {office_id} after POST /api/auth/senha/entrar {cpf:'52998224725', senha:'Revisao2026'} (returns session_token). Run tests with -n 0 (classes depend on order). Web login: /pin > pin-modo-senha > pin-cpf + pin-senha + Enter. PLR card needs a tap on plr-abrir first.",
+  "rca_of_issue": "Over-charging: _motor_pesado is the first statement after loading the company in several handlers. Any later HTTPException (409/422/413) leaves the consumos doc in place, because the insert is not rolled back. Repro: close competência 2026-11, then POST /ponto/2026-11/lancar returns 409 and a motor:ponto-lancar doc exists. Fix: move the call to just before the return, or compensate (delete) on exception."
+}

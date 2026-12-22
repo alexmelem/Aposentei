@@ -9,6 +9,7 @@ import { ps } from "./estiloPonto";
 import { parseNum } from "@/src/utils/numero";
 import { Linking } from "react-native";
 import { API_URL, getToken } from "@/src/utils/api";
+import { SaldoMotor } from "@/src/components/servico/SaldoMotor";
 
 const num = (t: string) => parseNum(t);
 const MODOS: [string, string][] = [["percentual", "% do lucro"], ["total", "Valor total"], ["igual", "Valor igual"], ["individual", "Valor por pessoa"]];
@@ -45,6 +46,7 @@ export function PlrEmpresa({ eid }: { eid: string }) {
   const ok = !!ymd(f.data) && (modo === "individual" ? Object.values(ind).some((v) => num(v) > 0) : modo === "percentual" ? num(f.lucro) > 0 && num(f.percentual) > 0 : num(f.valor) > 0);
   return (
     <View style={ps.card} testID="plr-card">
+      <SaldoMotor funcao="plr" />
       <View style={ps.between}><Text style={ps.h}>PLR — Participação nos Lucros</Text><Pressable testID="plr-fechar" onPress={() => setAberto(false)} style={{ minHeight: 44, minWidth: 64, alignItems: "center", justifyContent: "center" }}><Text style={ps.ghostT}>Fechar</Text></Pressable></View>
       <Dica rotulo="Como a PLR é calculada" testID="plr-dica" t="Por percentual: a empresa escolhe quanto do lucro vai para a PLR e o valor é dividido proporcionalmente ao salário de cada um. Por valor fixo: todos recebem o mesmo valor. O IR segue a tabela exclusiva da PLR e sai no recibo em PDF, que pode ser assinado e enviado pelo WhatsApp." />
       <Text style={ps.p}>Sem INSS e sem FGTS. Até 2 pagamentos por ano, com pelo menos 1 trimestre entre eles (Lei 10.101). {hist ? `Em ${hist.ano}: ${hist.pagamentos.length} pago(s), ${hist.restantes} restante(s).` : ""}</Text>

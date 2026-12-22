@@ -1128,3 +1128,6 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Moeda da época no CNIS (moeda.py): Cr$, NCr$, Cz$, NCz$, CR$ convertidos para R$ (valor_original/moeda guardados); migração no startup; correção até a DIB pelo IGP-DI/INPC.
 
 - Relatório do Tempo: quadros "Pendências do CNIS para correção" (_per_quadro_cnis) e "PPP e LTCAT: pontos fortes e fracos" (_per_quadro_ppp).
+
+- Motor pesado da Empresa (folha-fechar, folha-importar, folha-esocial, ponto-lancar, plr, rpa): _motor_pesado + _usos_motor_por_credito (crédito ÷ custo médio×2; custo medido por tempo, CUSTO_MS_BRL), franquia LIMITE_MES + pacotes; GET /espaco/motor-uso; SaldoMotor nas telas.
+- Iter 432 fixes: uso só vale com resposta 200 (middleware desfaz consumos e estorna pacote), RPA cobra na emissão (não na prévia), PLR só na confirmação, saldo atualiza sozinho (usoMotorOuvintes em api.ts).

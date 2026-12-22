@@ -8,8 +8,8 @@ import { msgErro } from "@/src/utils/erro";
 const brl = (v: number) => `R$\u00a0${v.toFixed(2).replace(".", ",")}`;
 
 /** Créditos do mês acabaram: compra de pacote de leituras com IA direto na tela do serviço. */
-export function ComprarLeituras({ escritorio, pacotes, porCredito, onComprou, testID = "comprar-leituras" }:
-  { escritorio: boolean; pacotes: any[]; porCredito: number; onComprou?: () => void; testID?: string }) {
+export function ComprarLeituras({ escritorio, pacotes, porCredito, onComprou, testID = "comprar-leituras", unidade = "leituras de documento" }:
+  { escritorio: boolean; pacotes: any[]; porCredito: number; onComprou?: () => void; testID?: string; unidade?: string }) {
   const [busy, setBusy] = useState<number | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [feito, setFeito] = useState(false);  // um pedido por vez: evita cobrança repetida
@@ -23,21 +23,21 @@ export function ComprarLeituras({ escritorio, pacotes, porCredito, onComprou, te
       const url = r.invoice_url || r.pagamento_url || r.url;
       if (url) abrirPagamento(url);
       const pago = r.status === "pago";
-      setMsg({ ok: true, t: pago ? "Créditos liberados. Pode continuar a leitura." : url ? "Abrimos a página de pagamento. As leituras entram assim que o pagamento cair." : "Pedido criado. Você recebe o link de pagamento." });
+      setMsg({ ok: true, t: pago ? "Créditos liberados. Pode continuar." : url ? "Abrimos a página de pagamento. Os créditos entram assim que o pagamento cair." : "Pedido criado. Você recebe o link de pagamento." });
       setFeito(true);
       if (pago) onComprou?.();
     } catch (e: any) { setMsg({ ok: false, t: /cpf_obrigatorio/.test(String(e?.message || "")) ? "Para comprar, cadastre o seu CPF em Conta › Meus dados." : msgErro(e, "Não foi possível criar o pedido agora.") }); } finally { setBusy(null); }
   };
   return (
     <View style={s.box} testID={testID}>
-      <Text style={s.h}>Os créditos de IA do mês acabaram</Text>
-      <Text style={s.p}>Compre mais e continue agora. Cada crédito libera {porCredito} leituras de documento. Sem comprar, você pode preencher à mão: o cálculo segue liberado.</Text>
+      <Text style={s.h}>{unidade.startsWith("leituras") ? "Os créditos de IA do mês acabaram" : "Os créditos do mês para esta função acabaram"}</Text>
+      <Text style={s.p}>Compre mais e continue agora. Cada crédito libera {porCredito} {unidade}.{unidade.startsWith("leituras") ? " Sem comprar, você pode preencher à mão: o cálculo segue liberado." : ""}</Text>
       <View style={s.row}>
         {pacotes.slice(0, 4).map((p: any) => (
           <Pressable key={p.creditos} testID={`${testID}-${p.creditos}`} disabled={busy !== null || feito} onPress={() => comprar(p.creditos)} accessibilityRole="button"
             accessibilityLabel={`Comprar ${p.creditos} créditos por ${brl(p.valor)}`} style={({ pressed }) => [s.pk, (pressed || feito) && { opacity: 0.6 }]}>
             {busy === p.creditos ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
-              <Text style={s.pkN}>+{p.creditos * porCredito} leituras</Text>
+              <Text style={s.pkN}>+{p.creditos * porCredito} {unidade.split(" ")[0]}</Text>
               <Text style={s.p}>{p.creditos} crédito{p.creditos > 1 ? "s" : ""} · {brl(p.valor)}</Text>
               <Text style={s.desc}>{p.desconto_pct ? `−${p.desconto_pct}%` : " "}</Text>
             </>)}

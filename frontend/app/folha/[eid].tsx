@@ -22,6 +22,7 @@ import { PlanoContas } from "@/src/components/folha/PlanoContas";
 import { EsocialInss, InformesCard } from "@/src/components/folha/Esocial";
 import { compraNoApp } from "@/src/utils/compras";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
+import { SaldoMotor } from "@/src/components/servico/SaldoMotor";
 
 const brl = (v: number) => `R$ ${Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const mesAtual = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
@@ -116,6 +117,7 @@ export default function FolhaEmpresa() {
           <Pressable testID="folha-comp-prox" onPress={() => mover(1)} style={s.chip} accessibilityLabel="Próximo mês"><Text style={s.chipT}>›</Text></Pressable>
         </View>
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
+          <SaldoMotor funcao="folha-fechar" versao={d?.status === "fechada" ? 1 : 0} />
           <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
           <PortalPedidos eid={String(eid)} />
           <PresencaPainel eid={String(eid)} />

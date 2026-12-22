@@ -6,6 +6,7 @@ import { API_URL, api, getToken } from "@/src/utils/api";
 import { msgErro } from "@/src/utils/erro";
 import { dm, hhmm, MES, ps } from "./estiloPonto";
 import { FeriadosPonto } from "./FeriadosPonto";
+import { SaldoMotor } from "@/src/components/servico/SaldoMotor";
 
 /** Ponto da empresa: local, tolerância e banco de horas; divergências valem como batidas salvo justificativa; extras (pagar) e negativas (descontar); relatório. */
 export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; comp: string; abrir: (p: string) => void; onLancado: () => void }) {
@@ -47,6 +48,7 @@ export function PontoEmpresa({ eid, comp, abrir, onLancado }: { eid: string; com
   const l = d.local || {};
   return (
     <View style={ps.card} testID="ponto-empresa">
+      <SaldoMotor funcao="ponto-lancar" />
       <Text style={ps.h}>Ponto eletrônico · {MES[Number(comp.slice(5)) - 1]}/{comp.slice(0, 4)}</Text>
       <Text style={ps.p}>Os funcionários batem o ponto pelo celular, na Área do Funcionário (entram com CPF e PIN). Cada batida guarda hora, localização e selfie, e gera comprovante.</Text>
       {!cfg ? (
