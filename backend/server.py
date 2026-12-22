@@ -24097,7 +24097,14 @@ async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
             lido = d.get("analyzed_at") or (d.get("updated_at") if d.get("analysis") else None)
             out.append({"doc_id": d["doc_id"], "kind": d.get("kind") or "", "tipo": KIND_LABEL.get(d.get("kind"), str(d.get("kind") or "Documento").upper()), "arquivo": d.get("filename") or "",
                         "origem": f"Caso: {casos.get(d['case_id'])}", "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(d.get("analysis")), "ilegivel": d.get("problema") == "ilegivel"})
-    return sorted(out, key=lambda x: x["enviado_em"] or "", reverse=True)
+    vistos, uni = set(), []
+    for x in sorted(out, key=lambda x: x["enviado_em"] or "", reverse=True):  # mesmo arquivo (nome, tipo e tamanho) aparece uma vez só
+        k = (x["arquivo"].lower(), x["kind"], x.get("tamanho") or "")
+        if k in vistos and x["arquivo"]:
+            continue
+        vistos.add(k)
+        uni.append(x)
+    return uni
 
 
 @api.post("/office/clients/{cid}/docs")
@@ -24119,6 +24126,12 @@ async def ficha_doc_enviar(cid: str, file: UploadFile = File(...), kind: str = F
         ct = "image/webp"
     else:
         raise HTTPException(status_code=415, detail={"codigo": "FC-06", "texto": "Envie uma foto (JPG, PNG) ou um PDF."})
+    sha = _hashlib.sha256(data).hexdigest()
+    igual = await db.office_client_docs.find_one(_repo(ctx).f({"client_id": cid, "sha256": sha, "deleted_at": None}), {"_id": 0, "doc_id": 1, "kind": 1})
+    if igual:  # o mesmo arquivo enviado de novo (outra tela ou vários de uma vez) não duplica a pasta
+        if igual.get("kind") != kind and kind != "outros":
+            await db.office_client_docs.update_one(_repo(ctx).f({"doc_id": igual["doc_id"]}), {"$set": {"kind": kind}})
+        return {"doc_id": igual["doc_id"], "repetido": True}
     doc_id = f"ocd_{uuid.uuid4().hex[:12]}"
     ext = "pdf" if ct == "application/pdf" else ct.split("/")[-1].replace("jpeg", "jpg")
     try:
@@ -24126,7 +24139,7 @@ async def ficha_doc_enviar(cid: str, file: UploadFile = File(...), kind: str = F
     except requests.HTTPError:
         raise HTTPException(status_code=500, detail={"codigo": "FC-03", "texto": "Não foi possível guardar o arquivo agora. Tente de novo."})
     await db.office_client_docs.insert_one(_repo(ctx).doc({"doc_id": doc_id, "client_id": cid, "kind": kind, "filename": file.filename or f"{kind}.{ext}",
-                                                           "storage_path": r["path"], "content_type": ct, "size": len(data), "created_by": ctx["user_id"], "created_at": now_utc(), "deleted_at": None}))
+                                                           "storage_path": r["path"], "content_type": ct, "size": len(data), "sha256": sha, "created_by": ctx["user_id"], "created_at": now_utc(), "deleted_at": None}))
     return {"doc_id": doc_id}
 
 

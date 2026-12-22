@@ -68,7 +68,7 @@ export function CrmClienteDetalhe({ cid, onFechar, onMudou }: { cid: string | nu
           </View>
         ) : null}
         <PortalLink clientId={c.client_id} />
-        <PedidoDocs clientId={c.client_id} />
+        <PedidoDocs cid={c.client_id} />
         <CobrarCliente key={c.client_id} clientId={c.client_id} />
         <AbasTopo abas={abas.map(([k, l]) => ({ valor: k, titulo: `${l}${k === "servicos" ? ` (${d.servicos.length})` : k === "tarefas" ? ` (${d.tarefas.length})` : ""}`, testID: `crm-detalhe-aba-${k}` }))} valor={aba} onEscolher={setAba} />
         {aba === "obrigacoes" ? <CrmObrigacoes key={`${c.area}-${c.tem_funcionarios}`} clientId={c.client_id} /> : null}

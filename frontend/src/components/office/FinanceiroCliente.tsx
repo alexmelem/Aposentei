@@ -35,7 +35,7 @@ export function FinanceiroCliente({ cid }: { cid: string }) {
     catch (e) { setMsg({ ok: false, t: msgErro(e) }); } finally { setBusy(""); }
   };
   if (!d) return <ActivityIndicator color={colors.brandPrimary} />;
-  if (d.erro) return null;  // sem acesso ao Financeiro (ex.: apoio): o cartão não aparece
+  if (d.erro) return <Text style={s.p} testID="cli-fin-erro">{d.erro}</Text>;  // ex.: função da equipe sem acesso ao Financeiro
   const abertas = d.lancamentos.filter((l: any) => !l.pago_em);
   const pagas = d.lancamentos.filter((l: any) => l.pago_em);
   return (

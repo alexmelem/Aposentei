@@ -1138,3 +1138,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 
 - Iter 434 fixes: rotas do financeiro do cliente sob a permissão Financeiro (_RX_CLI_FIN), filtro da empresa ativa, forma na quitação, botão Abrir recibo.
 - Baixa por CPF/CNPJ: GET /office/financeiro/baixas-sugeridas (Conta Digital /payments + /pix/transactions, extrato com CPF/CNPJ na descrição) x cadastro do cliente; POST /confirmar com autorização por item (baixas_doc único; recusadas não voltam). Componente BaixasSugeridas no Financeiro.
+
+- Ficha do cliente: seções recolhidas (Recolhivel); PedidoDocs duplicado removido de ClientesServicos; upload com sha256 não duplica; pasta deduplica por nome+tipo+tamanho.

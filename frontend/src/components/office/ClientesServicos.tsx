@@ -124,7 +124,6 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
                   </View>
                 )}
                 <FichaCliente cid={c.client_id} />
-                <PedidoDocs clientId={c.client_id} />
               </View>
             ) : null}
           </View>
