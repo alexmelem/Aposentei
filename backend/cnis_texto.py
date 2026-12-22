@@ -99,6 +99,8 @@ def ler(txt: str) -> dict | None:
         if not v["ultima"] and v["remuneracoes"]:
             v["ultima"] = max(v["remuneracoes"], key=lambda x: (x["competencia"][3:], x["competencia"][:2]))["competencia"]
     cpf = re.search(r"CPF:?\s*(\d{3}\.?\d{3}\.?\d{3}-?\d{2})", txt)
+    import moeda as _moeda  # remuneração antiga (cruzeiro, cruzado...) vira Real, guardando o valor e a moeda da época
+    vins = _moeda.converter_leitura({"vinculos": vins})["vinculos"]
     return {"nascimento": m.group(1) if m else "", "cpf": re.sub(r"\D", "", cpf.group(1)) if cpf else "", "vinculos": vins, "fonte": "texto_do_extrato"}
 
 

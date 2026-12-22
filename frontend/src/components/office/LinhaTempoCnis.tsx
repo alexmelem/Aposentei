@@ -136,7 +136,7 @@ export function LinhaTempoCnis({ cid, cnis, temCnis, onAtualizar }: { cid: strin
                       return (
                         <View key={r.competencia} style={s.rem} testID={`ficha-rem-${v.id}-${r.competencia}`}>
                           <Text style={s.comp}>{r.competencia}</Text>
-                          <Text style={[s.t, { flex: 1 }]}>{r.valor ? brl(r.valor) : "—"}</Text>
+                          <Text style={[s.t, { flex: 1 }]}>{r.valor ? brl(r.valor) : "—"}{r.valor_original ? `\n${r.moeda_sigla} ${Number(r.valor_original).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (${r.moeda})` : ""}</Text>
                           <Text style={[s.remSt, { color: st.fg }]}>{st.t}</Text>
                         </View>
                       );

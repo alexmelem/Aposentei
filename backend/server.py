@@ -8690,7 +8690,7 @@ async def _regras_do_cliente(user_id: str) -> dict:
         cn = await _docs_de(user_id, "cnis")
         if not cn:
             return {}
-        lc = await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim", sem_ia=True)  # extrato digital (texto) ou leitura guardada; sem IA aqui
+        lc = _moeda.converter_leitura(await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim", sem_ia=True))  # extrato digital (texto) ou leitura guardada; sem IA aqui
         cnis = _vin_ia(lc.get("vinculos"))
         rem = [{"competencia": x["competencia"], "valor": float(x["valor"])} for x in lc.get("remuneracoes") or [] if isinstance(x, dict) and re.fullmatch(r"\d{2}/\d{4}", str(x.get("competencia") or ""))]
         if not cnis:
@@ -13322,7 +13322,7 @@ async def simulacao_documentos(user=Depends(get_user)):
     cn = await _docs_de(user["user_id"], "cnis")
     if not cn:
         raise HTTPException(status_code=422, detail={"codigo": "SD-01", "texto": "Envie o seu CNIS com as remunerações para o app ler o seu tempo."})
-    lc = await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim")
+    lc = _moeda.converter_leitura(await _ler_doc(cn[0], SIM_CNIS_PROMPT, "leitura_sim"))
     cnis = _vin_ia(lc.get("vinculos"))
     if not cnis:
         raise HTTPException(status_code=422, detail={"codigo": "SD-02", "texto": "Não conseguimos ler os vínculos do CNIS. Envie o PDF baixado do Meu INSS (CNIS com remunerações)."})
@@ -17096,6 +17096,7 @@ import pedidos_orgao as _ped  # noqa: E402
 import relatorio_pdf as _relpdf  # noqa: E402
 import docs_enviados as _docenv  # noqa: E402
 import cnis_texto as _cnis_txt  # noqa: E402
+import moeda as _moeda  # noqa: E402
 
 
 class PedidoOrgaoIn(BaseModel):
@@ -21467,7 +21468,7 @@ async def _medias_do_cnis(user_id: str) -> dict:
                                     {"_id": 0}, sort=[("created_at", DESCENDING)])
     if not d:
         return {}
-    lc = await _ler_doc(d, SIM_CNIS_PROMPT, "leitura_sim")
+    lc = _moeda.converter_leitura(await _ler_doc(d, SIM_CNIS_PROMPT, "leitura_sim"))
     rem = []
     for x in lc.get("remuneracoes") or []:
         c = str((x or {}).get("competencia") or "").strip()
@@ -23849,7 +23850,7 @@ async def ficha_cnis_ler(cid: str, ctx=Depends(office_ctx)):
         await _motor_limite_leitura(cota)
     if not (d.get("leitura_ficha") or {}).get("vinculos"):
         d.pop("leitura_ficha", None)  # leitura anterior sem vínculos: lê de novo com a IA
-    out = await _ler_doc({**d, "doc_id": f"ficha:{d['doc_id']}"}, _ficha.PROMPT_CNIS, "leitura_ficha")  # não grava em documents (id que não existe lá)
+    out = _moeda.converter_leitura(await _ler_doc({**d, "doc_id": f"ficha:{d['doc_id']}"}, _ficha.PROMPT_CNIS, "leitura_ficha"))  # não grava em documents (id que não existe lá)
     await db.office_client_docs.update_one({"doc_id": d["doc_id"]}, {"$set": {"leitura_ficha": out, "leitura_ficha_em": now_utc()}} if (out or {}).get("vinculos") else {"$unset": {"leitura_ficha": ""}})  # só guarda leitura útil
     ant = await db.office_client_cnis.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "doc_id": 1, "regularizados": 1}) or {}
     if not (out or {}).get("vinculos"):
@@ -28771,12 +28772,12 @@ async def _cnis_leitura(dc: dict, sem_ia: bool = True) -> dict:
     if dc.get("office_id"):
         c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
         cn = await db.office_client_cnis.find_one({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "leitura": 1}) if c else None
-        return (cn or {}).get("leitura") or {}
+        return _moeda.converter_leitura((cn or {}).get("leitura") or {})
     docs = await _docs_de(dc["user_id"], "cnis") if dc.get("user_id") else []
     if not docs:
         return {}
     with suppress(Exception):
-        return {**((await _ler_doc(docs[0], _ficha.PROMPT_CNIS, "leitura_ficha", sem_ia=sem_ia)) or {}), "arquivo": docs[0].get("filename") or "CNIS"}
+        return _moeda.converter_leitura({**((await _ler_doc(docs[0], _ficha.PROMPT_CNIS, "leitura_ficha", sem_ia=sem_ia)) or {}), "arquivo": docs[0].get("filename") or "CNIS"})
     return {}
 
 
@@ -30421,13 +30422,19 @@ def _sid(p="s"):
     return f"{p}{uuid.uuid4().hex[:10]}"
 
 
+def _num_br(v) -> str:
+    return f"{float(v or 0):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _sal_de_vinculos(vinculos: list, doc: str) -> list:
     orig = []
     for i, v in enumerate(vinculos or []):
         for j, x in enumerate((v or {}).get("remuneracoes") or []):
             if isinstance(x, dict) and _sal.comp(x.get("competencia")):
-                orig.append({"sid": f"o{i + 1}_{j + 1}", "competencia": _sal.ct(_sal.comp(x["competencia"])), "valor": round(float(_mot._n(x.get("valor"))), 2),
-                             "empresa": str(v.get("empregador") or "")[:160], "vinculo": "", "origem": "documento", "documento": doc,
+                antiga = x.get("moeda") and x.get("moeda") != "Real"  # moeda da época convertida para o Real (valor original no rótulo)
+                orig.append({"sid": f"o{i + 1}_{j + 1}", "competencia": _sal.ct(_sal.comp(x["competencia"])), "valor": round(float(_mot._n(x.get("valor"))), 8 if antiga else 2),
+                             "empresa": str(v.get("empregador") or "")[:160], "vinculo": "", "origem": "documento",
+                             "documento": (f"{doc[:30]} · {x.get('moeda_sigla')} {_num_br(x.get('valor_original'))} ({x['moeda']}) em R$" if antiga else doc)[:80],
                              "pagina": str(x.get("pagina") or v.get("pagina") or ""), "lote": "", "ajustado": False, "desconsiderar": False})
     return orig
 
@@ -30437,12 +30444,12 @@ async def _sal_cnis(dc: dict) -> list:
     if dc.get("office_id"):
         c = await db.office_cases.find_one({"case_id": dc["caso_id"]}, {"_id": 0, "client_id": 1})
         cn = await db.office_client_cnis.find_one({"office_id": dc["office_id"], "client_id": (c or {}).get("client_id")}, {"_id": 0, "leitura.vinculos": 1}) if c else None
-        return _sal_de_vinculos(((cn or {}).get("leitura") or {}).get("vinculos"), "CNIS")
+        return _sal_de_vinculos(_moeda.converter_leitura((cn or {}).get("leitura") or {}).get("vinculos"), "CNIS")
     docs = await _docs_de(dc["user_id"], "cnis") if dc.get("user_id") else []
     if not docs:
         return []
     with suppress(Exception):
-        lc = await _ler_doc(docs[0], _ficha.PROMPT_CNIS, "leitura_ficha", sem_ia=True)
+        lc = _moeda.converter_leitura(await _ler_doc(docs[0], _ficha.PROMPT_CNIS, "leitura_ficha", sem_ia=True))
         return _sal_de_vinculos((lc or {}).get("vinculos"), f"CNIS ({docs[0].get('filename') or 'documento'})"[:80])
     return []
 
@@ -37954,3 +37961,13 @@ async def shutdown():
 if __name__ == "__main__":  # python server.py (o Procfile usa o uvicorn direto)
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+
+
+@app.on_event("startup")
+async def _cnis_moeda_migrar():
+    """CNIS já lidos antes da conversão de moeda: cruzeiro, cruzado etc. passam para o Real (valor e moeda da época guardados). Idempotente."""
+    with suppress(Exception):
+        async for c in db.office_client_cnis.find({"leitura.vinculos.remuneracoes": {"$elemMatch": {"moeda": {"$exists": False}}}}, {"_id": 1, "leitura": 1}).limit(5000):
+            await db.office_client_cnis.update_one({"_id": c["_id"]}, {"$set": {"leitura": _moeda.converter_leitura(c.get("leitura") or {})}})
+        async for c in db.office_client_docs.find({"leitura_ficha.vinculos.remuneracoes": {"$elemMatch": {"moeda": {"$exists": False}}}}, {"_id": 1, "leitura_ficha": 1}).limit(5000):
+            await db.office_client_docs.update_one({"_id": c["_id"]}, {"$set": {"leitura_ficha": _moeda.converter_leitura(c.get("leitura_ficha") or {})}})

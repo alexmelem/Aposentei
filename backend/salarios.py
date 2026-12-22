@@ -131,7 +131,7 @@ def resumo(itens: list, periodos: list, regra: str, hoje: date) -> dict:
     linhas, alertas = [], []
     for c in sorted(por):
         vs, tt, mn = por[c], teto(c), sm(c)
-        soma = round(sum(vs), 2)
+        soma = round(sum(vs), 8 if c < (1994, 7) else 2)  # antes do Real: valores convertidos da moeda da época ficam bem pequenos
         acima = bool(tt and soma > tt + 0.005)
         abaixo = bool(c > REFORMA and mn and 0 < soma < mn - 0.005)
         exc = 0.0
