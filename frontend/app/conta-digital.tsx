@@ -8,6 +8,7 @@ import { Abertura } from "@/src/components/conta/Abertura";
 import { Cobrar } from "@/src/components/conta/Cobrar";
 import { Transferir } from "@/src/components/conta/Transferir";
 import { Acertos } from "@/src/components/conta/Acertos";
+import { EnviarDocAsaas } from "@/src/components/conta/EnviarDocAsaas";
 import { Selo, brl, erroTexto, ui } from "@/src/components/conta/ui";
 import { api } from "@/src/utils/api";
 import { colors, spacing } from "@/src/theme";
@@ -60,15 +61,20 @@ export default function ContaDigital() {
               {d.status === "REJECTED" ? <Text style={ui.err}>O Asaas recusou o cadastro. Veja as pendências abaixo ou fale com o suporte do Asaas.</Text> : null}
               {!aprovada ? <Text style={ui.p}>Conta em análise. Cobranças e transferências ficam liberadas quando o Asaas aprovar.</Text> : null}
               {(d.documentos || []).length ? (<>
-                <Text style={ui.t}>Pendências da verificação</Text>
+                <Text style={ui.t}>Documentos para o Asaas validar a conta</Text>
+                <Text style={ui.p}>Envie cada documento pedido (PDF, JPG ou PNG, até 10 MB). Os que pedem selfie ou foto do documento abrem pelo link seguro do Asaas.</Text>
                 {d.documentos.map((x: any) => (
                   <View key={x.id || x.titulo} style={[ui.lin, { alignItems: "flex-start" }]}>
                     <MaterialCommunityIcons name="file-alert-outline" size={20} color={colors.warning} />
-                    <View style={{ flex: 1 }}><Text style={ui.t}>{x.titulo}</Text>{x.descricao ? <Text style={ui.p}>{x.descricao}</Text> : null}</View>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <Text style={ui.t}>{x.titulo}</Text>{x.descricao ? <Text style={ui.p}>{x.descricao}</Text> : null}
+                      {x.status === "PENDING" && x.enviados ? <Text style={ui.p}>Arquivo enviado: aguardando a análise do Asaas.</Text> : null}
+                      {d.dono && !x.url ? <EnviarDocAsaas grupo={x.id} onEnviado={(n) => setD(n)} /> : null}
+                    </View>
                   </View>
                 ))}
                 {d.documentos.filter((x: any) => x.url).map((x: any, i: number) => (
-                  <PrimaryButton key={x.id || i} testID={i ? `cd-verificar-${i}` : "cd-verificar"} title={`Concluir verificação: ${x.titulo}`} onPress={() => Linking.openURL(x.url)} />
+                  <PrimaryButton key={x.id || i} testID={i ? `cd-verificar-${i}` : "cd-verificar"} title={`Enviar pelo link do Asaas: ${x.titulo}`} onPress={() => Linking.openURL(x.url)} />
                 ))}
               </>) : null}
               {aprovada && d.dono ? (d.pix_chave ? <Text style={ui.p} selectable>Chave Pix aleatória: {d.pix_chave}</Text>

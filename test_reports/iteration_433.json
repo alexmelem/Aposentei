@@ -1,0 +1,38 @@
+{
+  "summary": "iter433: Financeiro installments (parcelado), forma, pessoa + Conta Digital card/resumo/documentos. Backend: 10/11 pytest pass. Batch total split 333.34/333.33/333.33 works, as do monthly due dates (day 31 clamps to the month's last day and the 2028 leap year works), descriptions '(n/3)', valor_e_total=false, forma invalid 422, parcelas 0/121 422, parcelas=1 old shape {lanc_id}, financeiro returns forma/pessoa/parcela. resumo without an account returns {aberta:false, dono, criando}; documentos without an account returns 404 CD-09; no login returns 401. One edge bug: a total smaller than 1 cent per installment returns 500 and leaves a partial launch behind. Frontend (demo reviewer, of_demo_escritorio, 390 and 1440): big fin-conta-digital card with fin-cd-abrir ('Abrir a Conta Digital') goes to /conta-digital (opening form). The form shows gest-lanc-pessoa, the 6 gest-lanc-forma-* options and gest-lanc-parcelas. Typing 3 shows gest-lanc-previa and the 'Lançar 3 parcelas' button. Saving shows gest-lanc-ok '3 parcelas lançadas, uma por mês.' and the row shows 'TEST_Joana · Crédito' (gest-lanc-info). No horizontal overflow at 390 or 1440. The real Asaas account opening and document upload with an open account were NOT tested (no sandbox subaccount).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/gestao/lancamentos", "issue": "parcelas>1 with valor_e_total=true and valor*100 < parcelas (e.g. valor=0.02, parcelas=3) -> 500 Internal Server Error (pydantic ValidationError: LancIn valor gt=0 raised inside the loop) AND the 1st installment is already inserted (orphan partial batch). Also, generally, inserts are not atomic: any failure mid-loop leaves partial installments."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "GestaoCard Financeiro preview", "issue": "gest-lanc-previa says '3x de R$ 333,33' while the backend stores the first installment as R$ 333,34 (remainder on the 1st). Cosmetic mismatch.", "testID": "gest-lanc-previa", "priority": "low"},
+      {"component": "GestaoCard salvar", "issue": "No busy/disabled state while POST runs: a double tap on 'Lançar N parcelas' can create the batch twice.", "testID": "gest-lanc-salvar", "priority": "medium"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Escritório > Gestão (1440px)", "issues": ["fin-cd-abrir measured 41.6px tall at desktop (minHeight 52 on mobile) - just under 44px", "On mobile the 6 forma chips take 3 rows of 72px (~230px), which makes the form long; consider smaller chips"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter433_lanc_parcelas_conta_digital.py", "/app/test_reports/pytest/pytest_iter433.xml"],
+  "action_items": [
+    "gest_lanc_novo: validate before inserting. If valor_e_total and round(valor*100) < parcelas -> 422 (e.g. {codigo, texto:'Valor pequeno demais para N parcelas'}). Build all LancIn objects first, then insert (or insert_many) so a failure does not leave partial installments.",
+    "GestaoCard salvar: add a busy state (disable the button and show loading) to prevent duplicate batches.",
+    "Optional: make the preview show the first installment with the remainder (e.g. '1x R$ 333,34 + 2x R$ 333,33')."
+  ],
+  "critical_code_review_comments": [
+    "gest_lanc_novo: 'pago: b.pago and i == 0' marks only the 1st installment as paid. This looks intentional, but confirm it.",
+    "baas_documento_enviar validates size/type only after reading the whole file into memory. 10 MB is OK.",
+    "No deprecated expo packages (expo-av/expo-barcode-scanner/expo-background-fetch) in package.json."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter433_lanc_parcelas_conta_digital.py"],
+  "success_rate": {"backend": "91% (10/11)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "None kept. The TEST_ launches created by pytest and UI (TEST_parc_*, TEST_unica, TEST_ui_parc x3, the orphan TEST_parc_peq) were all soft-removed by id. Verified 0 active TEST_ launches in of_demo_escritorio.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login: POST /api/auth/senha/entrar {cpf:'52998224725', senha:'Revisao2026'} -> session_token. Then POST /api/espacos/ativo {office_id:'of_demo_escritorio'}. On web set localStorage 'inss_facil_token' = JSON.stringify(token) (the value must be JSON-encoded), then open /escritorio?aba=Gestão. of_demo_escritorio has no baas_contas doc (not-opened state).",
+  "rca_of_issue": "Small-value 500: in gest_lanc_novo, base_c = cent // parcelas = 0, so installments 2..N get valor 0. LancIn(valor gt=0) raises ValidationError inside the handler, giving a 500 after installment 1 was already inserted by _gest_lanc."
+}

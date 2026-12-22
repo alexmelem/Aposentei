@@ -25750,6 +25750,8 @@ class LancIn(BaseModel):
     categoria: str = Field("outros", max_length=40)
     client_id: Optional[str] = None
     pago: bool = False
+    forma: str = Field("", pattern=r"^(|pix|credito|debito|boleto|dinheiro|transferencia)$")  # modo da entrada ou saída
+    pessoa: str = Field("", max_length=120)  # nome de quem paga ou recebe (controle)
 
 
 async def _eid_ativa(ctx: dict) -> str:
@@ -25825,7 +25827,7 @@ async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, c
     q = {"office_id": ctx["office_id"], "removido_em": None, **_eid_q(await _eid_ativa(ctx)), **({"client_id": client_id} if client_id else {})}
     rows = await db.gestao_lanc.find({**q, "$or": [{"vencimento": {"$gte": ini, "$lte": fim}}, {"pago_em": {"$gte": ini, "$lte": fim}}, {"pago_em": None, "vencimento": {"$lt": ini}}]}, {"_id": 0}).sort("vencimento", 1).to_list(2000)
     clis = {c["client_id"]: c["name"] async for c in db.office_clients.find(_repo(ctx).f({"client_id": {"$in": [r["client_id"] for r in rows if r.get("client_id")]}}), {"_id": 0, "client_id": 1, "name": 1})}
-    out = [{**{k: r.get(k) for k in ("lanc_id", "tipo", "descricao", "valor", "vencimento", "pago_em", "categoria", "client_id", "origem", "cobranca", "baixa")}, "cliente_nome": clis.get(r.get("client_id")) or "",
+    out = [{**{k: r.get(k) for k in ("lanc_id", "tipo", "descricao", "valor", "vencimento", "pago_em", "categoria", "client_id", "origem", "cobranca", "baixa", "forma", "pessoa", "parcela")}, "cliente_nome": clis.get(r.get("client_id")) or "",
             "situacao": "pago" if r.get("pago_em") else "atrasado" if r["vencimento"] < hoje else "aberto"} for r in rows]
     soma = lambda t, f: round(sum(x["valor"] for x in out if x["tipo"] == t and f(x)), 2)
     pago_mes = lambda x: bool(x["pago_em"]) and ini <= x["pago_em"] <= fim
@@ -25836,10 +25838,35 @@ async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, c
     return {"mes": f"{ano}-{m:02d}", "lancamentos": out, "fluxo": fluxo, "perfil": (ctx.get("office") or {}).get("kind")}
 
 
+class LancLoteIn(LancIn):
+    parcelas: int = Field(1, ge=1, le=120)
+    valor_e_total: bool = True  # True: o valor é o total da compra e é dividido; False: o valor é o de cada parcela
+
+
+def _mais_meses(d0: date, n: int) -> date:
+    m = d0.month - 1 + n
+    a, m = d0.year + m // 12, m % 12 + 1
+    return date(a, m, min(d0.day, [31, 29 if a % 4 == 0 and (a % 100 or a % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]))
+
+
 @api.post("/office/gestao/lancamentos")
-async def gest_lanc_novo(b: LancIn, ctx=Depends(office_ctx)):
+async def gest_lanc_novo(b: LancLoteIn, ctx=Depends(office_ctx)):
+    """Um lançamento ou uma compra parcelada em lote: uma conta por mês, com o número da parcela na descrição."""
     _no_apoio(ctx)
-    return {"lanc_id": await _gest_lanc(ctx, b)}
+    if b.parcelas == 1:
+        return {"lanc_id": await _gest_lanc(ctx, LancIn(**b.model_dump(exclude={"parcelas", "valor_e_total"})))}
+    cent = round(b.valor * 100)
+    base_c = cent // b.parcelas if b.valor_e_total else cent
+    resto = cent - base_c * b.parcelas if b.valor_e_total else 0
+    if base_c < 1:
+        raise HTTPException(status_code=422, detail={"codigo": "FN-07", "texto": "O valor é pequeno demais para essa quantidade de parcelas (cada uma precisa ter pelo menos R$ 0,01)."})
+    grupo, ids = f"pc_{uuid.uuid4().hex[:10]}", []
+    itens = [LancIn(**{**b.model_dump(exclude={"parcelas", "valor_e_total"}), "descricao": f"{b.descricao[:185]} ({i + 1}/{b.parcelas})",
+                       "valor": (base_c + (resto if i == 0 else 0)) / 100, "vencimento": _mais_meses(b.vencimento, i), "pago": b.pago and i == 0})
+             for i in range(b.parcelas)]  # monta todas antes de gravar: se alguma for inválida, nenhuma entra
+    for i, li in enumerate(itens):
+        ids.append(await _gest_lanc(ctx, li, extra={"parcela": {"grupo": grupo, "n": i + 1, "de": b.parcelas}}))
+    return {"lanc_id": ids[0], "lanc_ids": ids, "grupo": grupo}
 
 
 class LancPatch(BaseModel):
@@ -34417,7 +34444,7 @@ async def baas_ver(atualizar: bool = False, ctx=Depends(office_ctx)):
         st = await _baas("GET", "/myAccount/status", k)
         docs = await _baas("GET", "/myAccount/documents", k)
         pend = [{"id": x.get("id"), "titulo": x.get("title") or x.get("type"), "descricao": x.get("description") or "", "status": x.get("status"),
-                 "url": x.get("onboardingUrl")} for x in (docs.get("data") or []) if x.get("status") not in ("APPROVED",)]
+                 "tipo": x.get("type"), "url": x.get("onboardingUrl"), "enviados": len(x.get("documents") or [])} for x in (docs.get("data") or []) if x.get("status") not in ("APPROVED",)]
         det = {k2: st.get(k2) for k2 in ("commercialInfo", "bankAccountInfo", "documentation", "general")}
         upd = {"status": st.get("general") or "PENDING", "detalhe": det, "documentos": pend, "atualizado_em": now_utc()}
         await db.baas_contas.update_one({"office_id": ctx["office_id"]}, {"$set": upd})
@@ -34469,6 +34496,61 @@ async def baas_abrir(b: BaasAbrirIn, req: Request, ctx=Depends(office_ctx)):
         "asaas_id": r.get("id"), "wallet_id": r.get("walletId"), "enc": enc, "tipo": b.personType, "nome": b.name.strip(), "doc_fim": doc[-4:],
         "status": "PENDING", "por": ctx["user_id"], "aberta_em": now_utc()}})
     return await baas_ver(True, ctx)
+
+
+@api.post("/office/conta-digital/documentos/{grupo_id}")
+async def baas_documento_enviar(grupo_id: str, file: UploadFile = File(...), ctx=Depends(office_ctx)):
+    """Envia ao Asaas um documento pedido na verificação da conta (contrato social, comprovante, documento com foto...). Selfie e
+    documento de identificação por link seguem pelo link do Asaas (onboardingUrl)."""
+    _baas_dono(ctx)
+    c = await _baas_conta(ctx["office_id"])
+    if not c or not c.get("enc"):
+        raise HTTPException(status_code=404, detail={"codigo": "CD-09", "texto": "Abra a Conta Digital antes de enviar documentos."})
+    grupo = next((x for x in c.get("documentos") or [] if x.get("id") == grupo_id), None)
+    if not grupo:
+        raise HTTPException(status_code=404, detail={"codigo": "CD-10", "texto": "Esse documento não está mais pendente. Toque em Atualizar status."})
+    dados = await file.read()
+    if not dados or len(dados) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail={"codigo": "CD-11", "texto": "Envie um arquivo de até 10 MB (PDF, JPG ou PNG)."})
+    if (file.content_type or "") not in ("application/pdf", "image/jpeg", "image/png", "image/jpg"):
+        raise HTTPException(status_code=415, detail={"codigo": "CD-12", "texto": "Formato não aceito: envie PDF, JPG ou PNG."})
+    try:
+        async with httpx.AsyncClient(timeout=60) as hc:
+            r = await hc.post(f"{_asaas_base()}/myAccount/documents/{grupo_id}", data={"type": grupo.get("tipo") or "CUSTOM"},
+                              files={"documentFile": (file.filename or "documento.pdf", dados, file.content_type)},
+                              headers={"access_token": _baas_key(c), "User-Agent": "aposentei-baas/1.0"})
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail={"codigo": "CD-13", "texto": "O Asaas não respondeu. Tente de novo em instantes."})
+    if r.status_code >= 400:
+        j = {}
+        with suppress(Exception):
+            j = r.json()
+        txt = ((j.get("errors") or [{}])[0].get("description")) if isinstance(j, dict) else None
+        raise HTTPException(status_code=422, detail={"codigo": "CD-14", "texto": txt or "O Asaas não aceitou o arquivo. Confira se é o documento pedido e está legível."})
+    return await baas_ver(True, ctx)
+
+
+@api.get("/office/conta-digital/resumo")
+async def baas_resumo(ctx=Depends(office_ctx)):
+    """Resumo da Conta Digital para o Financeiro: situação, pendências, saldo (dono), recebido e transferido no mês e acertos a conferir."""
+    _baas_pode_ver(ctx)
+    c = await _baas_conta(ctx["office_id"])
+    if not c or not c.get("enc"):
+        return {"aberta": False, "dono": ctx["role"] == "proprietario", "criando": bool(c)}
+    ini = datetime.now(TZ).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    tx = await db.baas_transacoes.find({"office_id": ctx["office_id"], "em": {"$gte": ini}}, {"_id": 0, "tipo": 1, "valor": 1, "status": 1}).to_list(5000)
+    ok = ("RECEIVED", "CONFIRMED", "RECEIVED_IN_CASH", "DONE")
+    saldo = None
+    if ctx["role"] == "proprietario" and c.get("status") == "APPROVED":
+        with suppress(Exception):
+            saldo = float((await _baas("GET", "/finance/balance", _baas_key(c))).get("balance") or 0)
+    acertos = int(c.get("divergencias") or 0)
+    return {"aberta": True, "dono": ctx["role"] == "proprietario", "nome": c.get("nome"), "status": c.get("status") or "PENDING", "pix_chave": c.get("pix_chave"),
+            "pendencias": len(c.get("documentos") or []), "saldo": saldo, "bloqueada": bool(c.get("bloqueada")),
+            "recebido_mes": round(sum(float(x.get("valor") or 0) for x in tx if x.get("tipo") == "COBRANCA" and x.get("status") in ok), 2),
+            "a_receber_mes": round(sum(float(x.get("valor") or 0) for x in tx if x.get("tipo") == "COBRANCA" and x.get("status") in ("PENDING", "OVERDUE")), 2),
+            "transferido_mes": round(sum(float(x.get("valor") or 0) for x in tx if x.get("tipo") != "COBRANCA" and x.get("status") in ok), 2),
+            "acertos": acertos, "conferida_em": _aware(c["conciliada_em"]).isoformat() if c.get("conciliada_em") else None}
 
 
 @api.post("/office/conta-digital/pix-chave")

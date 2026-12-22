@@ -29,12 +29,26 @@ function useCarga<T>(url: string) {
   return { d, err, setErr, load };
 }
 
+const FORMAS: [string, string][] = [["pix", "Pix"], ["credito", "Crédito"], ["debito", "Débito"], ["boleto", "Boleto"], ["dinheiro", "Dinheiro"], ["transferencia", "Transferência"]];
+const FORMA_NOME: Record<string, string> = Object.fromEntries(FORMAS);
+
 function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: boolean }) {
   const [mes, setMes] = useState("");
   const { d, err, setErr, load } = useCarga<any>(`/office/gestao/financeiro${mes ? `?mes=${mes}` : ""}`);
-  const [f, setF] = useState({ tipo: tipoInicial || "receber", descricao: "", valor: "", venc: hojeBr() });
+  const [f, setF] = useState({ tipo: tipoInicial || "receber", descricao: "", valor: "", venc: hojeBr(), forma: "", pessoa: "", parcelas: "1", total: "total" });
   const [apagar, setApagar] = useState<string | null>(null);
-  const salvar = async () => { try { await api("/office/gestao/lancamentos", { method: "POST", body: JSON.stringify({ tipo: f.tipo, descricao: f.descricao, valor: num(f.valor), vencimento: iso(f.venc) }) }); setF({ ...f, descricao: "", valor: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  const [okMsg, setOkMsg] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const nParc = Math.max(1, Math.min(120, parseInt(f.parcelas || "1", 10) || 1));
+  const salvar = async () => {
+    if (salvando) return;
+    setSalvando(true);
+    try {
+      const r = await api<any>("/office/gestao/lancamentos", { method: "POST", body: JSON.stringify({ tipo: f.tipo, descricao: f.descricao, valor: num(f.valor), vencimento: iso(f.venc), forma: f.forma, pessoa: f.pessoa.trim(), parcelas: nParc, valor_e_total: f.total === "total" }) });
+      setOkMsg(r.lanc_ids ? `${r.lanc_ids.length} parcelas lançadas, uma por mês.` : "Lançamento feito.");
+      setF({ ...f, descricao: "", valor: "", pessoa: "", parcelas: "1" }); load();
+    } catch (e) { setErr(msgErro(e)); setOkMsg(""); } finally { setSalvando(false); }
+  };
   const mudar = async (id: string, body: any) => { try { await api(`/office/gestao/lancamentos/${id}`, { method: "PATCH", body: JSON.stringify(body) }); load(); } catch (e) { setErr(msgErro(e)); } };
   if (!d) return err ? <Text style={cs.err}>{err}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   const fl = d.fluxo;
@@ -43,7 +57,7 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
     <View style={{ gap: spacing.md }} testID="gest-fin">
       <View style={[cs.row, { justifyContent: "space-between" }]}>
         <Pressable testID="gest-fin-ant" onPress={() => setMes(ant(-1))} style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel="Mês anterior"><Text style={[cs.nome, { fontSize: 30, color: colors.brandPrimary }]}>‹</Text></Pressable>
-        <View style={{ flex: 1, alignItems: "center" }}><Text style={cs.small}>Fluxo de caixa</Text><Text style={[cs.nome, { color: colors.brandPrimary }]}>{d.mes.slice(5)}/{d.mes.slice(0, 4)}</Text></View>
+        <View style={{ flex: 1, alignItems: "center" }}><Text style={cs.p}>Fluxo de caixa</Text><Text style={[cs.nome, { color: colors.brandPrimary }]}>{d.mes.slice(5)}/{d.mes.slice(0, 4)}</Text></View>
         <Pressable testID="gest-fin-prox" onPress={() => setMes(ant(1))} style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }} accessibilityRole="button" accessibilityLabel="Próximo mês"><Text style={[cs.nome, { fontSize: 30, color: colors.brandPrimary }]}>›</Text></Pressable>
       </View>
       <View style={cs.card} testID="gest-fluxo">
@@ -60,7 +74,19 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
           <View style={{ flex: 1 }}><In testID="gest-lanc-valor" value={f.valor} onChangeText={(t: string) => setF({ ...f, valor: t })} placeholder="Valor" keyboardType="decimal-pad" /></View>
           <View style={{ flex: 1 }}><In testID="gest-lanc-venc" value={f.venc} onChangeText={(t: string) => setF({ ...f, venc: t })} placeholder="Vence (dd/mm/aaaa)" /></View>
         </View>
-        <BotaoAcao testID="gest-lanc-salvar" disabled={f.descricao.length < 2 || !(num(f.valor) > 0) || !iso(f.venc)} onPress={salvar} icon="plus-circle-outline" title="Lançar" />
+        <In testID="gest-lanc-pessoa" value={f.pessoa} onChangeText={(t: string) => setF({ ...f, pessoa: t })} placeholder={f.tipo === "receber" ? "Nome de quem paga" : "Nome de quem recebe"} maxLength={120} />
+        <Text style={cs.p}>Forma de {f.tipo === "receber" ? "entrada" : "saída"}</Text>
+        <Opcoes itens={FORMAS} valor={f.forma} onMudar={(v) => setF({ ...f, forma: v })} prefixo="gest-lanc-forma" />
+        <View style={[cs.row, { alignItems: "center" }]}>
+          <View style={{ width: 110 }}><In testID="gest-lanc-parcelas" value={f.parcelas} onChangeText={(t: string) => setF({ ...f, parcelas: t.replace(/\D/g, "").slice(0, 3) })} placeholder="Parcelas" keyboardType="number-pad" /></View>
+          <Text style={[cs.p, { flex: 1 }]}>{nParc > 1 ? `Parcelado em ${nParc}x: uma conta por mês a partir do vencimento.` : "Parcelas (1 = à vista)"}</Text>
+        </View>
+        {nParc > 1 ? <>
+          <Opcoes itens={[["total", "Valor é o total"], ["parcela", "Valor é de cada parcela"]]} valor={f.total} onMudar={(v) => setF({ ...f, total: v })} prefixo="gest-lanc-valtipo" />
+          {num(f.valor) > 0 ? <Text style={cs.p} testID="gest-lanc-previa">{nParc}x de {money(f.total === "total" ? Math.floor((num(f.valor) * 100) / nParc) / 100 : num(f.valor))}{f.total === "total" && Math.round(num(f.valor) * 100) % nParc ? " (a 1ª leva os centavos que sobram)" : ""} · total {money(f.total === "total" ? num(f.valor) : num(f.valor) * nParc)}</Text> : null}
+        </> : null}
+        <BotaoAcao testID="gest-lanc-salvar" disabled={salvando || f.descricao.length < 2 || !(num(f.valor) > 0) || !iso(f.venc)} onPress={salvar} icon="plus-circle-outline" title={nParc > 1 ? `Lançar ${nParc} parcelas` : "Lançar"} />
+        {okMsg ? <Text style={[cs.p, { color: colors.success }]} testID="gest-lanc-ok">{okMsg}</Text> : null}
       </View>
       {err ? <Text style={cs.err}>{err}</Text> : null}
       {d.lancamentos.map((l: any) => (
@@ -68,6 +94,7 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
           <View style={{ flex: 1, minWidth: 180 }}>
             <Text style={cs.t}>{l.tipo === "receber" ? "↓ " : "↑ "}{l.descricao}{l.cliente_nome ? ` · ${l.cliente_nome}` : ""}</Text>
             <Text style={[cs.p, l.situacao === "atrasado" && { color: colors.error }]}>{money(l.valor)} · vence {br(l.vencimento)} · {l.situacao === "pago" ? `pago em ${br(l.pago_em)}` : l.situacao}</Text>
+            {l.pessoa || l.forma ? <Text style={cs.p} testID="gest-lanc-info">{[l.pessoa, FORMA_NOME[l.forma]].filter(Boolean).join(" · ")}</Text> : null}
           </View>
           <Pressable testID="gest-lanc-pago" onPress={() => mudar(l.lanc_id, { pago: !l.pago_em })} style={[cs.chip, !l.pago_em && cs.chipOn]}><Text style={[cs.chipT, !l.pago_em && cs.chipTOn]}>{l.pago_em ? "Desfazer" : l.tipo === "receber" ? "Recebido" : "Pago"}</Text></Pressable>
           <CobrarLanc l={l} onMudou={load} />

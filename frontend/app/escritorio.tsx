@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { ResumoConta } from "@/src/components/conta/ResumoConta";
 import { BoasVindasPerfil } from "@/src/components/office/BoasVindasPerfil";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -438,12 +439,7 @@ export default function Escritorio() {
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio permitida={(a) => !d.areas || !AREA_DA_ABA[a] || d.areas.includes(AREA_DA_ABA[a])} nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
             onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
-            <Pressable testID="gestao-conta-digital" onPress={() => router.push("/conta-digital" as any)} accessibilityRole="button"
-              style={{ minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }}>
-              <MaterialCommunityIcons name="bank-outline" size={24} color={colors.brandPrimary} />
-              <View style={{ flex: 1 }}><Text style={{ fontWeight: "800", color: colors.onSurface }}>Conta Digital</Text><Text style={{ color: colors.muted }}>Receba por Pix, boleto e cartão e transfira pela conta do espaço.</Text></View>
-              <MaterialCommunityIcons name="chevron-right" size={24} color={colors.brandPrimary} />
-            </Pressable>
+            <ResumoConta />
             <AtalhosFinanceiro kind={d.office?.kind || "escritorio"} />
             {/* os painéis fiscais ficam só na aba Fiscal (não repetir no Financeiro) */}
             <GestaoCard key={`${cur}-${gestIni?.k || 0}-${empK}`} kind={d.office?.kind || "escritorio"} abaInicial={gestIni?.aba} tipoInicial={gestIni?.tipo} />

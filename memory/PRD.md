@@ -1131,3 +1131,5 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 
 - Motor pesado da Empresa (folha-fechar, folha-importar, folha-esocial, ponto-lancar, plr, rpa): _motor_pesado + _usos_motor_por_credito (crédito ÷ custo médio×2; custo medido por tempo, CUSTO_MS_BRL), franquia LIMITE_MES + pacotes; GET /espaco/motor-uso; SaldoMotor nas telas.
 - Iter 432 fixes: uso só vale com resposta 200 (middleware desfaz consumos e estorna pacote), RPA cobra na emissão (não na prévia), PLR só na confirmação, saldo atualiza sozinho (usoMotorOuvintes em api.ts).
+
+- Conta Digital: cartão grande ResumoConta no Financeiro (GET /office/conta-digital/resumo), envio de documento ao Asaas (POST /office/conta-digital/documentos/{grupo_id}, EnviarDocAsaas). Lançamentos: forma (pix/credito/debito/boleto/dinheiro/transferencia), pessoa, parcelas em lote (LancLoteIn, uma por mês, grupo parcela).
