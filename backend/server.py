@@ -24093,13 +24093,13 @@ async def _pasta_cliente(cid: str, ctx: dict, docs: list, cn: dict) -> list:
     casos = {c["case_id"]: c.get("title") or "Caso" for c in await db.office_cases.find(_repo(ctx).f({"deleted_at": None, "client_id": cid}), {"_id": 0, "case_id": 1, "title": 1}).to_list(50)}
     if casos:
         async for d in db.documents.find({"case_id": {"$in": list(casos)}, "deleted_at": None},
-                                         {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1, "analyzed_at": 1, "updated_at": 1, "analysis": 1, "case_id": 1, "problema": 1}).sort("created_at", DESCENDING).limit(200):
+                                         {"_id": 0, "doc_id": 1, "kind": 1, "filename": 1, "created_at": 1, "analyzed_at": 1, "updated_at": 1, "analysis": 1, "case_id": 1, "problema": 1, "size": 1}).sort("created_at", DESCENDING).limit(200):
             lido = d.get("analyzed_at") or (d.get("updated_at") if d.get("analysis") else None)
             out.append({"doc_id": d["doc_id"], "kind": d.get("kind") or "", "tipo": KIND_LABEL.get(d.get("kind"), str(d.get("kind") or "Documento").upper()), "arquivo": d.get("filename") or "",
-                        "origem": f"Caso: {casos.get(d['case_id'])}", "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(d.get("analysis")), "ilegivel": d.get("problema") == "ilegivel"})
+                        "origem": f"Caso: {casos.get(d['case_id'])}", "tamanho": d.get("size"), "enviado_em": iso(d.get("created_at")), "lido_em": iso(lido), "lido": bool(d.get("analysis")), "ilegivel": d.get("problema") == "ilegivel"})
     vistos, uni = set(), []
     for x in sorted(out, key=lambda x: x["enviado_em"] or "", reverse=True):  # mesmo arquivo (nome, tipo e tamanho) aparece uma vez só
-        k = (x["arquivo"].lower(), x["kind"], x.get("tamanho") or "")
+        k = (x["arquivo"].lower(), x["kind"], x.get("tamanho") or x["doc_id"])  # sem tamanho registrado, não dá para saber se é o mesmo: mostra os dois
         if k in vistos and x["arquivo"]:
             continue
         vistos.add(k)
