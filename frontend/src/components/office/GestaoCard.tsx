@@ -10,6 +10,7 @@ import { SeletorVista } from "@/src/components/ui/SeletorVista";
 import { NfseCard } from "./NfseCard";
 import { RelatorioCaixa } from "./RelatorioCaixa";
 import { Conciliacao } from "./Conciliacao";
+import { BaixasSugeridas } from "./BaixasSugeridas";
 import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { MovsItem, NotaXmlEntrada } from "./NotaXmlEntrada";
 import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
@@ -66,6 +67,18 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
         <Text style={cs.p}>A receber {money(fl.a_receber)} · A pagar {money(fl.a_pagar)} · Previsto {money(fl.previsto)}</Text>
         {fl.atrasado_receber || fl.atrasado_pagar ? <Text style={cs.err}>Em atraso: receber {money(fl.atrasado_receber)} · pagar {money(fl.atrasado_pagar)}</Text> : null}
       </View>
+      {(d.por_forma || []).length ? (
+        <View style={cs.card} testID="gest-por-forma">
+          <Text style={cs.t}>Entradas e saídas do mês por forma</Text>
+          {d.por_forma.map((x: any) => (
+            <View key={x.forma || "na"} style={[cs.row, { justifyContent: "space-between", flexWrap: "wrap" }]} testID={`gest-forma-${x.forma || "na"}`}>
+              <Text style={[cs.p, { flex: 1, minWidth: 130, fontWeight: "700", color: colors.onSurface }]}>{x.nome} ({x.qtd})</Text>
+              <Text style={[cs.p, { color: colors.success }]}>+ {money(x.entradas)}</Text>
+              <Text style={[cs.p, { minWidth: 100, textAlign: "right" }]}>− {money(x.saidas)}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       <View style={cs.card}>
         <Text style={cs.label}>Novo lançamento</Text>
         <Opcoes itens={[["receber", "A receber"], ["pagar", "A pagar"]]} valor={f.tipo} onMudar={(v) => setF({ ...f, tipo: v })} prefixo="gest-lanc-tipo" />
@@ -102,6 +115,7 @@ function Financeiro({ tipoInicial, empresa }: { tipoInicial?: string; empresa?: 
         </View>
       ))}
       <Text style={cs.p}>Notas emitidas entram sozinhas em “a receber”; notas de fornecedor lançadas entram em “a pagar”. Você recebe aviso na véspera e no atraso.</Text>
+      <BaixasSugeridas onMudou={load} />
       <Conciliacao onMudou={load} />
       {empresa ? <RelatorioCaixa mes={d.mes} /> : null}
     </View>

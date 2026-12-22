@@ -9,6 +9,7 @@ import { ResumoCliente } from "@/src/components/office/ResumoCliente";
 import { RelatoriosSimplificados } from "@/src/components/pecas/RelatoriosSimplificados";
 import { ConviteCliente } from "@/src/components/office/ConviteCliente";
 import { PedidoDocs } from "@/src/components/office/PedidoDocs";
+import { FinanceiroCliente } from "@/src/components/office/FinanceiroCliente";
 
 /** Ficha do cliente: checklist de documentos e linha do tempo do CNIS (com remunerações de cada vínculo). */
 export function FichaCliente({ cid }: { cid: string }) {
@@ -23,6 +24,7 @@ export function FichaCliente({ cid }: { cid: string }) {
       <ResumoCliente cid={cid} />
       <ConviteCliente cid={cid} />
       <PedidoDocs cid={cid} />
+      <FinanceiroCliente cid={cid} />
       <LinhaTempoCnis cid={cid} cnis={d.cnis} temCnis={temCnis} onAtualizar={setD} />
       <RelatoriosSimplificados url={`/office/clients/${cid}/relatorios-simplificados`} ficha testID="ficha-relatorios" />
       <PastaCliente cid={cid} docs={d.pasta || []} cliente={d.cliente} />

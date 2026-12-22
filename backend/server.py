@@ -11260,7 +11260,12 @@ def _areas_do_membro(off: dict, m: dict) -> Optional[list]:
     return fc["areas"] if fc else (off.get("permissoes_funcao") or {}).get(m["role"])
 
 
+_RX_CLI_FIN = re.compile(r"^/api/office/clients/[^/]+/(financeiro|quitacao)")
+
+
 def _area_da_rota(path: str) -> Optional[str]:
+    if _RX_CLI_FIN.match(path):  # financeiro do cliente (cobrança, quitação, recibo) segue a permissão do Financeiro
+        return "financeiro"
     return next((a for pre, a in _ROTA_AREA if path.startswith(pre)), None)
 
 
@@ -23601,6 +23606,224 @@ async def _cliente_do_escritorio(cid: str, ctx: dict) -> dict:
     return c
 
 
+@api.get("/office/clients/{cid}/financeiro")
+async def cliente_financeiro(cid: str, ctx=Depends(office_ctx)):
+    """Financeiro do cliente: pendências (em aberto e vencidas), o que já pagou nos últimos 12 meses e as cobranças."""
+    _no_apoio(ctx)
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "name": 1, "cpf": 1, "cnpj": 1, "email": 1, "contact": 1})
+    if not cli:
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    if not cli.get("email") and "@" in str(cli.get("contact") or ""):
+        cli["email"] = cli["contact"]
+    cli["cpf"] = cli.get("cpf") or cli.get("cnpj") or ""
+    hoje = datetime.now(TZ).date().isoformat()
+    desde = (datetime.now(TZ).date() - timedelta(days=366)).isoformat()
+    rows = await db.gestao_lanc.find({"office_id": ctx["office_id"], "client_id": cid, "tipo": "receber", "removido_em": None, **_eid_q(await _eid_ativa(ctx)),
+                                      "$or": [{"pago_em": None}, {"pago_em": {"$gte": desde}}]}, {"_id": 0}).sort("vencimento", 1).to_list(1000)
+    lan = [{**{k: r.get(k) for k in ("lanc_id", "descricao", "valor", "vencimento", "pago_em", "forma", "pessoa", "parcela", "cobranca", "baixa")},
+            "situacao": "pago" if r.get("pago_em") else "atrasado" if r["vencimento"] < hoje else "aberto"} for r in rows]
+    soma = lambda f: round(sum(float(x["valor"] or 0) for x in lan if f(x)), 2)  # noqa: E731
+    return {"cliente": {"nome": cli.get("name"), "doc": cli.get("cpf") or "", "email": cli.get("email") or ""}, "lancamentos": lan,
+            "em_aberto": soma(lambda x: not x["pago_em"]), "vencido": soma(lambda x: x["situacao"] == "atrasado"), "pago_12m": soma(lambda x: bool(x["pago_em"])),
+            "pendencias": sum(1 for x in lan if not x["pago_em"])}
+
+
+class QuitacaoIn(BaseModel):
+    lanc_ids: List[str] = Field(default_factory=list, max_length=200)
+    todas: bool = False  # quitação geral: tudo o que está em aberto
+    forma: str = Field("", pattern=r"^(|pix|credito|debito|boleto|dinheiro|transferencia)$")
+
+
+@api.post("/office/clients/{cid}/quitacao")
+async def cliente_quitar(cid: str, b: QuitacaoIn, ctx=Depends(office_ctx)):
+    """Dá quitação: marca como recebidas as contas escolhidas (ou todas em aberto) e devolve o link do recibo de quitação."""
+    _no_apoio(ctx)
+    if not await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 1}):
+        raise HTTPException(status_code=404, detail="cliente_nao_encontrado")
+    q = {"office_id": ctx["office_id"], "client_id": cid, "tipo": "receber", "removido_em": None, "pago_em": None, **_eid_q(await _eid_ativa(ctx))}
+    if not b.todas:
+        if not b.lanc_ids:
+            raise HTTPException(status_code=422, detail={"codigo": "FN-08", "texto": "Escolha ao menos uma conta para dar quitação."})
+        q["lanc_id"] = {"$in": b.lanc_ids}
+    alvo = await db.gestao_lanc.find(q, {"_id": 0, "lanc_id": 1, "cobranca": 1}).to_list(500)
+    if not alvo:
+        raise HTTPException(status_code=409, detail={"codigo": "FN-09", "texto": "Não há conta em aberto para quitar."})
+    dia = datetime.now(TZ).date().isoformat()
+    for x in alvo:  # baixa uma a uma pelo mesmo caminho do Financeiro (cancela cobrança aberta no Asaas)
+        await gest_lanc_editar(x["lanc_id"], LancPatch(pago=True), ctx)
+        await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": x["lanc_id"]}, {"$set": {"baixa": "quitacao", **({"forma": b.forma} if b.forma else {})}})
+    ids = [x["lanc_id"] for x in alvo]
+    await db.office_quitacoes.insert_one({"office_id": ctx["office_id"], "client_id": cid, "lanc_ids": ids, "dia": dia, "por": ctx.get("user_id"), "em": now_utc()})
+    t = jwt.encode({"o": ctx["office_id"], "c": cid, "l": ids, "aud": "quit_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=10)}, JWT_SECRET, algorithm="HS256")
+    return {"quitadas": len(ids), "recibo_url": f"/api/quitacao/pdf/{t}"}
+
+
+@api.post("/office/clients/{cid}/quitacao/recibo-link")
+async def cliente_quitacao_link(cid: str, b: QuitacaoIn, ctx=Depends(office_ctx)):
+    """Recibo de quitação de contas já recebidas (escolhidas ou todas as pagas nos últimos 12 meses)."""
+    _no_apoio(ctx)
+    q = {"office_id": ctx["office_id"], "client_id": cid, "tipo": "receber", "removido_em": None, "pago_em": {"$ne": None}}
+    if b.lanc_ids:
+        q["lanc_id"] = {"$in": b.lanc_ids}
+    ids = [x["lanc_id"] async for x in db.gestao_lanc.find(q, {"_id": 0, "lanc_id": 1}).limit(200)]
+    if not ids:
+        raise HTTPException(status_code=409, detail={"codigo": "FN-10", "texto": "Não há conta recebida para o recibo."})
+    t = jwt.encode({"o": ctx["office_id"], "c": cid, "l": ids, "aud": "quit_pdf", "exp": datetime.now(timezone.utc) + timedelta(minutes=10)}, JWT_SECRET, algorithm="HS256")
+    return {"recibo_url": f"/api/quitacao/pdf/{t}"}
+
+
+@api.get("/quitacao/pdf/{ticket}")
+async def quitacao_pdf(ticket: str):
+    try:
+        t = jwt.decode(ticket, JWT_SECRET, algorithms=["HS256"], audience="quit_pdf")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail={"codigo": "FN-11", "texto": "Link vencido. Gere o recibo de novo."})
+    cli = await db.office_clients.find_one({"office_id": t["o"], "client_id": t["c"]}, {"_id": 0, "name": 1, "cpf": 1}) or {}
+    esc = ((await db.offices.find_one({"office_id": t["o"]}, {"_id": 0, "name": 1})) or {}).get("name") or ""
+    rows = await db.gestao_lanc.find({"office_id": t["o"], "client_id": t["c"], "lanc_id": {"$in": t["l"]}, "pago_em": {"$ne": None}}, {"_id": 0}).sort("vencimento", 1).to_list(200)
+    br = lambda x: "/".join(reversed(str(x or "")[:10].split("-")))  # noqa: E731
+    brl = lambda v: f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")  # noqa: E731
+    total = round(sum(float(r.get("valor") or 0) for r in rows), 2)
+    rel = {"titulo": "Recibo de quitação", "subtitulo": f"{esc or 'O escritório'} declara que recebeu de {cli.get('name') or 'o cliente'} os valores abaixo e dá plena quitação deles.",
+           "resumo": [{"rotulo": "Total quitado", "valor": brl(total)}, {"rotulo": "Contas", "valor": str(len(rows))}, {"rotulo": "Emitido em", "valor": datetime.now(TZ).strftime("%d/%m/%Y")}],
+           "tabela": {"titulo": "Contas quitadas", "colunas": ["Descrição", "Vencimento", "Pago em", "Forma", "Valor"], "larguras": [3, 1.1, 1.1, 1.4, 1.2],
+                      "linhas": [[r.get("descricao") or "", br(r.get("vencimento")), br(r.get("pago_em")), _FORMA_NOME.get(_fin_forma(r), ""), brl(float(r.get("valor") or 0))] for r in rows]},
+           "aviso": "Recibo gerado pelo Financeiro do Aposentei!. Vale como comprovante de pagamento das contas listadas."}
+    pdf = await run_in_threadpool(lambda: _relpdf.gerar(rel, logo_png=_logo_bytes(), faixa="Recibo de quitação", cliente=cli.get("name") or "", cpf=cli.get("cpf") or "",
+                                                         escritorio=esc, emissao=datetime.now(TZ).strftime("%d/%m/%Y")))
+    return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="recibo-quitacao.pdf"'})
+
+
+# ---- baixa por CPF/CNPJ: pagamentos da Conta Digital e do extrato conferidos com o cadastro do cliente, baixa só com autorização item a item
+_RX_DOC = re.compile(r"(?<!\d)(\d{3}\.?\d{3}\.?\d{3}-?\d{2}|\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2})(?!\d)")
+
+
+def _docs_no_texto(t: str) -> list:
+    out = []
+    for m in _RX_DOC.findall(str(t or "")):
+        d = _so_digitos(m)
+        if (len(d) == 11 and _cpf_dv_ok(d)) or (len(d) == 14 and _cnpj_dv_ok(d)):
+            out.append(d)
+    return out
+
+
+async def _pagamentos_recebidos(ctx: dict) -> list:
+    """Recebimentos dos últimos 60 dias com o documento de quem pagou: Conta Digital (cobranças e Pix recebidos) e extrato importado."""
+    out, desde = [], (datetime.now(TZ).date() - timedelta(days=60)).isoformat()
+    c = await _baas_conta(ctx["office_id"])
+    if c and c.get("enc") and c.get("status") == "APPROVED":
+        k = _baas_key(c)
+        with suppress(Exception):
+            pg = await _baas("GET", "/payments", k, params={"status": "RECEIVED", "paymentDate[ge]": desde, "limit": 100})
+            clientes = {}
+            for p in pg.get("data") or []:
+                cus = p.get("customer")
+                if cus and cus not in clientes:
+                    with suppress(Exception):
+                        clientes[cus] = await _baas("GET", f"/customers/{cus}", k)
+                cu = clientes.get(cus) or {}
+                out.append({"origem_id": f"cd:{p['id']}", "origem": "Conta Digital", "data": str(p.get("paymentDate") or p.get("clientPaymentDate") or "")[:10],
+                            "valor": float(p.get("value") or 0), "doc": _so_digitos(cu.get("cpfCnpj") or ""), "nome": cu.get("name") or "",
+                            "forma": _FORMA_ASAAS.get(str(p.get("billingType") or "").upper(), ""), "ref": p.get("externalReference") or ""})
+        with suppress(Exception):
+            px = await _baas("GET", "/pix/transactions", k, params={"type": "CREDIT", "limit": 100})
+            for t in px.get("data") or []:
+                if t.get("payment") or str(t.get("effectiveDate") or t.get("dateCreated") or "")[:10] < desde:
+                    continue  # Pix de cobrança já entra acima
+                ea = t.get("externalAccount") or {}
+                out.append({"origem_id": f"pix:{t['id']}", "origem": "Pix recebido", "data": str(t.get("effectiveDate") or t.get("dateCreated") or "")[:10],
+                            "valor": float(t.get("value") or 0), "doc": _so_digitos(ea.get("cpfCnpj") or ""), "nome": ea.get("name") or "", "forma": "pix", "ref": ""})
+    async for m in db.gestao_extrato.find({"office_id": ctx["office_id"], "status": {"$in": ["duvida", "sem_par"]}, "valor": {"$gt": 0}, "data": {"$gte": desde}}, {"_id": 0}).limit(500):
+        for d in _docs_no_texto(m.get("descricao"))[:1]:
+            out.append({"origem_id": f"ext:{m['chave']}", "origem": "Extrato do banco", "data": m["data"], "valor": float(m["valor"]), "doc": d,
+                        "nome": "", "forma": "pix" if "pix" in str(m.get("descricao")).lower() else "transferencia", "ref": ""})
+    return out
+
+
+async def _baixas_sugeridas(ctx: dict) -> list:
+    pags = [p for p in await _pagamentos_recebidos(ctx) if len(p["doc"]) in (11, 14)]
+    if not pags:
+        return []
+    feitos = {x["origem_id"] async for x in db.baixas_doc.find({"office_id": ctx["office_id"], "origem_id": {"$in": [p["origem_id"] for p in pags]}}, {"_id": 0, "origem_id": 1})}
+    docs = list({p["doc"] for p in pags})
+    clis = {}
+    async for c in db.office_clients.find(_repo(ctx).f({"$or": [{"cpf": {"$in": docs}}, {"cnpj": {"$in": docs}}]}), {"_id": 0, "client_id": 1, "name": 1, "cpf": 1, "cnpj": 1}):
+        for d in (c.get("cpf"), c.get("cnpj")):
+            if d:
+                clis[_so_digitos(d)] = c
+    eid_q = _eid_q(await _eid_ativa(ctx))
+    out, usados = [], set()
+    for p in sorted(pags, key=lambda x: x["data"]):
+        cli = clis.get(p["doc"])
+        if p["origem_id"] in feitos or not cli:
+            continue
+        abertas = [r for r in await db.gestao_lanc.find({"office_id": ctx["office_id"], "client_id": cli["client_id"], "tipo": "receber", "pago_em": None, "removido_em": None, **eid_q},
+                                                          {"_id": 0, "lanc_id": 1, "descricao": 1, "valor": 1, "vencimento": 1}).sort("vencimento", 1).to_list(120) if r["lanc_id"] not in usados]
+        if not abertas:
+            continue
+        alvo = next(([r] for r in abertas if abs(float(r["valor"]) - p["valor"]) < 0.01), None)
+        if not alvo:  # pagamento de várias parcelas de uma vez: as mais antigas que somam o valor exato
+            soma, acc = 0.0, []
+            for r in abertas:
+                soma += float(r["valor"]); acc.append(r)
+                if abs(soma - p["valor"]) < 0.01:
+                    alvo = acc
+                    break
+                if soma > p["valor"]:
+                    break
+        tipo = "exato" if alvo else "parcial"
+        alvo = alvo or abertas[:1]
+        usados.update(r["lanc_id"] for r in alvo)
+        doc_m = f"***.{p['doc'][3:6]}.{p['doc'][6:9]}-**" if len(p["doc"]) == 11 else f"{p['doc'][:2]}.{p['doc'][2:5]}.{p['doc'][5:8]}/{p['doc'][8:12]}-{p['doc'][12:]}"
+        out.append({"sug_id": p["origem_id"], "origem": p["origem"], "data": p["data"], "valor": round(p["valor"], 2), "pagador": p["nome"] or cli.get("name"), "doc": doc_m,
+                    "client_id": cli["client_id"], "cliente": cli.get("name"), "forma": p["forma"], "confere": tipo,
+                    "parcelas": [{**r, "valor": round(float(r["valor"]), 2)} for r in alvo], "total_parcelas": round(sum(float(r["valor"]) for r in alvo), 2)})
+    return out
+
+
+@api.get("/office/financeiro/baixas-sugeridas")
+async def baixas_sugeridas(ctx=Depends(office_ctx)):
+    """Pagamentos recebidos cujo CPF/CNPJ é de um cliente cadastrado, com as parcelas em aberto que eles quitam. Nada é baixado sem autorização."""
+    _no_apoio(ctx)
+    return {"itens": await _baixas_sugeridas(ctx)}
+
+
+class BaixaAut(BaseModel):
+    sug_id: str = Field(min_length=3, max_length=80)
+    autorizado: bool
+
+
+class BaixasConfirmarIn(BaseModel):
+    itens: List[BaixaAut] = Field(min_length=1, max_length=200)
+
+
+@api.post("/office/financeiro/baixas-sugeridas/confirmar")
+async def baixas_confirmar(b: BaixasConfirmarIn, ctx=Depends(office_ctx)):
+    """Confirma de uma vez: cada sugestão autorizada baixa as suas parcelas; as recusadas não voltam a aparecer."""
+    _no_apoio(ctx)
+    sug = {x["sug_id"]: x for x in await _baixas_sugeridas(ctx)}  # recalcula no servidor: só baixa o que ainda confere
+    feitas, recusadas, ignoradas = 0, 0, 0
+    for it in b.itens:
+        x = sug.get(it.sug_id)
+        if not x:
+            ignoradas += 1
+            continue
+        with suppress(DuplicateKeyError):
+            await db.baixas_doc.insert_one({"office_id": ctx["office_id"], "origem_id": it.sug_id, "status": "baixada" if it.autorizado else "recusada",
+                                            "lanc_ids": [p["lanc_id"] for p in x["parcelas"]] if it.autorizado else [], "valor": x["valor"], "por": ctx.get("user_id"), "em": now_utc()})
+            if not it.autorizado:
+                recusadas += 1
+                continue
+            for p in x["parcelas"]:
+                r = await db.gestao_lanc.update_one({"office_id": ctx["office_id"], "lanc_id": p["lanc_id"], "pago_em": None, "removido_em": None},
+                                                    {"$set": {"pago_em": x["data"] or datetime.now(TZ).date().isoformat(), "baixa": "conferencia_doc", "baixa_origem": it.sug_id,
+                                                              **({"forma": x["forma"]} if x["forma"] else {})}})
+                feitas += r.modified_count
+            if it.sug_id.startswith("ext:"):
+                await db.gestao_extrato.update_one({"office_id": ctx["office_id"], "chave": it.sug_id[4:]}, {"$set": {"status": "conciliado", "lanc_id": x["parcelas"][0]["lanc_id"]}})
+    return {"parcelas_baixadas": feitas, "recusadas": recusadas, "ignoradas": ignoradas, "itens": await _baixas_sugeridas(ctx)}
+
+
 @api.get("/office/clients/{cid}/ficha")
 async def ficha_cliente(cid: str, ctx=Depends(office_ctx)):
     cli = await _cliente_do_escritorio(cid, ctx)
@@ -25835,7 +26058,30 @@ async def gest_fin(mes: Optional[str] = None, client_id: Optional[str] = None, c
              "atrasado_receber": soma("receber", lambda x: x["situacao"] == "atrasado"), "atrasado_pagar": soma("pagar", lambda x: x["situacao"] == "atrasado")}
     fluxo["saldo_mes"] = round(fluxo["entradas"] - fluxo["saidas"], 2)
     fluxo["previsto"] = round(fluxo["saldo_mes"] + fluxo["a_receber"] - fluxo["a_pagar"], 2)
-    return {"mes": f"{ano}-{m:02d}", "lancamentos": out, "fluxo": fluxo, "perfil": (ctx.get("office") or {}).get("kind")}
+    return {"mes": f"{ano}-{m:02d}", "lancamentos": out, "fluxo": fluxo, "perfil": (ctx.get("office") or {}).get("kind"), "por_forma": _fin_por_forma([x for x in out if pago_mes(x)])}
+
+
+_FORMA_ASAAS = {"PIX": "pix", "BOLETO": "boleto", "CREDIT_CARD": "credito", "DEBIT_CARD": "debito", "UNDEFINED": ""}
+_FORMA_NOME = {"pix": "Pix", "credito": "Cartão de crédito", "debito": "Cartão de débito", "boleto": "Boleto", "dinheiro": "Dinheiro", "transferencia": "Transferência", "": "Não informada"}
+
+
+def _fin_forma(x: dict) -> str:
+    """Forma do lançamento: a informada no lançamento ou, se veio de cobrança, a forma paga no Asaas."""
+    if x.get("forma"):
+        return x["forma"]
+    cb = x.get("cobranca") or {}
+    return _FORMA_ASAAS.get(str(cb.get("forma_paga") or cb.get("forma") or "").upper(), "")
+
+
+def _fin_por_forma(pagos: list) -> list:
+    """Quanto entrou e saiu no mês por forma (Pix, cartão, boleto, dinheiro...)."""
+    tot = {}
+    for x in pagos:
+        f = _fin_forma(x)
+        t = tot.setdefault(f, {"forma": f, "nome": _FORMA_NOME.get(f, f), "entradas": 0.0, "saidas": 0.0, "qtd": 0})
+        t["entradas" if x["tipo"] == "receber" else "saidas"] += float(x.get("valor") or 0)
+        t["qtd"] += 1
+    return sorted(({**t, "entradas": round(t["entradas"], 2), "saidas": round(t["saidas"], 2)} for t in tot.values()), key=lambda t: -(t["entradas"] + t["saidas"]))
 
 
 class LancLoteIn(LancIn):
@@ -34843,6 +35089,9 @@ async def baas_webhook(req: Request):
         if ev.startswith("ACCOUNT_STATUS_GENERAL_APPROVAL_"):
             upd["status"] = "APPROVED" if ev.endswith("_APPROVED") else "REJECTED"
         await db.baas_contas.update_one({"asaas_id": acc["id"]}, {"$set": upd})
+        cta = await db.baas_contas.find_one({"asaas_id": acc["id"]}, {"_id": 0, "office_id": 1})
+        if cta and (not eid or not await db.baas_eventos.find_one({"event_id": eid}, {"_id": 1})):
+            await _baas_avisar_donos(cta["office_id"], *_baas_aviso_conta(ev))
     if eid:  # registrado só depois de processar: se algo falhar, o Asaas reenvia e o evento é tratado de novo
         with suppress(Exception):
             await db.baas_eventos.insert_one({"event_id": eid, "evento": ev, "em": now_utc()})
@@ -34871,6 +35120,17 @@ async def _baas_indices():
 
 async def _baas_donos(oid: str) -> list:
     return [m["user_id"] async for m in db.office_members.find({"office_id": oid, "role": "proprietario", "status": "ativo"}, {"_id": 0, "user_id": 1})]
+
+
+def _baas_aviso_conta(ev: str) -> tuple:
+    """Texto do aviso ao dono quando o Asaas aprova a conta ou pede (recusa) um documento ou dado."""
+    parte = {"BANK_ACCOUNT_INFO": "os dados bancários", "COMMERCIAL_INFO": "os dados comerciais", "DOCUMENT": "os documentos", "GENERAL_APPROVAL": "a conta"}
+    p = next((v for k, v in parte.items() if f"_{k}_" in ev), "o cadastro")
+    if ev == "ACCOUNT_STATUS_GENERAL_APPROVAL_APPROVED":
+        return "Conta Digital aprovada", "O Asaas aprovou a sua Conta Digital. Cobranças por Pix, boleto e cartão e transferências já estão liberadas."
+    if ev.endswith("_APPROVED"):
+        return "Conta Digital: etapa aprovada", f"O Asaas aprovou {p} da sua Conta Digital. Falta pouco para a liberação."
+    return "Conta Digital: o Asaas pediu um documento", f"O Asaas recusou ou pediu de novo {p} da sua Conta Digital. Abra a Conta Digital para ver o motivo e enviar o documento."
 
 
 async def _baas_avisar_donos(oid: str, titulo: str, texto: str):
@@ -34907,7 +35167,7 @@ async def _baas_marcar_pago(t: dict, pay: dict) -> list:
     if t.get("lanc_id"):
         alvo = {"office_id": t["office_id"], "lanc_id": t["lanc_id"], "cobranca.asaas_id": t["asaas_id"]}
         dia = str(pay.get("paymentDate") or pay.get("clientPaymentDate") or pay.get("confirmedDate") or datetime.now(TZ).date().isoformat())[:10]
-        r = await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital", "cobranca.status": pay.get("status")}})
+        r = await db.gestao_lanc.update_one({**alvo, "pago_em": None, "removido_em": None}, {"$set": {"pago_em": dia, "baixa": "conta_digital", "cobranca.status": pay.get("status"), "cobranca.forma_paga": pay.get("billingType")}})
         if r.modified_count:
             feito.append("baixa_financeiro")
     return feito
@@ -38248,3 +38508,9 @@ async def _cnis_moeda_migrar():
             await db.office_client_cnis.update_one({"_id": c["_id"]}, {"$set": {"leitura": _moeda.converter_leitura(c.get("leitura") or {})}})
         async for c in db.office_client_docs.find({"leitura_ficha.vinculos.remuneracoes": {"$elemMatch": {"moeda": {"$exists": False}}}}, {"_id": 1, "leitura_ficha": 1}).limit(5000):
             await db.office_client_docs.update_one({"_id": c["_id"]}, {"$set": {"leitura_ficha": _moeda.converter_leitura(c.get("leitura_ficha") or {})}})
+
+
+@app.on_event("startup")
+async def _baixas_doc_indice():
+    with suppress(Exception):  # cada pagamento recebido só vira baixa (ou recusa) uma vez
+        await db.baixas_doc.create_index([("office_id", ASCENDING), ("origem_id", ASCENDING)], unique=True, name="baixa_doc_unica")

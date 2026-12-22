@@ -22,14 +22,14 @@ function Campo({ id, v, set, ph, kb }: { id: string; v: string; set: (t: string)
 }
 
 /** NFS-e pela conta ACBr da plataforma: cadastro da empresa, certificado, emissão com prévia e conferência, lista, PDF/XML e cancelamento. */
-export function NfseCard() {
+export function NfseCard({ tomador }: { tomador?: { doc?: string; nome?: string; email?: string } } = {}) {
   const [e, setE] = useState<any>(null);
   const [notas, setNotas] = useState<any[]>([]);
   const [emit, setEmit] = useState<any>(VAZIO_EMIT);
   const [cad, setCad] = useState(false);
   const [cert, setCert] = useState<{ cnpj: string; nome?: string; b64?: string; senha: string } | null>(null);
   const [cnpj, setCnpj] = useState("");
-  const [nota, setNota] = useState<any>(VAZIO_NOTA);
+  const [nota, setNota] = useState<any>(tomador ? { ...VAZIO_NOTA, tomador_doc: tomador.doc || "", tomador_nome: tomador.nome || "", tomador_email: tomador.email || "" } : VAZIO_NOTA);
   const [previa, setPrevia] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [enviando, setEnviando] = useState(false);

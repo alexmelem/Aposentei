@@ -1133,3 +1133,8 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter 432 fixes: uso só vale com resposta 200 (middleware desfaz consumos e estorna pacote), RPA cobra na emissão (não na prévia), PLR só na confirmação, saldo atualiza sozinho (usoMotorOuvintes em api.ts).
 
 - Conta Digital: cartão grande ResumoConta no Financeiro (GET /office/conta-digital/resumo), envio de documento ao Asaas (POST /office/conta-digital/documentos/{grupo_id}, EnviarDocAsaas). Lançamentos: forma (pix/credito/debito/boleto/dinheiro/transferencia), pessoa, parcelas em lote (LancLoteIn, uma por mês, grupo parcela).
+
+- Ficha do cliente: FinanceiroCliente (GET /office/clients/{cid}/financeiro, POST /quitacao, /quitacao/recibo-link, GET /quitacao/pdf/{t}), cobrança (CobrarCliente) e NFS-e (NfseCard tomador). Financeiro: por_forma. Webhook Asaas ACCOUNT_STATUS_* avisa os donos (_baas_aviso_conta).
+
+- Iter 434 fixes: rotas do financeiro do cliente sob a permissão Financeiro (_RX_CLI_FIN), filtro da empresa ativa, forma na quitação, botão Abrir recibo.
+- Baixa por CPF/CNPJ: GET /office/financeiro/baixas-sugeridas (Conta Digital /payments + /pix/transactions, extrato com CPF/CNPJ na descrição) x cadastro do cliente; POST /confirmar com autorização por item (baixas_doc único; recusadas não voltam). Componente BaixasSugeridas no Financeiro.

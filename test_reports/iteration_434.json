@@ -1,0 +1,48 @@
+{
+  "summary": "iter434: Financeiro na ficha do cliente (KPIs, pendências, quitação selecionada/geral com recibo PDF, recibo-link, cobrança e NF), Financeiro por forma (por_forma) e avisos da Conta Digital via webhook. Backend 15/15 pytest passaram (11 API pelo URL público + 4 unit/in-process do webhook). UI testada em 390 e 1440 com a conta demo: card cli-fin, KPIs, seleção de lançamentos, Dar quitação (1), Quitar tudo, Recibo de quitação (abre nova janela), Emitir cobrança (CobrarCliente mostra cob-sem-conta) e Emitir NF (NfseCard aparece), gest-por-forma visível; sem overflow horizontal. Funciona; achados: falta checagem da função 'financeiro' nas rotas novas, a quitação pela UI não pergunta a forma (por_forma vira 'Não informada'), e o NF prefill não é visível sem emitente + doc/email sempre vazios.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET /api/office/clients/{cid}/financeiro, POST /api/office/clients/{cid}/quitacao, POST /quitacao/recibo-link", "issue": "As rotas não estão em _ROTA_AREA (server.py ~11248), então _barreira_funcao não roda para elas. Um membro cuja função NÃO tem a área 'financeiro' liberada ainda pode ver as finanças do cliente e dar quitação (marca contas como pagas e cancela cobranças abertas no Asaas via gest_lanc_editar). Correção: adicionar uma checagem de área 'financeiro' (as rotas usam o prefixo /api/office/clients/, então trate o sufixo /financeiro e /quitacao, ou chame a barreira dentro do handler) e esconder o card FinanceiroCliente quando a área estiver bloqueada.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "GET /api/office/clients/{cid}/financeiro", "issue": "Não aplica _eid_q(await _eid_ativa(ctx)) como gest_fin faz. No perfil Empresa com filiais, a ficha mistura lançamentos de todas as empresas, e quitacao {todas:true} quita contas de todas elas."},
+      {"endpoint": "GET /api/office/clients/{cid}/financeiro", "issue": "cliente.doc/email vêm de office_clients.cpf/email, que OfficeClientIn nunca grava (só name/contact). Para a maioria dos clientes o tomador da NFS-e fica pré-preenchido só com o nome. Use 'contact' como e-mail quando tiver '@' e 'cnpj' como doc (como na linha ~23853)."},
+      {"endpoint": "POST /api/baas/webhooks", "issue": "A segunda checagem de duplicado (linha 34955) repete a da linha 34942. Duas entregas iguais ao mesmo tempo ainda avisam duas vezes, porque o evento só é inserido no fim. Opcional: reservar o event_id antes (insert com índice único) ou usar o upsert do aviso como trava."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "FinanceiroCliente quitação", "issue": "A quitação não pergunta a forma de pagamento (envia só {todas, lanc_ids}). Toda quitação pela ficha cai em 'Não informada' no relatório por forma (verificado: gest-por-forma mostrou 'Não informada (2)' após 2 quitações pela UI). Isso enfraquece o pedido de 'relatório por forma'. Adicione chips de forma (pix/credito/debito/boleto/dinheiro/transferencia) antes de quitar.", "testID": "cli-fin-quitar-sel / cli-fin-quitar-todas", "priority": "MEDIUM"},
+      {"component": "FinanceiroCliente abrir recibo", "issue": "window.open é chamado depois de um await (resposta da API). No iOS Safari e com bloqueador de pop-up, a janela costuma ser bloqueada, mas a mensagem diz 'O recibo de quitação abriu em outra janela'. Mostre também um link/botão 'Abrir recibo' com o recibo_url.", "testID": "cli-fin-msg", "priority": "LOW"},
+      {"component": "NfseCard dentro da ficha", "issue": "Sem emitente com certificado, o formulário nf-emitir não aparece, então o 'dados do cliente já preenchidos' do resumo não se vê. O pré-preenchimento só foi verificado no código (useState init em NfseCard.tsx:32). Depois de emitir, setNota(VAZIO_NOTA) apaga o tomador pré-preenchido.", "testID": "cli-fin-nf", "priority": "LOW"},
+      {"component": "FinanceiroCliente para apoio", "issue": "FichaCliente sempre renderiza FinanceiroCliente. Para o papel apoio, a API dá 403 (_no_apoio) e o card mostra o texto de erro, em vez de ficar escondido.", "testID": "cli-fin", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Gestão > gest-por-forma (390px)", "issues": ["Cada linha quebra: '− R$ 0,00' desce para uma segunda linha recuada (minWidth 130 + textos com minWidth 100 dentro de flexWrap). Melhor um layout em 2 linhas fixas (nome em cima, entradas/saídas embaixo) ou esconder a saída quando for 0."]},
+      {"screen": "FinanceiroCliente", "issues": ["A linha marcada não expõe aria-checked na web (accessibilityState.checked não foi renderizado como aria-checked). Adicione aria-checked={on} como em Recolhivel/Opcoes."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter434_financeiro_cliente.py", "/app/backend/tests/test_iter434_baas_aviso_unit.py", "/app/backend/tests/ui_setup_iter434.py", "/app/test_reports/pytest/pytest_iter434.xml"],
+  "action_items": [
+    "HIGH: aplicar a barreira de área 'financeiro' em /office/clients/{cid}/financeiro, /quitacao e /quitacao/recibo-link, e esconder o card cli-fin quando a função não tiver financeiro (nem para apoio)",
+    "Adicionar seletor de forma de pagamento na quitação (o backend já aceita 'forma'), para o relatório por forma não ficar 'Não informada'",
+    "Filtrar cliente_financeiro/cliente_quitar pela empresa ativa (_eid_q) como gest_fin",
+    "Usar contact (e-mail) / cnpj como fallback para o tomador da NF",
+    "Mostrar link 'Abrir recibo' quando o pop-up for bloqueado",
+    "Ajustar o layout de linha do gest-por-forma em 390px"
+  ],
+  "critical_code_review_comments": [
+    "server.py tem 38k linhas; as novas features continuam entrando no monólito",
+    "cliente_quitar chama gest_lanc_editar em loop (até 500) com DELETE no Asaas sequencial; aceitável, mas lento com muitas cobranças",
+    "Recibo PDF: o ticket JWT público de 10 min com office/cliente/ids está OK; a rota recusa token inválido com 401 FN-11 (testado)"
+  ],
+  "updated_files": ["/app/backend/tests/test_iter434_financeiro_cliente.py", "/app/backend/tests/test_iter434_baas_aviso_unit.py", "/app/backend/tests/ui_setup_iter434.py"],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "~90% (todos os fluxos funcionam; prefill da NF não verificável na UI sem emitente; problemas de UX/forma acima)"},
+  "seed_data_creation": "Lançamentos TEST_ (cliente oc_demo_escritorio e sem cliente) + office_quitacoes deles + baas_contas/baas_eventos TEST_ no teste unitário. Todos apagados por id ao final (verificado: 0 restantes; financeiro do cliente demo voltou a zero).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Login web: localStorage 'inss_facil_token' = JSON.stringify(token) (o valor precisa estar em JSON). Rode 'python tests/ui_setup_iter434.py setup' (cria 2 abertos + 1 pago pix para oc_demo_escritorio e grava /tmp/iter434.json) e depois 'clean'. Abas: office-tab-Clientes -> clientes-oc_demo_escritorio-abrir -> cli-fin; os toggles do Recolhivel são `${testID}-toggle`. Gestão: office-tab-Gestão -> gest-por-forma. O teste de webhook é in-process (httpx ASGITransport) com ASAAS_WEBHOOK_TOKEN de teste no ambiente, porque o token real não está no shell. O demo não tem emitente NFS-e (ambiente de PRODUÇÃO): não plantar emitente nem emitir.",
+  "rca_of_issue": "Permissão: _barreira_funcao casa apenas prefixos de _ROTA_AREA; as rotas novas usam o prefixo /api/office/clients/, que fica sempre aberto (Clientes e casos são base), então a área financeiro não é checada."
+}
