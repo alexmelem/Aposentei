@@ -60,6 +60,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
   const [filtro, setFiltro] = useState<"todas" | "limites">("todas");
   const [f, setF] = useState({ comp: "", valor: "", vinc: "", empresa: "", de: "", ate: "", reaj: "", usaReaj: false, minimo: false, teto: false, texto: "" });
   const [ver, setVer] = useState(60);
+  const [antigos, setAntigos] = useState(false);  // antes de 07/1994: o INSS não usa na média (Lei 9.876/1999, art. 3º; EC 103/2019, art. 26)
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
@@ -115,7 +116,8 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
     if (Platform.OS === "web") { if (w) w.location.href = u; else (globalThis as any).open(u, "_blank"); } else await Linking.openURL(u);
   };
   const r = d.resumo;
-  const itens = filtro === "limites" ? d.itens.filter((x) => lin[x.competencia]?.acima || lin[x.competencia]?.abaixo) : d.itens;
+  const nAntigos = d.itens.filter((x) => chave(x.competencia) < "199407").length;
+  const itens = (filtro === "limites" ? d.itens.filter((x) => lin[x.competencia]?.acima || lin[x.competencia]?.abaixo) : d.itens).filter((x) => antigos || chave(x.competencia) >= "199407");
   const anos: { ano: string; its: { x: It; i: number }[] }[] = [];
   itens.slice(0, ver).forEach((x, i) => { const a = x.competencia.slice(3); const g = anos[anos.length - 1]; if (g && g.ano === a) g.its.push({ x, i }); else anos.push({ ano: a, its: [{ x, i }] }); });
   const pen = d.pensao?.ativo ? d.pensao : null;
@@ -131,6 +133,52 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
   );
   const escolhaVinc = d.vinculos.length ? op(f.vinc, (t) => setF({ ...f, vinc: t }), [["", "Outro / informar empresa"], ...d.vinculos.map((v) => [v.pid, v.empresa || v.pid] as [string, string])], "sal-vinc") : null;
   const campoEmp = !f.vinc ? <TextInput style={s.in} value={f.empresa} onChangeText={(t) => setF({ ...f, empresa: t })} placeholder="Empresa / empregador" placeholderTextColor={colors.muted} testID="sal-empresa" /> : null;
+  const outrosBloco = (
+      <View style={{ gap: spacing.sm }} testID="sal-outros">
+        <Text style={s.lab}>Auxílio por incapacidade, auxílio-acidente e pensão</Text>
+        <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente{pen?.dependentes?.length ? "." : ". Informe quantos dependentes o segurado tem."}</Text>
+        {d.beneficios.outros.filter((o) => !o.instituidor).map((o, i) => (
+          <View key={o.beneficio} style={[s.ben, !o.cumpre && { borderStyle: "dashed" }]} testID={`sal-outro-${i}`}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={s.lab}>{o.cumpre ? "✓ " : "○ "}{o.beneficio}</Text>
+              <Text style={s.p}>{o.fundamento}</Text>
+              <Text style={s.p}>{o.requisitos}</Text>
+              {o.duracao ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]} testID={`sal-pensao-duracao`}>Duração: {o.duracao}</Text> : null}
+      </View>
+            <Text style={s.benV}>{brl(o.valor)}</Text>
+          </View>
+        ))}
+        {d.beneficios.outros.some((o) => /pens/i.test(o.beneficio) && !o.instituidor) ? (
+              <View style={[s.lacuna, { borderColor: colors.border }]} testID="sal-pensao-extras">
+          <Text style={s.lab}>Para a pensão: dependentes e cônjuge</Text>
+        {pen?.dependentes?.length ? <Text style={s.p} testID="sal-dep-lista">{pen.dependentes.length} dependente(s) informado(s) no Tempo de contribuição; a cota conta só quem tem direito.</Text> : <View style={s.linhaOp}>{[1, 2, 3, 4, 5].map((n) => (
+          <Pressable key={n} onPress={() => rodar(api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", dependentes: n }) }))} style={[s.op, d.dependentes === n && s.opOn]} testID={`sal-dep-${n}`} accessibilityRole="button" accessibilityState={{ selected: d.dependentes === n }} aria-selected={d.dependentes === n}>
+            <Text style={[s.opT, d.dependentes === n && s.opTOn]}>{n === 5 ? "5 ou mais" : `${n} dependente${n > 1 ? "s" : ""}`}</Text>
+          </Pressable>
+        ))}</View>}
+        {pen?.dependentes?.length ? null : <><View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <Text style={[s.lab, { flex: 1 }]}>Nascimento do cônjuge</Text><Text style={[s.lab, { flex: 1 }]}>Anos de união</Text>
+        </View>
+        <View style={{ flexDirection: "row", gap: spacing.sm }}>
+          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="sal-conj-nasc"
+            value={conj?.nasc ?? (d.conjuge_nascimento ? d.conjuge_nascimento.split("-").reverse().join("/") : "")}
+            onChangeText={(t) => setConj({ nasc: t.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3"), uniao: conj?.uniao ?? String(d.uniao_anos ?? "") })} />
+          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} keyboardType="decimal-pad" placeholder="Ex.: 5" placeholderTextColor={colors.muted} testID="sal-conj-uniao"
+            value={conj?.uniao ?? (d.uniao_anos != null ? String(d.uniao_anos) : "")} onChangeText={(t) => setConj({ nasc: conj?.nasc ?? (d.conjuge_nascimento ? d.conjuge_nascimento.split("-").reverse().join("/") : ""), uniao: t.replace(/[^\d,]/g, "") })} />
+        </View>
+        {conj ? (
+          <Pressable style={[s.ac, s.acPrim]} testID="sal-conj-salvar" onPress={() => {
+            const m = conj.nasc.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+            if (conj.nasc && !m) { setErroConj("Informe o nascimento do cônjuge como DD/MM/AAAA."); return; }
+            api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", conjuge_nascimento: m ? `${m[3]}-${m[2]}-${m[1]}` : "", uniao_anos: Number(conj.uniao.replace(",", ".")) || 0 }) })
+              .then((x) => { setD(x); setConj(null); setErroConj(""); }).catch((e) => setErroConj(erroTxt(e)));
+          }}><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Calcular duração da pensão</Text></Pressable>
+        ) : null}
+        {erroConj ? <Text style={s.erro} testID="sal-conj-erro">{erroConj}</Text> : null}</>}
+        </View>
+        ) : null}
+      </View>
+  );
   const acoes: [string, string, () => void][] = [
     ["+ Incluir salário", "sal-incluir", () => abrir("incluir")], ["Lançar em lote", "sal-lote", () => { setAba("lote"); abrir("lote"); }], ["Colar planilha / CSV", "sal-colar", () => { setAba("lote"); abrir("colar"); }],
     ["Alterar competência", "sal-alterar", () => abrir("alterar")], ["Excluir selecionado", "sal-excluir", () => { if (!selI) { setErro("Toque numa competência da tabela primeiro."); return; } salvar(d.itens.filter((x) => x.sid !== sel)); setSel(""); }],
@@ -218,7 +266,12 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
             <Text style={[s.h, { flex: 1 }]}>{d.pensao?.ativo ? "Salários do instituidor, mês a mês" : "Salários de contribuição, mês a mês"}</Text>
             <Text style={s.p}>{r.competencias} competências{d.itens.length ? ` · ${d.itens[0].competencia} a ${d.itens[d.itens.length - 1].competencia}` : ""}</Text>
           </View>
-          {op(filtro, (t) => setFiltro(t as "todas" | "limites"), [["todas", `Todas (${d.itens.length})`], ["limites", `Acima do teto / abaixo do mínimo (${r.acima_teto + r.abaixo_minimo})`]], "sal-filtro")}
+          {nAntigos ? (
+            <Pressable onPress={() => setAntigos(!antigos)} style={[s.op, { alignSelf: "flex-start" }, antigos && s.opOn]} testID="sal-antigos" accessibilityRole="button" accessibilityState={{ selected: antigos }}>
+              <Text style={[s.opT, antigos && s.opTOn]}>{antigos ? `Ocultar os ${nAntigos} salários antes de 07/1994` : `Mostrar ${nAntigos} salários antes de 07/1994 (fora da média do INSS)`}</Text>
+            </Pressable>
+          ) : null}
+          {op(filtro, (t) => setFiltro(t as "todas" | "limites"), [["todas", `Todas (${d.itens.length - (antigos ? 0 : nAntigos)})`], ["limites", `Acima do teto / abaixo do mínimo (${r.acima_teto + r.abaixo_minimo})`]], "sal-filtro")}
           <ScrollView horizontal={false} contentContainerStyle={{ flex: 1 }}>
             <View style={[s.tab, { flex: 1 }]}>
               {largo ? <View style={[s.lin, s.cab]}>{COLS.map(([c, fx, dir]) => <Text key={c} style={[s.cel, s.celCab, { flex: fx }, dir && s.num]}>{c}</Text>)}</View> : null}
@@ -393,8 +446,11 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
         </View>
       ) : null}
       {pen ? null : <>
-      <View style={s.form} testID="sal-comparativo">
-        <Text style={s.h}>Comparativo de regras: valor estimado (RMI)</Text>
+      <View style={s.form} testID="sal-quadro">
+        <Text style={s.h}>Todos os benefícios: valor estimado</Text>
+        <Text style={s.p}>Aposentadorias, auxílios e pensão num só quadro, com a mesma média. O que precisar de informação extra pede aqui mesmo.</Text>
+      <View style={{ gap: spacing.sm }} testID="sal-comparativo">
+        <Text style={s.lab}>Aposentadorias (RMI por regra)</Text>
         <Dica t={`Valor estimado em cada regra, com a média ${d.beneficios.corrigida ? "corrigida até a DIB" : "sem correção (informe a DIB acima)"}, piso de ${brl(d.beneficios.piso)} e teto de ${brl(d.beneficios.teto)}. A melhor é a de maior RMI entre as regras já cumpridas na DER; ela é a mesma indicada no Tempo de contribuição.`} termos={["RMI", "Coeficiente", "Fator previdenciário"]} testID="sal-comp-gl" />
         {[...d.beneficios.itens].sort((a, b) => Number(b.cumpre) - Number(a.cumpre) || (b.valor || 0) - (a.valor || 0)).map((b, i) => (
           <View key={b.regra} style={[s.ben, b.melhor && s.benMelhor, !b.cumpre && { borderStyle: "dashed" }]} testID={`sal-ben-${i}`}>
@@ -408,6 +464,8 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
           </View>
         ))}
         {!d.beneficios.itens.some((b) => b.cumpre) ? <Text style={s.p}>Nenhuma regra cumprida ainda: os valores mostram quanto seria ao cumprir.</Text> : null}
+      </View>
+      {outrosBloco}
       </View>
       {d.beneficios.melhor_data ? (
         <View style={s.form} testID="sal-melhor-data">
@@ -428,45 +486,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
         </View>
       ) : null}
       </>}
-      <View style={s.form} testID="sal-outros">
-        <Text style={s.h}>Outros benefícios: auxílio-doença, auxílio-acidente e pensão</Text>
-        <Text style={s.dica}>💡 Valores estimados com a mesma média. A pensão usa a cota familiar: 50% + 10% por dependente{pen?.dependentes?.length ? "." : ". Informe quantos dependentes o segurado tem."}</Text>
-        {pen?.dependentes?.length ? <Text style={s.p} testID="sal-dep-lista">{pen.dependentes.length} dependente(s) informado(s) no Tempo de contribuição; a cota conta só quem tem direito.</Text> : <View style={s.linhaOp}>{[1, 2, 3, 4, 5].map((n) => (
-          <Pressable key={n} onPress={() => rodar(api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", dependentes: n }) }))} style={[s.op, d.dependentes === n && s.opOn]} testID={`sal-dep-${n}`} accessibilityRole="button" accessibilityState={{ selected: d.dependentes === n }} aria-selected={d.dependentes === n}>
-            <Text style={[s.opT, d.dependentes === n && s.opTOn]}>{n === 5 ? "5 ou mais" : `${n} dependente${n > 1 ? "s" : ""}`}</Text>
-          </Pressable>
-        ))}</View>}
-        {pen?.dependentes?.length ? null : <><View style={{ flexDirection: "row", gap: spacing.sm }}>
-          <Text style={[s.lab, { flex: 1 }]}>Nascimento do cônjuge</Text><Text style={[s.lab, { flex: 1 }]}>Anos de união</Text>
-        </View>
-        <View style={{ flexDirection: "row", gap: spacing.sm }}>
-          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} keyboardType="number-pad" placeholder="DD/MM/AAAA" placeholderTextColor={colors.muted} testID="sal-conj-nasc"
-            value={conj?.nasc ?? (d.conjuge_nascimento ? d.conjuge_nascimento.split("-").reverse().join("/") : "")}
-            onChangeText={(t) => setConj({ nasc: t.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2})\/(\d{2})(\d)/, "$1/$2/$3"), uniao: conj?.uniao ?? String(d.uniao_anos ?? "") })} />
-          <TextInput style={[s.in, { flex: 1, minWidth: 0 }]} keyboardType="decimal-pad" placeholder="Ex.: 5" placeholderTextColor={colors.muted} testID="sal-conj-uniao"
-            value={conj?.uniao ?? (d.uniao_anos != null ? String(d.uniao_anos) : "")} onChangeText={(t) => setConj({ nasc: conj?.nasc ?? (d.conjuge_nascimento ? d.conjuge_nascimento.split("-").reverse().join("/") : ""), uniao: t.replace(/[^\d,]/g, "") })} />
-        </View>
-        {conj ? (
-          <Pressable style={[s.ac, s.acPrim]} testID="sal-conj-salvar" onPress={() => {
-            const m = conj.nasc.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-            if (conj.nasc && !m) { setErroConj("Informe o nascimento do cônjuge como DD/MM/AAAA."); return; }
-            api<Dados>(`${url}/dib`, { method: "PUT", body: JSON.stringify({ dib: d.dib || "", conjuge_nascimento: m ? `${m[3]}-${m[2]}-${m[1]}` : "", uniao_anos: Number(conj.uniao.replace(",", ".")) || 0 }) })
-              .then((x) => { setD(x); setConj(null); setErroConj(""); }).catch((e) => setErroConj(erroTxt(e)));
-          }}><Text style={[s.acT, { color: colors.onBrandPrimary }]}>Calcular duração da pensão</Text></Pressable>
-        ) : null}
-        {erroConj ? <Text style={s.erro} testID="sal-conj-erro">{erroConj}</Text> : null}</>}
-        {d.beneficios.outros.filter((o) => !o.instituidor).map((o, i) => (
-          <View key={o.beneficio} style={[s.ben, !o.cumpre && { borderStyle: "dashed" }]} testID={`sal-outro-${i}`}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={s.lab}>{o.cumpre ? "✓ " : "○ "}{o.beneficio}</Text>
-              <Text style={s.p}>{o.fundamento}</Text>
-              <Text style={s.p}>{o.requisitos}</Text>
-              {o.duracao ? <Text style={[s.p, { color: colors.onSurface, fontWeight: "700" }]} testID={`sal-pensao-duracao`}>Duração: {o.duracao}</Text> : null}
-            </View>
-            <Text style={s.benV}>{brl(o.valor)}</Text>
-          </View>
-        ))}
-      </View>
+      {pen ? outrosBloco : null}
       <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>
       <AutoDocsTempo casoId={casoId} texto="Anexe cada documento no seu espaço. O CNIS já traz os salários mês a mês; os demais ajustam os vínculos usados na média." onAplicado={() => rodar(api<Dados>(url), () => "Documento aplicado: salários e vínculos atualizados.")} />
       <Text style={s.aviso}>Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS.</Text>

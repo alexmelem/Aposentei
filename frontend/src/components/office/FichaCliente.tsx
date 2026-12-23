@@ -22,7 +22,7 @@ export function FichaCliente({ cid }: { cid: string }) {
   const temCnis = d.checklist.itens.some((x: any) => x.kind === "cnis" && x.arquivos.length);
   return (
     <View style={{ gap: spacing.sm }}>
-      <Recolhivel titulo="Resumo do cliente" resumo="Casos, serviços e últimos envios" testID="ficha-resumo"><ResumoCliente cid={cid} /></Recolhivel>
+      <Recolhivel titulo="Resumo do cliente" resumo="Serviços em andamento e últimos envios" testID="ficha-resumo"><ResumoCliente cid={cid} /></Recolhivel>
       <Recolhivel titulo="Financeiro" resumo="Pendências, cobrança, nota fiscal e quitação" testID="ficha-financeiro"><FinanceiroCliente cid={cid} /></Recolhivel>
       <Recolhivel titulo="Documentos do cliente" resumo={`${(d.pasta || []).length} arquivo(s) na pasta · checklist e envio`} testID="ficha-documentos">
         <View style={{ gap: spacing.md }}>

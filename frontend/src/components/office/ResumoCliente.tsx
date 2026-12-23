@@ -16,7 +16,7 @@ export function ResumoCliente({ cid }: { cid: string }) {
   if (d === null) return <ActivityIndicator color={colors.brandPrimary} />;
   if (d === false) return <Text style={s.erro}>Não foi possível carregar o resumo do cliente. Tente de novo.</Text>;
   const andamento = d.servicos.filter((x: any) => !x.concluido);
-  const nums: [string, string, number, string][] = [["casos", "Casos", d.casos.length, "folder-outline"], ["andamento", "Em andamento", andamento.length, "progress-clock"],
+  const nums: [string, string, number, string][] = [["andamento", "Em andamento", andamento.length, "progress-clock"],
     ["documentos", "Documentos", d.documentos, "file-document-outline"], ["cartas", "Cartas enviadas", d.cartas.length, "email-fast-outline"]];
   return (
     <View style={s.box} testID={`resumo-cliente-${cid}`}>

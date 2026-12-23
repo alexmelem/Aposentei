@@ -32244,10 +32244,12 @@ class PlanCenarioIn(BaseModel):
     nome: str = Field(default="", max_length=80)
     categoria: str
     salario: float = Field(default=0, ge=0, le=1_000_000)
+    periodicidade: str = Field(default="mensal", pattern="^(mensal|trimestral|semestral)$")  # como paga as guias (o valor é o mesmo; muda só o vencimento)
 
 
 class PlanIn(BaseModel):
     cenarios: List[PlanCenarioIn] = Field(min_length=1, max_length=6)
+    valor_desejado: Optional[float] = Field(None, ge=0, le=100000)  # aposentadoria que o cliente quer: o app diz quanto contribuir
 
 
 async def _plan_saida(dc: dict) -> dict:
@@ -32255,13 +32257,17 @@ async def _plan_saida(dc: dict) -> dict:
     hoje = datetime.now(TZ).date()
     c = (hoje.year, hoje.month)
     piso, teto = _sal.sm(c) or 0, _sal.teto(c) or 0
-    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1, "alvo": 1}) or {}
+    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1, "alvo": 1, "valor_desejado": 1}) or {}
     cens = salvo.get("cenarios") or _plan.padrao(piso, teto)
+    desejado = salvo.get("valor_desejado")
     al = salvo.get("alvo")
-    base = {"alvo": {k: al.get(k) for k in ("cenario", "cenario_nome", "regra", "data", "valor", "email", "avisado_em")} if al else None, "cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto,
+    base = {"alvo": {k: al.get(k) for k in ("cenario", "cenario_nome", "regra", "data", "valor", "email", "avisado_em")} if al else None, "cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto, "valor_desejado": desejado,
+            "periodicidades": [{"id": k, "nome": v[0]} for k, v in _plan.PERIODOS.items()],
             "avisos": ["Estimativa de apoio com as regras de hoje (EC 103/2019). O teto, o salário mínimo e a tábua do IBGE ficam os de hoje; o valor definitivo é calculado pelo INSS.",
                        "No plano simplificado, MEI e baixa renda, as contribuições contam só para a aposentadoria por idade (para as regras por tempo, é preciso complementar até 20%).",
-                       "A média futura soma os salários já lançados (corrigidos) com a nova base de contribuição de cada cenário."]}
+                       "A média futura soma os salários já lançados (corrigidos) com a nova base de contribuição de cada cenário.",
+                       "Cada cenário confere a carência: as aposentadorias programadas pedem 180 contribuições mensais (Lei 8.213/1991, art. 25, II).",
+                       "Este planejamento é uma projeção com as leis e regras em vigor na data de emissão. Se a lei mudar (nova reforma, idade, tempo, carência ou forma de cálculo), é necessário refazer o planejamento."]}
     per = await _per_carregar(dc)
     falta = []
     nasc = None
@@ -32289,9 +32295,12 @@ async def _plan_saida(dc: dict) -> dict:
     b = corr or res
     n = res.get("com_contribuicao") or 0
     m100, m80 = b.get("media_100") or 0, b.get("media_80") or 0
-    resultados = [await run_in_threadpool(lambda c_=c_: _plan.projetar(c_, sexo=per["sexo"], nasc=nasc, tc0=mes(rp["tempo"]["dias_sem"]), tce=mes((rp.get("ec103") or {}).get("dias")),
-                                                                        hoje=hoje, soma_media=m100 * n, n_media=n, m80=m80, cats=cats, extra=extra, piso=piso, teto=teto)) for c_ in cens]
-    return {**base, "falta": [], "resultados": resultados, "media_hoje": m100, "media_corrigida": bool(corr), "competencias": n,
+    car0 = int((rp.get("carencia") or {}).get("meses") or 0) if isinstance(rp.get("carencia"), dict) else int(rp.get("carencia") or 0)
+    proj = lambda c_: _plan.projetar(c_, sexo=per["sexo"], nasc=nasc, tc0=mes(rp["tempo"]["dias_sem"]), tce=mes((rp.get("ec103") or {}).get("dias")),
+                                     hoje=hoje, soma_media=m100 * n, n_media=n, m80=m80, cats=cats, extra=extra, piso=piso, teto=teto, car0=car0)
+    resultados = [await run_in_threadpool(proj, c_) for c_ in cens]
+    meta = await run_in_threadpool(_plan.meta, desejado, proj, piso, teto) if desejado else None
+    return {**base, "falta": [], "resultados": resultados, "meta": meta, "media_hoje": m100, "media_corrigida": bool(corr), "competencias": n,
             "tempo_hoje": rp["tempo"]["texto"], "sem_salarios": not n}
 
 
@@ -32307,7 +32316,7 @@ async def caso_planejamento_put(caso_id: str, b: PlanIn, user=Depends(get_user))
     if any(x.categoria not in _plan.CATEGORIAS for x in b.cenarios) or len({x.id for x in b.cenarios}) != len(b.cenarios):
         raise HTTPException(status_code=422, detail={"codigo": "PL-01", "texto": "Confira os cenários: tipo de contribuição inválido ou repetido."})
     await db.casos_planejamento.update_one({"chave": dc["chave"], "caso_id": caso_id},
-                                           {"$set": {"cenarios": [x.model_dump() for x in b.cenarios], "por": user["user_id"], "updated_at": now_utc()},
+                                           {"$set": {"cenarios": [x.model_dump() for x in b.cenarios], "valor_desejado": b.valor_desejado, "por": user["user_id"], "updated_at": now_utc()},
                                             "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
     return await _plan_saida(dc)
 
@@ -32335,15 +32344,19 @@ async def caso_planejamento_pdf(ticket: str):
         cen = []
         for c in o["resultados"] or []:
             pr, mx = c.get("primeira") or {}, c.get("maior") or {}
-            cen.append({"item": c.get("nome") or "Cenário", "sub": f"contribuição de {moeda(c.get('mensal'))} por mês", "status": "Cenário", "tom": "neutro",
-                        "encontrado": f"Primeira aposentadoria: {pr.get('data', '—')} · {pr.get('regra', '')} · {moeda(pr.get('valor'))}",
+            cen.append({"item": c.get("nome") or "Cenário", "sub": c.get("pagamento_texto") or f"contribuição de {moeda(c.get('mensal'))} por mês", "status": "Cenário", "tom": "neutro",
+                        "encontrado": f"Primeira aposentadoria: {pr.get('data', '—')} · {pr.get('regra', '')} · {moeda(pr.get('valor'))}. {(c.get('carencia') or {}).get('texto', '')}",
                         "fazer": f"Maior valor: {moeda(mx.get('valor'))} em {mx.get('data', '—')} · custo até lá {moeda(mx.get('custo_ate'))}"})
+        if o.get("meta"):
+            cen.append({"item": f"Meta: aposentadoria de {moeda(o['meta']['desejado'])}", "sub": "quanto contribuir para chegar ao valor desejado", "status": "Meta" if o["meta"]["alcanca"] else "Fora do alcance",
+                        "tom": "ok" if o["meta"]["alcanca"] else "alerta", "encontrado": o["meta"]["texto"], "fazer": "Conferir a meta a cada ano, com os salários novos."})
         rel["titulo"] = "Planejamento previdenciário: regras, tempo, valor e cenários"
         rel["regras_q"] = (rel.get("regras_q") or []) + cen
         rel["avisos_curtos"] = (rel.get("avisos_curtos") or []) + [str(x) for x in o.get("avisos") or []][:6]
-        lin = [[r["regra"], r["data"], r["idade"], moeda(r["valor"]), moeda(r["custo_ate"])] for c in o["resultados"] or [] for r in (c.get("regras") or [])[:12]]
+        lin = [[f"{c.get('nome')}: {r['regra']}" + (f" ({r['carencia_texto']})" if r.get("carencia_texto") else ""), r["data"], r["idade"], moeda(r["valor"]), moeda(r["custo_ate"]), f"{r['retorno_meses']} meses" if r.get("retorno_meses") else "—"]
+               for c in o["resultados"] or [] for r in (c.get("regras") or [])[:12]]
         if lin:
-            rel["anexos"].insert(0, {"titulo": "Planejamento: regras por cenário", "colunas": ["Regra", "Data", "Idade", "Valor", "Custo até a data"], "linhas": lin, "larguras": [2.4, 0.9, 1.2, 1, 1.1]})
+            rel["anexos"].insert(0, {"titulo": "Planejamento: regras por cenário", "colunas": ["Cenário e regra", "Data", "Idade", "Valor", "Custo até a data", "Retorno"], "linhas": lin, "larguras": [2.4, 0.8, 1.1, 0.9, 1, 0.8]})
     return await _per_pdf(dc, plano, "Planejamento previdenciário", "planejamento-previdenciario.pdf")
 
 

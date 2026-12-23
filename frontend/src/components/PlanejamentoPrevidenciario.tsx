@@ -7,12 +7,13 @@ import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 import { brl } from "@/src/components/SalariosContribuicao";
 import { Dica } from "@/src/components/ui/Dica";
 
-type Cen = { id: string; nome: string; categoria: string; salario: number };
-type Regra = { regra: string; ordem: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null };
-type Res = { id: string; nome: string; categoria_texto: string; mensal: number; base: number; regras: Regra[]; primeira: Regra | null; maior: Regra | null };
+type Cen = { id: string; nome: string; categoria: string; salario: number; periodicidade?: string };
+type Regra = { regra: string; ordem: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null; retorno_meses?: number; carencia_texto?: string };
+type Res = { id: string; nome: string; categoria_texto: string; mensal: number; base: number; regras: Regra[]; primeira: Regra | null; maior: Regra | null; pagamento_texto?: string; carencia?: { hoje: number; necessario: number; falta: number; texto: string } };
+type Meta = { desejado: number; alcanca: boolean; texto: string; salario?: number; mensal?: number };
 type Alvo = { cenario: string; cenario_nome: string; regra: string; data: string; valor: number | null; email: string; avisado_em: string | null };
 type Plano = { alvo: Alvo | null; cenarios_cfg: Cen[]; categorias: { id: string; nome: string }[]; resultados: Res[]; falta: string[]; avisos: string[]; piso: number; teto: number;
-  media_hoje?: number; tempo_hoje?: string; sem_salarios?: boolean; media_corrigida?: boolean };
+  media_hoje?: number; tempo_hoje?: string; sem_salarios?: boolean; media_corrigida?: boolean; valor_desejado?: number | null; meta?: Meta | null; periodicidades?: { id: string; nome: string }[] };
 const envioMsgVisivel = (m: string) => /WhatsApp aberto|E-mail enviado/.test(m);
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return "Não foi possível calcular agora."; } };
 // "1.250,90" e "1250,90" (vírgula decimal); sem vírgula, "1300.50" (ponto com 1 ou 2 casas) é decimal
@@ -36,6 +37,7 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
   const [emailAlvo, setEmailAlvo] = useState("");
   const [envio, setEnvio] = useState<{ canal: "whatsapp" | "email"; destino: string } | null>(null);
   const [msg, setMsg] = useState("");
+  const [desejado, setDesejado] = useState(0);
   const marcarAlvo = async (cenario: string, regra: string) => {
     setBusy(true); setMsg("");
     try {
@@ -57,12 +59,12 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
       else setMsg("E-mail enviado com o resumo e o link do relatório (vale 7 dias).");
     } catch (e) { w?.close(); setMsg(erroTxt(e)); } finally { setBusy(false); }
   };
-  const aplicar = (x: Plano) => { setD(x); setCens(x.cenarios_cfg); };
+  const aplicar = (x: Plano) => { setD(x); setCens(x.cenarios_cfg); setDesejado(x.valor_desejado || 0); };
   const carregar = useCallback(() => { api<Plano>(url).then(aplicar).catch((e) => setErro(erroTxt(e))); }, [url]);
   useEffect(carregar, [carregar]);
   const salvar = async (lista: Cen[]) => {
     setBusy(true); setErro("");
-    try { aplicar(await api<Plano>(url, { method: "PUT", body: JSON.stringify({ cenarios: lista }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+    try { aplicar(await api<Plano>(url, { method: "PUT", body: JSON.stringify({ cenarios: lista, valor_desejado: desejado || null }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const mudar = (i: number, p: Partial<Cen>) => setCens((l) => l.map((c, k) => (k === i ? { ...c, ...p } : c)));
   if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
@@ -107,6 +109,18 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
                   placeholder={`entre ${brl(d.piso)} e ${brl(d.teto)}`} testID={`plan-cen-${i + 1}-salario`} />
               </View>
             ) : null}
+            {c.categoria !== "parar" && c.categoria !== "empregado" ? (
+              <View style={s.chips}>
+                {(d.periodicidades || []).map((pp) => {
+                  const on = (c.periodicidade || "mensal") === pp.id;
+                  return (
+                    <Pressable key={pp.id} onPress={() => mudar(i, { periodicidade: pp.id })} style={[s.chip, on && s.chipOn]} testID={`plan-cen-${i + 1}-per-${pp.id}`} accessibilityRole="button" accessibilityState={{ selected: on }}>
+                      <Text style={[s.chipT, on && s.chipTOn]} aria-selected={on}>{pp.nome}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
             {cens.length > 1 ? (
               <Pressable onPress={() => setCens((l) => l.filter((_, k) => k !== i))} style={s.lnk} testID={`plan-cen-${i + 1}-remover`} accessibilityRole="button">
                 <Text style={s.lnkT}>Remover cenário</Text>
@@ -114,6 +128,11 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
             ) : null}
           </View>
         ))}
+        <View style={s.cen} testID="plan-desejado">
+          <Text style={s.lab}>Valor de aposentadoria desejado (opcional)</Text>
+          <Text style={s.p}>O app calcula quanto contribuir por mês para chegar a esse valor, e em que data.</Text>
+          <CampoValor key={`des-${d.valor_desejado || 0}`} valor={desejado} onValor={setDesejado} style={s.in} placeholder="Ex.: 3.000,00" testID="plan-desejado-valor" />
+        </View>
         <View style={s.linha}>
           {cens.length < 6 ? (
             <Pressable onPress={() => setCens((l) => [...l, { id: `c${Date.now() % 100000}`, nome: "Novo cenário", categoria: "individual", salario: d.piso }])} style={s.bt2} testID="plan-add" accessibilityRole="button">
@@ -127,6 +146,12 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
         {erro ? <Text style={s.erro}>{erro}</Text> : null}
       </View>
 
+      {d.meta ? (
+        <View style={[s.card, { borderColor: d.meta.alcanca ? colors.success : colors.warning }]} testID="plan-meta">
+          <Text style={s.h2}>Meta: aposentadoria de {brl(d.meta.desejado)}</Text>
+          <Text style={s.item}>{d.meta.texto}</Text>
+        </View>
+      ) : null}
       {res.length ? (
         <View style={s.card} testID="plan-comparativo">
           <Text style={s.h2}>Comparativo</Text>
@@ -134,8 +159,10 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
             <View key={r.id} style={[s.res, melhor?.id === r.id && s.resOn]} testID={`plan-res-${i + 1}`}>
               <Text style={s.lab}>{r.nome}{melhor?.id === r.id ? " · maior valor" : ""}</Text>
               <Text style={s.p}>{r.categoria_texto}{r.mensal ? ` · paga ${brl(r.mensal)} por mês` : ""}</Text>
+              {r.pagamento_texto ? <Text style={s.p} testID={`plan-res-${i + 1}-pagamento`}>{r.pagamento_texto}</Text> : null}
+              {r.carencia ? <Text style={[s.p, r.carencia.falta ? { color: colors.warning, fontWeight: "700" } : null]} testID={`plan-res-${i + 1}-carencia`}>{r.carencia.falta ? "⚠ " : "✓ "}{r.carencia.texto}</Text> : null}
               <Text style={s.item}>1ª aposentadoria: {r.primeira ? `${r.primeira.data} · ${r.primeira.regra} · ${r.primeira.valor ? brl(r.primeira.valor) : "—"}` : "nenhuma regra cumprida neste cenário"}</Text>
-              {r.maior ? <Text style={s.item}>Maior valor: {brl(r.maior.valor || 0)} {r.maior.data === "já cumpre" ? "(já cumpre)" : `em ${r.maior.data}`} ({r.maior.regra}){r.maior.custo_ate ? ` · contribui ${brl(r.maior.custo_ate)} até lá` : ""}</Text> : null}
+              {r.maior ? <Text style={s.item}>Maior valor: {brl(r.maior.valor || 0)} {r.maior.data === "já cumpre" ? "(já cumpre)" : `em ${r.maior.data}`} ({r.maior.regra}){r.maior.custo_ate ? ` · contribui ${brl(r.maior.custo_ate)} até lá` : ""}{r.maior.retorno_meses ? ` · recupera em ${r.maior.retorno_meses} meses de benefício` : ""}</Text> : null}
               <Pressable onPress={() => setAberto(aberto === r.id ? "" : r.id)} style={s.lnk} testID={`plan-res-${i + 1}-detalhe`} accessibilityRole="button">
                 <Text style={s.lnkT}>{aberto === r.id ? "Ocultar regras" : `Ver as ${r.regras.length} regras`}</Text>
               </Pressable>
@@ -143,7 +170,7 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
                 const marcada = d.alvo?.cenario === r.id && d.alvo?.regra === g.regra;
                 return (
                   <View key={g.regra} style={s.linhaRegra}>
-                    <Text style={[s.p, { flex: 1 }]}>• {g.regra}: {g.data}{g.idade ? ` (idade ${g.idade})` : ""} · {g.valor ? brl(g.valor) : "—"}{g.custo_ate ? ` · contribui ${brl(g.custo_ate)}` : ""}</Text>
+                    <Text style={[s.p, { flex: 1 }]}>• {g.regra}: {g.data}{g.idade ? ` (idade ${g.idade})` : ""} · {g.valor ? brl(g.valor) : "—"}{g.custo_ate ? ` · contribui ${brl(g.custo_ate)}` : ""}{g.carencia_texto ? ` · ${g.carencia_texto}` : ""}</Text>
                     {g.data !== "já cumpre" ? (
                       <Pressable onPress={() => (marcada ? tirarAlvo() : marcarAlvo(r.id, g.regra))} disabled={busy} style={[s.chip, marcada && s.chipOn]} testID={`plan-res-${i + 1}-alvo-${k + 1}`} accessibilityRole="button">
                         <Text style={[s.chipT, marcada && s.chipTOn]}>{marcada ? "✓ Escolhida" : "Escolher e avisar"}</Text>

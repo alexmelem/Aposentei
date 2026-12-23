@@ -1,0 +1,32 @@
+{
+  "summary": "Retest of iter439 fixes and the new carência (180) and projection notice features. Backend: 13/13 pytest pass (iter440 + new iter441), covering all 3 meta branches, the carência structure, unit tests of the carência delay logic via planejamento.projetar(car0=100) and PDF text (pypdf). Frontend (390px): sal-pensao-extras is rendered once, full width, and the cônjuge inputs are not clipped; sal-antigos toggle, Planejamento carência lines, Já alcança meta in the UI, unified Clientes card with case chips and Financeiro inline Conta Digital all work. One MEDIUM logic bug: a rule delayed by carência keeps the idade, contribuição and percentual from the original date, so its valor is too low.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "planejamento.projetar (carência delay)", "issue": "MEDIUM: when a rule is delayed to complete 180 contributions (k = 180 - car0), only data/meses_ate/custo/media are recomputed. idade, contribuicao and percentual still come from the original cumpre_em. Repro: F born 1958-03-10, tc0=200, car0=100, individual at the teto, hoje 12/2026. 'Aposentadoria por idade' is 08/2033 but shows idade '68 anos e 8 meses' (it would be 75a5m), contribuição '16 anos e 8 meses' (it would be 23a4m) and percentual 62 (EC 103 women: 60 + 2 x 8 = 76%). valor is R$ 3.281,15 when it should be about R$ 4.022. The same stale idade is displayed in the UI rule list and in the PDF annex."},
+      {"endpoint": "resultados[].carencia.texto", "issue": "Wording 'Carência: 466 de 180 contribuições' reads oddly when the count passes 180. Suggest 'Carência cumprida: 466 contribuições (mínimo 180)'."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter441_planejamento_carencia_meta_pdf.py", "/app/backend/tests/test_iter440_planejamento_periodicidade_meta.py", "/app/test_reports/pytest/pytest_iter441.xml"],
+  "action_items": [
+    "planejamento.projetar: when a rule is delayed by carência (car < 180 and contribui), recompute idade at the new date d, contribuicao = tc at the new date (tc0 + k for non-SO_IDADE) and percentual (EC 103: 60% + 2%/year above 20 (M) / 15 (F); other rules by their own formula), or re-run the simulation at date d. Then recompute valor.",
+    "Optional: rephrase the carência text when hoje >= 180 ('Carência cumprida: N contribuições (mínimo 180)')."
+  ],
+  "critical_code_review_comments": [
+    "meta(): the 3 branches are correct. The 'parar' simulation is checked first, then piso, and the binary search only accepts salaries that reach the target. Verified that salario - R$5 does not reach the target.",
+    "Rules in the 'parar' scenario with carência < 180 still appear in the list with a date (valor '—' and the text 'carência insuficiente'), so they are not counted as reachable. OK, though the date could be hidden."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter441_planejamento_carencia_meta_pdf.py"],
+  "success_rate": {"backend": "100% (13/13 tests); 1 medium logic bug found by additional probe", "frontend": "100% of requested flows"},
+  "seed_data_creation": "Temporarily planted 5 salaries (2 before 07/1994) in cs_demo_escritorio for the sal-antigos test, then cleaned up with PUT /salarios {itens:[]} (back to 0). Demo planejamento was restored to the default 3 scenarios with valor_desejado=null.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web login: POST /api/auth/senha/entrar (demo CPF) -> localStorage inss_facil_token = JSON.stringify(token), then POST /espacos/ativo of_demo_escritorio. The demo has carência 466, so use the unit tests (_args in test_iter441) with tc0=200, car0=100 to exercise the delay. Note: tc0=100 with car0=100 does not delay, because TC and carência grow together.",
+  "rca_of_issue": "projetar copies g['idade'], g['contribuicao'] and g['percentual'] from the _sim.simular result for the original cumpre_em. The carência branch only shifts d and k, so the percentage and labels are stale for delayed rules."
+}

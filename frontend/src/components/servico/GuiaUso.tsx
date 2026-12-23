@@ -60,6 +60,39 @@ const G: [RegExp, Guia][] = [
     "Separe cada documento indicado no parecer.",
     "No Meu INSS, abra o pedido em Consultar pedidos e anexe os documentos em Cumprir exigência.",
     "Guarde o comprovante e acompanhe o andamento."] }],
+  [/requerimento/, { titulo: "Como fazer o pedido", passos: [
+    "Confira os dados do pedido e a lista de documentos indicada.",
+    "Entre no Meu INSS com a conta gov.br e toque em Novo pedido.",
+    "Escolha o benefício indicado, anexe os documentos em PDF e envie.",
+    "Guarde o número do protocolo e acompanhe em Consultar pedidos; responda exigências em até 30 dias."] }],
+  [/relatorio-caso|diagnostico/, { titulo: "Como usar o relatório", passos: [
+    "Leia o painel e as regras: o que já foi cumprido e o que falta.",
+    "Corrija as pendências apontadas (CNIS, PPP, vínculos) antes do pedido.",
+    "Baixe o PDF e entregue ao cliente ou junte ao processo.",
+    "Refaça o relatório quando entrar documento novo."] }],
+  [/guia-contribuicao|restituicao/, { titulo: "Como usar o cálculo das contribuições", passos: [
+    "Confira as competências e os valores calculados.",
+    "Para pagar em atraso, emita a guia (GPS) com os valores indicados, com juros e multa.",
+    "Para restituição, junte os comprovantes e faça o pedido na Receita Federal (PER/DCOMP) ou no Meu INSS.",
+    "Guarde os comprovantes de pagamento junto ao caso."] }],
+  [/pagamento-nao-recebido|isencao-ir/, { titulo: "Como usar a análise", passos: [
+    "Confira o que foi encontrado e os documentos pedidos.",
+    "Faça o pedido indicado no Meu INSS (ou na fonte pagadora, para isenção do IR), com o laudo ou os extratos.",
+    "Guarde o protocolo e acompanhe o prazo de resposta.",
+    "Se negar, use o recurso ou a petição do app."] }],
+  [/correcao-vinculos|analise-documental|auditoria|mapa-/, { titulo: "Como usar a conferência dos documentos", passos: [
+    "Veja cada vínculo ou documento com pendência e o motivo.",
+    "Separe a prova indicada (CTPS, holerite, PPP, LTCAT).",
+    "Peça a correção no Meu INSS (Acerto de vínculos) ou à empresa, conforme o caso.",
+    "Depois de corrigido, envie o CNIS novo para atualizar o tempo."] }],
+  [/peca-administrativa/, { titulo: "Como usar a peça administrativa", passos: [
+    "Revise o texto e complete os campos [A PREENCHER].",
+    "Baixe o PDF e protocole no Meu INSS (ou no órgão indicado), com os documentos citados.",
+    "Guarde o protocolo e acompanhe o prazo."] }],
+  [/acompanhamento/, { titulo: "Como acompanhar o caso", passos: [
+    "Veja a etapa atual e o próximo prazo.",
+    "Avise o cliente pelos botões de mensagem quando houver novidade.",
+    "Registre cada protocolo e decisão para manter a linha do tempo em dia."] }],
   [/folha|pdv|nota|fiscal|nfse|nfe|das|gps/, { titulo: "Como usar o serviço", passos: [
     "Confira os dados da empresa e do período antes de começar.",
     "Preencha ou importe as informações pedidas em cada etapa (a lâmpada explica cada campo).",

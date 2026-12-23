@@ -73,14 +73,14 @@ const ERR: Record<string, string> = {
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
 const MOD_DA_ABA: Record<string, string> = { Agenda: "agenda", Fiscal: "notas", Gestão: "financeiro" };  // Gestão do app › Funções por perfil
-const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Relatorios", "RelEscritorio", "WhatsApp", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Planejamento", "Relatorios", "RelEscritorio", "WhatsApp", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
 // Menu rápido inferior (desliza para os lados): todas as áreas do perfil; a seta do cabeçalho volta à página inicial do app.
 // dez/2026: o mesmo escritório para todos os perfis (advocacia, contabilidade e empresa)
 // ordem pedida: Início, Clientes (com os casos de cada um), Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta (+ Adicionais no fim)
 const AREAS_TODOS: [string, string, Aba[]][] = [["Início", "home-outline", ["Carteira"]], ["Clientes", "account-search-outline", ["Clientes"]], ["Serviços", "toolbox-outline", ["Serviços"]],
-  ["Tempo de contribuição", "calculator-variant-outline", ["Tempo"]], ["Média e rendimentos", "cash-multiple", ["Vínculos"]], ["Fiscal", "file-document-outline", ["Fiscal"]],
+  ["Tempo de contribuição", "calculator-variant-outline", ["Tempo"]], ["Média e rendimentos", "cash-multiple", ["Vínculos"]], ["Planejamento", "chart-timeline-variant", ["Planejamento"]], ["Fiscal", "file-document-outline", ["Fiscal"]],
   ["Calendário", "calendar-month-outline", ["Agenda"]], ["Publicações", "newspaper-variant-outline", ["Publicacoes"]], ["CRM", "view-column-outline", ["CRM"]], ["Financeiro", "finance", ["Gestão"]], ["Equipe", "account-group-outline", ["Equipe"]], ["Conta", "account-cog-outline", ["Conta"]]];
 // dez/2026 (v2): menu por perfil. CRM e Relatórios soltos; Administrador reúne o fluxo de caixa e a gestão do próprio escritório, Equipe e Publicações (DJEN).
 // Advocacia: + Acompanhamento e Peças e análises. Contabilidade: + Acompanhamento, sem Tempo e Média. Empresa: sem Tempo e Média.
@@ -91,7 +91,7 @@ const PECAS: [string, string, Aba[]] = ["Peças e análises", "file-document-edi
 const RELS: [string, string, Aba[]] = ["Relatórios", "file-chart-outline", ["Relatorios"]];
 const WA: [string, string, Aba[]] = ["WhatsApp", "whatsapp", ["WhatsApp"]];  // dez/2026: caixa de conversas e conexão por QR code no menu
 const AREAS: Record<string, [string, string, Aba[]][]> = {
-  escritorio: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), PECAS, A("Tempo de contribuição"), A("Média e rendimentos"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
+  escritorio: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), PECAS, A("Tempo de contribuição"), A("Média e rendimentos"), A("Planejamento"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
   contabil: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
   empresa: [A("Início"), A("Clientes"), A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
 };
@@ -408,7 +408,7 @@ export default function Escritorio() {
           {tab === "Conta" && cur && d.role !== "apoio" ? <PaginaCard officeId={cur} owner={owner} /> : null}
           {tab === "Conta" ? <SuporteIA /> : null}
           {tab === "Conta" ? <PrimaryButton testID="office-ajuda" title="Ajuda e suporte" variant="outline" onPress={() => router.push("/help" as any)} /> : null}
-          {(tab === "Tempo" || tab === "Vínculos") && cur ? <AbaTempoVinculos key={`${tab}-${cliAtivo || ""}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : "vinculos"} casos={cases} clientes={clients} cliente={cliAtivo} caso={casoSel} onEscolherCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }} docsAbertos={docsParam === "1"}
+          {(tab === "Tempo" || tab === "Vínculos" || tab === "Planejamento") && cur ? <AbaTempoVinculos key={`${tab}-${cliAtivo || ""}-${casoSel || ""}`} tipo={tab === "Tempo" ? "tempo" : tab === "Planejamento" ? "planejamento" : "vinculos"} casos={cases} clientes={clients} cliente={cliAtivo} caso={casoSel} onEscolherCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} onIrMedia={(c) => { setCasoAba(c); setTab("Vínculos"); }} onIrTempo={(c) => { setCasoAba(c); setTab("Tempo"); }} docsAbertos={docsParam === "1"}
             onAbrirCasos={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} /> : null}
           {tab === "Acompanhamento" ? <LinhaDoTempo cid={cliAtivo} onEscolher={() => setTrocarCli(true)} onIr={(a, caso) => { if (caso) escolherCaso(caso); setFichaCli(a === "Clientes" ? cliAtivo : null); setTab((TABS as readonly string[]).includes(a) ? (a as Aba) : "Clientes"); }} /> : null}
           {tab === "Relatorios" ? <RelatoriosCliente cid={cliAtivo} onEscolher={() => setTrocarCli(true)} /> : null}
@@ -479,7 +479,7 @@ export default function Escritorio() {
           {tab === "Clientes" && novoCli ? <View style={[styles.card, { borderColor: colors.brandPrimary }]} testID="clientes-form">{formCli(true)}</View> : null}
           {tab === "Clientes" ? <ClientesServicos key={`${cases.length}-${clients.length}-${fichaCli || ""}`} abrirId={fichaCli} clients={clients} onCadastrar={() => setNovoCli(true)}
             onSelecionar={(id) => { if (id) escolherCliente(id); }}
-            casosDoCliente={(id) => <CasosCliente key={`cc-${id}`} fixo clienteInicial={id} clientes={clients} casos={cases} headers={oh(cur)}
+            casosDoCliente={(id, resultados) => <CasosCliente key={`cc-${id}`} fixo resultados={resultados} clienteInicial={id} clientes={clients} casos={cases} headers={oh(cur)}
               onExcluir={["apoio", "compliance"].includes(d.role) ? undefined : (cid) => run(() => api(`/office/cases/${cid}`, { method: "DELETE", ...oh(cur) }), "Caso excluído.", () => { if (casoAba === cid) setCasoAba(null); })}
               onTempo={(c) => { setMsg(null); escolherCaso(c); setTab("Tempo"); }} onMedia={(c) => { setMsg(null); escolherCaso(c); setTab("Vínculos"); }}
               onNovoCaso={(clientId, titulo) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: titulo, client_id: clientId }), ...oh(cur) }), "Caso aberto.")}
@@ -492,7 +492,7 @@ export default function Escritorio() {
         </>) : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <><Secao t="Plano e uso" /><PainelEspaco key={rk} /></> : null}
         {tab === "Carteira" ? <Pressable testID="office-gestao-app" onPress={() => router.push((eu?.role === "admin" ? "/admin" : "/admin-login") as any)} accessibilityRole="link" accessibilityLabel="Gestão do app"
-          style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, marginTop: spacing.md }}><Text style={{ fontSize: fontSize.xs, color: colors.muted }}>Gestão do app</Text></Pressable> : null}
+          style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, marginTop: spacing.md }}><Text style={{ fontSize: fontSize.sm, color: colors.muted }}>Gestão do app</Text></Pressable> : null}
       </ScrollView>
       </View>
       {d && !faltaEspaco && !lado ? barra : null}

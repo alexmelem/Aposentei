@@ -1,8 +1,9 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { PainelConta } from "./PainelConta";
 import { api } from "@/src/utils/api";
 import { brl } from "./ui";
 
@@ -10,11 +11,11 @@ const ST: Record<string, [string, string]> = { APPROVED: ["Aprovada", "success"]
 
 /** Cartão grande da Conta Digital (Asaas) no Financeiro: abrir a conta, enviar os documentos da verificação e, depois de aberta, os dados e conferências. */
 export function ResumoConta() {
-  const router = useRouter();
   const [d, setD] = useState<any>(null);
   const [ver, setVer] = useState(false);
   useFocusEffect(useCallback(() => { api<any>("/office/conta-digital/resumo").then(setD).catch(() => setD({ erro: true })); }, []));
-  const ir = () => router.push("/conta-digital" as any);
+  const [aberto, setAberto] = useState(false);  // a Conta Digital abre aqui mesmo, dentro do Financeiro
+  const ir = () => setAberto((v) => !v);
   if (!d) return <View style={s.card}><ActivityIndicator color={colors.brandPrimary} /></View>;
   if (d.erro) return null;
   const [stT, stC] = ST[d.status] || ["Em análise", "warning"];
@@ -32,7 +33,7 @@ export function ResumoConta() {
       {!d.aberta ? (
         <Pressable onPress={ir} style={s.cta} testID="fin-cd-abrir" accessibilityRole="button">
           <Text style={s.ctaT}>{d.criando ? "Acompanhar a abertura" : d.dono ? "Abrir a Conta Digital" : "Ver a Conta Digital"}</Text>
-          <MaterialCommunityIcons name="chevron-right" size={22} color={colors.onBrandPrimary} />
+          <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={22} color={colors.onBrandPrimary} />
         </Pressable>
       ) : (<>
         {d.pendencias ? (
@@ -57,15 +58,17 @@ export function ResumoConta() {
         </Text>
         {d.bloqueada ? <Text style={[s.p, { color: colors.error }]}>Conta bloqueada pela equipe. Fale com o suporte.</Text> : null}
         <Pressable onPress={ir} style={s.cta} testID="fin-cd-ir" accessibilityRole="button">
-          <Text style={s.ctaT}>Abrir a Conta Digital (cobrar, transferir, extrato)</Text>
-          <MaterialCommunityIcons name="chevron-right" size={22} color={colors.onBrandPrimary} />
+          <Text style={s.ctaT}>{aberto ? "Fechar a Conta Digital" : "Abrir a Conta Digital (cobrar, transferir, extrato)"}</Text>
+          <MaterialCommunityIcons name={aberto ? "chevron-up" : "chevron-down"} size={22} color={colors.onBrandPrimary} />
         </Pressable>
       </>)}
+      {aberto ? <View style={s.painel} testID="fin-cd-painel"><PainelConta /></View> : null}
     </View>
   );
 }
 
 const s = StyleSheet.create({
+  painel: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface },
   card: { gap: spacing.md, padding: spacing.lg, borderRadius: radius.lg, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
   topo: { flexDirection: "row", alignItems: "center", gap: spacing.md, flexWrap: "wrap" },
   ic: { width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface },
