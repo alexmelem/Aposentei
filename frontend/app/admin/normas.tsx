@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { FeriadosPanel } from "@/src/components/admin/FeriadosPanel";
 import { PortariaPanel } from "@/src/components/admin/PortariaPanel";
+import { AvisoLeiPanel } from "@/src/components/admin/AvisoLeiPanel";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -52,6 +53,7 @@ export default function NormasAdmin() {
         <ScrollView testID="normas-screen" contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
           <Text style={styles.small}>Cada valor vem da publicação oficial citada. Nada vale nos cálculos enquanto estiver em quarentena.</Text>
+          <AvisoLeiPanel />
           <PortariaPanel />
           {msg ? <Text testID="normas-msg" style={[styles.small, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
           <Text style={styles.h}>Em quarentena ({q.length})</Text>

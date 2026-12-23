@@ -9125,6 +9125,7 @@ async def _caepi_atualizar(forcar: bool = False) -> int:
     rows = await run_in_threadpool(_caepi.baixar)
     from pymongo import UpdateOne
     await db.caepi.create_index("ca", unique=True)
+    await db.plan_avisos_lei.create_index("motivo_n", unique=True)  # o mesmo aviso de lei nunca sai duas vezes
     for i in range(0, len(rows), 2000):
         await db.caepi.bulk_write([UpdateOne({"ca": r["ca"]}, {"$set": r}, upsert=True) for r in rows[i:i + 2000]], ordered=False)
     await db.app_settings.update_one({"key": "caepi_meta"}, {"$set": {"key": "caepi_meta", "em": now_utc(), "total": len(rows)}}, upsert=True)
@@ -32549,7 +32550,7 @@ async def _plan_revisao_uma_vez(motivo: str = "", filtro: Optional[dict] = None)
                else f"Já faz 1 ano do último planejamento{quem}. Refaça com os salários e as regras de hoje.")
         with suppress(Exception):
             await _notify(p["por"], "Refazer o planejamento", txt, "info", f"/planejamento?caso={p['caso_id']}", "Abrir planejamento")
-            await db.casos_planejamento.update_one({"chave": p["chave"], "caso_id": p["caso_id"]}, {"$set": {"lei_avisada_em" if motivo else "revisao_avisada_em": now_utc()}})
+            await db.casos_planejamento.update_one({"chave": p["chave"], "caso_id": p["caso_id"]}, {"$set": {"lei_avisada_em": now_utc(), "lei_motivo": motivo} if motivo else {"revisao_avisada_em": now_utc()}})
             n += 1
     return n
 
@@ -32558,10 +32559,30 @@ class PlanLeiIn(BaseModel):
     motivo: str = Field(min_length=5, max_length=200)
 
 
+@api.get("/admin/planejamento/lei-mudou")
+async def admin_plan_lei_previa(admin=Depends(require_admin)):
+    """Antes de avisar: quantos planejamentos e escritórios recebem o aviso, e os avisos já enviados."""
+    n = await db.casos_planejamento.count_documents({"por": {"$ne": None}})
+    esc = len(await db.casos_planejamento.distinct("chave", {"por": {"$ne": None}}))
+    hist = await db.plan_avisos_lei.find({}, {"_id": 0}).sort("at", -1).to_list(10)
+    return {"planejamentos": n, "escritorios": esc, "historico": [_iso_all(h) for h in hist]}
+
+
 @api.post("/admin/planejamento/lei-mudou")
 async def admin_plan_lei_mudou(b: PlanLeiIn, admin=Depends(require_admin)):
-    """Equipe: a lei mudou (ex.: nova reforma) -> avisa todos os escritórios com planejamento para refazer."""
-    return {"avisados": await _plan_revisao_uma_vez(b.motivo)}
+    """Equipe: a lei mudou (ex.: nova reforma) -> avisa todos os escritórios com planejamento para refazer. O mesmo motivo não é enviado duas vezes."""
+    motivo = " ".join(b.motivo.split())
+    if await db.plan_avisos_lei.find_one({"motivo_n": motivo.lower()}):
+        raise HTTPException(status_code=409, detail={"codigo": "PL-20", "texto": "Este aviso já foi enviado. Escreva o motivo de outra mudança, se for o caso."})
+    n = 0
+    while True:  # em lotes de 500, até avisar todos (cada planejamento avisado fica marcado com a data)
+        k = await _plan_revisao_uma_vez(motivo, {"lei_motivo": {"$ne": motivo}, "por": {"$ne": None}})
+        if not k:
+            break
+        n += k
+    with suppress(DuplicateKeyError):
+        await db.plan_avisos_lei.insert_one({"motivo": motivo, "motivo_n": motivo.lower(), "avisados": n, "por": admin.get("email") or admin.get("user_id"), "at": now_utc()})
+    return {"avisados": n}
 
 
 async def _plan_alertas_loop():

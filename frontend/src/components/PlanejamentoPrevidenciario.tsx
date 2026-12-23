@@ -38,7 +38,26 @@ function EfeitoCard({ titulo, custo, e, testID }: { titulo: string; custo: strin
       <Text style={s.h2}>{titulo}</Text>
       <Text style={s.item}>{custo}</Text>
       <Text style={[s.item, { fontWeight: "700" }]} testID={`${testID}-efeito`}>No cenário {e.cenario}: {ef}{e.ganho_mensal ? `; valor ${e.ganho_mensal > 0 ? "+" : ""}${brl(e.ganho_mensal)} por mês` : ""}.</Text>
+      {e.antes?.valor === e.depois?.valor && e.antes?.data === e.depois?.data ? <Text style={s.p} testID={`${testID}-nao-muda`}>Neste cenário a aposentadoria não muda (mesma data e mesmo valor).</Text> : <AntesDepois e={e} testID={`${testID}-grafico`} />}
       <Text style={s.p}>{e.nota}</Text>
+    </View>
+  );
+}
+
+/** Lado a lado: a 1ª aposentadoria sem fazer nada e fazendo (pagando os atrasados ou complementando). */
+function AntesDepois({ e, testID }: { e: Efeito; testID: string }) {
+  const cols: [string, { data: string; valor: number } | null, boolean][] = [[testID.includes("complementacao") ? "Sem complementar" : "Sem pagar", e.antes, false], [testID.includes("complementacao") ? "Complementando" : "Pagando os atrasados", e.depois, true]];
+  const max = Math.max(e.antes?.valor || 0, e.depois?.valor || 0, 1);
+  return (
+    <View style={[s.graf, { minHeight: 180 }]} testID={testID}>
+      {cols.map(([rot, x, faz]) => (
+        <View key={rot} style={s.gCol} testID={`${testID}-${faz ? "depois" : "antes"}`}>
+          <Text style={s.gV} numberOfLines={1} adjustsFontSizeToFit>{x?.valor ? brl(x.valor) : "sem direito"}</Text>
+          <View style={[s.gTrilho, { height: 110 }]}><View style={[s.gBarra, { height: `${Math.max(4, ((x?.valor || 0) / max) * 100)}%`, backgroundColor: faz ? colors.success : colors.muted }]} /></View>
+          <Text style={s.gD} numberOfLines={1}>{x?.data || "—"}</Text>
+          <Text style={s.gN}>{rot}</Text>
+        </View>
+      ))}
     </View>
   );
 }
