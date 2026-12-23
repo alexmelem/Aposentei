@@ -176,6 +176,51 @@ def meta(desejado: float, proj, piso: float, teto: float) -> dict:
                      f"valor estimado {_brl(g['valor'])}, contribuindo {_brl(g['custo_ate'])} até lá." + (" O desejado passa do teto do INSS: o máximo é o teto." if desejado > teto else "")}
 
 
+def _comps(de: str, ate: str) -> list:
+    """'MM/AAAA' a 'MM/AAAA' -> [(ano, mês)]."""
+    (m1, y1), (m2, y2) = [tuple(int(x) for x in t.split("/")) for t in (de, ate)]
+    out, y, m = [], y1, m1
+    while (y, m) <= (y2, m2) and len(out) < 600:
+        out.append((y, m))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def custo_atrasos(comps: list, salario: float, hoje: date, selic: dict) -> dict:
+    """Contribuinte individual ou facultativo (20%) pagando meses atrasados por GPS: multa de 0,33% ao dia (até 20%) e juros pela SELIC
+    acumulada + 1% no mês do pagamento (Lei 8.212/1991, art. 35; Lei 9.430/1996, art. 61). Mais de 5 anos: só por indenização (art. 45-A), fica de fora."""
+    n, tot, fora, princ_t, soma_base = 0, 0.0, [], 0.0, 0.0
+    for c in comps:
+        mn, tt = _mot.sm(c), _mot.teto(c)
+        if date(c[0] + 5, c[1], 28) < hoje or not mn:
+            fora.append(f"{c[1]:02d}/{c[0]}")
+            continue
+        base = min(max(salario or mn, mn), tt)
+        princ = round(base * 0.20, 2)
+        venc = _mot._vencimento(c)
+        dias = max(0, (hoje - venc).days)
+        multa = round(princ * min(dias * 0.0033, 0.20), 2)
+        acc, y, m = 1.0, venc.year, venc.month
+        while True:
+            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+            if (y, m) >= (hoje.year, hoje.month):
+                break
+            acc += selic.get((y, m)) or 0
+        juros = round(princ * acc / 100, 2) if dias and (hoje.year, hoje.month) != (venc.year, venc.month) else 0.0  # pago no mês do vencimento: só multa
+        n, tot, princ_t, soma_base = n + 1, tot + princ + multa + juros, princ_t + princ, soma_base + base
+    return {"meses": n, "custo": round(tot, 2), "principal": round(princ_t, 2), "acrescimos": round(tot - princ_t, 2), "fora": fora, "soma_base": soma_base,
+            "antes_2019": sum(1 for c in comps if c < (2019, 11) and f"{c[1]:02d}/{c[0]}" not in fora)}
+
+
+def comparar(antes: dict, depois: dict) -> dict:
+    """Primeira aposentadoria com valor, antes e depois de uma ação (pagar atrasados, complementar)."""
+    a, b = antes.get("primeira") or {}, depois.get("primeira") or {}
+    ma, mb = a.get("meses_ate"), b.get("meses_ate")
+    return {"passa_a_ter": bool(b) and not a, "antes": {k: a.get(k) for k in ("regra", "data", "valor")} if a else None, "depois": {k: b.get(k) for k in ("regra", "data", "valor")} if b else None,
+            "adianta_meses": (ma - mb) if ma is not None and mb is not None and ma > mb else 0,
+            "ganho_mensal": round((b.get("valor") or 0) - (a.get("valor") or 0), 2) if a and b else 0}
+
+
 def _brl(v) -> str:
     return "—" if v is None else "R$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 

@@ -1,0 +1,48 @@
+{
+  "summary": "Tested Planejamento iter442: pay contributions in arrears, complementing months below the minimum, the scenario chart, the PDF items, and the yearly / law-change review. Atraso works: principal is 20% of each month's base, clamped to [mínimo, teto]. Multa is capped at 20% and juros follow SELIC + 1%; both checked by hand. Months older than 5 years go to 'fora', atraso_cfg is saved, bad formats return 422 and null clears it. CRITICAL BUG FOUND AND FIXED: complementacao was ALWAYS null. salarios.resumo() removes the 'c' key from linhas, so the server filter x.get('c') never matched. Changed to _sal.comp(x['competencia']) in server.py. After the fix, complementacao returns the right values and the PDF lists both items. Revisão: _plan_revisao_uma_vez checked directly with a filter on the demo plan in 5 cases (recent 0, 400d 1, repeated 0, old notice before the update 1, 364d 0). lei-mudou: admin 200 {avisados:1}, non-admin 403, no token 401/403, short motivo 422. The 4 test notifications were deleted. UI at 390px: atraso inputs, plan-atraso card and plan-atraso-efeito, plan-complementacao and plan-grafico with 2-6 bars all render, with no horizontal overflow. There is NO plan-revisao element. The demo data was restored exactly from a DB snapshot (no TEST_ scenarios, salaries or notifications left).",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET/PUT /api/casos/{id}/planejamento (complementacao)", "issue": "Always null because salarios.resumo() returns linhas without 'c'. FIXED by the testing agent: server.py _plan_saida abx filter now uses _sal.comp(x['competencia']).", "priority": "CRITICAL"}
+    ],
+    "minor": [
+      {"endpoint": "_plan_saida proj() media", "issue": "soma_media = m100*n with n = com_contribuicao. That count includes below-minimum months and months before 07/1994, but media_100 leaves them out, so the before/after average is wrong. Repro: demo with 3 below-minimum salaries + atraso of 6 months at 3000 gives depois 2000 (18000/9) instead of 3000. Complementação adds only the difference (dsoma=dif, dn=0) instead of adding each month at the minimum (soma += minimo, n += k). Use res['na_media'] as n."},
+      {"endpoint": "PUT planejamento atraso", "issue": "No overlap check with existing periods. 01/2023-06/2023 already falls inside the demo period COMERCIO XYZ (1995-11/2026), yet it is added again as +6 months of tempo and added to the media, which double-counts."},
+      {"endpoint": "PUT planejamento atraso", "issue": "de > ate is accepted (200, meses 0) with no 422 or message."},
+      {"endpoint": "custo_atrasos", "issue": "Future months (no sm()) are put in 'fora', and the UI labels them 'mais de 5 anos ficam para indenização'. That is misleading: they should be rejected (422) or listed separately."},
+      {"endpoint": "custo_atrasos", "issue": "When payment happens in the same month as the vencimento, 1% juros is still charged (e.g. 11/2026 due 15/12/2026). Under Lei 9.430 art. 61 §3, juros start in the month after the vencimento, so the same-month figure should be 0."},
+      {"endpoint": "comparar", "issue": "When the reference scenario has no rule before the action but has one after (the action creates entitlement), adianta_meses is 0 and the UI says 'não muda a data'. This case should be reported as 'passa a ter direito em X'."},
+      {"endpoint": "_plan_revisao_uma_vez", "issue": "A lei-mudou notice sets revisao_avisada_em, which blocks the yearly reminder until the plan is updated again. The yearly reminder also fires only once per update. The notification body does not name the client or case ('deste caso'), which is ambiguous for an office with many plans."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Revisão anual", "issue": "No plan-revisao element or testID exists. The law-change/yearly-review text appears only as a plain line in the avisos list, with no last-update or next-review date shown. There is also no admin UI to trigger POST /admin/planejamento/lei-mudou.", "testID": "plan-revisao", "priority": "MEDIUM"},
+      {"component": "plan-atraso-form", "issue": "If only one of De/Até is complete, salvar sends atraso:null and silently deletes the saved atraso with no validation message.", "testID": "plan-atraso-de", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Planejamento > Cenários lado a lado (390px)", "issues": ["With 5-6 scenarios each column is 44px wide, so the value label ('R$ 1....', needs ~65px) and 'já cu...' are truncated and unreadable. Use a smaller font, wrap the text, scroll horizontally, or switch to a horizontal bar layout at 4+ scenarios."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter442_planejamento_atraso_complementacao_revisao.py", "/app/backend/tests/ui_setup_iter442.py", "/app/test_reports/pytest/pytest_iter442.xml"],
+  "action_items": [
+    "Review the complementacao fix in server.py _plan_saida (uses _sal.comp on competencia) or keep 'c' in resumo linhas.",
+    "Use na_media (not com_contribuicao) as n in proj(). Complementação should add the minimum per month (dsoma = sum(minimo), dn = k).",
+    "Atraso: check overlap with existing periods and salaries, return 422 when de > ate, reject or separate future months, and charge no juros when payment is in the vencimento month.",
+    "comparar: handle 'antes sem regra, depois com regra' as a gain of entitlement.",
+    "Add a plan-revisao UI (last update date, next review date, law-change notice) and an admin trigger for lei-mudou. Include the client/case name in the notification text.",
+    "Chart: make the labels readable with 5-6 scenarios at 390px."
+  ],
+  "critical_code_review_comments": [
+    "server.py is >32k lines; planejamento endpoints should live in their own module.",
+    "_plan_revisao_uma_vez wraps _notify + update in one suppress(Exception), so notification errors fail silently with no log."
+  ],
+  "updated_files": ["/app/backend/server.py (one line: complementacao abx filter)", "/app/backend/tests/test_iter442_planejamento_atraso_complementacao_revisao.py", "/app/backend/tests/ui_setup_iter442.py"],
+  "success_rate": {"backend": "17/17 after the fix (2 failed before: complementacao + PDF item)", "frontend": "~90% (all requested elements render; plan-revisao missing)"},
+  "seed_data_creation": "None kept. casos_planejamento and casos_salarios of cs_demo_escritorio were snapshotted (/tmp/iter442_snap.pkl) and restored exactly. The 4 'Refazer o planejamento' test notifications for user_demo_revisao were deleted.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Snapshot/restore helper: /tmp/iter442_snap.py save|restore (replace_one of the demo plan and salary docs). Revisão logic was tested by importing server and calling _plan_revisao_uma_vez(filtro={'caso_id':'cs_demo_escritorio','chave':'o:of_demo_escritorio'}) after setting updated_at. Only 1 casos_planejamento doc exists in the preview DB, so lei-mudou notifies only user_demo_revisao. UI: localStorage inss_facil_token=JSON token, then /escritorio?aba=Planejamento&caso=cs_demo_escritorio. Run ui_setup_iter442.py setup for the below-minimum salaries and 'clean' to remove them.",
+  "rca_of_issue": "complementacao null: salarios.resumo() builds linhas with 'c'=(y,m) but returns [{k:v ... if k != 'c'}]. _plan_saida filtered with x.get('c') and x['c'] >= (2019,11), which is always False. Fix: parse x['competencia'] instead."
+}

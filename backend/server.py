@@ -35,7 +35,7 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel, ReturnDocument
 from pymongo.errors import DuplicateKeyError
-from pydantic import BaseModel, Field, EmailStr, field_validator
+from pydantic import BaseModel, Field, EmailStr, field_validator, model_validator
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -32247,8 +32247,22 @@ class PlanCenarioIn(BaseModel):
     periodicidade: str = Field(default="mensal", pattern="^(mensal|trimestral|semestral)$")  # como paga as guias (o valor é o mesmo; muda só o vencimento)
 
 
+class PlanAtrasoIn(BaseModel):
+    de: str = Field(pattern=r"^(0[1-9]|1[0-2])/\d{4}$")
+    ate: str = Field(pattern=r"^(0[1-9]|1[0-2])/\d{4}$")
+    salario: float = Field(default=0, ge=0, le=1_000_000)  # base de cada mês (vazio = salário mínimo)
+
+    @model_validator(mode="after")
+    def _ordem(self):
+        k = lambda t: (int(t[3:]), int(t[:2]))  # noqa: E731
+        if k(self.de) > k(self.ate):
+            raise ValueError("O mês inicial dos atrasados precisa vir antes do final.")
+        return self
+
+
 class PlanIn(BaseModel):
     cenarios: List[PlanCenarioIn] = Field(min_length=1, max_length=6)
+    atraso: Optional[PlanAtrasoIn] = None  # meses sem contribuição que o cliente quer pagar em atraso
     valor_desejado: Optional[float] = Field(None, ge=0, le=100000)  # aposentadoria que o cliente quer: o app diz quanto contribuir
 
 
@@ -32257,11 +32271,11 @@ async def _plan_saida(dc: dict) -> dict:
     hoje = datetime.now(TZ).date()
     c = (hoje.year, hoje.month)
     piso, teto = _sal.sm(c) or 0, _sal.teto(c) or 0
-    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1, "alvo": 1, "valor_desejado": 1}) or {}
+    salvo = await db.casos_planejamento.find_one({"chave": dc["chave"], "caso_id": dc["caso_id"]}, {"_id": 0, "cenarios": 1, "alvo": 1, "valor_desejado": 1, "atraso": 1}) or {}
     cens = salvo.get("cenarios") or _plan.padrao(piso, teto)
     desejado = salvo.get("valor_desejado")
     al = salvo.get("alvo")
-    base = {"alvo": {k: al.get(k) for k in ("cenario", "cenario_nome", "regra", "data", "valor", "email", "avisado_em")} if al else None, "cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto, "valor_desejado": desejado,
+    base = {"alvo": {k: al.get(k) for k in ("cenario", "cenario_nome", "regra", "data", "valor", "email", "avisado_em")} if al else None, "cenarios_cfg": cens, "categorias": [{"id": k, "nome": v[0]} for k, v in _plan.CATEGORIAS.items()], "piso": piso, "teto": teto, "valor_desejado": desejado, "atraso_cfg": salvo.get("atraso"),
             "periodicidades": [{"id": k, "nome": v[0]} for k, v in _plan.PERIODOS.items()],
             "avisos": ["Estimativa de apoio com as regras de hoje (EC 103/2019). O teto, o salário mínimo e a tábua do IBGE ficam os de hoje; o valor definitivo é calculado pelo INSS.",
                        "No plano simplificado, MEI e baixa renda, as contribuições contam só para a aposentadoria por idade (para as regras por tempo, é preciso complementar até 20%).",
@@ -32293,14 +32307,47 @@ async def _plan_saida(dc: dict) -> dict:
     with suppress(Exception):
         corr = _sal.corrigir(res, hoje, await _serie_bcb("inpc_mensal", 188), await _serie_bcb("igpdi_mensal", 190)) if res.get("linhas") else None
     b = corr or res
-    n = res.get("com_contribuicao") or 0
+    n = res.get("na_media") or 0  # só os meses que entram na média (sem os abaixo do mínimo e os anteriores a 07/1994)
     m100, m80 = b.get("media_100") or 0, b.get("media_80") or 0
     car0 = int((rp.get("carencia") or {}).get("meses") or 0) if isinstance(rp.get("carencia"), dict) else int(rp.get("carencia") or 0)
-    proj = lambda c_: _plan.projetar(c_, sexo=per["sexo"], nasc=nasc, tc0=mes(rp["tempo"]["dias_sem"]), tce=mes((rp.get("ec103") or {}).get("dias")),
-                                     hoje=hoje, soma_media=m100 * n, n_media=n, m80=m80, cats=cats, extra=extra, piso=piso, teto=teto, car0=car0)
+    def proj(c_, dtc=0, dtce=0, dcar=0, dsoma=0.0, dn=0):
+        return _plan.projetar(c_, sexo=per["sexo"], nasc=nasc, tc0=mes(rp["tempo"]["dias_sem"]) + dtc, tce=mes((rp.get("ec103") or {}).get("dias")) + dtce,
+                              hoje=hoje, soma_media=m100 * n + dsoma, n_media=n + dn, m80=m80, cats=cats, extra=extra, piso=piso, teto=teto, car0=car0 + dcar)
     resultados = [await run_in_threadpool(proj, c_) for c_ in cens]
+    ref = next((c_ for c_ in cens if c_.get("categoria") != "parar"), cens[0])  # cenário de referência para medir o efeito
+    ref_r = resultados[cens.index(ref)]
+    atraso = None
+    if salvo.get("atraso"):
+        a_ = salvo["atraso"]
+        with suppress(Exception):
+            cob = [(_d.fromisoformat(x["inicio"]), _d.fromisoformat(x.get("fim") or hoje.isoformat())) for x in per.get("periodos") or [] if x.get("inicio") and not x.get("desconsiderar")]
+            todos = _plan._comps(a_["de"], a_["ate"])
+            fim_mes = lambda c: _mais_meses(_d(c[0], c[1], 1), 1) - timedelta(days=1)  # noqa: E731
+            dentro = [c for c in todos if any(i_ <= fim_mes(c) and f_ >= _d(c[0], c[1], 1) for i_, f_ in cob)]  # já é tempo de contribuição: não conta de novo
+            futuros = [c for c in todos if c >= (hoje.year, hoje.month)]
+            livres = [c for c in todos if c not in dentro and c not in futuros]
+            ca = _plan.custo_atrasos(livres, float(a_.get("salario") or 0), hoje, await _serie_bcb("selic_mensal", 4390))
+            ca["ja_contados"] = [f"{c[1]:02d}/{c[0]}" for c in dentro][:24]
+            ca["futuros"] = [f"{c[1]:02d}/{c[0]}" for c in futuros][:24]
+            dep = await run_in_threadpool(proj, ref, ca["meses"], ca["antes_2019"], 0, ca["soma_base"], ca["meses"])
+            atraso = {**{k: v for k, v in ca.items() if k != "soma_base"}, "de": a_["de"], "ate": a_["ate"], "cenario": ref.get("nome"), **_plan.comparar(ref_r, dep),
+                      "nota": "Contribuinte individual/facultativo (20%), com multa e juros SELIC. Pagas em atraso, essas contribuições contam como tempo, "
+                              "mas não contam como carência se forem anteriores à primeira paga em dia (Lei 8.213/1991, art. 27, II). Mais de 5 anos: indenização pelo Meu INSS."}
+    comp = None
+    abx = [x for x in res.get("linhas") or [] if x.get("abaixo") and (_sal.comp(x.get("competencia") or "") or (0, 0)) >= (2019, 11) and x.get("minimo")]  # resumo() tira o "c" das linhas
+    if abx:
+        dif = sum(x["minimo"] - (x.get("soma") or 0) for x in abx)
+        # os meses abaixo do mínimo já estão dentro dos períodos (o tempo de hoje os inclui), mas após a Reforma só contam se complementados:
+        # sem complementar, tira esses meses do tempo e da carência; complementando, ficam no tempo e entram na média pelo mínimo
+        sem_comp = await run_in_threadpool(proj, ref, -len(abx), 0, -len(abx), 0.0, 0)
+        dep = await run_in_threadpool(proj, ref, 0, 0, 0, sum(x["minimo"] for x in abx), len(abx))
+        ref_c = sem_comp
+        comp = {"meses": len(abx), "diferenca": round(dif, 2), "custo_75": round(dif * 0.075, 2), "custo_20": round(dif * 0.20, 2),
+                "competencias": [x["competencia"] for x in abx][:24], "cenario": ref.get("nome"), **_plan.comparar(ref_c, dep),
+                "nota": "Após a Reforma, o mês com remuneração abaixo do salário mínimo só conta se for complementado (EC 103/2019, art. 29). "
+                        "O valor é a diferença até o mínimo vezes a alíquota (7,5% para empregado e intermitente; 20% para contribuinte individual), pago por DARF pelo Meu INSS; após o vencimento há acréscimos."}
     meta = await run_in_threadpool(_plan.meta, desejado, proj, piso, teto) if desejado else None
-    return {**base, "falta": [], "resultados": resultados, "meta": meta, "media_hoje": m100, "media_corrigida": bool(corr), "competencias": n,
+    return {**base, "falta": [], "resultados": resultados, "meta": meta, "atraso": atraso, "complementacao": comp, "media_hoje": m100, "media_corrigida": bool(corr), "competencias": n,
             "tempo_hoje": rp["tempo"]["texto"], "sem_salarios": not n}
 
 
@@ -32316,7 +32363,8 @@ async def caso_planejamento_put(caso_id: str, b: PlanIn, user=Depends(get_user))
     if any(x.categoria not in _plan.CATEGORIAS for x in b.cenarios) or len({x.id for x in b.cenarios}) != len(b.cenarios):
         raise HTTPException(status_code=422, detail={"codigo": "PL-01", "texto": "Confira os cenários: tipo de contribuição inválido ou repetido."})
     await db.casos_planejamento.update_one({"chave": dc["chave"], "caso_id": caso_id},
-                                           {"$set": {"cenarios": [x.model_dump() for x in b.cenarios], "valor_desejado": b.valor_desejado, "por": user["user_id"], "updated_at": now_utc()},
+                                           {"$set": {"cenarios": [x.model_dump() for x in b.cenarios], "valor_desejado": b.valor_desejado, "atraso": b.atraso.model_dump() if b.atraso else None,
+                                                     "por": user["user_id"], "updated_at": now_utc()},
                                             "$setOnInsert": {"created_at": now_utc()}}, upsert=True)
     return await _plan_saida(dc)
 
@@ -32350,6 +32398,14 @@ async def caso_planejamento_pdf(ticket: str):
         if o.get("meta"):
             cen.append({"item": f"Meta: aposentadoria de {moeda(o['meta']['desejado'])}", "sub": "quanto contribuir para chegar ao valor desejado", "status": "Meta" if o["meta"]["alcanca"] else "Fora do alcance",
                         "tom": "ok" if o["meta"]["alcanca"] else "alerta", "encontrado": o["meta"]["texto"], "fazer": "Conferir a meta a cada ano, com os salários novos."})
+        for k_, tit in (("atraso", "Pagar contribuições em atraso"), ("complementacao", "Complementar meses abaixo do mínimo")):
+            x_ = o.get(k_)
+            if x_:
+                cu = x_.get("custo") if k_ == "atraso" else x_.get("custo_75")
+                ef = (f"adianta a 1ª aposentadoria em {x_['adianta_meses']} meses" if x_.get("adianta_meses") else "não adianta a 1ª aposentadoria")
+                ef += f" e muda o valor em {moeda(x_['ganho_mensal'])} por mês" if x_.get("ganho_mensal") else ""
+                cen.append({"item": tit, "sub": f"{x_['meses']} mês(es) · custo estimado {moeda(cu)}", "status": "Simulação", "tom": "neutro",
+                            "encontrado": f"No cenário {x_.get('cenario')}: {ef}.", "fazer": x_.get("nota", "")})
         rel["titulo"] = "Planejamento previdenciário: regras, tempo, valor e cenários"
         rel["regras_q"] = (rel.get("regras_q") or []) + cen
         rel["avisos_curtos"] = (rel.get("avisos_curtos") or []) + [str(x) for x in o.get("avisos") or []][:6]
@@ -32477,10 +32533,43 @@ async def _plan_alertas_uma_vez(filtro: Optional[dict] = None):
                                                {"$set": {"alvo.avisado_em": now_utc(), "alvo.email_enviado": bool(em_ok)}})
 
 
+async def _plan_revisao_uma_vez(motivo: str = "", filtro: Optional[dict] = None) -> int:
+    """Lembra quem fez o planejamento de refazê-lo: 1 ano depois da última atualização ou quando a lei muda (motivo)."""
+    n = 0
+    q = {**(filtro or {})} if motivo else {**(filtro or {}), "updated_at": {"$lte": now_utc() - timedelta(days=365)},
+                                           "$or": [{"revisao_avisada_em": None}, {"$expr": {"$lt": ["$revisao_avisada_em", "$updated_at"]}}]}
+    async for p in db.casos_planejamento.find(q, {"_id": 0, "chave": 1, "caso_id": 1, "por": 1}).limit(500):
+        if not p.get("por"):
+            continue
+        nome_c = ""
+        with suppress(Exception):
+            nome_c = (await _per_titular({"chave": p["chave"], "caso_id": p["caso_id"], **({"office_id": p["chave"][2:]} if p["chave"].startswith("o:") else {"user_id": p["por"]})}))[0]
+        quem = f" de {nome_c}" if nome_c else ""
+        txt = (f"A lei mudou ({motivo[:160]}). Refaça o planejamento{quem} para conferir datas e valores." if motivo
+               else f"Já faz 1 ano do último planejamento{quem}. Refaça com os salários e as regras de hoje.")
+        with suppress(Exception):
+            await _notify(p["por"], "Refazer o planejamento", txt, "info", f"/planejamento?caso={p['caso_id']}", "Abrir planejamento")
+            await db.casos_planejamento.update_one({"chave": p["chave"], "caso_id": p["caso_id"]}, {"$set": {"lei_avisada_em" if motivo else "revisao_avisada_em": now_utc()}})
+            n += 1
+    return n
+
+
+class PlanLeiIn(BaseModel):
+    motivo: str = Field(min_length=5, max_length=200)
+
+
+@api.post("/admin/planejamento/lei-mudou")
+async def admin_plan_lei_mudou(b: PlanLeiIn, admin=Depends(require_admin)):
+    """Equipe: a lei mudou (ex.: nova reforma) -> avisa todos os escritórios com planejamento para refazer."""
+    return {"avisados": await _plan_revisao_uma_vez(b.motivo)}
+
+
 async def _plan_alertas_loop():
     while True:
         with suppress(Exception):
             await _plan_alertas_uma_vez()
+        with suppress(Exception):
+            await _plan_revisao_uma_vez()
         await asyncio.sleep(6 * 3600)
 
 

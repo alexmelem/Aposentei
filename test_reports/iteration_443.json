@@ -1,0 +1,54 @@
+{
+  "summary": "Retested the iter442 fixes for Planejamento. Rewrote test_iter442 so the custo_atrasos math is tested as a pure function and ja_contados, futuros and 422 are tested through the API. Also tested a temporarily shortened demo period, complementação/passa_a_ter (by changing demo data and restoring it afterwards), the revisão/lei-mudou logic, and the UI at 390px. Results: 21/21 pytest passed, revisão script PASS, and all 5 UI checks passed. Every requested fix (a-e) works. One logic issue remains: complementação counts the below-minimum months twice for tempo and carência, so 'passa a ter direito' can be a false positive.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "GET/PUT /api/casos/{id}/planejamento (complementacao)", "issue": "_plan_saida calls proj(ref, dtc=len(abx), dtce=0, dcar=len(abx), ...). The below-minimum months after 11/2019 are inside the existing periods, and _per_resumo already counts them as tempo and carência (tempo_hoje did not change after adding the 3 TEST_ salaries of R$500 in 2021). So complementing adds the same 3 months a second time. Reproduced: one period of 2010-01-01 to 2024-12-05 with carência 180 and tempo 14a11m. With only the 'parar' scenario there is no rule. Complementação then returns passa_a_ter=true ('1ª aposentadoria em 05/2031'), but the real tempo after complementing is still 14a11m. This is the same kind of bug that atraso had (now fixed with ja_contados).", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_plan_saida complementacao/atraso", "issue": "dsoma uses the nominal minimum of each month (x['minimo']) and the atraso soma_base uses nominal bases, but soma_media = m100*n is the corrected average. Corrected and uncorrected values get mixed in the projected average."},
+      {"endpoint": "_plan_saida atraso overlap", "issue": "cob includes periods marked desconsiderar=True, and a month only counts as inside a period if its day 1 falls in the period. A period starting on the 15th leaves that month 'livre' and it gets charged again. Salaries are not checked either."},
+      {"endpoint": "POST /api/admin/planejamento/lei-mudou", "issue": "No idempotency: calling it twice notifies everyone again. It is also capped at limit(500) with no pagination."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EfeitoCard plan-atraso", "issue": "When every requested month is ja_contados, the card still shows 'Pagar 0 mês(es) em atraso · Custo estimado R$ 0,00 (R$ 0,00 + R$ 0,00...)'. A plain message would be clearer, e.g. 'Esses meses já estão no tempo de contribuição'.", "testID": "plan-atraso", "priority": "low"},
+      {"component": "GraficoCenarios", "issue": "The 'sem regra' date label is cut to 'sem …' in 44px columns when there are 6 scenarios.", "testID": "plan-grafico-1", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Planejamento", "issues": ["plan-revisao is static text only. It does not show the last update date or the next review date, which the iter442 action item asked for."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iter442_planejamento_atraso_complementacao_revisao.py",
+    "/app/backend/tests/check_iter443_revisao.py",
+    "/app/backend/tests/snap_iter443_demo_plan.py",
+    "/app/backend/tests/ui_setup_iter443_passa_a_ter.py",
+    "/app/test_reports/pytest/pytest_iter443.xml"
+  ],
+  "action_items": [
+    "HIGH: In complementação, stop adding dtc/dcar for months that are already inside the periods (or subtract the below-minimum post-11/2019 months from the baseline tempo and carência first). Otherwise 'passa a ter direito' and 'adianta' can be false.",
+    "Minor: correct the minimum or base values (with the same INPC factor) before adding them to soma_media in complementação and atraso.",
+    "Minor: in the atraso overlap check, ignore periods with desconsiderar=True and count a month as covered if any day of it is in a period.",
+    "Low: when atraso.meses == 0 and ja_contados is not empty, show a plain message instead of the R$ 0,00 cost card. Show the last update date and next review date in plan-revisao."
+  ],
+  "critical_code_review_comments": [
+    "planejamento.custo_atrasos: math checked with a fixed hoje and SELIC. Principal is clamped between the minimum and the teto, multa is capped at 20%, juros = SELIC accumulated + 1%, no juros when paid in the vencimento month, nothing before the vencimento, and months over 5 years go to 'fora'.",
+    "PlanAtrasoIn model_validator: returns 422 when de > ate, with the message 'O mês inicial dos atrasados precisa vir antes do final.'",
+    "_plan_revisao_uma_vez: lei_avisada_em is separate from revisao_avisada_em, so the yearly reminder still fires after a lei-mudou notice. Both texts name the client ('de Maria da Silva (exemplo)'), and the yearly reminder does not repeat."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iter442_planejamento_atraso_complementacao_revisao.py (rewritten)",
+    "/app/backend/tests/snap_iter443_demo_plan.py (new)",
+    "/app/backend/tests/ui_setup_iter443_passa_a_ter.py (new)",
+    "/app/backend/tests/check_iter443_revisao.py (new)"
+  ],
+  "success_rate": {"backend": "100% of the tests (21/21 pytest + revisão script); 1 HIGH logic issue found in code review and reproduction", "frontend": "100% (5/5 checks: passa a ter card, plan-revisao below PDF, partial De/Até error, order error, compact chart labels)"},
+  "seed_data_creation": "None kept. During tests the demo plan, salaries and periods were changed temporarily, then restored from the snapshot. After that cenarios, atraso, valor_desejado, lei_avisada_em and revisao_avisada_em were unset on cs_demo_escritorio, and the 2 test notifications were deleted by _id.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Before tests, run `python backend/tests/snap_iter443_demo_plan.py save`. After tests, run `restore`, then $unset cenarios/atraso/valor_desejado on casos_planejamento (the pytest teardown leaves the TEST_ scenarios). The demo periods cover 1988-02 to 2026-11, so atraso months are 'ja_contados'. The periodo_curto fixture shortens p2 to 2026-05-31. For passa_a_ter, use `FIM=2024-12-05 python backend/tests/ui_setup_iter443_passa_a_ter.py passa` (or `chart` for 6 scenarios). UI: localStorage inss_facil_token=JSON.stringify(token from /tmp/iter443.json), then open /planejamento?caso=cs_demo_escritorio.",
+  "rca_of_issue": "Complementação double count: _per_resumo builds tempo and carência from the date ranges in casos_periodos and does not know about salaries below the minimum. abx months are inside those ranges, so they are already in tc0 and car0. proj(ref, len(abx), 0, len(abx), ...) adds them again. Reproduce: run ui_setup_iter443_passa_a_ter.py passa with FIM=2024-12-05, then GET the planejamento. complementacao.passa_a_ter is true while tempo_hoje stays at 14a11m. Fix: pass dtc=dcar=0 and subtract the abx months from the baseline (antes)."
+}

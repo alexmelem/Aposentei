@@ -10,10 +10,13 @@ import { Dica } from "@/src/components/ui/Dica";
 type Cen = { id: string; nome: string; categoria: string; salario: number; periodicidade?: string };
 type Regra = { regra: string; ordem: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null; retorno_meses?: number; carencia_texto?: string };
 type Res = { id: string; nome: string; categoria_texto: string; mensal: number; base: number; regras: Regra[]; primeira: Regra | null; maior: Regra | null; pagamento_texto?: string; carencia?: { hoje: number; necessario: number; falta: number; texto: string } };
+type Efeito = { passa_a_ter?: boolean; meses: number; cenario: string; adianta_meses: number; ganho_mensal: number; nota: string; antes: { data: string; valor: number } | null; depois: { data: string; valor: number } | null };
 type Meta = { desejado: number; alcanca: boolean; texto: string; salario?: number; mensal?: number };
 type Alvo = { cenario: string; cenario_nome: string; regra: string; data: string; valor: number | null; email: string; avisado_em: string | null };
 type Plano = { alvo: Alvo | null; cenarios_cfg: Cen[]; categorias: { id: string; nome: string }[]; resultados: Res[]; falta: string[]; avisos: string[]; piso: number; teto: number;
-  media_hoje?: number; tempo_hoje?: string; sem_salarios?: boolean; media_corrigida?: boolean; valor_desejado?: number | null; meta?: Meta | null; periodicidades?: { id: string; nome: string }[] };
+  media_hoje?: number; tempo_hoje?: string; sem_salarios?: boolean; media_corrigida?: boolean; valor_desejado?: number | null; meta?: Meta | null; periodicidades?: { id: string; nome: string }[];
+  atraso_cfg?: { de: string; ate: string; salario: number } | null; atraso?: (Efeito & { custo: number; principal: number; acrescimos: number; fora: string[]; ja_contados?: string[]; futuros?: string[] }) | null;
+  complementacao?: (Efeito & { diferenca: number; custo_75: number; custo_20: number; competencias: string[] }) | null };
 const envioMsgVisivel = (m: string) => /WhatsApp aberto|E-mail enviado/.test(m);
 const erroTxt = (e: any) => { try { return String(JSON.parse(String(e?.message)).texto); } catch { return "Não foi possível calcular agora."; } };
 // "1.250,90" e "1250,90" (vírgula decimal); sem vírgula, "1300.50" (ponto com 1 ou 2 casas) é decimal
@@ -23,6 +26,45 @@ const num = (t: string) => Number(!t.includes(",") && /\.\d{1,2}$/.test(t) ? t.r
 function CampoValor({ valor, onValor, placeholder, testID, style }: { valor: number; onValor: (v: number) => void; placeholder: string; testID: string; style: any }) {
   const [t, setT] = useState(valor ? valor.toFixed(2).replace(".", ",") : "");
   return <TextInput value={t} onChangeText={(x) => { setT(x); onValor(num(x)); }} keyboardType="decimal-pad" style={style} placeholder={placeholder} placeholderTextColor={colors.muted} testID={testID} />;
+}
+
+const mm = (t: string) => t.replace(/\D/g, "").slice(0, 6).replace(/^(\d{2})(\d)/, "$1/$2");
+
+/** Efeito de uma ação (pagar atrasados, complementar): custo e quanto adianta ou aumenta a aposentadoria. */
+function EfeitoCard({ titulo, custo, e, testID }: { titulo: string; custo: string; e: Efeito; testID: string }) {
+  const ef = e.passa_a_ter ? `passa a ter direito: 1ª aposentadoria em ${e.depois?.data} (${brl(e.depois?.valor || 0)})` : e.adianta_meses ? `adianta a 1ª aposentadoria em ${e.adianta_meses} meses (${e.antes?.data} → ${e.depois?.data})` : "não muda a data da 1ª aposentadoria";
+  return (
+    <View style={s.card} testID={testID}>
+      <Text style={s.h2}>{titulo}</Text>
+      <Text style={s.item}>{custo}</Text>
+      <Text style={[s.item, { fontWeight: "700" }]} testID={`${testID}-efeito`}>No cenário {e.cenario}: {ef}{e.ganho_mensal ? `; valor ${e.ganho_mensal > 0 ? "+" : ""}${brl(e.ganho_mensal)} por mês` : ""}.</Text>
+      <Text style={s.p}>{e.nota}</Text>
+    </View>
+  );
+}
+
+/** Gráfico de barras: maior valor de cada cenário e a data, lado a lado. */
+function GraficoCenarios({ res }: { res: Res[] }) {
+  const max = Math.max(...res.map((r) => r.maior?.valor || 0), 1);
+  return (
+    <View style={s.card} testID="plan-grafico">
+      <Text style={s.h2}>Cenários lado a lado</Text>
+      <View style={s.graf}>
+        {res.map((r, i) => {
+          const v = r.maior?.valor || 0;
+          return (
+            <View key={r.id} style={s.gCol} testID={`plan-grafico-${i + 1}`}>
+              <Text style={s.gV} numberOfLines={1} adjustsFontSizeToFit>{v ? (res.length > 4 ? `${(v / 1000).toFixed(1).replace(".", ",")} mil` : brl(v)) : "—"}</Text>
+              <View style={s.gTrilho}><View style={[s.gBarra, { height: `${Math.max(4, (v / max) * 100)}%`, backgroundColor: v === max ? colors.success : colors.brandPrimary }]} /></View>
+              <Text style={s.gD} numberOfLines={1}>{r.maior ? r.maior.data : "—"}</Text>
+              <Text style={s.gN} numberOfLines={2}>{r.nome}</Text>
+            </View>
+          );
+        })}
+      </View>
+      <Text style={s.p}>Altura = maior valor estimado do cenário; embaixo, quando ele é alcançado.</Text>
+    </View>
+  );
 }
 
 /** Planejamento previdenciário: foco em quando vai se aposentar, quanto vai receber e quanto contribuir até lá, comparando cenários. */
@@ -38,6 +80,7 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
   const [envio, setEnvio] = useState<{ canal: "whatsapp" | "email"; destino: string } | null>(null);
   const [msg, setMsg] = useState("");
   const [desejado, setDesejado] = useState(0);
+  const [atr, setAtr] = useState({ de: "", ate: "", sal: 0 });
   const marcarAlvo = async (cenario: string, regra: string) => {
     setBusy(true); setMsg("");
     try {
@@ -59,12 +102,15 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
       else setMsg("E-mail enviado com o resumo e o link do relatório (vale 7 dias).");
     } catch (e) { w?.close(); setMsg(erroTxt(e)); } finally { setBusy(false); }
   };
-  const aplicar = (x: Plano) => { setD(x); setCens(x.cenarios_cfg); setDesejado(x.valor_desejado || 0); };
+  const aplicar = (x: Plano) => { setD(x); setCens(x.cenarios_cfg); setDesejado(x.valor_desejado || 0); setAtr(x.atraso_cfg ? { de: x.atraso_cfg.de, ate: x.atraso_cfg.ate, sal: x.atraso_cfg.salario || 0 } : { de: "", ate: "", sal: 0 }); };
   const carregar = useCallback(() => { api<Plano>(url).then(aplicar).catch((e) => setErro(erroTxt(e))); }, [url]);
   useEffect(carregar, [carregar]);
   const salvar = async (lista: Cen[]) => {
+    const okDe = /^\d{2}\/\d{4}$/.test(atr.de), okAte = /^\d{2}\/\d{4}$/.test(atr.ate);
+    if (okDe !== okAte || ((atr.de || atr.ate) && !(okDe && okAte))) { setErro("Para os atrasados, informe De e Até no formato MM/AAAA (ou deixe os dois vazios)."); return; }
+    if (okDe && okAte && `${atr.de.slice(3)}${atr.de.slice(0, 2)}` > `${atr.ate.slice(3)}${atr.ate.slice(0, 2)}`) { setErro("O mês inicial dos atrasados precisa vir antes do final."); return; }
     setBusy(true); setErro("");
-    try { aplicar(await api<Plano>(url, { method: "PUT", body: JSON.stringify({ cenarios: lista, valor_desejado: desejado || null }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
+    try { aplicar(await api<Plano>(url, { method: "PUT", body: JSON.stringify({ cenarios: lista, valor_desejado: desejado || null, atraso: /^\d{2}\/\d{4}$/.test(atr.de) && /^\d{2}\/\d{4}$/.test(atr.ate) ? { de: atr.de, ate: atr.ate, salario: atr.sal } : null }) })); } catch (e) { setErro(erroTxt(e)); } finally { setBusy(false); }
   };
   const mudar = (i: number, p: Partial<Cen>) => setCens((l) => l.map((c, k) => (k === i ? { ...c, ...p } : c)));
   if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
@@ -133,6 +179,15 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
           <Text style={s.p}>O app calcula quanto contribuir por mês para chegar a esse valor, e em que data.</Text>
           <CampoValor key={`des-${d.valor_desejado || 0}`} valor={desejado} onValor={setDesejado} style={s.in} placeholder="Ex.: 3.000,00" testID="plan-desejado-valor" />
         </View>
+        <View style={s.cen} testID="plan-atraso-form">
+          <Text style={s.lab}>Meses sem contribuição para pagar em atraso (opcional)</Text>
+          <Text style={s.p}>Ex.: períodos em que trabalhou por conta própria e não recolheu. O app mostra o custo e quanto isso adianta a aposentadoria.</Text>
+          <View style={s.linha}>
+            <TextInput value={atr.de} onChangeText={(t) => setAtr({ ...atr, de: mm(t) })} placeholder="De MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" style={[s.in, { flex: 1, minWidth: 110 }]} testID="plan-atraso-de" />
+            <TextInput value={atr.ate} onChangeText={(t) => setAtr({ ...atr, ate: mm(t) })} placeholder="Até MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" style={[s.in, { flex: 1, minWidth: 110 }]} testID="plan-atraso-ate" />
+          </View>
+          <CampoValor key={`atr-${d.atraso_cfg?.salario || 0}`} valor={atr.sal} onValor={(v) => setAtr((a) => ({ ...a, sal: v }))} style={s.in} placeholder="Salário de cada mês (vazio = mínimo)" testID="plan-atraso-salario" />
+        </View>
         <View style={s.linha}>
           {cens.length < 6 ? (
             <Pressable onPress={() => setCens((l) => [...l, { id: `c${Date.now() % 100000}`, nome: "Novo cenário", categoria: "individual", salario: d.piso }])} style={s.bt2} testID="plan-add" accessibilityRole="button">
@@ -152,6 +207,12 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
           <Text style={s.item}>{d.meta.texto}</Text>
         </View>
       ) : null}
+      {d.atraso && !d.atraso.meses ? <Text style={s.aviso} testID="plan-atraso-nada">Os meses informados para pagar em atraso já estão no tempo de contribuição (ou são futuros): não há o que recolher.</Text> : null}
+      {d.atraso?.meses ? <EfeitoCard testID="plan-atraso" titulo={`Pagar ${d.atraso.meses} mês(es) em atraso (${d.atraso_cfg?.de} a ${d.atraso_cfg?.ate})`}
+        custo={`Custo estimado ${brl(d.atraso.custo)} (${brl(d.atraso.principal)} + ${brl(d.atraso.acrescimos)} de multa e juros)${d.atraso.fora.length ? ` · ${d.atraso.fora.length} mês(es) com mais de 5 anos ficam para indenização` : ""}${d.atraso.ja_contados?.length ? ` · ${d.atraso.ja_contados.length} mês(es) já estão no tempo e ficaram de fora` : ""}${d.atraso.futuros?.length ? ` · ${d.atraso.futuros.length} mês(es) futuros ignorados` : ""}`} e={d.atraso} /> : null}
+      {d.complementacao ? <EfeitoCard testID="plan-complementacao" titulo={`Complementar ${d.complementacao.meses} mês(es) abaixo do mínimo`}
+        custo={`Diferença até o mínimo ${brl(d.complementacao.diferenca)} · custo ${brl(d.complementacao.custo_75)} (7,5%) ou ${brl(d.complementacao.custo_20)} (20%) · ${d.complementacao.competencias.slice(0, 6).join(", ")}${d.complementacao.meses > 6 ? "…" : ""}`} e={d.complementacao} /> : null}
+      {res.some((r) => r.maior?.valor) ? <GraficoCenarios res={res} /> : null}
       {res.length ? (
         <View style={s.card} testID="plan-comparativo">
           <Text style={s.h2}>Comparativo</Text>
@@ -184,6 +245,7 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
           <Pressable onPress={async () => setErro(await abrirRelatorio(`${url}/relatorio-link`))} style={s.bt} testID="plan-pdf" accessibilityRole="button">
             <Text style={s.btT}>Relatório em PDF para o cliente</Text>
           </Pressable>
+          <Text style={s.p} testID="plan-revisao">🔁 O app avisa para refazer este planejamento daqui a 1 ano ou quando a lei mudar.</Text>
           <View style={s.cen} testID="plan-alerta">
             <Text style={s.lab}>Aviso da aposentadoria</Text>
             {d.alvo ? (
@@ -236,6 +298,13 @@ const s = StyleSheet.create({
   erro: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error },
   cen: { gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },
   in: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface },
+  graf: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm, minHeight: 220 },
+  gCol: { flex: 1, alignItems: "center", gap: 4, minWidth: 0 },
+  gTrilho: { width: "70%", height: 150, justifyContent: "flex-end", borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary, overflow: "hidden" },
+  gBarra: { width: "100%", borderTopLeftRadius: radius.sm, borderTopRightRadius: radius.sm },
+  gV: { fontSize: 12, fontWeight: "800", color: colors.onSurface },
+  gD: { fontSize: 12, fontWeight: "700", color: colors.brandPrimary },
+  gN: { fontSize: 11, color: colors.muted, textAlign: "center" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs },
   chip: { minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, maxWidth: "100%" },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
