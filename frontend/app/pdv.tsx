@@ -20,7 +20,10 @@ import { useEffect } from "react";
 const num = (t: string) => parseNum(t);
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const FORMAS: [string, string][] = [["dinheiro", "Dinheiro"], ["pix", "Pix"], ["credito", "Crédito"], ["debito", "Débito"], ["crediario", "Crediário"]];
-type Linha = { item_id: string; nome: string; preco: number; qtd: number; unidade: string; oferta?: boolean; cheio?: number };
+type Linha = { item_id: string; nome: string; preco: number; qtd: number; unidade: string; oferta?: boolean; cheio?: number; lp?: { leve: number; pague: number } | null };
+// leve N pague M: a cada N unidades inteiras, N-M saem de graça (o servidor calcula igual)
+const gratis = (l: Linha) => (l.lp ? Math.floor(l.qtd / l.lp.leve) * (l.lp.leve - l.lp.pague) : 0);
+const sub = (l: Linha) => Math.round(l.preco * (l.qtd - gratis(l)) * 100) / 100;
 
 /** PDV (frente de caixa): leitor de código (câmera, USB ou Bluetooth), carrinho, desconto, vários pagamentos, troco e comprovante pelo WhatsApp. */
 export default function Pdv() {
@@ -52,7 +55,7 @@ export default function Pdv() {
   useEffect(() => onSincronizou(carregar), [carregar]);  // fila enviada: atualiza caixa, catálogo e OS
   const add = (i: any) => {
     setFim(null); setMsg(null);
-    setCart((c) => { const k = c.findIndex((x) => x.item_id === i.item_id); if (k >= 0) { const n = [...c]; n[k] = { ...n[k], qtd: n[k].qtd + 1 }; return n; } return [...c, { item_id: i.item_id, nome: i.nome, preco: Number(i.preco_vigente ?? i.preco ?? 0), qtd: 1, unidade: i.unidade || "un", oferta: !!i.em_oferta, cheio: Number(i.preco || 0) }]; });  // oferta válida: o caixa já usa o preço promocional
+    setCart((c) => { const k = c.findIndex((x) => x.item_id === i.item_id); if (k >= 0) { const n = [...c]; n[k] = { ...n[k], qtd: n[k].qtd + 1 }; return n; } return [...c, { item_id: i.item_id, nome: i.nome, preco: Number(i.preco_vigente ?? i.preco ?? 0), qtd: 1, unidade: i.unidade || "un", oferta: !!i.em_oferta, cheio: Number(i.preco || 0), lp: i.leve_pague || null }]; });  // oferta válida: o caixa já usa o preço promocional
   };
   const porCodigo = (codigo: string) => {
     const c = codigo.trim();
@@ -66,7 +69,7 @@ export default function Pdv() {
     setFim(null); setMsg(null); setOsSel(o);
     setCart((o.pecas || []).map((p: any) => ({ item_id: p.item_id, nome: p.nome, preco: p.preco, qtd: p.qtd, unidade: "un" })));
   };
-  const bruto = cart.reduce((t, l) => t + l.preco * l.qtd, 0) + (osSel ? Number(osSel.valor || 0) : 0);
+  const bruto = cart.reduce((t, l) => t + sub(l), 0) + (osSel ? Number(osSel.valor || 0) : 0);
   const desconto = Math.min(bruto, descPct ? Math.round(bruto * num(desc)) / 100 : num(desc));
   const total = Math.round((bruto - desconto) * 100) / 100;
   const pago = pags.reduce((t, p) => t + num(p.valor), 0);
@@ -87,7 +90,7 @@ export default function Pdv() {
     } catch (e) {
       if (semRede(e)) {  // sem internet: a venda fica no celular e vai sozinha quando a conexão voltar (o mesmo código não duplica)
         await enfileirar("venda", "/office/pdv/vendas", corpo);
-        const linhas = [...cart.map((l) => `${l.qtd} x ${l.nome} — ${money(l.preco * l.qtd)}`), ...(osSel ? [`Serviço OS nº ${osSel.numero} — ${money(osSel.valor)}`] : [])];
+        const linhas = [...cart.map((l) => `${l.qtd} x ${l.nome}${gratis(l) ? ` (${gratis(l)} grátis)` : ""} — ${money(sub(l))}`), ...(osSel ? [`Serviço OS nº ${osSel.numero} — ${money(osSel.valor)}`] : [])];
         setFim({ numero: "(offline)", total, troco, offline: true, comprovante: `Comprovante de venda (aguardando sincronizar)\n${linhas.join("\n")}\nTotal: ${money(total)}${troco ? `\nTroco: ${money(troco)}` : ""}` });
         if (osSel) setOsProntas((l) => l.filter((x) => x.os_id !== osSel.os_id));  // não importa a mesma OS duas vezes
         limpar();
@@ -147,7 +150,7 @@ export default function Pdv() {
             {osSel && Number(osSel.valor) ? <Text style={s.t}>Serviço OS nº {osSel.numero} · {money(osSel.valor)}</Text> : null}
             {!cart.length && !osSel ? <Text style={s.p}>Leia um código ou busque o produto para começar.</Text> : cart.map((l, k) => (
               <View key={l.item_id} style={s.linha} testID={`pdv-linha-${l.item_id}`}>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.t} numberOfLines={2}>{l.nome}</Text><Text style={[s.p, l.oferta && { color: colors.success, fontWeight: "700" }]} testID="pdv-linha-preco">{l.oferta ? `🏷 Oferta ${money(l.preco)} (de ${money(l.cheio || 0)})` : money(l.preco)} / {l.unidade} · {money(l.preco * l.qtd)}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.t} numberOfLines={2}>{l.nome}</Text><Text style={[s.p, l.oferta && { color: colors.success, fontWeight: "700" }]} testID="pdv-linha-preco">{l.oferta ? `🏷 Oferta ${money(l.preco)} (de ${money(l.cheio || 0)})` : money(l.preco)} / {l.unidade} · {money(sub(l))}</Text>{l.lp ? <Text style={[s.p, { color: colors.success, fontWeight: "700" }]} testID="pdv-linha-lp">🎁 Leve {l.lp.leve} pague {l.lp.pague}{gratis(l) ? ` · ${gratis(l)} grátis` : ` · faltam ${l.lp.leve - (l.qtd % l.lp.leve)} para ganhar`}</Text> : null}</View>
                 <Pressable testID={`pdv-menos-${l.item_id}`} onPress={() => qtd(k, -1)} style={s.qb} accessibilityLabel="Menos um"><Text style={s.qbT}>−</Text></Pressable>
                 <Text style={[s.t, { minWidth: 28, textAlign: "center" }]} testID={`pdv-qtd-${l.item_id}`}>{l.qtd}</Text>
                 <Pressable testID={`pdv-mais-${l.item_id}`} onPress={() => qtd(k, 1)} style={s.qb} accessibilityLabel="Mais um"><Text style={s.qbT}>+</Text></Pressable>

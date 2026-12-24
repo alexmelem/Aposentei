@@ -26652,11 +26652,17 @@ class ItemIn(BaseModel):
     ncm: str = Field("", max_length=10)  # obrigatório para NFC-e
     preco_promo: float = Field(0, ge=0)  # preço de oferta (etiqueta promocional)
     promo_ate: str = Field("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")  # validade da oferta (AAAA-MM-DD)
+    leve_qtd: int = Field(0, ge=0, le=100)  # oferta por quantidade: leve N...
+    pague_qtd: int = Field(0, ge=0, le=99)  # ...pague M (M < N)
+    qtd_ate: str = Field("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")  # validade do leve/pague
 
 
 class ItemEditIn(BaseModel):
     preco_promo: Optional[float] = Field(None, ge=0)
     promo_ate: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
+    leve_qtd: Optional[int] = Field(None, ge=0, le=100)
+    pague_qtd: Optional[int] = Field(None, ge=0, le=99)
+    qtd_ate: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     nome: Optional[str] = Field(None, min_length=2, max_length=120)
     unidade: Optional[str] = Field(None, max_length=10)
     minimo: Optional[float] = Field(None, ge=0)
@@ -26686,7 +26692,22 @@ async def gest_estoque(ctx=Depends(office_ctx)):
 def _preco_vigente(i: dict) -> dict:
     """Preço que vale hoje: a oferta enquanto a promoção estiver válida (horário de Brasília), senão o preço de venda."""
     oferta = _promo_valida(i) and float(i.get("preco_promo") or 0) < float(i.get("preco") or 0)
-    return {"preco_vigente": round(float(i["preco_promo"] if oferta else i.get("preco") or 0), 2), "em_oferta": bool(oferta)}
+    lp = _leve_pague(i)
+    return {"preco_vigente": round(float(i["preco_promo"] if oferta else i.get("preco") or 0), 2), "em_oferta": bool(oferta),
+            "leve_pague": {"leve": lp[0], "pague": lp[1], "ate": i.get("qtd_ate")} if lp else None}
+
+
+def _leve_pague(i: dict):
+    """Oferta por quantidade válida hoje (Brasília): (leve, pague) ou None."""
+    hoje = (now_utc() - timedelta(hours=3)).date().isoformat()
+    lv, pg = int(i.get("leve_qtd") or 0), int(i.get("pague_qtd") or 0)
+    return (lv, pg) if lv >= 2 and 1 <= pg < lv and (i.get("qtd_ate") or "") >= hoje else None
+
+
+def _subtotal_oferta(preco: float, qtd: float, lp) -> tuple:
+    """Leve N pague M: a cada N unidades inteiras, N-M saem de graça. Devolve (subtotal, unidades grátis)."""
+    gratis = int(qtd // lp[0]) * (lp[0] - lp[1]) if lp else 0
+    return round(preco * (qtd - gratis), 2), gratis
 
 
 @api.post("/office/gestao/estoque")
@@ -26934,6 +26955,58 @@ async def _off_busca(cli: httpx.AsyncClient, cod: str) -> Optional[dict]:
     if q and not re.search(re.escape(re.sub(r"\D", "", q) or "§"), nome):  # não repete o tamanho que já está no nome
         nome = f"{nome} {q}"
     return {"nome": nome[:120], "marca": (p.get("brands") or "").split(",")[0], "ncm": "", "unidade": "UN", "categoria": "", "fonte": "Open Food Facts"}
+
+
+@api.get("/office/gestao/ofertas")
+async def gest_ofertas(ctx=Depends(office_ctx)):
+    """Ofertas válidas hoje (preço de oferta e leve/pague) e o texto pronto para mandar aos clientes pelo WhatsApp."""
+    _so_empresa(ctx)
+    itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).sort("nome", 1).to_list(1000)
+    lista = []
+    for i in itens:
+        pv = _preco_vigente(i)
+        if pv["em_oferta"] or pv["leve_pague"]:
+            lista.append({"item_id": i["item_id"], "nome": i["nome"], "preco": i.get("preco") or 0, **pv, "promo_ate": i.get("promo_ate") if pv["em_oferta"] else None})
+    linhas = [f"🛒 *Ofertas da semana · {ctx['office'].get('name') or ''}*", ""]
+    for o in lista:
+        t = f"• *{o['nome']}*"
+        if o["em_oferta"]:
+            t += f": de ~{_brl(o['preco'])}~ por *{_brl(o['preco_vigente'])}* (até {_br_data(o['promo_ate'])})"
+        if o["leve_pague"]:
+            t += f"{' ·' if o['em_oferta'] else ':'} leve {o['leve_pague']['leve']} pague {o['leve_pague']['pague']} (até {_br_data(o['leve_pague']['ate'])})"
+        linhas.append(t)
+    linhas += ["", "Ofertas válidas enquanto durar o estoque."]
+    return {"ofertas": lista, "texto": "\n".join(linhas) if lista else ""}
+
+
+@api.get("/office/gestao/ofertas/relatorio")
+async def gest_ofertas_relatorio(dias: int = Query(30, ge=1, le=366), ctx=Depends(office_ctx)):
+    """Quanto cada promoção vendeu no período (vendas do caixa não canceladas): unidades, receita, desconto dado, custo e lucro."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    desde = now_utc() - timedelta(days=dias)
+    por: dict = {}
+    async for v in db.pdv_vendas.find({"office_id": ctx["office_id"], "em": {"$gte": desde}, "cancelada_em": None}, {"_id": 0, "itens": 1}):
+        for it in v.get("itens") or []:
+            if not it.get("item_id") or not (it.get("oferta") or it.get("gratis")):
+                continue
+            k = (it["item_id"], "Leve/pague" if it.get("gratis") and not it.get("oferta") else "Preço de oferta" if not it.get("gratis") else "Oferta + leve/pague")
+            r = por.setdefault(k, {"item_id": it["item_id"], "nome": it["nome"], "tipo": k[1], "vendas": 0, "unidades": 0.0, "receita": 0.0, "cheio": 0.0, "custo": 0.0})
+            r["vendas"] += 1
+            r["unidades"] += it["qtd"]
+            r["receita"] += it["subtotal"]
+            r["cheio"] += float(it.get("preco_cheio") or it["preco"]) * it["qtd"]
+            r["custo"] += float(it.get("custo") or 0) * it["qtd"]
+    linhas = []
+    for r in por.values():
+        r.update({k: round(r[k], 2) for k in ("unidades", "receita", "cheio", "custo")})
+        r["desconto"] = round(r["cheio"] - r["receita"], 2)
+        r["lucro"] = round(r["receita"] - r["custo"], 2) if r["custo"] else None  # sem custo cadastrado não dá para calcular o lucro
+        linhas.append(r)
+    linhas.sort(key=lambda x: -x["receita"])
+    tot = {k: round(sum(x[k] for x in linhas), 2) for k in ("receita", "desconto", "custo")}
+    tot["lucro"] = round(sum(x["lucro"] or 0 for x in linhas), 2)
+    return {"dias": dias, "itens": linhas, "total": tot, "sem_custo": [x["nome"] for x in linhas if x["lucro"] is None]}
 
 
 @api.get("/office/gestao/produto-busca")
@@ -27262,7 +27335,7 @@ async def pdv_produto(codigo: str = Query(min_length=1, max_length=60), ctx=Depe
 
 def _pdv_comprovante(v: dict, empresa: str) -> str:
     ls = [f"*{empresa}*", f"Comprovante de venda nº {v['numero']} · {_aware(v['em']).astimezone(TZ):%d/%m/%Y %H:%M}", ""]
-    ls += [f"{i['qtd']:g} x {i['nome']}{' (oferta, de ' + _brl(i['preco_cheio']) + ')' if i.get('oferta') else ''} — {_brl(i['subtotal'])}" for i in v["itens"]]
+    ls += [f"{i['qtd']:g} x {i['nome']}{' (oferta, de ' + _brl(i['preco_cheio']) + ')' if i.get('oferta') else ''}{' (' + i['leve_pague'] + ': ' + format(i['gratis'], 'g') + ' grátis)' if i.get('gratis') else ''} — {_brl(i['subtotal'])}" for i in v["itens"]]
     if v["desconto"]:
         ls.append(f"Desconto: −{_brl(v['desconto'])}")
     ls += [f"*Total: {_brl(v['total'])}*"] + [f"{p['forma'].capitalize()}: {_brl(p['valor'])}" for p in v["pagamentos"]]
@@ -27298,8 +27371,11 @@ async def pdv_vender(b: VendaIn, ctx=Depends(office_ctx)):
         p = cad[i.item_id]
         pv = _preco_vigente(p)  # preço do cadastro, ou a oferta enquanto valer; abatimento extra só pelo desconto
         preco = pv["preco_vigente"]
-        itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": round(preco * i.qtd, 2),
-                      **({"oferta": True, "preco_cheio": round(float(p.get("preco") or 0), 2)} if pv["em_oferta"] else {})})
+        lp = _leve_pague(p)
+        sub, gratis = _subtotal_oferta(preco, i.qtd, lp)
+        itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": sub,
+                      "custo": round(float(p.get("custo") or 0), 2), "preco_cheio": round(float(p.get("preco") or 0), 2),
+                      **({"oferta": True} if pv["em_oferta"] else {}), **({"leve_pague": f"Leve {lp[0]} pague {lp[1]}", "gratis": gratis} if gratis else {})})
     if os_ and float(os_.get("valor") or 0) > 0:
         itens.append({"item_id": None, "nome": f"Serviço OS nº {os_['numero']}: {os_['descricao'][:60]}", "unidade": "sv", "qtd": 1, "preco": round(float(os_["valor"]), 2), "subtotal": round(float(os_["valor"]), 2)})
     bruto = round(sum(i["subtotal"] for i in itens), 2)

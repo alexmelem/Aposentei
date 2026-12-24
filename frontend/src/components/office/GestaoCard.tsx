@@ -16,6 +16,7 @@ import { MovsItem, NotaXmlEntrada } from "./NotaXmlEntrada";
 import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
 import { parseNum } from "@/src/utils/numero";
 import { EtiquetasEstoque } from "./EtiquetasEstoque";
+import { OfertasPainel } from "./OfertasPainel";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
 const iso = (br: string) => { const m = br.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -200,11 +201,13 @@ export function Estoque({ venda }: { venda?: boolean }) {
       </View>
       {err ? <Text style={cs.err}>{err}</Text> : null}
       {gerado ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]} testID="gest-est-gerado">{gerado}</Text> : null}
+      {!venda ? <OfertasPainel versao={d} /> : null}
       {!venda ? <EtiquetasEstoque itens={(d?.itens || []).filter((i: any) => i.codigo_barras || i.sku)} /> : null}
       {(venda && itens.length ? itens : d?.itens || []).map((i: any) => (
         <View key={i.item_id} style={[cs.card, i.baixo && { borderColor: colors.warning }]} testID="gest-est-item">
           <Text style={cs.t}>{i.nome} · saldo {i.saldo} {i.unidade}{i.preco ? ` · ${money(i.preco)}` : ""}{i.codigo_barras ? ` · ▮▮ ${i.codigo_barras}` : ""}{i.baixo ? " · ⚠ no mínimo, hora de repor" : ""}</Text>
           {i.preco_promo && i.promo_ate ? <Text style={[cs.p, { color: i.promo_ate >= hoje ? colors.success : colors.muted, fontWeight: "700" }]} testID="gest-est-promo">🏷 Oferta {money(i.preco_promo)} até {i.promo_ate.split("-").reverse().join("/")}{i.promo_ate < hoje ? " (vencida)" : ""}</Text> : null}
+          {i.leve_qtd && i.qtd_ate ? <Text style={[cs.p, { color: i.qtd_ate >= hoje ? colors.success : colors.muted, fontWeight: "700" }]} testID="gest-est-lp">🎁 Leve {i.leve_qtd} pague {i.pague_qtd} até {i.qtd_ate.split("-").reverse().join("/")}{i.qtd_ate < hoje ? " (vencida)" : ""}</Text> : null}
           <View style={[cs.row, { flexWrap: "wrap" }]}>
             <In testID="gest-est-qtd" value={qtd[i.item_id] || ""} onChangeText={(t: string) => setQtd({ ...qtd, [i.item_id]: t })} placeholder="Qtd" keyboardType="decimal-pad" style={{ width: 90 }} />
             <Pressable testID="gest-est-entrada" onPress={() => mov(i.item_id, "entrada")} style={cs.chip}><Text style={cs.chipT}>+ Entrada</Text></Pressable>
@@ -229,16 +232,20 @@ function EditarItem({ i, onSalvo }: { i: any; onSalvo: () => void }) {
     if (ate) { const [y, mo, da] = ate.split("-").map(Number); const t = new Date(y, mo - 1, da); if (t.getMonth() !== mo - 1 || t.getDate() !== da) { setErr("Validade da oferta: data inexistente."); return; } }
     if (num(f.preco_promo || "0") && num(f.preco || "0") && num(f.preco_promo) >= num(f.preco)) { setErr("O preço de oferta deve ser menor que o preço de venda."); return; }
     if (num(f.preco_promo || "0") && !ate) { setErr("Informe até quando vale a oferta."); return; }
+    const lv = Number(f.leve_qtd || 0), pg = Number(f.pague_qtd || 0);
+    const qa = /^\d{2}\/\d{2}\/\d{4}$/.test(f.qtd_ate) ? f.qtd_ate.split("/").reverse().join("-") : "";
+    if (lv && (lv < 2 || pg < 1 || pg >= lv)) { setErr("Leve e pague: ex. leve 3 pague 2 (o pague deve ser menor)."); return; }
+    if (lv && !qa) { setErr("Informe até quando vale o leve/pague (DD/MM/AAAA)."); return; }
     try {
-      await api(`/office/gestao/estoque/${i.item_id}`, { method: "PATCH", body: JSON.stringify({ nome: f.nome, preco: num(f.preco || "0"), custo: num(f.custo || "0"), minimo: num(f.minimo || "0"), unidade: f.unidade || "un", sku: f.sku, categoria: f.categoria, codigo_barras: f.codigo_barras, ncm: f.ncm, preco_promo: num(f.preco_promo || "0"), promo_ate: num(f.preco_promo || "0") ? ate : "" }) });
+      await api(`/office/gestao/estoque/${i.item_id}`, { method: "PATCH", body: JSON.stringify({ nome: f.nome, preco: num(f.preco || "0"), custo: num(f.custo || "0"), minimo: num(f.minimo || "0"), unidade: f.unidade || "un", sku: f.sku, categoria: f.categoria, codigo_barras: f.codigo_barras, ncm: f.ncm, preco_promo: num(f.preco_promo || "0"), promo_ate: num(f.preco_promo || "0") ? ate : "", leve_qtd: lv, pague_qtd: lv ? pg : 0, qtd_ate: lv ? qa : "" }) });
       setF(null); setErr(null); onSalvo();
     } catch (e) { setErr(msgErro(e)); }
   };
-  if (!f) return <Pressable testID="gest-est-editar" onPress={() => setF({ nome: i.nome, preco: String(i.preco || ""), custo: String(i.custo || ""), minimo: String(i.minimo || ""), unidade: i.unidade || "un", sku: i.sku || "", categoria: i.categoria || "", codigo_barras: i.codigo_barras || "", ncm: i.ncm || "", preco_promo: i.preco_promo ? String(i.preco_promo) : "", promo_ate: i.promo_ate ? i.promo_ate.split("-").reverse().join("/") : "" })} style={cs.chip}><Text style={cs.chipT}>Editar produto</Text></Pressable>;
+  if (!f) return <Pressable testID="gest-est-editar" onPress={() => setF({ nome: i.nome, preco: String(i.preco || ""), custo: String(i.custo || ""), minimo: String(i.minimo || ""), unidade: i.unidade || "un", sku: i.sku || "", categoria: i.categoria || "", codigo_barras: i.codigo_barras || "", ncm: i.ncm || "", preco_promo: i.preco_promo ? String(i.preco_promo) : "", promo_ate: i.promo_ate ? i.promo_ate.split("-").reverse().join("/") : "", leve_qtd: i.leve_qtd ? String(i.leve_qtd) : "", pague_qtd: i.pague_qtd ? String(i.pague_qtd) : "", qtd_ate: i.qtd_ate ? i.qtd_ate.split("-").reverse().join("/") : "" })} style={cs.chip}><Text style={cs.chipT}>Editar produto</Text></Pressable>;
   return (
     <View style={{ gap: spacing.xs }} testID="gest-est-edit-form">
-      {([["nome", "Nome"], ["preco", "Preço de venda"], ["custo", "Custo"], ["minimo", "Estoque mínimo"], ["unidade", "Unidade"], ["sku", "SKU (código interno)"], ["categoria", "Categoria"], ["codigo_barras", "Código de barras"], ["ncm", "NCM (8 dígitos, para NFC-e)"], ["preco_promo", "Preço de oferta (etiqueta promocional)"], ["promo_ate", "Oferta válida até (DD/MM/AAAA)"]] as const).map(([k, t]) => (
-        <In key={k} testID={`gest-est-edit-${k}`} value={f[k]} onChangeText={(v: string) => setF({ ...f, [k]: k === "promo_ate" ? v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2}\/\d{2})(\d)/, "$1/$2") : v })} placeholder={t} keyboardType={["preco", "custo", "minimo", "preco_promo", "promo_ate"].includes(k) ? "decimal-pad" : "default"} accessibilityLabel={t} />
+      {([["nome", "Nome"], ["preco", "Preço de venda"], ["custo", "Custo"], ["minimo", "Estoque mínimo"], ["unidade", "Unidade"], ["sku", "SKU (código interno)"], ["categoria", "Categoria"], ["codigo_barras", "Código de barras"], ["ncm", "NCM (8 dígitos, para NFC-e)"], ["preco_promo", "Preço de oferta (etiqueta promocional)"], ["promo_ate", "Oferta válida até (DD/MM/AAAA)"], ["leve_qtd", "Leve (quantidade, ex.: 3)"], ["pague_qtd", "Pague (ex.: 2)"], ["qtd_ate", "Leve/pague válido até (DD/MM/AAAA)"]] as const).map(([k, t]) => (
+        <In key={k} testID={`gest-est-edit-${k}`} value={f[k]} onChangeText={(v: string) => setF({ ...f, [k]: k === "promo_ate" || k === "qtd_ate" ? v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2}\/\d{2})(\d)/, "$1/$2") : v })} placeholder={t} keyboardType={["preco", "custo", "minimo", "preco_promo", "promo_ate", "leve_qtd", "pague_qtd", "qtd_ate"].includes(k) ? "decimal-pad" : "default"} accessibilityLabel={t} />
       ))}
       <LeitorCodigo onLer={(c) => setF((x: any) => ({ ...x, codigo_barras: c }))} testID="gest-est-edit-leitor" />
       {err ? <Text style={cs.err}>{err}</Text> : null}
