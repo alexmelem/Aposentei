@@ -1163,3 +1163,7 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter448: Planejamento incluído no menu lateral (MenuLateral GERAIS), só Jurídico.
 - Iter449: versão web publicada vem de backend/webapp (scripts/build_web.sh) — rodar antes de cada publicação.
 - Iter450: /admin/normas com ErrorBoundary da rota (mostra o erro em vez de voltar ao início); web refeita.
+
+## Dez/2026 — Planejamento redesenhado + Gemini principal
+- Planejamento em 3 passos (Situação de hoje, Como vai contribuir, Metas e ajustes), lâmpadas explicativas (tocar na explicação escolhe), atalhos de cenários prontos, botão grande Calcular, cartão "Melhor valor / Mais cedo", aviso de resultado desatualizado. Componentes em src/components/planejamento/PlanAjuda.tsx. Testado (iteration_445).
+- IA: chave Gemini própria da equipe (Gestão > IA) agora é a 1ª opção em chat, leituras, textos/peças (_llm_send), imagens, calibração e CRM; Emergent é a reserva. Após falha do Gemini, 5 min direto na Emergent.

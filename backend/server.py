@@ -1165,6 +1165,30 @@ def _no_inss(text, trim: bool = True):
 async def _stream_claude(session_id: str, text: str):
     _ia_guard()
     from ia_compat.chat import LlmChat, UserMessage, TextDelta, StreamDone
+    own = await _gemini_own_key()
+    if own:  # 1ª opção: Gemini próprio da equipe; se falhar antes de responder, segue na IA da Emergent
+        buf = ""
+        try:
+            g = LlmChat(api_key=own, session_id=session_id, system_message=SYSTEM_PROMPT + NO_INSS_RULE).with_model("gemini", GEMINI_OWN_MODEL)
+            async for ev in g.stream_message(UserMessage(text=text)):
+                if isinstance(ev, TextDelta):
+                    buf += ev.content
+                    cuts = [m.start() for m in re.finditer(r"\s+", buf)]
+                    if len(cuts) >= 3:
+                        out, buf = buf[:cuts[-3]], buf[cuts[-3]:]
+                        yield f"data: {_no_inss(out, False).replace(chr(10), chr(92) + 'n')}\n\n"
+                elif isinstance(ev, StreamDone):
+                    break
+            if buf:
+                yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+            yield "data: [DONE]\n\n"
+            return
+        except Exception as e:
+            await _gemini_own_failed(e)
+            if buf:  # já respondeu em parte: encerra sem misturar duas IAs
+                yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
+                yield "data: [DONE]\n\n"
+                return
     chat = LlmChat(
         api_key=EMERGENT_LLM_KEY,
         session_id=session_id,
@@ -1172,7 +1196,7 @@ async def _stream_claude(session_id: str, text: str):
     ).with_model("anthropic", "claude-sonnet-5-5")
     buf = ""  # junta os pedaços para não quebrar "Meu INSS" entre dois pedaços; segura as 3 últimas palavras
     erro = None
-    try:  # IA da plataforma primeiro
+    try:  # 2ª opção: IA da plataforma (Emergent)
         async for ev in chat.stream_message(UserMessage(text=text)):
             if isinstance(ev, TextDelta):
                 buf += ev.content
@@ -1195,26 +1219,6 @@ async def _stream_claude(session_id: str, text: str):
             yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
             yield "data: [DONE]\n\n"
             return
-    own = await _gemini_own_key()
-    if own:  # reserva: Gemini próprio da equipe quando a IA da plataforma falha (ex.: sem saldo)
-        buf = ""
-        try:
-            g = LlmChat(api_key=own, session_id=session_id, system_message=SYSTEM_PROMPT + NO_INSS_RULE).with_model("gemini", GEMINI_OWN_MODEL)
-            async for ev in g.stream_message(UserMessage(text=text)):
-                if isinstance(ev, TextDelta):
-                    buf += ev.content
-                    cuts = [m.start() for m in re.finditer(r"\s+", buf)]
-                    if len(cuts) >= 3:
-                        out, buf = buf[:cuts[-3]], buf[cuts[-3]:]
-                        yield f"data: {_no_inss(out, False).replace(chr(10), chr(92) + 'n')}\n\n"
-                elif isinstance(ev, StreamDone):
-                    break
-            if buf:
-                yield f"data: {_no_inss(buf, False).replace(chr(10), chr(92) + 'n')}\n\n"
-            yield "data: [DONE]\n\n"
-            return
-        except Exception as e:
-            await _gemini_own_failed(e)
     yield f"data: [Erro: {str(erro)[:200]}]\n\n"
     yield "data: [DONE]\n\n"
 
@@ -1230,6 +1234,8 @@ async def _gemini_own_key() -> Optional[str]:
     g = await db.app_settings.find_one({"key": "gemini_own"}, {"_id": 0})
     if not g or not g.get("ct") or g.get("ativo") is False:  # a equipe pode desligar o Gemini sem apagar a chave
         return None
+    if g.get("last_error_at") and (now_utc() - _aware(g["last_error_at"])).total_seconds() < 300:
+        return None  # falhou há menos de 5 min (ex.: limite da assinatura): vai direto à IA da Emergent, sem esperar outra falha
     try:
         return _AESGCM(_PROT_KEY).decrypt(g["nonce"], g["ct"], b"gemini_own").decode()
     except Exception:
@@ -3530,8 +3536,8 @@ async def _llm_send(system: str, text: str, doc: bool = False, fast: bool = Fals
     if prefer:
         order = [prefer] + order
     own = await _gemini_own_key()
-    if own:  # assinatura Gemini própria da equipe: reserva, só quando a IA da plataforma falha (ex.: sem saldo). Flash no simples, Pro em peças e textos longos
-        order = order + [("gemini", GEMINI_OWN_MODEL if fast or not (doc or len(text) > 6000) else GEMINI_PRO_MODEL)]
+    if own:  # assinatura Gemini própria da equipe: 1ª opção; a IA da Emergent fica de reserva. Flash no simples, Pro em peças e textos longos
+        order = [("gemini", GEMINI_OWN_MODEL if fast or not (doc or len(text) > 6000) else GEMINI_PRO_MODEL)] + order
     last = None
     for n, (prov, model) in enumerate(order):
         t0 = time.monotonic()
@@ -3602,11 +3608,11 @@ class ImagemIAIn(BaseModel):
 
 
 async def _gerar_imagem(prompt: str) -> tuple:
-    """Nano Banana: chave universal da plataforma primeiro; se falhar (ex.: sem saldo), a chave Gemini própria da equipe."""
+    """Nano Banana: chave Gemini própria da equipe primeiro; se falhar, a chave universal da Emergent."""
     from ia_compat.chat import LlmChat, UserMessage
     own = await _gemini_own_key()
     last = None
-    for key, origem in [(EMERGENT_LLM_KEY, "plataforma")] + ([(own, "gemini_proprio")] if own else []):
+    for key, origem in ([(own, "gemini_proprio")] if own else []) + [(EMERGENT_LLM_KEY, "plataforma")]:
         try:
             chat = LlmChat(api_key=key, session_id=f"img_{uuid.uuid4().hex[:8]}", system_message="Você cria imagens de divulgação, sem texto escrito dentro da imagem, salvo se pedido.")
             chat.with_model("gemini", GEMINI_IMG_MODEL).with_params(modalities=["image", "text"])
@@ -15621,10 +15627,7 @@ async def calib_propor(file: UploadFile = File(...), documento: str = Form("CNIS
     texto = await run_in_threadpool(_texto_pdf, data) if mime == "application/pdf" else ""
     try:
         if len(texto.strip()) > 300:
-            from ia_compat.chat import LlmChat, UserMessage
-            chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"calib_{uuid.uuid4().hex[:8]}", system_message=LEITURA_SYSTEM).with_model(*PLATFORM_MODEL)
-            r = await chat.send_message(UserMessage(text=f"{prompt}\n\nDocumento:\n{texto[:80000]}"))
-            raw = r.text if hasattr(r, "text") else str(r)
+            raw = await _llm_send(LEITURA_SYSTEM, f"{prompt}\n\nDocumento:\n{texto[:80000]}", doc=True, finalidade="Calibração")
         else:
             raw = await _analyze_image_ai(data, mime, f"{LEITURA_SYSTEM}\n\n{prompt}")
     except Exception as e:
@@ -28720,8 +28723,7 @@ async def crm_personalizar(b: CrmIaIn, ctx=Depends(crm_ctx)):
     from ia_compat.chat import LlmChat, UserMessage
     _ia_guard()
     try:
-        chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=f"crm_{uuid.uuid4().hex[:8]}", system_message="Você responde só JSON válido.").with_model(*PLATFORM_MODEL)
-        txt = await chat.send_message(UserMessage(text=prompt))
+        txt = await _llm_send("Você responde só JSON válido.", prompt, doc=True, finalidade="Montar CRM")
         cu = json.loads(re.search(r"\{.*\}", str(txt), re.S).group(0))
     except Exception:
         raise HTTPException(status_code=502, detail={"codigo": "CR-02", "texto": "A IA não conseguiu montar agora. Nenhum crédito foi usado; tente de novo."})

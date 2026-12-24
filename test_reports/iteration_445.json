@@ -1,0 +1,42 @@
+{
+  "summary": "Frontend-only test of the redesigned Planejamento previdenciário (/planejamento?caso=cs_demo_escritorio, 390x844, demo login CPF 52998224725 + senha). Almost everything works. Hero + Dica glossary (plan-gl) expand. Step 1 tiles render, and plan-lamp-hoje toggles plan-lamp-hoje-texto. Shortcuts: shortcuts already present are hidden (parar/piso/teto at load). Tapping one adds a pre-filled scenario (e.g. individual 4238,00). Removing a scenario brings its shortcut back. At 6 scenarios the shortcut is disabled (aria-disabled, click adds nothing) and plan-add is hidden. Scenario fields work: rename, trash, category chips. The category lamp list explains each option, and tapping plan-cen-N-cat-explica-{id} selects it and closes the list. The salary lamp shows piso/teto text. The periodicity lamp list works (trimestral selected) and is hidden for parar and empregado. Step 3: the collapsibles reveal plan-desejado-valor and plan-atraso-de/ate/salario, and lamp-meta/lamp-atraso toggle. Validation works: with only De filled, the error 'informe De e Até' shows; with De > Até, the error 'precisa vir antes' shows. plan-calcular saves and calculates: plan-melhor shows the best value and plan-mais-cedo; plan-meta and plan-atraso-nada show; the values persist after reload and the collapsibles open on reload; the step-3 check badge shows. Results: plan-grafico bars are proportional, plan-lamp-res works, plan-res-3-detalhe expands the 7 rules, 'Escolher e avisar' marks and unmarks the alvo, and plan-pdf opens a tab (relatorio-link 200). Sending to the client by e-mail to delivered@resend.dev worked ('E-mail enviado'). No horizontal overflow and no touch target under 44px. Contrast is fine (muted #56656A on white, warning #8A5A00 on #FFF4DC). Main defect: the tempo tile text is cut off. Demo plan restored afterwards ($unset cenarios/atraso/valor_desejado; alvo unmarked).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Numero tile (Step 1)", "issue": "Tempo de contribuição text is cut off at 390px: '41 anos, 9 meses e …' (6 dias lost). Cause: three tiles share one row (minWidth 96) and the value has numberOfLines={2}. Reference: PlanAjuda.tsx:116, PlanejamentoPrevidenciario.tsx:161. Fix: give the tempo tile the full row (or a flexBasis of 100%), or drop numberOfLines / allow 3 lines.", "testID": "plan-hoje-tempo", "priority": "MEDIUM"},
+      {"component": "Results after editing", "issue": "Results go out of date and nothing says so. If you add or remove scenarios, or change category or salary, without tapping Calcular, plan-melhor, plan-grafico and plan-comparativo keep showing the old saved results (e.g. 3 scenarios in the form, 4 in the results). Same thing after a validation error: the old 'Melhor valor' card shows right under the error. Suggest a 'Resultados desatualizados – toque em Calcular' hint, or dim the results while the form has unsaved changes.", "testID": "plan-melhor", "priority": "LOW"},
+      {"component": "Alvo message", "issue": "When a rule is marked with no client e-mail, plan-msg says 'avisaremos 3 meses antes, no app e por e-mail' while plan-alvo says '(sem e-mail do cliente)'. The two messages contradict each other. Reference: PlanejamentoPrevidenciario.tsx:120", "testID": "plan-msg", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Planejamento Step 2", "issues": [
+        "Each scenario shows 6 long category chips, each 2-3 lines (e.g. 'Plano simplificado (11% do salário mínimo, só aposentadoria por idade)'). One scenario card is about 450-600px tall, so with 4-6 scenarios the page is very long. The explanations already live in the lamp list, so short chip labels (Parar / Individual 20% / Empregado / Simplificado 11% / MEI 5% / Baixa renda 5%) would make the 'easier' goal much better.",
+        "The scenario name input is narrow next to the number badge and trash icon, so long names look cut off (e.g. 'Contribuir pelo salário mi'). It still scrolls, so this is cosmetic.",
+        "On web, the selected category/periodicity chips do not expose accessibilityState.selected (aria-selected is null). Only the '✓' text shows the selection. Consider accessibilityRole='radio' with checked."
+      ]},
+      {"screen": "Planejamento results chart", "issues": ["With 4 or more scenarios the bar labels are cut off ('Parar de contribuir …'). Acceptable, but short names would read better."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_445.json", "/tmp/plan_db.py (restore helper: python3 /tmp/plan_db.py restore)"],
+  "action_items": [
+    "Fix the cut-off plan-hoje-tempo value: give the tempo tile its own full-width row or allow more lines (PlanAjuda.tsx:116 numberOfLines=2).",
+    "Optional: show a 'resultados desatualizados' hint when the cenarios, desejado or atraso in the form differ from the last saved/calculated state.",
+    "Optional: shorten the category chip labels (the long explanation is already in the lamp list) to cut the per-scenario height.",
+    "Optional: fix the alvo message when no client e-mail is set (say 'no app' only).",
+    "Optional: scenario id `c${Date.now()%100000}` can collide on fast taps, giving duplicate React keys. Use a counter or a random suffix."
+  ],
+  "critical_code_review_comments": [
+    "PlanejamentoPrevidenciario.tsx:183/218: the id comes from Date.now()%100000, so two adds in the same millisecond, or ids that wrap around, give duplicate keys.",
+    "PlanejamentoPrevidenciario.tsx:224: step 3 is marked done with !!atr.de even when only De is filled, before validation runs.",
+    "When the category changes to parar/empregado, the old periodicidade stays on the scenario object and is sent in the PUT. That is harmless only if the backend ignores it there.",
+    "File sizes are fine (398 and 150 lines). Every interactive element has a testID and uses StyleSheet."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "95%"},
+  "seed_data_creation": "None kept. The plan was temporarily saved with an extra scenario, atraso 01/2020-06/2020 and desejado 3000, then restored with $unset cenarios, atraso, valor_desejado on casos_planejamento caso_id=cs_demo_escritorio. The alvo was marked and then unmarked. One summary e-mail was sent to delivered@resend.dev.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Log in: POST /api/auth/senha/entrar {cpf:'52998224725', senha:'Revisao2026'}, then set localStorage inss_facil_token = JSON.stringify(session_token). Open /planejamento?caso=cs_demo_escritorio. The default demo has 3 scenarios (parar, individual piso 1621, teto 8475.55), so only the metade do teto (4238), simplificado and MEI shortcuts show. The PDF popup stays about:blank in headless Chromium (the PDF goes to download); the backend relatorio-link returns 200. 'RuntimeError: No response returned' in the backend log is an old Starlette client-disconnect artifact.",
+  "rca_of_issue": "plan-hoje-tempo is cut off because the Numero tile caps the value at numberOfLines 2 in a ~100px-wide tile when 3 tiles share a 358px row."
+}

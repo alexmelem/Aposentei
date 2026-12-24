@@ -6,6 +6,18 @@ import { api } from "@/src/utils/api";
 import { abrirRelatorio } from "@/src/utils/abrirRelatorio";
 import { brl } from "@/src/components/SalariosContribuicao";
 import { Dica } from "@/src/components/ui/Dica";
+import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
+import { AJUDA_CATEGORIA, AJUDA_PERIODO, EscolhaLampada, Lampada, Numero, Passo, Recolhivel } from "@/src/components/planejamento/PlanAjuda";
+
+/** Cenários prontos para incluir com um toque. */
+const ATALHOS = (piso: number, teto: number): Omit<Cen, "id">[] => [
+  { nome: "Parar de contribuir", categoria: "parar", salario: 0 },
+  { nome: "Pelo mínimo (20%)", categoria: "individual", salario: piso },
+  { nome: "Pela metade do teto", categoria: "individual", salario: Math.round(teto / 2) },
+  { nome: "Pelo teto", categoria: "individual", salario: teto },
+  { nome: "Plano simplificado (11%)", categoria: "simplificado", salario: piso },
+  { nome: "MEI (5%)", categoria: "mei", salario: piso },
+];
 
 type Cen = { id: string; nome: string; categoria: string; salario: number; periodicidade?: string };
 type Regra = { regra: string; ordem: string; data: string; idade: string; valor: number | null; custo_ate: number; meses_ate: number; percentual: number | null; retorno_meses?: number; carencia_texto?: string };
@@ -105,7 +117,7 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
     try {
       const x = await api<Plano>(`${url}/alvo`, { method: "PUT", body: JSON.stringify({ cenario, regra, email: emailAlvo }) });
       aplicar(x);
-      setMsg(x.alvo?.avisado_em ? "Regra marcada. Falta pouco: o aviso já foi enviado." : "Regra marcada: avisaremos 3 meses antes, no app e por e-mail.");
+      setMsg(x.alvo?.avisado_em ? "Regra marcada. Falta pouco: o aviso já foi enviado." : `Regra marcada: avisaremos 3 meses antes, no app${x.alvo?.email ? " e por e-mail" : ""}.`);
     }
     catch (e) { setMsg(erroTxt(e)); } finally { setBusy(false); }
   };
@@ -135,15 +147,25 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
   if (!d) return erro ? <Text style={s.erro}>{erro}</Text> : <ActivityIndicator color={colors.brandPrimary} />;
   const res = d.resultados;
   const melhor = res.reduce<Res | null>((a, r) => (r.maior && (!a?.maior || r.maior.valor! > a.maior.valor!) ? r : a), null);
+  const primeiro = res.reduce<Res | null>((a, r) => (r.primeira && (!a?.primeira || r.primeira.ordem < a.primeira.ordem) ? r : a), null);
 
   return (
     <View style={{ gap: spacing.md }} testID="planejamento">
-      <View style={s.card}>
-        <Text style={s.h}>Quando você vai se aposentar</Text>
-        <Dica termos={["RMI", "DER", "Carência", "Regra de transição", "Fator previdenciário", "Crédito"]} testID="plan-gl" />
-        <Text style={s.p}>O foco é o futuro: em cada cenário de contribuição, a data em que cumpre cada regra, o valor estimado e quanto vai pagar até lá.</Text>
-        {d.tempo_hoje ? <Text style={s.p}>Hoje: {d.tempo_hoje} de contribuição · média {d.media_hoje ? brl(d.media_hoje) : "sem salários lançados"}{d.media_corrigida ? " (corrigida)" : ""}.</Text> : null}
+      <View style={s.hero}>
+        <Text style={s.heroT}>Quando você vai se aposentar</Text>
+        <Text style={s.heroP}>Em 3 passos: confira a situação de hoje, escolha como vai contribuir e veja a data e o valor de cada caminho.</Text>
       </View>
+      <Dica termos={["RMI", "DER", "Carência", "Regra de transição", "Fator previdenciário", "Crédito"]} testID="plan-gl" />
+      <Passo n={1} titulo="Situação de hoje" sub="Vem do Tempo de contribuição e da Média" feito={!d.falta.length && !!d.tempo_hoje} testID="plan-passo-1">
+        <View style={s.linha}>
+          <Numero icone="calendar-clock" rotulo="de contribuição" valor={d.tempo_hoje || "—"} testID="plan-hoje-tempo" />
+          <Numero icone="cash-multiple" rotulo={d.media_corrigida ? "média corrigida" : "média dos salários"} valor={d.media_hoje ? brl(d.media_hoje) : "—"} testID="plan-hoje-media" />
+          {res[0]?.carencia ? <Numero icone="counter" rotulo={`de ${res[0].carencia.necessario} meses de carência`} valor={String(res[0].carencia.hoje)} testID="plan-hoje-carencia" /> : null}
+        </View>
+        <Lampada texto="Tempo e média são lidos do que já foi lançado (CNIS, carteira, salários). Se algo estiver errado, corrija em Tempo de contribuição ou Média: o planejamento se atualiza sozinho e não gasta crédito." testID="plan-lamp-hoje">
+          <Text style={s.p}>Os números estão certos? Toque na lâmpada.</Text>
+        </Lampada>
+      </Passo>
       {d.falta.length ? (
         <View style={s.card} testID="plan-falta">
           <Text style={s.erro}>Para planejar, informe em Tempo de contribuição: {d.falta.join(", ")}.</Text>
@@ -154,71 +176,89 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
       ) : null}
       {d.sem_salarios && !d.falta.length ? <Text style={s.aviso} testID="plan-sem-salarios">Sem salários lançados: os valores usam só a base de cada cenário. Traga os salários do CNIS em Salários de contribuição para um valor mais fiel.</Text> : null}
 
-      <View style={s.card} testID="plan-cenarios">
-        <Text style={s.h2}>Cenários</Text>
+      <Passo n={2} titulo="Como vai contribuir" sub="Cada cenário é um caminho possível. Compare até 6." testID="plan-cenarios">
+        <Text style={s.lab2}>Atalhos: toque para incluir um cenário pronto</Text>
+        <View style={s.chips} testID="plan-atalhos">
+          {ATALHOS(d.piso, d.teto).filter((m) => cens.every((c) => c.categoria !== m.categoria || c.salario !== m.salario)).map((m) => (
+            <Pressable key={m.nome} disabled={cens.length >= 6} onPress={() => setCens((l) => [...l, { ...m, id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}` }])} style={[s.atalho, cens.length >= 6 && { opacity: 0.5 }]} testID={`plan-atalho-${m.categoria}-${m.salario}`} accessibilityRole="button">
+              <MaterialCommunityIcons name="plus-circle-outline" size={18} color={colors.brandPrimary} />
+              <Text style={s.atalhoT}>{m.nome}</Text>
+            </Pressable>
+          ))}
+        </View>
         {cens.map((c, i) => (
           <View key={c.id} style={s.cen} testID={`plan-cen-${i + 1}`}>
-            <TextInput value={c.nome} onChangeText={(t) => mudar(i, { nome: t })} style={s.in} placeholder="Nome do cenário" placeholderTextColor={colors.muted} testID={`plan-cen-${i + 1}-nome`} />
-            <View style={s.chips}>
-              {d.categorias.map((k) => (
-                <Pressable key={k.id} onPress={() => mudar(i, { categoria: k.id })} style={[s.chip, c.categoria === k.id && s.chipOn]} testID={`plan-cen-${i + 1}-cat-${k.id}`}
-                  accessibilityRole="button" accessibilityState={{ selected: c.categoria === k.id }}>
-                  <Text style={[s.chipT, c.categoria === k.id && s.chipTOn]}>{k.nome}</Text>
+            <View style={s.linha}>
+              <View style={s.cenNum}><Text style={s.cenNumT}>{i + 1}</Text></View>
+              <TextInput value={c.nome} onChangeText={(t) => mudar(i, { nome: t })} style={[s.in, { flex: 1, minWidth: 0 }]} placeholder="Nome do cenário" placeholderTextColor={colors.muted} testID={`plan-cen-${i + 1}-nome`} />
+              {cens.length > 1 ? (
+                <Pressable onPress={() => setCens((l) => l.filter((_, k) => k !== i))} style={s.x} testID={`plan-cen-${i + 1}-remover`} accessibilityRole="button" accessibilityLabel="Remover cenário">
+                  <MaterialCommunityIcons name="trash-can-outline" size={22} color={colors.error} />
                 </Pressable>
-              ))}
+              ) : null}
             </View>
+            <Text style={s.lab2}>Forma de contribuir</Text>
+            <EscolhaLampada opcoes={d.categorias} valor={c.categoria} onEscolher={(id) => mudar(i, { categoria: id })} ajuda={AJUDA_CATEGORIA} testID={`plan-cen-${i + 1}-cat`} />
             {["individual", "empregado"].includes(c.categoria) ? (
-              <View style={s.linha}>
-                <Text style={s.p}>Salário de contribuição (R$)</Text>
-                <CampoValor key={`${c.id}-${c.categoria}`} valor={c.salario} onValor={(v) => mudar(i, { salario: v })} style={[s.in, { flex: 1 }]}
+              <Lampada texto={`Valor sobre o qual a contribuição é calculada, entre o mínimo (${brl(d.piso)}) e o teto (${brl(d.teto)}). Quanto maior, maior a média e a aposentadoria, mas a guia também sobe.`} testID={`plan-cen-${i + 1}-lamp-sal`}>
+                <Text style={s.lab2}>Salário de contribuição (R$)</Text>
+                <CampoValor key={`${c.id}-${c.categoria}`} valor={c.salario} onValor={(v) => mudar(i, { salario: v })} style={s.in}
                   placeholder={`entre ${brl(d.piso)} e ${brl(d.teto)}`} testID={`plan-cen-${i + 1}-salario`} />
-              </View>
+              </Lampada>
             ) : null}
             {c.categoria !== "parar" && c.categoria !== "empregado" ? (
-              <View style={s.chips}>
-                {(d.periodicidades || []).map((pp) => {
-                  const on = (c.periodicidade || "mensal") === pp.id;
-                  return (
-                    <Pressable key={pp.id} onPress={() => mudar(i, { periodicidade: pp.id })} style={[s.chip, on && s.chipOn]} testID={`plan-cen-${i + 1}-per-${pp.id}`} accessibilityRole="button" accessibilityState={{ selected: on }}>
-                      <Text style={[s.chipT, on && s.chipTOn]} aria-selected={on}>{pp.nome}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : null}
-            {cens.length > 1 ? (
-              <Pressable onPress={() => setCens((l) => l.filter((_, k) => k !== i))} style={s.lnk} testID={`plan-cen-${i + 1}-remover`} accessibilityRole="button">
-                <Text style={s.lnkT}>Remover cenário</Text>
-              </Pressable>
+              <>
+                <Text style={s.lab2}>De quanto em quanto tempo paga</Text>
+                <EscolhaLampada opcoes={d.periodicidades || []} valor={c.periodicidade || "mensal"} onEscolher={(id) => mudar(i, { periodicidade: id })} ajuda={AJUDA_PERIODO} testID={`plan-cen-${i + 1}-per`} />
+              </>
             ) : null}
           </View>
         ))}
-        <View style={s.cen} testID="plan-desejado">
-          <Text style={s.lab}>Valor de aposentadoria desejado (opcional)</Text>
-          <Text style={s.p}>O app calcula quanto contribuir por mês para chegar a esse valor, e em que data.</Text>
+        {cens.length < 6 ? (
+          <Pressable onPress={() => setCens((l) => [...l, { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, nome: "Novo cenário", categoria: "individual", salario: d.piso }])} style={s.bt2} testID="plan-add" accessibilityRole="button">
+            <Text style={s.bt2T}>+ Cenário em branco</Text>
+          </Pressable>
+        ) : null}
+      </Passo>
+
+      <Passo n={3} titulo="Metas e ajustes (opcional)" sub="Deixe em branco se não precisar" feito={!!desejado || !!atr.de} testID="plan-passo-3">
+        <Recolhivel titulo="Quanto quer receber" icone="target" resumo={desejado ? `Meta: ${brl(desejado)}` : "O app diz quanto contribuir para chegar lá"} inicial={!!d.valor_desejado} testID="plan-desejado">
+          <Lampada texto="Digite o valor mensal de aposentadoria que o cliente quer. O app procura o salário de contribuição que leva a esse valor e mostra a data. Se passar do teto do INSS, avisa que não é possível." testID="plan-lamp-meta">
+            <Text style={s.p}>Valor de aposentadoria desejado</Text>
+          </Lampada>
           <CampoValor key={`des-${d.valor_desejado || 0}`} valor={desejado} onValor={setDesejado} style={s.in} placeholder="Ex.: 3.000,00" testID="plan-desejado-valor" />
-        </View>
-        <View style={s.cen} testID="plan-atraso-form">
-          <Text style={s.lab}>Meses sem contribuição para pagar em atraso (opcional)</Text>
-          <Text style={s.p}>Ex.: períodos em que trabalhou por conta própria e não recolheu. O app mostra o custo e quanto isso adianta a aposentadoria.</Text>
+        </Recolhivel>
+        <Recolhivel titulo="Pagar meses em atraso" icone="calendar-alert" resumo={atr.de ? `${atr.de} a ${atr.ate}` : "Custo e quanto adianta a aposentadoria"} inicial={!!d.atraso_cfg} testID="plan-atraso-form">
+          <Lampada texto="Períodos em que trabalhou por conta própria e não recolheu. Até 5 anos atrás paga a guia com multa e juros; antes disso, só com prova do trabalho (indenização). Meses que já contam no tempo são ignorados." testID="plan-lamp-atraso">
+            <Text style={s.p}>Informe o período sem contribuição</Text>
+          </Lampada>
           <View style={s.linha}>
             <TextInput value={atr.de} onChangeText={(t) => setAtr({ ...atr, de: mm(t) })} placeholder="De MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" style={[s.in, { flex: 1, minWidth: 110 }]} testID="plan-atraso-de" />
             <TextInput value={atr.ate} onChangeText={(t) => setAtr({ ...atr, ate: mm(t) })} placeholder="Até MM/AAAA" placeholderTextColor={colors.muted} keyboardType="number-pad" style={[s.in, { flex: 1, minWidth: 110 }]} testID="plan-atraso-ate" />
           </View>
           <CampoValor key={`atr-${d.atraso_cfg?.salario || 0}`} valor={atr.sal} onValor={(v) => setAtr((a) => ({ ...a, sal: v }))} style={s.in} placeholder="Salário de cada mês (vazio = mínimo)" testID="plan-atraso-salario" />
+        </Recolhivel>
+        {d.complementacao ? <Text style={s.p} testID="plan-comp-aviso">💡 Há {d.complementacao.meses} mês(es) pagos abaixo do mínimo: o custo para complementar aparece no resultado.</Text> : null}
+      </Passo>
+
+      <Pressable onPress={() => salvar(cens)} disabled={busy} style={[s.btG, busy && { opacity: 0.7 }]} testID="plan-calcular" accessibilityRole="button">
+        {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <MaterialCommunityIcons name="calculator-variant-outline" size={24} color={colors.onBrandPrimary} />}
+        <Text style={s.btT}>{busy ? "Calculando…" : "Calcular os cenários"}</Text>
+      </Pressable>
+      {erro ? <Text style={s.erro}>{erro}</Text> : null}
+      {JSON.stringify(cens) !== JSON.stringify(d.cenarios_cfg) ? <Text style={s.aviso} testID="plan-desatualizado">💡 Você mudou os cenários: toque em “Calcular os cenários” para atualizar o resultado abaixo.</Text> : null}
+
+      {melhor?.maior ? (
+        <View style={s.melhor} testID="plan-melhor">
+          <MaterialCommunityIcons name="trophy-outline" size={28} color={colors.onReportAccent} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.melhorR}>Melhor valor: {melhor.nome}</Text>
+            <Text style={s.melhorV}>{brl(melhor.maior.valor || 0)} por mês</Text>
+            <Text style={s.melhorR}>{melhor.maior.data === "já cumpre" ? "Já cumpre" : `A partir de ${melhor.maior.data}`} · {melhor.maior.regra}</Text>
+            {primeiro?.primeira ? <Text style={s.melhorR} testID="plan-mais-cedo">Mais cedo: {primeiro.primeira.data} ({primeiro.nome}{primeiro.primeira.valor ? `, ${brl(primeiro.primeira.valor)}` : ""})</Text> : null}
+          </View>
         </View>
-        <View style={s.linha}>
-          {cens.length < 6 ? (
-            <Pressable onPress={() => setCens((l) => [...l, { id: `c${Date.now() % 100000}`, nome: "Novo cenário", categoria: "individual", salario: d.piso }])} style={s.bt2} testID="plan-add" accessibilityRole="button">
-              <Text style={s.bt2T}>+ Cenário</Text>
-            </Pressable>
-          ) : null}
-          <Pressable onPress={() => salvar(cens)} disabled={busy} style={[s.bt, { flex: 1 }]} testID="plan-calcular" accessibilityRole="button">
-            <Text style={s.btT}>{busy ? "Calculando…" : "Salvar e calcular"}</Text>
-          </Pressable>
-        </View>
-        {erro ? <Text style={s.erro}>{erro}</Text> : null}
-      </View>
+      ) : null}
 
       {d.meta ? (
         <View style={[s.card, { borderColor: d.meta.alcanca ? colors.success : colors.warning }]} testID="plan-meta">
@@ -234,7 +274,10 @@ export function PlanejamentoPrevidenciario({ casoId, aoIrTempo }: { casoId: stri
       {res.some((r) => r.maior?.valor) ? <GraficoCenarios res={res} /> : null}
       {res.length ? (
         <View style={s.card} testID="plan-comparativo">
-          <Text style={s.h2}>Comparativo</Text>
+          <Text style={s.h}>Resultado de cada cenário</Text>
+          <Lampada texto="1ª aposentadoria é a data mais cedo em que alguma regra é cumprida. Maior valor é a regra que paga mais, mesmo que demore. Abra as regras e toque em “Escolher e avisar” para o app lembrar 3 meses antes." testID="plan-lamp-res">
+            <Text style={s.p}>Como ler este quadro</Text>
+          </Lampada>
           {res.map((r, i) => (
             <View key={r.id} style={[s.res, melhor?.id === r.id && s.resOn]} testID={`plan-res-${i + 1}`}>
               <Text style={s.lab}>{r.nome}{melhor?.id === r.id ? " · maior valor" : ""}</Text>
@@ -337,6 +380,19 @@ const s = StyleSheet.create({
   btT: { fontSize: fontSize.base, fontWeight: "800", color: colors.onBrandPrimary, textAlign: "center" },
   bt2: { minHeight: 48, justifyContent: "center", alignItems: "center", borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, paddingHorizontal: spacing.md },
   bt2T: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary },
+  hero: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.header, borderBottomWidth: 4, borderBottomColor: colors.headerAccent },
+  heroT: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onHeader },
+  heroP: { fontSize: fontSize.sm, color: colors.onHeader, lineHeight: 20 },
+  lab2: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onSurface },
+  atalho: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderStyle: "dashed", borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary },
+  atalhoT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.brandPrimary },
+  cenNum: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: colors.brandSecondary },
+  cenNumT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onBrandSecondary },
+  x: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  btG: { flexDirection: "row", gap: spacing.sm, minHeight: 56, justifyContent: "center", alignItems: "center", borderRadius: radius.lg, backgroundColor: colors.brandPrimary, paddingHorizontal: spacing.md },
+  melhor: { flexDirection: "row", gap: spacing.sm, alignItems: "center", padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.reportAccent },
+  melhorV: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onReportAccent },
+  melhorR: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onReportAccent },
   lnk: { minHeight: 44, justifyContent: "center", alignSelf: "flex-start" },
   lnkT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.brandPrimary },
 });

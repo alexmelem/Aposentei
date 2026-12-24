@@ -7,7 +7,7 @@ import { PrimaryButton } from "../PrimaryButton";
 type Img = { imagem_id: string; prompt: string; origem: string; em: string };
 const LOCAIS: [string, string][] = [["hero", "Topo do site"], ["consumidor", "Família"], ["escritorio", "Advogados"], ["contabil", "Contadores"], ["empresa", "Empresas"]];
 
-/** Criar imagens de divulgação com o Gemini (Nano Banana). Chave da Emergent primeiro; se falhar, a chave própria (reserva). */
+/** Criar imagens de divulgação com o Gemini (Nano Banana). Chave própria do Gemini primeiro; se falhar, a chave da Emergent (reserva). */
 export function ImagemIACard() {
   const [prompt, setPrompt] = useState("");
   const [lista, setLista] = useState<Img[]>([]);
