@@ -27009,6 +27009,147 @@ async def gest_ofertas_relatorio(dias: int = Query(30, ge=1, le=366), ctx=Depend
     return {"dias": dias, "itens": linhas, "total": tot, "sem_custo": [x["nome"] for x in linhas if x["lucro"] is None]}
 
 
+class ComboItemIn(BaseModel):
+    item_id: str = Field(min_length=3, max_length=40)
+    qtd: int = Field(1, ge=1, le=50)
+
+
+class ComboIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=80)
+    itens: List[ComboItemIn] = Field(min_length=2, max_length=8)
+    preco: float = Field(gt=0, le=1_000_000)
+    ate: str = Field("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")  # vazio = sem prazo
+
+
+def _hoje_br() -> str:
+    return (now_utc() - timedelta(hours=3)).date().isoformat()
+
+
+@api.get("/office/gestao/combos")
+async def gest_combos(ctx=Depends(office_ctx)):
+    """Combos do espaço (ex.: café + açúcar por um preço fechado); o caixa aplica sozinho quando todos os itens estão na venda."""
+    _so_empresa(ctx)
+    cs_ = await db.gestao_combos.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).sort("nome", 1).to_list(200)
+    hoje = _hoje_br()
+    return {"combos": [{**c, "ativo": not c.get("ate") or c["ate"] >= hoje} for c in cs_]}
+
+
+@api.post("/office/gestao/combos")
+async def gest_combo_criar(b: ComboIn, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    ids = [i.item_id for i in b.itens]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=422, detail={"codigo": "CB-01", "texto": "Cada produto entra uma vez no combo; use a quantidade."})
+    cad = {i["item_id"]: i async for i in db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": ids}, "removido_em": None}, {"_id": 0})}
+    if len(cad) != len(ids):
+        raise HTTPException(status_code=404, detail={"codigo": "CB-02", "texto": "Um dos produtos não existe no estoque."})
+    cheio = round(sum(float(cad[i.item_id].get("preco") or 0) * i.qtd for i in b.itens), 2)
+    if b.preco >= cheio:
+        raise HTTPException(status_code=422, detail={"codigo": "CB-03", "texto": f"O preço do combo deve ser menor que a soma dos produtos ({_brl(cheio)})."})
+    cid = f"cb_{uuid.uuid4().hex[:10]}"
+    await db.gestao_combos.insert_one({"combo_id": cid, "office_id": ctx["office_id"], "nome": b.nome.strip(), "preco": round(b.preco, 2), "ate": b.ate,
+                                       "itens": [{"item_id": i.item_id, "qtd": i.qtd, "nome": cad[i.item_id]["nome"]} for i in b.itens],
+                                       "cheio": cheio, "criado_em": now_utc(), "removido_em": None})
+    return {"combo_id": cid, "cheio": cheio}
+
+
+@api.delete("/office/gestao/combos/{cid}")
+async def gest_combo_remover(cid: str, ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    r = await db.gestao_combos.update_one({"office_id": ctx["office_id"], "combo_id": cid, "removido_em": None}, {"$set": {"removido_em": now_utc()}})
+    if not r.modified_count:
+        raise HTTPException(status_code=404, detail="not_found")
+    return {"ok": True}
+
+
+async def _linhas_combo(office_id: str, itens: list) -> list:
+    """Combos completos na venda viram uma linha de desconto (preço normal dos itens − preço do combo), quantas vezes couberem."""
+    hoje = _hoje_br()
+    saldo = {}
+    preco = {}
+    for i in itens:
+        if i.get("item_id"):
+            saldo[i["item_id"]] = saldo.get(i["item_id"], 0) + i["qtd"] - (i.get("gratis") or 0)  # unidade grátis do leve/pague não entra em combo
+            preco[i["item_id"]] = i["preco"]
+    combos = [c async for c in db.gestao_combos.find({"office_id": office_id, "removido_em": None, "itens.item_id": {"$in": list(saldo)}}, {"_id": 0})]
+    combos = [c for c in combos if not c.get("ate") or c["ate"] >= hoje]
+    for c in combos:
+        c["economia"] = round(sum(preco.get(x["item_id"], 0) * x["qtd"] for x in c["itens"]) - c["preco"], 2)
+    out = []
+    for c in sorted(combos, key=lambda c: -c["economia"]):  # maior economia primeiro
+        if c["economia"] <= 0 or any(x["item_id"] not in saldo for x in c["itens"]):
+            continue
+        n = int(min(saldo[x["item_id"]] // x["qtd"] for x in c["itens"]))
+        if n <= 0:
+            continue
+        for x in c["itens"]:
+            saldo[x["item_id"]] -= n * x["qtd"]
+        out.append({"item_id": None, "combo": c["combo_id"], "nome": f"Combo {c['nome']} (por {_brl(c['preco'])})", "unidade": "cb", "qtd": n,
+                    "preco": -c["economia"], "subtotal": round(-c["economia"] * n, 2)})
+    return out
+
+
+async def _ofertas_acabando(office_id: str) -> list:
+    """Promoções perto de vencer (até 2 dias) ou com estoque acabando (no mínimo ou 5 unidades ou menos)."""
+    hoje = (now_utc() - timedelta(hours=3)).date()
+    lim = (hoje + timedelta(days=2)).isoformat()
+    out = []
+    async for i in db.gestao_estoque.find({"office_id": office_id, "removido_em": None, "$or": [{"preco_promo": {"$gt": 0}}, {"leve_qtd": {"$gte": 2}}]}, {"_id": 0}):
+        pv = _preco_vigente(i)
+        datas = ([i["promo_ate"]] if pv["em_oferta"] else []) + ([i["qtd_ate"]] if pv["leve_pague"] else [])
+        if not datas:
+            continue
+        motivos = []
+        fim = min(datas)
+        if fim <= lim:
+            d = (date.fromisoformat(fim) - hoje).days
+            motivos.append("vence hoje" if d == 0 else f"vence em {d} dia(s) ({_br_data(fim)})")
+        if float(i.get("saldo") or 0) <= max(float(i.get("minimo") or 0), 5):
+            motivos.append(f"estoque acabando ({i.get('saldo', 0):g} {i.get('unidade') or 'un'})")
+        if motivos:
+            out.append({"item_id": i["item_id"], "nome": i["nome"], "motivos": motivos, "fim": fim})
+    async for c in db.gestao_combos.find({"office_id": office_id, "removido_em": None, "ate": {"$ne": ""}}, {"_id": 0}):
+        if hoje.isoformat() <= c["ate"] <= lim:
+            d = (date.fromisoformat(c["ate"]) - hoje).days
+            out.append({"combo_id": c["combo_id"], "nome": f"Combo {c['nome']}", "motivos": ["vence hoje" if d == 0 else f"vence em {d} dia(s) ({_br_data(c['ate'])})"], "fim": c["ate"]})
+    return out
+
+
+@api.get("/office/gestao/ofertas/acabando")
+async def gest_ofertas_acabando(ctx=Depends(office_ctx)):
+    _so_empresa(ctx)
+    return {"itens": await _ofertas_acabando(ctx["office_id"])}
+
+
+async def _ofertas_avisos() -> int:
+    """Uma vez por dia: avisa no app os responsáveis de cada empresa sobre ofertas acabando (cada motivo só uma vez por dia)."""
+    n = 0
+    hoje = _hoje_br()
+    for oid in await db.gestao_estoque.distinct("office_id", {"removido_em": None, "$or": [{"preco_promo": {"$gt": 0}}, {"leve_qtd": {"$gte": 2}}]}):
+        if await db.ofertas_avisos.find_one({"_id": f"{oid}:{hoje}"}):
+            continue
+        lista = await _ofertas_acabando(oid)
+        await db.ofertas_avisos.update_one({"_id": f"{oid}:{hoje}"}, {"$set": {"em": now_utc(), "n": len(lista)}}, upsert=True)
+        if not lista:
+            continue
+        txt = "; ".join(f"{x['nome']}: {', '.join(x['motivos'])}" for x in lista[:6]) + (f" e mais {len(lista) - 6}" if len(lista) > 6 else "")
+        async for m in db.office_members.find({"office_id": oid, "status": "ativo", "role": {"$ne": "apoio"}}, {"_id": 0, "user_id": 1}):
+            with suppress(Exception):
+                await _notify(m["user_id"], f"🏷 {len(lista)} oferta(s) acabando", txt[:600], kind="alerta", url="/escritorio?perfil=empresa&aba=Estoque", botao="Ver as ofertas")
+        n += 1
+    return n
+
+
+async def _ofertas_loop():
+    await asyncio.sleep(120)
+    while True:
+        with suppress(Exception):
+            await _ofertas_avisos()
+        await asyncio.sleep(3 * 3600)
+
+
 @api.get("/office/gestao/produto-busca")
 async def gest_produto_busca(codigo: str = Query(pattern=r"^\d{8,14}$"), ctx=Depends(office_ctx)):
     """Lê o código da embalagem e traz o nome: 1) produtos já cadastrados no espaço, 2) consultas anteriores (cache),
@@ -27376,6 +27517,7 @@ async def pdv_vender(b: VendaIn, ctx=Depends(office_ctx)):
         itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": sub,
                       "custo": round(float(p.get("custo") or 0), 2), "preco_cheio": round(float(p.get("preco") or 0), 2),
                       **({"oferta": True} if pv["em_oferta"] else {}), **({"leve_pague": f"Leve {lp[0]} pague {lp[1]}", "gratis": gratis} if gratis else {})})
+    itens += await _linhas_combo(ctx["office_id"], itens)  # combo completo na venda: desconto automático
     if os_ and float(os_.get("valor") or 0) > 0:
         itens.append({"item_id": None, "nome": f"Serviço OS nº {os_['numero']}: {os_['descricao'][:60]}", "unidade": "sv", "qtd": 1, "preco": round(float(os_["valor"]), 2), "subtotal": round(float(os_["valor"]), 2)})
     bruto = round(sum(i["subtotal"] for i in itens), 2)
@@ -27520,9 +27662,12 @@ async def _pdv_nfce_emitir(ctx: dict, v: dict, b: VendaNfceIn, vid: str) -> dict
     if sem_ncm:
         raise HTTPException(status_code=422, detail={"codigo": "PD-18", "texto": f"Falta o NCM (8 dígitos) no cadastro de: {', '.join(sem_ncm[:5])}. Edite o produto no Estoque."})
     bruto_p = sum(p["subtotal"] for p in prods) or 1
-    fator = max(0.0, 1 - float(v.get("desconto") or 0) / v["bruto"]) if v.get("bruto") else 1  # desconto da venda rateado nos produtos
+    combo_desc = -sum(i["subtotal"] for i in v["itens"] if i.get("combo"))  # desconto dos combos: rateado nos produtos
+    base_desc = (v.get("bruto") or 0) + combo_desc  # valor da venda antes dos combos (produtos + serviço)
+    desc_p = float(v.get("desconto") or 0) * (bruto_p / base_desc) if base_desc else 0
+    fator = max(0.0, 1 - (combo_desc + desc_p) / bruto_p)  # desconto da venda e dos combos rateados nos produtos
     itens = [{"codigo": p["item_id"], "descricao": p["nome"], "ncm": cad[p["item_id"]]["ncm"], "cfop": "5102", "unidade": (p.get("unidade") or "UN").upper()[:6],
-              "quantidade": p["qtd"], "valor_unitario": round(p["preco"] * fator, 2)} for p in prods]
+              "quantidade": p["qtd"], "valor_unitario": round(p["subtotal"] / p["qtd"] * fator, 2)} for p in prods]  # subtotal já tem oferta e leve/pague
     forma = max((v.get("liquido") or {"dinheiro": 1}).items(), key=lambda x: x[1])[0]
     dest = {"documento": _so_digitos(b.cpf)} if len(_so_digitos(b.cpf)) in (11, 14) else {}
     form = {"natureza": "Venda", "consumidor_final": True, "destinatario": dest, "itens": itens, "pagamento": {"forma": _PDV_TPAG.get(forma, "01")}, "_pdv": vid}
@@ -29451,6 +29596,7 @@ async def _crf_loop():
 @app.on_event("startup")
 async def _start_crf():
     asyncio.create_task(_crf_loop())
+    asyncio.create_task(_ofertas_loop())
 
 
 @app.on_event("startup")
@@ -35600,12 +35746,26 @@ async def admin_resumo(admin=Depends(require_admin)):
         return (round(r[0]["t"], 2), r[0]["n"]) if r else (0.0, 0)
     rec, n_ped = await receita(ini, now_utc() + timedelta(days=1))
     rec_ant, _ = await receita(ant, ini)
-    subs = await db.subscriptions.find({"status": "ativa", "cancelada_em": None, "office_id": real, "is_demo": {"$ne": True}}, {"_id": 0, "plano": 1, "pago_ate": 1, "teste_24h": 1}).to_list(20000)
+    subs = await db.subscriptions.find({"status": "ativa", "cancelada_em": None, "office_id": real, "is_demo": {"$ne": True}}, {"_id": 0, "office_id": 1, "plano": 1, "pago_ate": 1, "teste_24h": 1}).to_list(20000)
+    vivos = set(await db.offices.distinct("office_id", {"office_id": {"$in": [x["office_id"] for x in subs]}, "name": {"$not": {"$regex": "^TEST"}}}))
+    subs = [x for x in subs if x["office_id"] in vivos]  # sobras de testes (espaço apagado) não contam
     hoje = now_utc()
     atrasadas = sum(1 for x in subs if x.get("pago_ate") and _aware(x["pago_ate"]) < hoje)
     por_plano = {}
+    mrr = 0.0
     for x in subs:
-        por_plano[x.get("plano") or "—"] = por_plano.get(x.get("plano") or "—", 0) + 1
+        info = _cob.ILIMITADOS.get(_cob.plano_renovacao(x.get("plano")) or "")  # plano antigo conta pelo valor da renovação
+        if info and info.get("kind") in KIND_NOME and info.get("codigo") and not info.get("legado"):
+            mensal = float(_precos.preco(info["kind"], info["codigo"], "mensal")["total"])  # tabela atual (Básico 69,90 · Intermediário 149,90 · Pró 229,90)
+            rot = f"{KIND_NOME[info['kind']]} {info['nivel']} ({_brl(mensal)})"
+        elif info:
+            mensal = round(float(info.get("anual") or 0) / 12, 2)
+            rot = f"{info['nome']} ({_brl(mensal)})"
+        else:
+            mensal, rot = 0.0, "Sem plano definido"
+        if not x.get("teste_24h"):
+            mrr += mensal
+        por_plano[rot] = por_plano.get(rot, 0) + 1
     vend = await db.credit_grants.aggregate([{"$match": {"tipo": "pacote", "valor_pago": {"$gt": 0}, "at": {"$gte": ini}, "office_id": real}},
                                              {"$group": {"_id": None, "c": {"$sum": "$concedido"}, "v": {"$sum": "$valor_pago"}}}]).to_list(1)
     usados = await db.consumos.aggregate([{"$match": {"status": "debitado", "at": {"$gte": ini}, "office_id": real}},
@@ -35613,6 +35773,7 @@ async def admin_resumo(admin=Depends(require_admin)):
     taxas = await admin_baas_taxas(1, admin)
     novos = await db.offices.count_documents({"created_at": {"$gte": ini}, "office_id": real})
     return {"receita_mes": rec, "receita_mes_anterior": rec_ant, "pedidos_pagos_mes": n_ped, "assinantes": len(subs), "por_plano": por_plano,
+            "receita_recorrente": round(mrr, 2),
             "inadimplentes": atrasadas, "creditos_vendidos_mes": (vend[0]["c"] if vend else 0), "creditos_receita_mes": round(vend[0]["v"], 2) if vend else 0.0,
             "creditos_usados_mes": (usados[0]["c"] if usados else 0), "taxa_conta_digital_mes": taxas["total_taxa"],
             "contas_digitais": await db.baas_contas.count_documents({"enc": {"$ne": None}}), "escritorios_novos_mes": novos,

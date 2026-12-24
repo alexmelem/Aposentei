@@ -6,18 +6,20 @@ import { msgErro } from "@/src/utils/erro";
 import { compartilhar } from "@/src/utils/compartilhar";
 import { cs, money } from "./crm/estilo";
 import { Lampada } from "@/src/components/planejamento/PlanAjuda";
+import { CombosOfertas } from "./CombosOfertas";
 
 const PERIODOS: [number, string][] = [[7, "7 dias"], [30, "30 dias"], [90, "90 dias"]];
 
 /** Ofertas da semana (texto pronto para o WhatsApp) e relatório do que cada promoção vendeu e lucrou. */
-export function OfertasPainel({ versao }: { versao?: unknown }) {
+export function OfertasPainel({ versao, itens = [] }: { versao?: unknown; itens?: any[] }) {
   const [of, setOf] = useState<any>(null);
   const [rel, setRel] = useState<any>(null);
   const [dias, setDias] = useState(30);
-  const [aba, setAba] = useState<"lista" | "rel" | null>(null);
+  const [aba, setAba] = useState<"lista" | "rel" | "combo" | null>(null);
+  const [acab, setAcab] = useState<any[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const carregar = useCallback(() => { api<any>("/office/gestao/ofertas").then(setOf).catch((e) => setMsg(msgErro(e))); }, []);
-  useEffect(() => { carregar(); }, [carregar, versao]);
+  useEffect(() => { carregar(); api<any>("/office/gestao/ofertas/acabando").then((r) => setAcab(r.itens || [])).catch(() => {}); }, [carregar, versao]);
   useEffect(() => { if (aba === "rel") { setRel(null); api<any>(`/office/gestao/ofertas/relatorio?dias=${dias}`).then(setRel).catch((e) => setMsg(msgErro(e))); } }, [aba, dias]);
   const whatsapp = async () => {
     if (!of?.texto) return;
@@ -32,11 +34,19 @@ export function OfertasPainel({ versao }: { versao?: unknown }) {
       <Lampada texto="Cadastre a oferta em “Editar produto”: preço de oferta com validade e/ou leve e pague (ex.: leve 3 pague 2). O caixa aplica sozinho enquanto valer. Aqui você manda a lista aos clientes e vê quanto cada promoção vendeu. O lucro usa o custo do produto: cadastre o custo para ver." testID="gest-ofertas-lamp">
         <Text style={cs.label}>🏷 Ofertas {n ? `(${n} valendo hoje)` : ""}</Text>
       </Lampada>
+      {acab.length ? (
+        <View style={{ gap: 2, padding: spacing.sm, borderRadius: 8, borderWidth: 1, borderColor: colors.warning }} testID="gest-ofertas-acabando">
+          <Text style={[cs.t, { color: colors.warning }]}>⚠ {acab.length} oferta(s) acabando</Text>
+          {acab.map((x) => <Text key={x.item_id || x.combo_id} style={cs.p}>• {x.nome}: {x.motivos.join(" · ")}</Text>)}
+        </View>
+      ) : null}
       <View style={[cs.row, { flexWrap: "wrap" }]}>
+        <Pressable testID="gest-ofertas-combos" onPress={() => setAba(aba === "combo" ? null : "combo")} style={[cs.chip, aba === "combo" && cs.chipOn]}><Text style={[cs.chipT, aba === "combo" && cs.chipTOn]}>Combos</Text></Pressable>
         <Pressable testID="gest-ofertas-lista" onPress={() => setAba(aba === "lista" ? null : "lista")} style={[cs.chip, aba === "lista" && cs.chipOn]}><Text style={[cs.chipT, aba === "lista" && cs.chipTOn]}>Ofertas da semana</Text></Pressable>
         <Pressable testID="gest-ofertas-rel" onPress={() => setAba(aba === "rel" ? null : "rel")} style={[cs.chip, aba === "rel" && cs.chipOn]}><Text style={[cs.chipT, aba === "rel" && cs.chipTOn]}>Relatório de ofertas</Text></Pressable>
       </View>
       {msg ? <Text style={cs.err}>{msg}</Text> : null}
+      {aba === "combo" ? <CombosOfertas itens={itens} onMudou={carregar} /> : null}
       {aba === "lista" ? (!of ? <ActivityIndicator color={colors.brandPrimary} /> : !n ? <Text style={cs.p} testID="gest-ofertas-vazio">Nenhuma oferta valendo hoje.</Text> : (
         <View style={{ gap: spacing.xs }}>
           <Text style={[cs.p, { color: colors.onSurface }]} testID="gest-ofertas-texto">{of.texto.replace(/[*~]/g, "")}</Text>

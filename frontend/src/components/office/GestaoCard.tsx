@@ -201,7 +201,7 @@ export function Estoque({ venda }: { venda?: boolean }) {
       </View>
       {err ? <Text style={cs.err}>{err}</Text> : null}
       {gerado ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]} testID="gest-est-gerado">{gerado}</Text> : null}
-      {!venda ? <OfertasPainel versao={d} /> : null}
+      {!venda ? <OfertasPainel versao={d} itens={d?.itens || []} /> : null}
       {!venda ? <EtiquetasEstoque itens={(d?.itens || []).filter((i: any) => i.codigo_barras || i.sku)} /> : null}
       {(venda && itens.length ? itens : d?.itens || []).map((i: any) => (
         <View key={i.item_id} style={[cs.card, i.baixo && { borderColor: colors.warning }]} testID="gest-est-item">

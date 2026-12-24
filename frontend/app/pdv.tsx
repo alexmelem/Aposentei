@@ -24,6 +24,23 @@ type Linha = { item_id: string; nome: string; preco: number; qtd: number; unidad
 // leve N pague M: a cada N unidades inteiras, N-M saem de graça (o servidor calcula igual)
 const gratis = (l: Linha) => (l.lp ? Math.floor(l.qtd / l.lp.leve) * (l.lp.leve - l.lp.pague) : 0);
 const sub = (l: Linha) => Math.round(l.preco * (l.qtd - gratis(l)) * 100) / 100;
+/** Combos completos no carrinho (mesma regra do servidor): maior economia primeiro, quantas vezes couberem. */
+function linhasCombo(cart: Linha[], combos: any[]) {
+  const saldo: Record<string, number> = {}, preco: Record<string, number> = {};
+  cart.forEach((l) => { saldo[l.item_id] = (saldo[l.item_id] || 0) + l.qtd - gratis(l); preco[l.item_id] = l.preco; });
+  const cs = combos.filter((c) => c.ativo && c.itens.every((x: any) => x.item_id in saldo))
+    .map((c) => ({ ...c, eco: Math.round((c.itens.reduce((t: number, x: any) => t + (preco[x.item_id] || 0) * x.qtd, 0) - c.preco) * 100) / 100 }))
+    .sort((a, b) => b.eco - a.eco);
+  const out: { nome: string; n: number; valor: number }[] = [];
+  for (const c of cs) {
+    if (c.eco <= 0) continue;
+    const n = Math.min(...c.itens.map((x: any) => Math.floor(saldo[x.item_id] / x.qtd)));
+    if (n <= 0) continue;
+    c.itens.forEach((x: any) => { saldo[x.item_id] -= n * x.qtd; });
+    out.push({ nome: c.nome, n, valor: Math.round(c.eco * n * 100) / 100 });
+  }
+  return out;
+}
 
 /** PDV (frente de caixa): leitor de código (câmera, USB ou Bluetooth), carrinho, desconto, vários pagamentos, troco e comprovante pelo WhatsApp. */
 export default function Pdv() {
@@ -42,12 +59,15 @@ export default function Pdv() {
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [fim, setFim] = useState<any>(null);
   const [osProntas, setOsProntas] = useState<any[]>([]);
-  const [osSel, setOsSel] = useState<any>(null);  // OS concluída trazida para o caixa: serviço + peças
+  const [osSel, setOsSel] = useState<any>(null);
+  const [combos, setCombos] = useState<any[]>([]);  // OS concluída trazida para o caixa: serviço + peças
   const pend = useRef<string>(uid());  // código da venda em andamento: reenviar não duplica
   const carregar = useCallback(() => {
     api<any>("/office/pdv/caixa").then((r) => { setCaixa(r.caixa); AsyncStorage.setItem("pdv_caixa", JSON.stringify(r.caixa)).catch(() => {}); })
       .catch((e) => (semRede(e) ? AsyncStorage.getItem("pdv_caixa").then((v) => setCaixa(v ? JSON.parse(v) : null)) : (setCaixa(null), setMsg({ ok: false, t: msgErro(e) }))));  // sem internet: segue com o caixa guardado
     api<any>("/office/os?status=realizada").then((r) => setOsProntas(r.os || [])).catch(() => {});
+    api<any>("/office/gestao/combos").then((r) => { setCombos(r.combos || []); AsyncStorage.setItem("pdv_combos", JSON.stringify(r.combos || [])).catch(() => {}); })
+      .catch(() => AsyncStorage.getItem("pdv_combos").then((v) => v && setCombos(JSON.parse(v))).catch(() => {}));
     api<any>("/office/gestao/estoque").then((r) => { setCat(r.itens || []); AsyncStorage.setItem("pdv_catalogo", JSON.stringify(r.itens || [])).catch(() => {}); })
       .catch(() => AsyncStorage.getItem("pdv_catalogo").then((v) => v && setCat(JSON.parse(v))).catch(() => {}));  // sem internet: usa o catálogo guardado
   }, []);
@@ -69,7 +89,8 @@ export default function Pdv() {
     setFim(null); setMsg(null); setOsSel(o);
     setCart((o.pecas || []).map((p: any) => ({ item_id: p.item_id, nome: p.nome, preco: p.preco, qtd: p.qtd, unidade: "un" })));
   };
-  const bruto = cart.reduce((t, l) => t + sub(l), 0) + (osSel ? Number(osSel.valor || 0) : 0);
+  const cmb = useMemo(() => linhasCombo(cart, combos), [cart, combos]);
+  const bruto = Math.round((cart.reduce((t, l) => t + sub(l), 0) - cmb.reduce((t, c) => t + c.valor, 0) + (osSel ? Number(osSel.valor || 0) : 0)) * 100) / 100;
   const desconto = Math.min(bruto, descPct ? Math.round(bruto * num(desc)) / 100 : num(desc));
   const total = Math.round((bruto - desconto) * 100) / 100;
   const pago = pags.reduce((t, p) => t + num(p.valor), 0);
@@ -156,6 +177,7 @@ export default function Pdv() {
                 <Pressable testID={`pdv-mais-${l.item_id}`} onPress={() => qtd(k, 1)} style={s.qb} accessibilityLabel="Mais um"><Text style={s.qbT}>+</Text></Pressable>
               </View>
             ))}
+            {cmb.map((c) => <Text key={c.nome} style={[s.p, { color: colors.success, fontWeight: "800" }]} testID="pdv-combo">🧺 Combo {c.nome}{c.n > 1 ? ` (${c.n}×)` : ""}: − {money(c.valor)}</Text>)}
             {cart.length || osSel ? (<>
               <Text style={s.p}>Desconto (opcional) em:</Text>
               <View style={s.row}>
