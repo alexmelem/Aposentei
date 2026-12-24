@@ -1,4 +1,3 @@
-import { aoEspaco, noEspaco } from "@/src/utils/nomeEspaco";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { FuncionarioInicio } from "@/src/components/FuncionarioInicio";
 import { OfficialBanner } from "@/src/components/OfficialNotice";
@@ -6,11 +5,8 @@ import { useCallback, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, RefreshControl, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Redirect, useFocusEffect, useNavigation, useRouter } from "expo-router";
-import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
-import { PainelPerfil } from "@/src/components/home/PainelPerfil";
-import { Vantagens } from "@/src/components/home/Vantagens";
 import { Logo } from "@/src/components/Logo";
-import { ListRow, Avatar } from "@/src/components/ui/ListRow";
+import { Avatar } from "@/src/components/ui/ListRow";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/utils/auth";
 import { ClienteInicio } from "@/src/components/home/ClienteInicio";
@@ -24,8 +20,7 @@ export default function Home() {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const { user } = useAuth();
-  const pf = (user as any)?.perfil_inicial;
-  const [rk, setRk] = useState(0);
+  const [, setRk] = useState(0);
   useFocusEffect(useCallback(() => {  // voltou do cadastro pelo link da campanha: retoma o resgate
     if (!user) return;
     AsyncStorage.getItem("campanha_pendente").then((c) => { if (c) router.push({ pathname: "/campanha/[code]", params: { code: c } } as any); }).catch(() => {});
@@ -70,17 +65,6 @@ export default function Home() {
         </View>
 
         <EscolhaInicio wide={wide} />
-        {escolheu ? (<>
-        {prof ? <PainelPerfil kind={prof} rk={rk} /> : null}
-        <Vantagens perfil={String(prof || pv || "escritorio")} />
-        <View testID="home-shortcuts">
-          <Text style={styles.h2}>Atalhos</Text>
-          <ListRow testID="go-escritorio" title={`Ir ${aoEspaco(pf)}`} sub="Clientes, serviços, CRM e calendário" onPress={() => router.push({ pathname: "/escritorio", params: prof ? { perfil: prof } : {} } as any)} />
-          <ListRow testID="go-adicionais" title="Adicionais" sub="Comprar créditos e serviços adicionais" onPress={() => router.push("/adicionais" as any)} />
-          <ListRow testID="go-comecar" title="Estou começando" sub="Passo a passo para iniciar as demandas" onPress={() => router.push("/comecar" as any)} />
-          <ListRow testID="go-support" title="Falar com o suporte" sub="Tire suas dúvidas por mensagem" onPress={() => router.push((user ? "/support" : "/(auth)/ajuda") as any)} />
-        </View>
-        </>) : null}
         <OfficialBanner testID="home-official-banner" />
       </ScrollView>
     </View>
