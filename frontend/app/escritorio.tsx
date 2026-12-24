@@ -58,6 +58,7 @@ import { NfeGuiada } from "@/src/components/office/NfeGuiada";
 import { FontesTema, OfficialBanner } from "@/src/components/OfficialNotice";
 import { AbaTempoVinculos } from "@/src/components/office/AbaTempoVinculos";
 import { CatalogoIntegracoes } from "@/src/components/office/CatalogoIntegracoes";
+import { Blocos, Largo } from "@/src/components/ui/Blocos";
 import { definirAlvo } from "@/src/utils/servicoAlvo";
 import { GuiaEtapas } from "@/src/components/office/GuiaEtapas";
 import { gravarGuia, lerGuia } from "@/src/utils/guia";
@@ -365,7 +366,7 @@ export default function Escritorio() {
           }} />
         ) : null}
 
-        {d && !outro && !faltaEspaco ? (<>
+        {d && !outro && !faltaEspaco ? (<Blocos>
           {tab === "Conta" || tab === "Equipe" ? <View style={styles.card} testID="office-team">
             <Text style={styles.h}>{d.office.name}</Text>
             <Text style={styles.small}>Seu papel: {ROLE_LABEL[d.role]}</Text>
@@ -418,11 +419,11 @@ export default function Escritorio() {
           {tab === "Relatorios" ? <RelatoriosCliente cid={cliAtivo} onEscolher={() => setTrocarCli(true)} /> : null}
           {tab === "RelEscritorio" ? <RelatoriosEscritorio kind={d.office?.kind || "escritorio"} onIr={(a) => setTab(a as Aba)} /> : null}
           {tab === "Pecas" && cur ? <CasosTrilha soFamilias={FAMILIAS_PECAS} apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} key={`pc-${cliAtivo || ""}-${casoSel || ""}`} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name} casoAtivo={casoSel} onCliente={escolherCliente} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /> : null}
-          {tab === "Serviços" && cur && d.role !== "apoio" ? <ContadorCreditos /> : null}
-          {tab === "Serviços" && cur ? <View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} key={`ct-${tipoParam || ""}-${cliAtivo || ""}-${casoSel || ""}`} casoAtivo={casoSel} onCliente={escolherCliente} tipoInicial={tipoParam} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name || cliNovoNome} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View> : null}
-          {tab === "Carteira" ? <EmpresaTopo nome={d.office.name} owner={owner} onNome={load} kind={d.office?.kind || "escritorio"} pode={(a) => areas.some(([, , ts]) => ts.includes(a as Aba))}
-            onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} /> : null}
-          {tab === "Carteira" ? (
+          {tab === "Serviços" && cur && d.role !== "apoio" ? <Largo><ContadorCreditos /></Largo> : null}
+          {tab === "Serviços" && cur ? <Largo><View onLayout={(e) => { trilhaY.current = e.nativeEvent.layout.y; }}><CasosTrilha apoio={d.role === "apoio"} onAbrirAba={(a, f) => { if (f) setFiscalSel(f); setTab(a as Aba); }} onFaltaCliente={() => { setTrocarCli(true); rolagem.current?.scrollTo({ y: 0, animated: true }); }} key={`ct-${tipoParam || ""}-${cliAtivo || ""}-${casoSel || ""}`} casoAtivo={casoSel} onCliente={escolherCliente} tipoInicial={tipoParam} clienteNovo={cliAtivo} clienteNovoNome={clients.find((c) => c.client_id === cliAtivo)?.name || cliNovoNome} kind={d.office.kind} casos={cases} clientes={clients} officeId={cur} onNovoCliente={() => { setVoltarServicos(true); setNovoCli(true); setTab("Clientes"); }} onCasoCriado={load} /></View></Largo> : null}
+          {tab === "Carteira" ? <Largo><EmpresaTopo nome={d.office.name} owner={owner} onNome={load} kind={d.office?.kind || "escritorio"} pode={(a) => areas.some(([, , ts]) => ts.includes(a as Aba))}
+            onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} /></Largo> : null}
+          {tab === "Carteira" ? (<Largo>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm }} testID="inicio-botoes">
               {d.office?.kind !== "empresa" ? <Pressable testID="inicio-escolher-cliente" onPress={() => { setFichaCli(cliAtivo); setTab("Clientes"); }} style={[styles.iniBtn, { backgroundColor: colors.brandPrimary }]} accessibilityRole="button">
                 <MaterialCommunityIcons name="account-search-outline" size={20} color={colors.onBrandPrimary} />
@@ -433,15 +434,15 @@ export default function Escritorio() {
                 <Text style={styles.iniBtnT} numberOfLines={1}>{d.office?.kind === "empresa" ? "Relatórios da empresa" : d.office?.kind === "contabil" ? "Relatórios da contabilidade" : "Relatórios do escritório"}</Text>
               </Pressable> : null}
             </View>
-          ) : null}
-          {tab === "Carteira" && cur ? <FaixaTeste oid={cur} /> : null}
-          {tab === "Carteira" && cur && owner ? <BoasVindasPerfil officeId={cur} /> : null}
+          </Largo>) : null}
+          {tab === "Carteira" && cur ? <Largo><FaixaTeste oid={cur} /></Largo> : null}
+          {tab === "Carteira" && cur && owner ? <Largo><BoasVindasPerfil officeId={cur} /></Largo> : null}
           {tab === "Carteira" && d.role !== "apoio" && (!d.areas || d.areas.includes("financeiro")) ? <PendenciasConferencia /> : null}
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{d.office?.kind === "escritorio" ? ((d.role === "advogado" || d.role === "proprietario") ? <DjenCalendario /> : null) : d.role !== "apoio" ? <DjenCalendario /> : null}</> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresasGrupo onTrocar={() => setEmpK((k) => k + 1)} /> : null}
-          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : aba === "est" || aba === "venda" ? "Estoque" : "Gestão"); }} /> : null}
-          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio permitida={(a) => !d.areas || !AREA_DA_ABA[a] || d.areas.includes(AREA_DA_ABA[a])} nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
-            onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} /> : null}
+          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <Largo><EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : aba === "est" || aba === "venda" ? "Estoque" : "Gestão"); }} /></Largo> : null}
+          {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <Largo><PainelInicio permitida={(a) => !d.areas || !AREA_DA_ABA[a] || d.areas.includes(AREA_DA_ABA[a])} nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
+            onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} /></Largo> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
             <ResumoConta />
             <AtalhosFinanceiro kind={d.office?.kind || "escritorio"} />
@@ -494,7 +495,7 @@ export default function Escritorio() {
               ) : undefined} />}
             podeApagar={d.role !== "apoio"} onMudou={(t) => { setMsg({ ok: !/Não foi/.test(t), t }); load(); }}
             onAbrirCaso={(c) => run(() => api("/office/cases", { method: "POST", body: JSON.stringify({ title: `Atendimento de ${c.name}`, client_id: c.client_id }), ...oh(cur) }), "Caso aberto para o cliente.")} /> : null}
-        </>) : null}
+        </Blocos>) : null}
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <><Secao t="Plano e uso" /><PainelEspaco key={rk} /></> : null}
         {tab === "Carteira" ? <Pressable testID="office-gestao-app" onPress={() => router.push((eu?.role === "admin" ? "/admin" : "/admin-login") as any)} accessibilityRole="link" accessibilityLabel="Gestão do app"
           style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, marginTop: spacing.md }}><Text style={{ fontSize: fontSize.sm, color: colors.muted }}>Gestão do app</Text></Pressable> : null}

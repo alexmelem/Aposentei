@@ -1,11 +1,13 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as DocumentPicker from "expo-document-picker";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
-import { api } from "@/src/utils/api";
+import { api, API_URL, getToken } from "@/src/utils/api";
+import { uploadForm } from "@/src/utils/upload";
 
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dt = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "—");
@@ -19,7 +21,7 @@ export default function Parceiro() {
   const load = useCallback(async () => { setLoading(true); setErro(false); try { setD(await api("/parceiro/resumo")); } catch { setErro(true); } finally { setLoading(false); } }, []);
   useFocusEffect(useCallback(() => { load(); }, [load]));
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View style={{ flex: 1, backgroundColor: colors.surfaceSecondary }}>
       <ScreenHeader title="Meu relatório de parceiro" />
       <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl }}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
@@ -46,16 +48,55 @@ export default function Parceiro() {
             </View>
             {c.ultimos.length ? (
               <View style={s.card}>
-                <Text style={s.t}>Últimos repasses</Text>
+                <Text style={s.t}>Últimos repasses pagos</Text>
                 {c.ultimos.map((r: any, i: number) => (
                   <View key={i} style={s.linha}><Text style={[s.p, { flex: 1 }]}>{dt(r.em)}</Text><Text style={[s.p, { fontWeight: "800", color: colors.success }]}>{brl(r.valor)}</Text></View>
                 ))}
               </View>
             ) : null}
+            <View style={s.card} testID={`parceiro-repasses-${c.code}`}>
+              <Text style={s.t}>Repasses do mês e nota fiscal</Text>
+              <Text style={s.small}>Acumulando neste mês: {brl(c.acumulando || 0)}. No último dia do mês você recebe o valor por e-mail e aqui; envie a nota fiscal desse valor e o PIX sai logo depois.</Text>
+              {(c.repasses || []).map((r: any) => <RepasseLinha key={r.repasse_id} r={r} onMudou={load} />)}
+            </View>
           </View>
         ))}
-        <Text style={s.small}>O valor cai direto na sua carteira Asaas a cada pagamento confirmado. Só aparece o primeiro nome dos clientes, para proteger os dados deles.</Text>
+        <Text style={s.small}>O pagamento sai por PIX somente depois do envio da nota fiscal do mês. Só aparece o primeiro nome dos clientes, para proteger os dados deles.</Text>
       </ScrollView>
+    </View>
+  );
+}
+
+function RepasseLinha({ r, onMudou }: { r: any; onMudou: () => void }) {
+  const [env, setEnv] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const pode = ["aguardando_nf", "sem_pix", "erro_pix"].includes(r.status) && !r.nf_em;
+  const enviar = async () => {
+    setMsg(null);
+    const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/xml", "application/xml", "image/jpeg", "image/png"], copyToCacheDirectory: true });
+    if (p.canceled || !p.assets?.[0]) return;
+    const a = p.assets[0];
+    setEnv(true);
+    try {
+      const res = await uploadForm(`${API_URL}/api/parceiro/repasses/${r.repasse_id}/nf`, { files: { file: { uri: a.uri, name: a.name, mimeType: a.mimeType || "application/pdf" } },
+        headers: { Authorization: `Bearer ${await getToken()}` } });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) setMsg(j?.detail?.texto || "Não foi possível enviar a nota. Tente de novo.");
+      else onMudou();
+    } catch { setMsg("Não foi possível enviar a nota. Confira a internet e tente de novo."); }
+    finally { setEnv(false); }
+  };
+  const cor = r.status === "pago" ? colors.success : r.status === "aguardando_nf" ? colors.warning : r.status === "erro_pix" || r.status === "sem_pix" ? colors.error : colors.brandPrimary;
+  return (
+    <View style={[s.linha, { flexWrap: "wrap", paddingVertical: spacing.xs }]} testID={`repasse-${r.repasse_id}`}>
+      <View style={{ flex: 1, minWidth: 180 }}>
+        <Text style={[s.p, { fontWeight: "700" }]}>{r.mes.split("-").reverse().join("/")} · {brl(r.valor)}</Text>
+        <Text style={[s.small, { color: cor }]}>{r.status_texto}{r.nf_nome ? ` · ${r.nf_nome}` : ""}</Text>
+      </View>
+      {pode ? <Pressable testID={`repasse-nf-${r.repasse_id}`} onPress={enviar} disabled={env} style={s.btn} accessibilityRole="button">
+        {env ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Enviar nota fiscal</Text>}
+      </Pressable> : null}
+      {msg ? <Text style={[s.small, { color: colors.error, width: "100%" }]}>{msg}</Text> : null}
     </View>
   );
 }
@@ -71,4 +112,6 @@ const s = StyleSheet.create({
   kr: { fontSize: 14, color: colors.muted },
   kv: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   linha: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 40, borderTopWidth: 1, borderTopColor: colors.divider },
+  btn: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
+  btnT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onBrandPrimary },
 });

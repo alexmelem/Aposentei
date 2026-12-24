@@ -1,0 +1,58 @@
+{
+  "summary": "Tested the 4 features from iter451. Backend: 6/6 new pytest cases pass, and the existing test_repasses_nf.py (2/2) passes too. Covered: short test link with a message, the 302 redirect, every listed link being short, the 422 for a message over 1500 chars, admin-only access, renaming a promo code (cascades to users/rateios/repasses; 409/400/404 cases), the full payout flow (acumulando -> fechar -> pagar blocked with 409 before the NF -> wrong user gets 404 / wrong file type gets 415 -> NF upload -> erro_pix, expected because the Asaas sandbox has no balance -> admin can view the NF and retry). Frontend: /admin/teste-links, the promo codes panel (RepassesPainel, PIX key and type chips, rename), and /parceiro NF upload all work at 390px. /escritorio at 1600px shows side-by-side blocks (Conta = 3 columns); mobile has no blocos-web. Main problems: (1) the real domain aposenteiapp.com.br returns 404 for /api/t/* and /api/i/* (only /api/web/ is proxied), so the short links and the NF link in the email do not work in production yet; (2) the admin 'Tentar o PIX de novo' button shows a success message when the PIX failed again; (3) empty blocks leave a hole in the Início layout on desktop.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "https://aposenteiapp.com.br/api/t/{c} and /api/i/{c} (incl. /api/i/nf)", "issue": "The production domain (Hostinger Express proxy, service 'aposentei-site-hostinger') returns 404 for /api/t/AAAAAA, /api/t/YJTH6W, /api/i/nf and /api/i/ABC, while /api/web/ returns 200. A missing code should 302 to /api/web/. So every short link created in /admin/teste-links, and the 'Enviar a nota fiscal' link in the month-closing email, open a 404 page. The preview backend routes work (302). Needs a proxy rule on the Hostinger site that forwards /api/t/* and /api/i/* (or all /api/*) to the app backend, plus deploying the backend with these routes.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "_repasses_fechar_mes / POST /admin/parceiros/repasses/fechar", "issue": "Not atomic. The items are read first and only claimed later with update_many(repasse_id None), and there is no unique index on parceiro_repasses (only _id). If the hourly loop and a manual 'Fechar agora' run at the same time, two repasse documents can be created with the same total, which risks paying twice. The 'except: continue # já existe' branch can never fire. Fix: claim the rateios atomically (set repasse_id first, then sum only the claimed ones) or use a lock."},
+      {"endpoint": "_repasse_pagar", "issue": "No idempotency on the Asaas transfer (no externalReference/idempotency key). If a transfer times out on the client side but succeeds at Asaas, the status becomes erro_pix and the admin retry sends a second PIX. A status stuck at 'pagando' (crash mid-request) can never be retried by the admin."},
+      {"endpoint": "GET /parceiro/resumo", "issue": "For erro_pix, the raw Asaas error is shown to the partner, e.g. 'Saldo insuficiente para realizar a operação.' This tells an outside partner about the company's balance. Show this detail only to admins."},
+      {"endpoint": "GET /admin/promo-codes", "issue": "'rateado' sums ALL rateios, including aguardando_nf ones not yet paid, and the UI labels it 'R$ X repassados'. Example: TSTA4D72X shows 'R$ 10,00 repassados' while its repasse is still waiting for the NF. Count only status 'pago', or rename the label."},
+      {"endpoint": "PATCH /admin/promo-codes/{code} (novo_code)", "issue": "The rename cascade runs as 5 separate update_many calls with no transaction. Old referral links /api/i/OLDCODE stop applying the code after a rename; code_antigo is saved but never used as a fallback."},
+      {"endpoint": "POST /parceiro/repasses/{rid}/nf", "issue": "The file type is checked only by the client-sent content-type, not by the file's magic bytes."},
+      {"endpoint": "_link_curto_base", "issue": "Hardcoded fallback 'https://aposenteiapp.com.br' when LINK_CURTO_BASE is not set (the rules say config comes from env with no defaults). Also teste_links.curto has no unique index (check-then-insert race)."},
+      {"endpoint": "env config", "issue": "The ASAAS_ENV env var holds an API-key-like string instead of 'sandbox'/'production'. It is harmless today, because _asaas_env() decides from the key prefix ($aact_hmlg = sandbox), but it is a misconfiguration."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RepassesPainel 'Tentar o PIX de novo'", "issue": "After the click the message says 'PIX enviado de novo.' but the backend returned status erro_pix ('Saldo insuficiente') and the row still shows the error. acao() only treats thrown errors as failures. It should check the returned status (pago vs erro_pix/sem_pix) and show the right text.", "testID": "repasse-adm-pagar-<rid>", "priority": "MEDIUM"},
+      {"component": "Blocos on /escritorio Início (Carteira) at 1600px", "issue": "Children that render null still get a wrapper View. Seen: a zero-height full-width block and a zero-height half-width block (flexBasis 540), which leave an empty left half next to the 'Conferência com nota em dia' card and add extra 16px gaps. Fix: skip children that render nothing, or mark such cards as Largo.", "testID": "blocos-web", "priority": "MEDIUM"},
+      {"component": "teste-links 'Compartilhar com a mensagem' (web desktop)", "issue": "Share.share uses navigator.share, which most desktop browsers do not support. The rejection is swallowed, so the click does nothing and gives no feedback. The automatic Share after creating a link also runs after an await (no user gesture), so it fails on web too. Add a web fallback: copy the message + link to the clipboard and show 'Mensagem copiada'.", "testID": "teste-compartilhar-<token>", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Short link opened by the guest / NF link in partner email", "issue": "The URLs shown and shared (https://aposenteiapp.com.br/api/t/XXXXXX, /api/i/nf) currently return 404 on the real domain (see backend critical).", "affected_testIDs": ["teste-admin-msg", "teste-copiar-<token>", "teste-compartilhar-<token>"]}
+    ],
+    "design_issues": [
+      {"screen": "/escritorio Conta tab at 1600px", "issues": ["Rows use alignItems flex-start, so short cards (Planos) sit next to tall ones (team card, about 550px) and leave large empty areas; 'Excluir este espaço' is a lone tiny card in its own block. A 2-column or masonry approach, or grouping the small cards, would look better."]},
+      {"screen": "Admin > Códigos de desconto at desktop", "issues": ["The promo form and the RepassesPainel stretch to the full 1540px width (inputs about 1500px wide). Consider maxWidth or Blocos here too."]},
+      {"screen": "RepassesPainel", "issues": ["It does not reload after a code is renamed in the panel below; the old code name stays until you leave and come back to the screen."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter451_repasses_links.py", "/app/backend/tests/test_repasses_nf.py", "/app/backend/tests/ui_setup_iter451.py", "/app/backend/tests/check_iter451_rateios.py", "/app/test_reports/pytest/pytest_iter451.xml"],
+  "action_items": [
+    "HIGH: Make aposenteiapp.com.br forward /api/t/* and /api/i/* (or all /api/*) to the backend. Today they return 404, so the test-link short URLs and the NF email link are broken in production.",
+    "RepassesPainel: when retrying the PIX, show success only if the response status is 'pago'; otherwise show status_texto/erro.",
+    "Blocos: do not wrap children that render null (or wrap those conditional cards in Largo). This fixes the empty half-column on Início at desktop.",
+    "Make the month closing atomic: claim the rateios first, then create the repasse. Add an idempotency guard to the PIX transfer and a way to recover from 'pagando'.",
+    "Hide the raw Asaas error ('Saldo insuficiente...') from partners in /parceiro/resumo.",
+    "GET /admin/promo-codes 'rateado': count only paid rateios, or relabel 'repassados'.",
+    "Web fallback for Share.share on teste-links (copy message + link to the clipboard).",
+    "Leftover E1 test data in the DB: promo codes TSTA4D72X and TST3F4C7X with aguardando_nf repasses and rateios, from earlier runs of test_repasses_nf.py that did not clean up. Delete them by these codes."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 40k lines, far beyond the 700-line guideline. The new payout block (5173-5420) should be moved to its own module.",
+    "No unique indexes on parceiro_repasses (code, mes) or teste_links.curto.",
+    "Blocos uses index keys and switches structure (fragment vs View) at the 1100px breakpoint, so all children remount (and lose state) when the window is resized across it.",
+    "parceiro.tsx hides 'Enviar nota fiscal' when nf_em is set, even for sem_pix/erro_pix. This is fine, but the backend still lets the partner overwrite the NF in those states."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter451_repasses_links.py (new)", "/app/backend/tests/ui_setup_iter451.py (new)", "/app/backend/tests/check_iter451_rateios.py (new, read-only)"],
+  "success_rate": {"backend": "100% (8/8 pytest in the preview; production short-link routing fails on the real domain)", "frontend": "85% (all flows work; 1 misleading success message, 1 layout hole, share has no web fallback)"},
+  "seed_data_creation": "Created and then deleted by id/code: promo codes TST42778/TST0509F (first failed run), TSTxxxxxVIP, TSTUIF47A(R), repasse rp_TESTab5e113a, TEST users TEST_u_*, test links TEST_iter451/TEST_UI_iter451, plus the matching admin notifications. The uploaded NF test files stay in object storage under aposentei/repasses/TST*/.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage key inss_facil_token must be JSON-stringified (the storage layer JSON.parses it). The admin account then shows the 'Como você quer entrar?' chooser; click 'Equipe de Suporte Administrativo'. Promo panel: admin-group-financeiro > admin-tab-cupons. Demo pro token: POST /api/auth/senha/entrar {cpf:'52998224725', senha:'Revisao2026'}. Use `python backend/tests/ui_setup_iter451.py setup|clean <renamedCode>` for /parceiro UI data. Asaas is sandbox ($aact_hmlg), so a PIX attempt gives erro_pix 'Saldo insuficiente'. POST /fechar is global; check for pending real rateios first (check_iter451_rateios.py).",
+  "rca_of_issue": "Short-link 404: aposenteiapp.com.br resolves to Hostinger (77.37.76.16 / 147.79.72.87) and runs an Express site ('aposentei-site-hostinger', apiWebMode proxy) that only proxies /api/web/*. Paths like /api/t/* and /api/i/* never reach FastAPI. The backend side (_link_curto_base + routes) is correct, as the preview's 302s show."
+}

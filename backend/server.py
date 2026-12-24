@@ -4534,6 +4534,9 @@ async def web_app(req: Request, path: str = ""):
     """Versão web completa do app (mesma conta e mesmos dados do app de celular).
     Arquivos JS/CSS são servidos já comprimidos (.gz gerado no build) e com cache longo — carrega bem mais rápido."""
     from fastapi.responses import FileResponse
+    m = re.fullmatch(r"(t|i)/([A-Za-z0-9]{2,20})", path or "")
+    if m:  # links curtos: o domínio aposenteiapp.com.br só repassa /api/web/*
+        return await (link_curto_teste if m.group(1) == "t" else link_curto_indicacao)(m.group(2))
     f = (_WEBAPP_DIR / path).resolve()
     if path and f.is_file() and f.is_relative_to(_WEBAPP_DIR.resolve()):
         cache = "public, max-age=31536000, immutable" if "/_expo/" in f"/{path}" or path.startswith("assets/") else "no-cache"
@@ -5171,23 +5174,31 @@ async def _promo_valid(code: Optional[str]) -> Optional[dict]:
 
 
 async def _rateio_split(user_id: str) -> dict:
-    """Código com dono: o Asaas separa a % dele em cada pagamento do cliente indicado, enquanto ele pagar."""
-    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "promo_code": 1})
-    p = await db.promo_codes.find_one({"code": _norm_code((u or {}).get("promo_code")), "active": True}, {"_id": 0, "parceiro_wallet": 1, "rateio_pct": 1}) if (u or {}).get("promo_code") else None
-    if not p or not p.get("parceiro_wallet") or not p.get("rateio_pct"):
-        return {}
-    return {"split": [{"walletId": p["parceiro_wallet"], "percentualValue": float(p["rateio_pct"])}]}
+    """Dez/2026: a parte do indicador não é mais separada na hora pelo Asaas. Ela fica guardada e só é paga (PIX)
+    depois que o indicador envia a nota fiscal do mês (ver _rateio_registrar e o fechamento mensal)."""
+    return {}
 
 
 async def _rateio_registrar(p: dict):
-    """Pagamento com divisão para o dono de um código: guarda quanto foi para ele (o Asaas já separou na hora)."""
-    for sp in p.get("split") or []:
-        pc = await db.promo_codes.find_one({"parceiro_wallet": sp.get("walletId")}, {"_id": 0, "code": 1})
-        if not pc:
-            continue
-        val = float(sp.get("totalValue") or 0) or round(float(p.get("netValue") or p.get("value") or 0) * float(sp.get("percentualValue") or 0) / 100, 2)
-        await db.rateios.update_one({"payment_id": p["id"], "code": pc["code"]}, {"$setOnInsert": {"payment_id": p["id"], "code": pc["code"], "valor": val,
-                                    "cliente_ref": p.get("externalReference"), "em": now_utc()}}, upsert=True)
+    """Pagamento confirmado de um cliente que usou código com dono: guarda a parte do indicador, aguardando a NF do mês."""
+    uid = None
+    ref = str(p.get("externalReference") or "")
+    if ref and await db.users.find_one({"user_id": ref}, {"_id": 1}):
+        uid = ref
+    if not uid and p.get("customer"):
+        b = await db.billings.find_one({"asaas_customer_id": p["customer"]}, {"_id": 0, "user_id": 1})
+        uid = (b or {}).get("user_id")
+    if not uid:
+        return
+    u = await db.users.find_one({"user_id": uid}, {"_id": 0, "promo_code": 1})
+    pc = await db.promo_codes.find_one({"code": _norm_code((u or {}).get("promo_code")), "active": True}, {"_id": 0, "code": 1, "rateio_pct": 1}) if (u or {}).get("promo_code") else None
+    if not pc or not pc.get("rateio_pct"):
+        return
+    val = round(float(p.get("netValue") or p.get("value") or 0) * float(pc["rateio_pct"]) / 100, 2)
+    if val <= 0:
+        return
+    await db.rateios.update_one({"payment_id": p["id"], "code": pc["code"]}, {"$setOnInsert": {"payment_id": p["id"], "code": pc["code"], "valor": val, "cliente_ref": uid,
+                                "em": now_utc(), "status": "aguardando_nf", "repasse_id": None}}, upsert=True)
 
 
 async def _parceiro_uid(email: Optional[str]) -> Optional[str]:
@@ -5203,14 +5214,195 @@ async def parceiro_resumo(user=Depends(get_user)):
     out = []
     for c in codes:
         cli = await db.users.find({"promo_code": c["code"]}, {"_id": 0, "name": 1, "promo_em": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(500)
-        reps = await db.rateios.find({"code": c["code"]}, {"_id": 0, "valor": 1, "em": 1}).sort("em", DESCENDING).to_list(1000)
+        reps = await db.rateios.find({"code": c["code"], "status": {"$in": [None, "pago"]}}, {"_id": 0, "valor": 1, "em": 1, "pago_em": 1}).sort("em", DESCENDING).to_list(1000)
+        reps = [{**r, "em": r.get("pago_em") or r["em"]} for r in reps]  # pago_em: quando o PIX saiu (depois da NF)
         nome = lambda n: (lambda p: p[0] + (f" {p[-1][0]}." if len(p) > 1 else ""))((n or "").split() or ["Cliente"])  # só o primeiro nome e a inicial
         mes = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         out.append({"code": c["code"], "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
                     "clientes": [{"nome": nome(x.get("name")), "desde": _iso_all({"x": x.get("promo_em") or x.get("created_at")})["x"]} for x in cli],
                     "total_recebido": round(sum(r["valor"] for r in reps), 2), "recebido_mes": round(sum(r["valor"] for r in reps if _aware(r["em"]) >= mes), 2),
-                    "pagamentos": len(reps), "ultimos": [{"valor": r["valor"], "em": _iso_all({"x": r["em"]})["x"]} for r in reps[:12]]})
+                    "pagamentos": len(reps), "ultimos": [{"valor": r["valor"], "em": _iso_all({"x": r["em"]})["x"]} for r in reps[:12]],
+                    "acumulando": round(sum(r["valor"] for r in await db.rateios.find({"code": c["code"], "status": "aguardando_nf", "repasse_id": None}, {"_id": 0, "valor": 1}).to_list(5000)), 2),
+                    "repasses": [_repasse_out(r) for r in await db.parceiro_repasses.find({"code": c["code"]}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(24)]})
     return {"parceiro": bool(out), "codigos": out}
+
+
+# ---------------------------------------------------------------- Repasse ao indicador: só com a nota fiscal do mês
+_REPASSE_STATUS = {"aguardando_nf": "Aguardando a sua nota fiscal", "nf_recebida": "Nota recebida, pagamento em andamento", "pago": "Pago por PIX",
+                   "erro_pix": "Nota recebida; o PIX não saiu, a equipe vai resolver", "sem_pix": "Nota recebida; falta a chave PIX, fale com a equipe"}
+
+
+def _repasse_out(r: dict, equipe: bool = False) -> dict:
+    return {"repasse_id": r["repasse_id"], "code": r["code"], "mes": r["mes"], "valor": r["valor"], "status": r["status"], "status_texto": _REPASSE_STATUS.get(r["status"], r["status"]),
+            "nf_nome": r.get("nf_nome"), "nf_em": _iso(r.get("nf_em")), "pago_em": _iso(r.get("pago_em")), "erro": r.get("erro") if equipe and r["status"] == "erro_pix" else None}
+
+
+def _mes_txt(mes: str) -> str:
+    nomes = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+    a, m = mes.split("-")
+    return f"{nomes[int(m) - 1]}/{a}"
+
+
+async def _repasses_fechar_mes(mes: Optional[str] = None) -> int:
+    """Último dia do mês: junta a parte de cada indicador ainda sem repasse, cria o repasse e pede a NF (e-mail + aviso no app, com o link)."""
+    hoje = datetime.now(TZ).date()
+    mes = mes or hoje.strftime("%Y-%m")
+    criados = 0
+    codes = await db.rateios.distinct("code", {"status": "aguardando_nf", "repasse_id": None})
+    for code in codes:
+        pc = await db.promo_codes.find_one({"code": code}, {"_id": 0}) or {}
+        rid = f"rp_{uuid.uuid4().hex[:12]}"
+        # reserva primeiro (cada parte só entra em um repasse, mesmo com dois fechamentos ao mesmo tempo)
+        await db.rateios.update_many({"code": code, "status": "aguardando_nf", "repasse_id": None}, {"$set": {"repasse_id": rid}})
+        itens = await db.rateios.find({"repasse_id": rid}, {"_id": 0, "payment_id": 1, "valor": 1}).to_list(5000)
+        total = round(sum(i["valor"] for i in itens), 2)
+        if total <= 0:
+            continue
+        await db.parceiro_repasses.insert_one({"repasse_id": rid, "code": code, "mes": mes, "valor": total, "status": "aguardando_nf", "criado_em": now_utc(),
+                                               "parceiro_user_id": pc.get("parceiro_user_id"), "pagamentos": [i["payment_id"] for i in itens]})
+        criados += 1
+        link = f"{_link_curto_base()}/api/web/i/nf"
+        txt = f"Os seus repasses de {_mes_txt(mes)} pelo código {code} somam {_brl(total)} ({len(itens)} pagamento(s) de clientes indicados). Envie a nota fiscal deste valor para liberar o PIX."
+        if pc.get("parceiro_user_id"):
+            with suppress(Exception):
+                await _notify(pc["parceiro_user_id"], "Envie a nota fiscal do seu repasse", txt, "pagamento", url="/parceiro", botao="Enviar a nota fiscal")
+        if pc.get("parceiro_email"):
+            with suppress(Exception):
+                await send_email(to=pc["parceiro_email"], subject=f"Aposentei!: envie a NF do repasse de {_mes_txt(mes)} ({_brl(total)})",
+                                 html=f"<p>Olá, {_esc((pc.get('parceiro_nome') or '').split(' ')[0] or 'parceiro')}!</p><p>{_esc(txt)}</p>"
+                                      f"<p><a href='{_esc(link)}'>Enviar a nota fiscal</a></p><p style='font-size:12px;color:#888'>O pagamento sai por PIX logo depois do envio da nota.</p>", force=True)
+    return criados
+
+
+async def _repasses_loop():
+    while True:
+        await asyncio.sleep(900)
+        with suppress(Exception):
+            amanha = datetime.now(TZ).date() + timedelta(days=1)
+            if amanha.day == 1 and datetime.now(TZ).hour >= 9:  # último dia do mês, a partir das 9h
+                mes = datetime.now(TZ).strftime("%Y-%m")
+                if (await db.parceiro_fechamentos.update_one({"_id": mes}, {"$setOnInsert": {"em": now_utc()}}, upsert=True)).upserted_id:
+                    await _repasses_fechar_mes(mes)
+        await asyncio.sleep(2700)
+
+
+@app.on_event("startup")
+async def _start_repasses():
+    asyncio.create_task(_repasses_loop())
+
+
+async def _repasse_pagar(rid: str) -> dict:
+    """PIX automático para a chave do indicador (conta principal do Asaas). Só roda com a NF recebida."""
+    r = await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0})
+    if not r or r["status"] not in ("nf_recebida", "erro_pix", "sem_pix"):
+        return r or {}
+    pc = await db.promo_codes.find_one({"code": r["code"]}, {"_id": 0, "parceiro_pix_chave": 1, "parceiro_pix_tipo": 1}) or {}
+    if not pc.get("parceiro_pix_chave"):
+        await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": "sem_pix"}})
+        return {**r, "status": "sem_pix"}
+    if not (await db.parceiro_repasses.update_one({"repasse_id": rid, "status": r["status"]}, {"$set": {"status": "pagando"}})).modified_count:
+        return r
+    try:
+        t = await _asaas("POST", "/transfers", {"value": r["valor"], "operationType": "PIX", "pixAddressKey": pc["parceiro_pix_chave"],
+                                                "pixAddressKeyType": pc.get("parceiro_pix_tipo") or "CPF", "description": f"Repasse Aposentei! {r['code']} {r['mes']}"})
+        await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": "pago", "pago_em": now_utc(), "transfer_id": t.get("id"), "erro": None}})
+        await db.rateios.update_many({"repasse_id": rid}, {"$set": {"status": "pago", "pago_em": now_utc()}})
+        if r.get("parceiro_user_id"):
+            with suppress(Exception):
+                await _notify(r["parceiro_user_id"], "Repasse pago", f"O PIX de {_brl(r['valor'])} do repasse de {_mes_txt(r['mes'])} foi enviado.", "pagamento", url="/parceiro")
+    except Exception as e:
+        erro = str(getattr(e, "detail", e))[:300]
+        await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": "erro_pix", "erro": erro}})
+        for adm in await db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}).to_list(10):
+            with suppress(Exception):
+                await _notify(adm["user_id"], "PIX de repasse não saiu", f"Repasse {r['code']} ({_mes_txt(r['mes'])}): {erro}", "billing")
+    return await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0})
+
+
+_NF_TIPOS = {"application/pdf": "pdf", "text/xml": "xml", "application/xml": "xml", "image/jpeg": "jpg", "image/png": "png"}
+
+
+@api.post("/parceiro/repasses/{rid}/nf")
+async def parceiro_repasse_nf(rid: str, file: UploadFile = File(...), user=Depends(get_user)):
+    """O indicador envia a NF do repasse do mês: guardamos a nota e o PIX sai na hora."""
+    r = await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0})
+    pc = await db.promo_codes.find_one({"code": (r or {}).get("code"), "parceiro_user_id": user["user_id"]}, {"_id": 1}) if r else None
+    if not r or not pc:
+        raise HTTPException(status_code=404, detail={"codigo": "RP-01", "texto": "Repasse não encontrado na sua conta."})
+    if r["status"] not in ("aguardando_nf", "sem_pix", "erro_pix"):
+        raise HTTPException(status_code=409, detail={"codigo": "RP-02", "texto": "A nota deste repasse já foi recebida."})
+    ct = (file.content_type or "").split(";")[0].lower()
+    if ct not in _NF_TIPOS:
+        raise HTTPException(status_code=415, detail={"codigo": "RP-03", "texto": "Envie a nota em PDF, XML ou foto (JPG ou PNG)."})
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail={"codigo": "RP-04", "texto": "A nota precisa ter até 10 MB."})
+    path = f"aposentei/repasses/{r['code']}/{rid}.{_NF_TIPOS[ct]}"
+    await run_in_threadpool(_put_object_sync, path, data, ct)
+    await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": "nf_recebida", "nf_path": path, "nf_tipo": ct, "nf_nome": (file.filename or "nota")[:120], "nf_em": now_utc()}})
+    return _repasse_out(await _repasse_pagar(rid))
+
+
+@api.get("/admin/parceiros/repasses")
+async def admin_repasses(admin=Depends(require_admin)):
+    rows = await db.parceiro_repasses.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(300)
+    pend = {x["_id"]: round(x["v"], 2) async for x in db.rateios.aggregate([{"$match": {"status": "aguardando_nf", "repasse_id": None}}, {"$group": {"_id": "$code", "v": {"$sum": "$valor"}}}])}
+    return {"repasses": [_repasse_out(r, True) for r in rows], "acumulando": pend}
+
+
+@api.post("/admin/parceiros/repasses/fechar")
+async def admin_repasses_fechar(admin=Depends(require_admin)):
+    """Equipe: fecha agora (antes do último dia) e pede as NFs."""
+    return {"criados": await _repasses_fechar_mes()}
+
+
+@api.post("/admin/parceiros/repasses/{rid}/pagar")
+async def admin_repasse_pagar(rid: str, admin=Depends(require_admin)):
+    """Equipe: tenta o PIX de novo (depois de corrigir a chave)."""
+    r = await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0, "status": 1})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    if r["status"] == "aguardando_nf":
+        raise HTTPException(status_code=409, detail={"codigo": "RP-05", "texto": "O pagamento só sai depois que o indicador envia a nota fiscal."})
+    return _repasse_out(await _repasse_pagar(rid), True)
+
+
+@api.get("/admin/parceiros/repasses/{rid}/nf")
+async def admin_repasse_nf(rid: str, admin=Depends(require_admin)):
+    r = await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0})
+    if not r or not r.get("nf_path"):
+        raise HTTPException(status_code=404, detail="not_found")
+    data, ct = await run_in_threadpool(_get_object_sync, r["nf_path"])
+    return Response(content=data, media_type=r.get("nf_tipo") or ct, headers={"Content-Disposition": f"inline; filename=\"NF-{r['code']}-{r['mes']}.{r['nf_path'].rsplit('.', 1)[-1]}\""})
+
+
+# ---------------------------------------------------------------- Links curtos com o nome Aposentei!
+def _link_curto_base() -> str:
+    return (os.environ.get("LINK_CURTO_BASE") or "https://aposenteiapp.com.br").rstrip("/")
+
+
+async def _curto_novo(col) -> str:
+    while True:
+        c = "".join(pysecrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+        if not await col.find_one({"curto": c}, {"_id": 1}):
+            return c
+
+
+@api.get("/t/{c}")
+async def link_curto_teste(c: str):
+    """Link curto do teste grátis: aposenteiapp.com.br/api/t/ABC123 abre a ativação na versão web."""
+    from fastapi.responses import RedirectResponse
+    t = await db.teste_links.find_one({"curto": c.upper()}, {"_id": 0, "token": 1})
+    return RedirectResponse(f"/api/web/teste/{t['token']}" if t else "/api/web/", status_code=302)
+
+
+@api.get("/i/{c}")
+async def link_curto_indicacao(c: str):
+    """Link curto da indicação (/api/i/CODIGO) e do envio da NF do indicador (/api/i/nf)."""
+    from fastapi.responses import RedirectResponse
+    if c.lower() == "nf":
+        return RedirectResponse("/api/web/parceiro", status_code=302)
+    return RedirectResponse(f"/api/web/?ref={re.sub(r'[^A-Za-z0-9]', '', c)[:20].upper()}", status_code=302)
 
 
 @api.post("/admin/promo-codes/{code}/convite")
@@ -5295,6 +5487,9 @@ class PromoIn(BaseModel):
     parceiro_wallet: Optional[str] = None  # carteira Asaas (walletId) que recebe a parte na hora
     rateio_pct: Optional[float] = None  # % de cada pagamento do cliente indicado
     parceiro_email: Optional[str] = None  # e-mail da conta do dono no app: vê o próprio relatório em /parceiro
+    parceiro_pix_chave: Optional[str] = Field(None, max_length=140)  # PIX do repasse mensal (sai depois da NF)
+    parceiro_pix_tipo: Optional[str] = Field(None, pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")
+    novo_code: Optional[str] = None  # equipe personaliza (renomeia) o código do indicador
     active: Optional[bool] = None
     valid_until: Optional[str] = None  # AAAA-MM-DD; vazio = sem validade
     note: Optional[str] = None
@@ -5445,7 +5640,8 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
            "valid_until": body.valid_until or None, "note": (body.note or "").strip()[:120] or None, "created_at": now_utc(), "created_by": admin.get("email"),
            "parceiro_nome": (body.parceiro_nome or "").strip()[:120] or None, "parceiro_wallet": (body.parceiro_wallet or "").strip() or None,
            "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None, "parceiro_email": (body.parceiro_email or "").strip().lower() or None,
-           "parceiro_user_id": await _parceiro_uid(body.parceiro_email)}
+           "parceiro_user_id": await _parceiro_uid(body.parceiro_email),
+           "parceiro_pix_chave": (body.parceiro_pix_chave or "").strip() or None, "parceiro_pix_tipo": body.parceiro_pix_tipo or None}
     await db.promo_codes.insert_one(dict(doc))
     doc.pop("created_at")
     return doc
@@ -5457,7 +5653,24 @@ async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_adm
     upd = {k: v for k, v in {"pct": body.pct, "active": body.active, "note": body.note, "rateio_pct": body.rateio_pct,
                              "parceiro_nome": (body.parceiro_nome or "").strip() if body.parceiro_nome is not None else None,
                              "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None,
-                             "parceiro_email": (body.parceiro_email or "").strip().lower() if body.parceiro_email is not None else None}.items() if v is not None}
+                             "parceiro_email": (body.parceiro_email or "").strip().lower() if body.parceiro_email is not None else None,
+                             "parceiro_pix_chave": (body.parceiro_pix_chave or "").strip() if body.parceiro_pix_chave is not None else None,
+                             "parceiro_pix_tipo": body.parceiro_pix_tipo}.items() if v is not None}
+    code = _norm_code(code)
+    novo = _norm_code(body.novo_code) if body.novo_code is not None else code
+    if novo != code:  # código personalizado: troca em todo lugar (clientes indicados, adesões, repasses)
+        if not (3 <= len(novo) <= 20):
+            raise HTTPException(status_code=400, detail="codigo_invalido")
+        if not await db.promo_codes.find_one({"code": code}, {"_id": 1}):
+            raise HTTPException(status_code=404, detail="not_found")
+        if await db.promo_codes.find_one({"code": novo}) or await db.campanhas.find_one({"code": novo}) or await db.users.find_one({"referral_code": novo}, {"_id": 1}):
+            raise HTTPException(status_code=409, detail="codigo_ja_existe")
+        await db.promo_codes.update_one({"code": code}, {"$set": {"code": novo, "code_antigo": code}})
+        await db.users.update_many({"promo_code": code}, {"$set": {"promo_code": novo}})
+        await db.adhesions.update_many({"promo_code": code}, {"$set": {"promo_code": novo}})
+        await db.rateios.update_many({"code": code}, {"$set": {"code": novo}})
+        await db.parceiro_repasses.update_many({"code": code}, {"$set": {"code": novo}})
+        code = novo
     if body.parceiro_email is not None:  # a conta do dono é fixada agora; quem trocar o e-mail depois não vê o relatório
         antes = await db.promo_codes.find_one({"code": _norm_code(code)}, {"_id": 0, "parceiro_email": 1, "parceiro_user_id": 1}) or {}
         if antes.get("parceiro_email") != upd["parceiro_email"]:  # e-mail novo: o convite antigo deixa de valer
@@ -5468,7 +5681,7 @@ async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_adm
     r = await db.promo_codes.update_one({"code": _norm_code(code)}, {"$set": upd})
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="not_found")
-    return {"ok": True}
+    return {"ok": True, "code": code}
 
 
 @api.get("/promo-codes/{code}")
@@ -5523,7 +5736,7 @@ async def referral_info(req: Request, user=Depends(get_user)):
     friends = await db.referrals.find({"referrer_id": user["user_id"], "bonus_credits": {"$gt": 0}}, {"_id": 0, "friend_name": 1, "at": 1}).sort("at", DESCENDING).to_list(100)
     bought = bool(await db.credit_ledger.find_one({"user_id": user["user_id"], "kind": "RECARGA_B2C", "status": "pago"}, {"_id": 1}))
     pct = float((await _get_config()).get("referral_discount_pct") or 0)
-    return {"code": code, "link": f"{_public_base(req)}/api/web/?ref={code}", "pct": pct, "earned": len(friends), "price": await _credit_price(),
+    return {"code": code, "link": f"{_link_curto_base()}/api/web/i/{code}", "pct": pct, "earned": len(friends), "price": await _credit_price(),
             "friends": [{"name": (f.get("friend_name") or "Amigo").split(" ")[0], "at": f["at"]} for f in friends],
             "can_apply": not u.get("referred_by") and not bought, "referred": bool(u.get("referred_by")), "discount_pending": bool(u.get("referred_by") and not bought)}
 
@@ -23620,6 +23833,7 @@ class TesteLinkIn(BaseModel):
     creditos: int = Field(20, ge=1, le=500)  # só no teste de 30 dias
     nome: Optional[str] = Field(default=None, max_length=120)
     email: Optional[str] = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=160)
+    mensagem: Optional[str] = Field(default=None, max_length=1500)  # texto escrito pela equipe de apoio, vai junto com o link
 
 
 _PERFIL_NOME = {"escritorio": "advogado e escritório", "contabil": "contador", "empresa": "empresa", "todos": "todos os perfis (jurídico, contador e empresa)"}
@@ -23629,25 +23843,31 @@ _PERFIL_NOME = {"escritorio": "advogado e escritório", "contabil": "contador", 
 async def admin_teste_link_criar(body: TesteLinkIn, admin=Depends(require_admin)):
     """Equipe: cria o link de teste grátis de 24 horas (uso único, vale 7 dias para ativar). Com e-mail, já envia."""
     tok = pysecrets.token_urlsafe(18)
-    doc = {"token": tok, "perfil": body.perfil, "dias": 30 if body.dias > 1 else 1, "creditos": body.creditos if body.dias > 1 else None, "nome": body.nome, "email": (body.email or "").lower() or None, "criado_por": admin["user_id"],
+    curto = await _curto_novo(db.teste_links)
+    msg = (body.mensagem or "").strip() or None
+    doc = {"token": tok, "curto": curto, "mensagem": msg, "perfil": body.perfil, "dias": 30 if body.dias > 1 else 1, "creditos": body.creditos if body.dias > 1 else None, "nome": body.nome, "email": (body.email or "").lower() or None, "criado_por": admin["user_id"],
            "criado_em": now_utc(), "valido_ate": now_utc() + timedelta(days=7), "usado_em": None, "office_id": None}
     await db.teste_links.insert_one(dict(doc))
-    url = f"{PUBLIC_BASE['url'] or ''}/api/web/teste/{tok}"  # versão web completa (abre direto no navegador)
+    url = f"{_link_curto_base()}/api/web/t/{curto}"  # link curto com o nome Aposentei! (abre a versão web completa)
     enviado = False
     if doc["email"]:
         prazo = "30 dias" if doc["dias"] == 30 else "24 horas"
         extra = f", com {doc['creditos']} créditos para os serviços com IA" if doc["dias"] == 30 else ""
+        corpo = "".join(f"<p>{_esc(x)}</p>" for x in msg.split("\n") if x.strip()) if msg else \
+            f"<p>Olá{(', ' + _esc(body.nome)) if body.nome else ''}! Preparamos um acesso completo ao Aposentei! para {_PERFIL_NOME[body.perfil]}, liberado por {prazo} e sem custo{extra}. Nenhum cartão é pedido.</p>"
         enviado = bool(await send_email(to=doc["email"], subject=f"Seu teste grátis do Aposentei! ({prazo})",
-                                        html=f"<p>Olá{(', ' + _esc(body.nome)) if body.nome else ''}! Preparamos um acesso completo ao Aposentei! para {_PERFIL_NOME[body.perfil]}, "
-                                             f"liberado por {prazo} e sem custo{extra}. Nenhum cartão é pedido.</p><p><a href='{url}'>Ativar meu teste grátis</a></p><p style='font-size:12px;color:#888'>O link vale por 7 dias e pode ser usado uma vez.</p>"))
+                                        html=f"{corpo}<p><a href='{url}'>Ativar meu teste grátis</a></p><p style='font-size:12px;color:#888'>O link vale por 7 dias e pode ser usado uma vez.</p>"))
     return {"token": tok, "url": url, "enviado": enviado}
 
 
 @api.get("/admin/teste-links")
 async def admin_teste_links(admin=Depends(require_admin)):
     rows = await db.teste_links.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(200)
-    base = PUBLIC_BASE["url"] or ""
-    return {"links": [{**_iso_all(r), "url": f"{base}/api/web/teste/{r['token']}"} for r in rows]}
+    for r in rows:
+        if not r.get("curto"):  # links antigos ganham o endereço curto
+            r["curto"] = await _curto_novo(db.teste_links)
+            await db.teste_links.update_one({"token": r["token"]}, {"$set": {"curto": r["curto"]}})
+    return {"links": [{**_iso_all(r), "url": f"{_link_curto_base()}/api/web/t/{r['curto']}"} for r in rows]}
 
 
 @api.get("/teste/{token}")

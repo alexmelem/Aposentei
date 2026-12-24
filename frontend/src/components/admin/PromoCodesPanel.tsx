@@ -5,6 +5,10 @@ import MaterialCommunityIcons from "@react-native-vector-icons/material-design-i
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
+import { RepassesPainel } from "@/src/components/admin/RepassesPainel";
+
+const PIX_TIPOS = ["CPF", "CNPJ", "EMAIL", "PHONE", "EVP"];
+const PIX_NOME: Record<string, string> = { CPF: "CPF", CNPJ: "CNPJ", EMAIL: "E-mail", PHONE: "Celular", EVP: "Aleatória" };
 
 const ERR: Record<string, string> = {
   codigo_invalido: "O código precisa ter de 3 a 20 letras ou números.",
@@ -28,7 +32,6 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const [until, setUntil] = useState("");
   const [note, setNote] = useState("");
   const [parc, setParc] = useState("");
-  const [wallet, setWallet] = useState("");
   const [rateio, setRateio] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,8 +40,12 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const [edUntil, setEdUntil] = useState("");
   const [edRateio, setEdRateio] = useState("");
   const [edParc, setEdParc] = useState("");
-  const [edWallet, setEdWallet] = useState("");
   const [edEmail, setEdEmail] = useState("");
+  const [edCode, setEdCode] = useState("");
+  const [edPix, setEdPix] = useState("");
+  const [edPixTipo, setEdPixTipo] = useState("CPF");
+  const [pix, setPix] = useState("");
+  const [pixTipo, setPixTipo] = useState("CPF");
   const [email, setEmail] = useState("");
   const [convite, setConvite] = useState<Record<string, { link: string; enviado: boolean; email: string } | "busy">>({});
   const convidar = async (c: string) => {
@@ -56,8 +63,9 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
     setError(null); setSaving(true);
     try {
       await api("/admin/promo-codes", { method: "POST", body: JSON.stringify({ code, pct: Number(pct.replace(",", ".")), valid_until: iso || null, note,
-        parceiro_nome: parc || null, parceiro_wallet: wallet || null, parceiro_email: email || null, rateio_pct: rateio ? Number(rateio.replace(",", ".")) : null }) });
-      setCode(""); setPct(""); setUntil(""); setNote(""); setParc(""); setWallet(""); setRateio(""); setEmail(""); load();
+        parceiro_nome: parc || null, parceiro_email: email || null, rateio_pct: rateio ? Number(rateio.replace(",", ".")) : null,
+        parceiro_pix_chave: pix || null, parceiro_pix_tipo: pix ? pixTipo : null }) });
+      setCode(""); setPct(""); setUntil(""); setNote(""); setParc(""); setPix(""); setRateio(""); setEmail(""); load();
     } catch (e) { setError(errMsg(e)); } finally { setSaving(false); }
   };
   const patch = async (c: string, body: any) => {
@@ -67,12 +75,13 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
     const iso = toIso(edUntil);
     if (iso === "x") return setError(ERR.data_invalida);
     patch(c, { pct: Number(edPct.replace(",", ".")), valid_until: iso, rateio_pct: edRateio ? Number(edRateio.replace(",", ".")) : 0,
-      parceiro_nome: edParc, parceiro_wallet: edWallet, parceiro_email: edEmail });
+      parceiro_nome: edParc, parceiro_email: edEmail, parceiro_pix_chave: edPix, parceiro_pix_tipo: edPix ? edPixTipo : null, novo_code: edCode && edCode !== c ? edCode : null });
   };
 
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
+      <RepassesPainel />
       <View style={styles.card} testID="promo-form">
         <Text style={styles.title}>Novo código de desconto</Text>
         <Text style={styles.hint}>O cliente digita no cadastro (campo do código de indicação) ou ao escolher o plano. O desconto vale no preço do plano e no % do retroativo. Não soma com outros descontos: vale o maior.</Text>
@@ -83,14 +92,15 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
         </View>
         <TextInput testID="promo-note-input" style={styles.input} value={note} onChangeText={setNote} placeholder="Parceiro / observação (opcional)" placeholderTextColor={colors.muted} maxLength={120} />
         <Text style={styles.title}>Rateio com o dono do código (opcional)</Text>
-        <Text style={styles.hint}>A cada pagamento do cliente que usou o código, o Asaas separa na hora a parte desta pessoa, enquanto o cliente pagar. A pessoa precisa ter conta Asaas.</Text>
+        <Text style={styles.hint}>A parte desta pessoa em cada pagamento do cliente que usou o código fica guardada. No último dia do mês ela recebe o total e o pedido da nota fiscal; com a NF enviada, o PIX sai sozinho para a chave abaixo.</Text>
         <TextInput testID="promo-email-input" style={styles.input} value={email} onChangeText={(v) => setEmail(v.trim())} placeholder="E-mail da conta do dono no app (vê o relatório)" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" />
         <Text style={styles.hint}>O relatório fica preso à conta que já existe com esse e-mail. Se o dono ainda não tem conta, peça para ele se cadastrar e salve o e-mail de novo depois.</Text>
         <TextInput testID="promo-parceiro-input" style={styles.input} value={parc} onChangeText={setParc} placeholder="Nome do dono do código" placeholderTextColor={colors.muted} maxLength={120} />
         <View style={styles.row}>
-          <TextInput testID="promo-wallet-input" style={[styles.input, { flex: 1.6 }]} value={wallet} onChangeText={(v) => { setWallet(v.trim()); setError(null); }} placeholder="ID da carteira Asaas (walletId)" placeholderTextColor={colors.muted} autoCapitalize="none" />
+          <TextInput testID="promo-pix-input" style={[styles.input, { flex: 1.6 }]} value={pix} onChangeText={(v) => { setPix(v.trim()); setError(null); }} placeholder="Chave PIX do dono (repasse)" placeholderTextColor={colors.muted} autoCapitalize="none" />
           <TextInput testID="promo-rateio-input" style={[styles.input, { flex: 1 }]} value={rateio} onChangeText={(v) => { setRateio(v); setError(null); }} placeholder="Parte %" placeholderTextColor={colors.muted} keyboardType="decimal-pad" maxLength={5} />
         </View>
+        <TiposPix v={pixTipo} on={setPixTipo} id="promo-pixtipo" />
         {error ? <Text style={styles.err} testID="promo-error">{error}</Text> : null}
         <PrimaryButton testID="promo-create" title={saving ? "Salvando..." : "Salvar código"} onPress={create} disabled={saving || !code || !pct} />
       </View>
@@ -106,7 +116,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
               <Text style={styles.line}>{p.pct}% de desconto · {p.uses} {p.uses === 1 ? "uso" : "usos"}</Text>
               <Text style={[styles.line, p.expired && { color: colors.error }]}>{p.valid_until ? `${p.expired ? "Venceu em" : "Válido até"} ${toBr(p.valid_until)}` : "Sem data de validade"}</Text>
               {p.note ? <Text style={styles.line}>{p.note}</Text> : null}
-              {p.rateio_pct ? <Text style={[styles.line, { color: colors.success, fontWeight: "700" }]} testID={`promo-rateio-${p.code}`}>Rateio: {String(p.rateio_pct).replace(".", ",")}% para {p.parceiro_nome || "o dono"} · {p.clientes || 0} cliente(s) · R$ {Number(p.rateado || 0).toFixed(2).replace(".", ",")} repassados</Text> : null}
+              {p.rateio_pct ? <Text style={[styles.line, { color: colors.success, fontWeight: "700" }]} testID={`promo-rateio-${p.code}`}>Rateio: {String(p.rateio_pct).replace(".", ",")}% para {p.parceiro_nome || "o dono"} · {p.clientes || 0} cliente(s) · R$ {Number(p.rateado || 0).toFixed(2).replace(".", ",")} em partes (pagas só com a NF)</Text> : null}
               {p.parceiro_email ? (p.parceiro_user_id
                 ? <Text style={[styles.line, { color: colors.success }]} testID={`promo-conta-${p.code}`}>Relatório ligado à conta {p.parceiro_email}</Text>
                 : <Text style={[styles.line, { color: colors.warning }]} testID={`promo-conta-${p.code}`}>{p.parceiro_email} ainda não tem o relatório ligado</Text>) : null}
@@ -137,6 +147,8 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
           })() : null}
           {editing === p.code ? (
             <View style={{ gap: spacing.sm }}>
+              <Text style={styles.line}>Código personalizado do indicador (os clientes já indicados continuam ligados a ele)</Text>
+              <TextInput testID={`promo-edit-code-${p.code}`} style={styles.input} value={edCode} onChangeText={(v) => { setEdCode(v.toUpperCase().replace(/[^A-Z0-9]/g, "")); setError(null); }} placeholder="Código" placeholderTextColor={colors.muted} autoCapitalize="characters" maxLength={20} />
               <View style={styles.row}>
                 <TextInput testID={`promo-edit-pct-${p.code}`} style={[styles.input, { flex: 1 }]} value={edPct} onChangeText={setEdPct} keyboardType="decimal-pad" placeholder="Desconto %" placeholderTextColor={colors.muted} />
                 <TextInput testID={`promo-edit-until-${p.code}`} style={[styles.input, { flex: 1.4 }]} value={edUntil} onChangeText={(v) => setEdUntil(maskDate(v))} keyboardType="number-pad" placeholder="Válido até (vazio = sem)" placeholderTextColor={colors.muted} />
@@ -146,14 +158,15 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
                 <TextInput testID={`promo-edit-rateio-${p.code}`} style={[styles.input, { flex: 1 }]} value={edRateio} onChangeText={setEdRateio} keyboardType="decimal-pad" placeholder="Parte %" placeholderTextColor={colors.muted} maxLength={5} />
                 <TextInput testID={`promo-edit-parceiro-${p.code}`} style={[styles.input, { flex: 1.6 }]} value={edParc} onChangeText={setEdParc} placeholder="Nome do dono" placeholderTextColor={colors.muted} />
               </View>
-              <TextInput testID={`promo-edit-wallet-${p.code}`} style={styles.input} value={edWallet} onChangeText={(v) => setEdWallet(v.trim())} placeholder="ID da carteira Asaas (walletId)" placeholderTextColor={colors.muted} autoCapitalize="none" />
+              <TextInput testID={`promo-edit-pix-${p.code}`} style={styles.input} value={edPix} onChangeText={(v) => setEdPix(v.trim())} placeholder="Chave PIX do dono (repasse)" placeholderTextColor={colors.muted} autoCapitalize="none" />
+              <TiposPix v={edPixTipo} on={setEdPixTipo} id={`promo-edit-pixtipo-${p.code}`} />
               <TextInput testID={`promo-edit-email-${p.code}`} style={styles.input} value={edEmail} onChangeText={(v) => setEdEmail(v.trim())} placeholder="E-mail da conta do dono no app (vê o relatório)" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" />
               <PrimaryButton testID={`promo-edit-save-${p.code}`} title="Salvar alterações" onPress={() => saveEdit(p.code)} />
             </View>
           ) : (
-            <Pressable testID={`promo-edit-${p.code}`} onPress={() => { setEditing(p.code); setEdPct(String(p.pct)); setEdUntil(toBr(p.valid_until)); setEdRateio(p.rateio_pct ? String(p.rateio_pct) : "");
-              setEdParc(p.parceiro_nome || ""); setEdWallet(p.parceiro_wallet || ""); setEdEmail(p.parceiro_email || ""); }} style={styles.link}>
-              <Text style={styles.linkText}>Alterar desconto, validade ou rateio</Text>
+            <Pressable testID={`promo-edit-${p.code}`} onPress={() => { setEditing(p.code); setEdCode(p.code); setEdPct(String(p.pct)); setEdUntil(toBr(p.valid_until)); setEdRateio(p.rateio_pct ? String(p.rateio_pct) : "");
+              setEdParc(p.parceiro_nome || ""); setEdPix(p.parceiro_pix_chave || ""); setEdPixTipo(p.parceiro_pix_tipo || "CPF"); setEdEmail(p.parceiro_email || ""); }} style={styles.link}>
+              <Text style={styles.linkText}>Alterar código, desconto, validade ou repasse</Text>
             </Pressable>
           )}
         </View>
@@ -162,7 +175,20 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   );
 }
 
+function TiposPix({ v, on, id }: { v: string; on: (t: string) => void; id: string }) {
+  return (
+    <View style={[styles.row, { flexWrap: "wrap" }]}>
+      {PIX_TIPOS.map((t) => (
+        <Pressable key={t} testID={`${id}-${t}`} onPress={() => on(t)} style={[styles.chip, v === t && { backgroundColor: colors.brandPrimary }]} accessibilityRole="radio" accessibilityState={{ checked: v === t }}>
+          <Text style={[styles.line, { fontWeight: "700", color: v === t ? colors.onBrandPrimary : colors.brandPrimary }]}>{PIX_NOME[t]}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, justifyContent: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border },
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   hint: { fontSize: fontSize.sm, color: colors.muted },
