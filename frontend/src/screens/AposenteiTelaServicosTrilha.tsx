@@ -4148,6 +4148,7 @@ export function AposenteiTelaServicosTrilha({
   const trilhaYRef = useRef(0);
   const areaYRef = useRef(0);
   const colunaTrilhaRef = useRef<unknown>(null);
+  const rolouInicialRef = useRef(false);
   const trilhaAoTopo = useCallback(() => {
     const no = colunaTrilhaRef.current as unknown as { scrollTo?: (o: { top: number }) => void } | null;
     no?.scrollTo?.({ top: 0 });
@@ -4367,7 +4368,14 @@ export function AposenteiTelaServicosTrilha({
             style={isLayoutWeb ? styles.colunaDireitaWeb : undefined}
             testID="trilha-coluna"
             ref={colunaTrilhaRef as never}
-            onLayout={(e) => { trilhaYRef.current = e.nativeEvent.layout.y; }}
+            onLayout={(e) => {
+              trilhaYRef.current = e.nativeEvent.layout.y;
+              // aberto a partir de um serviço tocado: desce direto ao preenchimento (uma vez)
+              if (servicoInicial && !rolouInicialRef.current && !isLayoutWeb) {
+                rolouInicialRef.current = true;
+                setTimeout(() => rolagemRef.current?.scrollTo({ y: Math.max(0, areaYRef.current + trilhaYRef.current - spacing.sm), animated: true }), 350);
+              }
+            }}
           >
             <CartaoTrilha
               casoId={casoId}

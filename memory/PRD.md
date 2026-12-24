@@ -1167,3 +1167,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 ## Dez/2026 — Planejamento redesenhado + Gemini principal
 - Planejamento em 3 passos (Situação de hoje, Como vai contribuir, Metas e ajustes), lâmpadas explicativas (tocar na explicação escolhe), atalhos de cenários prontos, botão grande Calcular, cartão "Melhor valor / Mais cedo", aviso de resultado desatualizado. Componentes em src/components/planejamento/PlanAjuda.tsx. Testado (iteration_445).
 - IA: chave Gemini própria da equipe (Gestão > IA) agora é a 1ª opção em chat, leituras, textos/peças (_llm_send), imagens, calibração e CRM; Emergent é a reserva. Após falha do Gemini, 5 min direto na Emergent.
+- Dez/2026: ao abrir um serviço (aba Serviços -> trilha, ou página Usar serviço) a tela desce sozinha até o preenchimento; também logo após usar o crédito.

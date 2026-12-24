@@ -80,12 +80,25 @@ export default function EspacoServico() {
         m === "saldo_insuficiente" ? "Saldo insuficiente. Assine uma assinatura para usar todos os serviços do seu perfil." : m.includes("TR-") ? (JSON.parse(m).texto || "Serviço indisponível neste espaço.") : m === "apoio_sem_conteudo" ? "O papel de apoio não usa serviços." : "Não foi possível usar o serviço agora.");
     } finally { setBusy(false); }
   };
+  // desce até o preenchimento: ao abrir um serviço já liberado (ou cobrado na ferramenta) e logo depois de usar o crédito
+  const rolagem = useRef<ScrollView>(null);
+  const preenchY = useRef(0);
+  const querRolar = useRef(false);
+  const rolarPreench = () => {
+    if (!querRolar.current || preenchY.current <= 0) return;
+    querRolar.current = false;
+    setTimeout(() => rolagem.current?.scrollTo({ y: Math.max(0, preenchY.current - spacing.sm), animated: true }), 300);
+  };
+  const prontoAoAbrir = !!pg && pg.trava?.pode && !travado && (naFerramenta || pg.isento || recente || pg.motor);
+  const jaRolou = useRef(false);
+  useEffect(() => { if (prontoAoAbrir && !jaRolou.current) { jaRolou.current = true; querRolar.current = true; rolarPreench(); } }, [prontoAoAbrir]);
+  useEffect(() => { if (feito) { querRolar.current = true; rolarPreench(); } }, [feito]);
   const ex: Ex[] = feito || pg?.exigencias || [];
   const temCnis = ex.some((d) => d.kind === "cnis");  // o crédito paga a análise com IA; a leitura do CNIS em PDF é de uso livre
   return (
     <View style={s.root}>
       <ScreenHeader title={feito ? "Serviço liberado" : "Usar serviço"} />
-      <ScrollView contentContainerStyle={s.scroll}>
+      <ScrollView ref={rolagem} contentContainerStyle={s.scroll}>
         <OfficialBanner testID="espaco-servico-official" />
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço indisponível neste espaço.</Text> : (<>
           <View style={s.card} testID="espaco-servico-resumo">
@@ -134,6 +147,7 @@ export default function EspacoServico() {
           {temCnis && !pg.isento && pg.creditos > 0 ? <Dica t="O crédito paga a análise com IA (conferência dos vínculos, pendências e relatório). A leitura do CNIS em PDF baixado do Meu INSS é feita pelo motor do app e é de uso livre. Foto ou escaneado é lido por IA e usa o saldo de leituras: 1 crédito cobre várias leituras (o mesmo arquivo não conta de novo)." rotulo="O que o crédito paga?" testID="espaco-servico-cnis-aviso" /> : null}
           {err ? <Text style={[s.lead, { color: colors.error }]} testID="espaco-servico-erro">{err}</Text> : null}
           {compraNoApp() && (err?.startsWith("Saldo") || err?.startsWith("Uso dos") || err?.startsWith("Os créditos") || pg?.bloqueado) ? <Pressable testID="espaco-servico-planos" onPress={() => router.push((err?.startsWith("Os créditos") ? "/escritorio" : "/planos") as any)} style={s.link}><Text style={s.linkT}>{err?.startsWith("Saldo") ? "Ver planos" : err?.startsWith("Os créditos") ? "Comprar usos adicionais" : "Pagar a assinatura"}</Text></Pressable> : null}
+          <View onLayout={(e) => { preenchY.current = e.nativeEvent.layout.y; rolarPreench(); }} testID="espaco-preenchimento" />
           {ex.length ? (<>
             <Text style={s.h2} accessibilityRole="header">Documentos que este serviço pede</Text>
             {ex.map((d) => (
