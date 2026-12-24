@@ -38,7 +38,8 @@ const ymd = (v: string) => (/^\d{2}\/\d{2}\/\d{4}$/.test(v) ? v.split("/").rever
 /** Folha de uma empresa: funcionários, lançamentos do mês ou planilha, cálculo, documentos e acompanhamento. */
 export default function FolhaEmpresa() {
   const insets = useSafeAreaInsets();
-  const { eid } = useLocalSearchParams<{ eid: string }>();
+  const { eid, ponto } = useLocalSearchParams<{ eid: string; ponto?: string }>();
+  const soPonto = ponto === "1";  // aberto por “Ponto e presença”: só o ponto da empresa
   const router = useRouter();
   const [comp, setComp] = useState(mesAtual());
   const [d, setD] = useState<any>(null);
@@ -109,14 +110,18 @@ export default function FolhaEmpresa() {
   );
   return (
     <View style={s.root}>
-      <ScreenHeader title={d?.empresa?.razao || "Folha da empresa"} />
+      <ScreenHeader title={soPonto ? `Ponto · ${d?.empresa?.razao || "empresa"}` : d?.empresa?.razao || "Folha da empresa"} />
       <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <View style={[s.row, { alignItems: "center", justifyContent: "center" }]}>
           <Pressable testID="folha-comp-ant" onPress={() => mover(-1)} style={s.chip} accessibilityLabel="Mês anterior"><Text style={s.chipT}>‹</Text></Pressable>
           <Text style={s.h} testID="folha-comp">{comp.slice(5)}/{comp.slice(0, 4)}</Text>
           <Pressable testID="folha-comp-prox" onPress={() => mover(1)} style={s.chip} accessibilityLabel="Próximo mês"><Text style={s.chipT}>›</Text></Pressable>
         </View>
-        {!d ? <ActivityIndicator color={colors.brandPrimary} /> : (<>
+        {!d ? <ActivityIndicator color={colors.brandPrimary} /> : soPonto ? (<>
+          <PresencaPainel eid={String(eid)} />
+          <PontoEmpresa eid={String(eid)} comp={comp} abrir={abrir} onLancado={load} />
+          <Pressable testID="folha-ver-completa" onPress={() => router.replace(`/folha/${eid}` as any)} style={s.ghost} accessibilityRole="button"><Text style={s.ghostT}>Ver a folha de pagamento completa</Text></Pressable>
+        </>) : (<>
           <SaldoMotor funcao="folha-fechar" versao={d?.status === "fechada" ? 1 : 0} />
           <FolhaPagAuto eid={String(eid)} empresa={d.empresa} />
           <PortalPedidos eid={String(eid)} />

@@ -26686,8 +26686,112 @@ async def gest_item(b: ItemIn, ctx=Depends(office_ctx)):
     if b.codigo_barras.strip() and await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "codigo_barras": b.codigo_barras.strip(), "removido_em": None}, {"_id": 1}):
         raise HTTPException(status_code=409, detail={"codigo": "PD-01", "texto": "Já existe um produto com esse código de barras."})
     iid = f"it_{uuid.uuid4().hex[:10]}"
-    await db.gestao_estoque.insert_one({"item_id": iid, "office_id": ctx["office_id"], **b.model_dump(), "codigo_barras": b.codigo_barras.strip(), "saldo": 0.0, "criado_em": now_utc(), "removido_em": None})
-    return {"item_id": iid}
+    cod, sku = b.codigo_barras.strip(), b.sku.strip()
+    if not cod or not sku:  # sem código: o app gera o código de barras (EAN-13 interno) e o SKU para a etiqueta
+        g_cod, g_sku = await _codigo_produto(ctx["office_id"])
+        cod, sku = cod or g_cod, sku or g_sku
+    await db.gestao_estoque.insert_one({"item_id": iid, "office_id": ctx["office_id"], **b.model_dump(), "codigo_barras": cod, "sku": sku, "saldo": 0.0, "criado_em": now_utc(), "removido_em": None})
+    return {"item_id": iid, "codigo_barras": cod, "sku": sku}
+
+
+def _ean13_dv(d12: str) -> str:
+    s = sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(d12))
+    return str((10 - s % 10) % 10)
+
+
+async def _codigo_produto(office_id: str) -> tuple:
+    """Próximo código do espaço: EAN-13 com prefixo 2 (faixa de uso interno da loja, não conflita com códigos de fábrica) e SKU P00001."""
+    for _ in range(20):
+        c = await db.contadores.find_one_and_update({"_id": f"produto_{office_id}"}, {"$inc": {"n": 1}}, upsert=True, return_document=True)
+        n = int(c["n"])
+        pref = int(_hashlib.sha1(office_id.encode()).hexdigest(), 16) % 1000  # 3 dígitos do espaço
+        d12 = f"2{pref:03d}{n:08d}"
+        cod = d12 + _ean13_dv(d12)
+        if not await db.gestao_estoque.find_one({"office_id": office_id, "codigo_barras": cod, "removido_em": None}, {"_id": 1}):
+            return cod, f"P{n:05d}"
+    raise HTTPException(status_code=409, detail={"codigo": "PD-02", "texto": "Não foi possível gerar o código agora. Tente de novo."})
+
+
+@api.post("/office/gestao/estoque/{iid}/gerar-codigo")
+async def gest_item_gerar_codigo(iid: str, ctx=Depends(office_ctx)):
+    """Produto já cadastrado sem código: gera o código de barras (e o SKU, se faltar) para imprimir a etiqueta."""
+    _so_empresa(ctx)
+    _no_apoio(ctx)
+    it = await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "item_id": iid, "removido_em": None}, {"_id": 0, "codigo_barras": 1, "sku": 1})
+    if not it:
+        raise HTTPException(status_code=404, detail="not_found")
+    if it.get("codigo_barras"):
+        return {"codigo_barras": it["codigo_barras"], "sku": it.get("sku") or ""}
+    cod, sku = await _codigo_produto(ctx["office_id"])
+    sku = it.get("sku") or sku
+    await db.gestao_estoque.update_one({"office_id": ctx["office_id"], "item_id": iid}, {"$set": {"codigo_barras": cod, "sku": sku}})
+    return {"codigo_barras": cod, "sku": sku}
+
+
+ETIQUETA_TAM = {"50x30": (50, 30), "40x25": (40, 25), "60x40": (60, 40), "100x50": (100, 50)}
+
+
+@api.get("/office/gestao/estoque/etiquetas.pdf")
+async def gest_etiquetas(ids: str, qtd: int = 1, tam: str = "50x30", preco: bool = True, ctx=Depends(office_ctx)):
+    """Etiquetas para etiquetadora térmica: uma página por etiqueta no tamanho do rolo (mm), com nome, preço e código de barras."""
+    _so_empresa(ctx)
+    from reportlab.pdfgen import canvas as _cv
+    from reportlab.lib.units import mm
+    from reportlab.graphics.barcode import eanbc, code128
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics import renderPDF
+    lista = [x for x in ids.split(",") if x][:200]
+    itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": lista}, "removido_em": None}, {"_id": 0}).to_list(200)
+    if not itens:
+        raise HTTPException(status_code=404, detail="not_found")
+    w, h = ETIQUETA_TAM.get(tam, ETIQUETA_TAM["50x30"])
+    W, H = w * mm, h * mm
+    buf = io.BytesIO()
+    c = _cv.Canvas(buf, pagesize=(W, H))
+    c.setTitle("Etiquetas de produtos")
+    m = 2 * mm
+    fn = max(6, min(11, h / 3.2))
+    for it in sorted(itens, key=lambda x: lista.index(x["item_id"])):
+        for _ in range(max(1, min(int(qtd), 100))):
+            nome = it["nome"]
+            c.setFont("Helvetica-Bold", fn)
+            while c.stringWidth(nome, "Helvetica-Bold", fn) > W - 2 * m and len(nome) > 4:
+                nome = nome[:-2]
+            if nome != it["nome"]:
+                nome = nome[:-1] + "…"
+            c.drawString(m, H - m - fn, nome)
+            y_top = H - m - fn - 1 * mm
+            if preco and it.get("preco"):
+                c.setFont("Helvetica-Bold", fn + 3)
+                c.drawRightString(W - m, m, _brl_pdf(it["preco"]))
+            cod = str(it.get("codigo_barras") or "")
+            base = m + (fn + 4 if preco and it.get("preco") else 0)
+            if cod:
+                alt = max(6 * mm, y_top - base - 3 * mm)
+                if cod.isdigit() and len(cod) in (8, 13) and _ean13_dv(cod[:-1].zfill(12)) == cod[-1]:  # dígito errado: Code128 imprime o código exato que o PDV procura
+                    bc = (eanbc.Ean13BarcodeWidget if len(cod) == 13 else eanbc.Ean8BarcodeWidget)(cod[:-1])
+                    bc.barHeight = alt
+                    x0, y0, bw, bh = bc.getBounds()
+                    esc = min(1.0, (W - 2 * m) / (bw - x0))
+                    d = Drawing((bw - x0) * esc, (bh - y0) * esc)
+                    bc.fontSize = max(5, fn - 2)
+                    d.add(bc)
+                    d.scale(esc, esc)
+                    renderPDF.draw(d, c, (W - (bw - x0) * esc) / 2, base)
+                else:
+                    bc = code128.Code128(cod, barHeight=alt - 3 * mm, humanReadable=True)
+                    bc.barWidth = min(bc.barWidth, (W - 2 * m) / max(bc.width / bc.barWidth, 1))
+                    bc.drawOn(c, max(m, (W - bc.width) / 2), base)
+            elif it.get("sku"):
+                c.setFont("Helvetica", fn)
+                c.drawString(m, base + 2 * mm, f"SKU {it['sku']}")
+            c.showPage()
+    c.save()
+    return Response(content=buf.getvalue(), media_type="application/pdf", headers={"Content-Disposition": 'inline; filename="etiquetas.pdf"'})
+
+
+def _brl_pdf(v) -> str:
+    return "R$ " + f"{float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 @api.patch("/office/gestao/estoque/{iid}")

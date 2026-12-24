@@ -99,7 +99,6 @@ export default function EspacoServico() {
     <View style={s.root}>
       <ScreenHeader title={feito ? "Serviço liberado" : "Usar serviço"} />
       <ScrollView ref={rolagem} contentContainerStyle={s.scroll}>
-        <OfficialBanner testID="espaco-servico-official" />
         {pg === null ? <ActivityIndicator color={colors.brandPrimary} /> : pg === false ? <Text style={s.lead}>Serviço indisponível neste espaço.</Text> : (<>
           <View style={s.card} testID="espaco-servico-resumo">
             <Text style={s.h1}>{servico || pg.nome}</Text>
@@ -205,6 +204,7 @@ export default function EspacoServico() {
           {pg.trava?.simplificado ? null : <GuiaUso slug={slug} testID="espaco-servico-guia" />}
           <GuiaDocs testID="espaco-servico-docs" />
         </>)}
+        <OfficialBanner testID="espaco-servico-official" />
       </ScrollView>
     </View>
   );

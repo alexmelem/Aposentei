@@ -19,6 +19,7 @@ const GERAIS: [string, string, string][] = [["Clientes", "Clientes", "account-se
 // dez/2026 (v2): CRM e Relatórios soltos; Administrador = fluxo de caixa e gestão do escritório; Acompanhamento (advocacia e contabilidade); Peças e análises (advocacia)
 const geraisDo = (perfil?: string): [string, string, string][] => [
   ...(perfil !== "empresa" ? [["Acompanhamento", "Acompanhamento", "timeline-clock-outline"] as [string, string, string]] : []),
+  ...(perfil === "empresa" ? [["Estoque", "Estoque", "barcode-scan"] as [string, string, string]] : []),
   ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !((perfil === "contabil" || perfil === "empresa") && (a === "Tempo" || a === "Vínculos" || a === "Planejamento"))),
   ...(perfil !== "contabil" && perfil !== "empresa" ? [["Pecas", "Peças e análises", "file-document-edit-outline"] as [string, string, string]] : []),
   ["CRM", "CRM", "view-column-outline"], ["WhatsApp", "WhatsApp", "whatsapp"], ["Relatorios", "Relatórios", "file-chart-outline"], ["Gestão", "Administrador", "shield-account-outline"]];
@@ -31,7 +32,7 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
   const [fn, setFn] = useState<{ minhas: string[] | null; papel?: string } | null>(null);  // serviços liberados para a função de quem está no escritório
   useEffect(() => { if (cliente || !user) return; api<any>("/office/funcoes").then(setFn).catch(() => setFn(null)); }, [cliente, user]);
   const lib = useLiberados(!cliente && !!user && !!perfil);
-  const fora = (id: string) => (perfil === "escritorio" && ["/painel-vendas", "/agenda-pagamentos", "/fornecedores"].includes(id)) || (perfil === "contabil" && id === "/painel-vendas");  // só o que combina com a profissão
+  const fora = (id: string) => (perfil !== "empresa" && ["/os?filtro=aberta", "/folha?ponto=1"].includes(id)) || (perfil === "escritorio" && ["/painel-vendas", "/agenda-pagamentos", "/fornecedores"].includes(id)) || (perfil === "contabil" && id === "/painel-vendas");  // só o que combina com a profissão
   const pode = (id: string) => !fora(id) && !(MODULO_DO_ITEM[id] && moduloDesligado(lib, MODULO_DO_ITEM[id])) && (!fn || liberado(id.startsWith("@") ? AREA_DA_ABA[id.slice(1).split("|")[0]] : AREA_DA_ROTA[id], fn.minhas, fn.papel));
   const todas = [
     // profissional: mesma ordem do escritório (Início, Clientes, Serviços, Tempo, Média, Fiscal, Calendário, CRM, Financeiro, Equipe, Conta, Adicionais)
@@ -40,7 +41,8 @@ export function MenuLateral({ state, navigation, descriptors, prof, cliente, per
     ...(cliente ? [] : [{ id: "/conta-digital", rotulo: "Conta Digital", icone: "bank-outline", testID: "menu-conta-digital" }]),
     { id: "profile", rotulo: "Conta", icone: "account-outline", testID: "menu-profile" },
     ...(cliente ? [] : [{ id: "/adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "menu-adicionais", destaque: true }]),
-    ...(cliente ? [] : [{ id: "/fornecedores", rotulo: "Fornecedores", icone: "truck-outline", testID: "menu-fornecedores" }, { id: "/agenda-pagamentos", rotulo: "Agenda de pagamentos", icone: "calendar-clock", testID: "menu-agenda-pagamentos" },
+    ...(cliente ? [] : [{ id: "/os?filtro=aberta", rotulo: "Serviços em aberto", icone: "clipboard-clock-outline", testID: "menu-os-abertas" }, { id: "/folha?ponto=1", rotulo: "Ponto e presença", icone: "fingerprint", testID: "menu-ponto" },
+      { id: "/fornecedores", rotulo: "Fornecedores", icone: "truck-outline", testID: "menu-fornecedores" }, { id: "/agenda-pagamentos", rotulo: "Agenda de pagamentos", icone: "calendar-clock", testID: "menu-agenda-pagamentos" },
       { id: "/conferencia-nf", rotulo: "Conferência com nota", icone: "file-compare", testID: "menu-conferencia-nf" }, { id: "/painel-vendas", rotulo: "Vendas e notas", icone: "chart-timeline-variant", testID: "menu-painel-vendas" },
       { id: "/gastos", rotulo: "Gastos por categoria", icone: "chart-donut", testID: "menu-gastos" }]),
     // dez/2026: serviços da equipe (painel de gestão) no menu lateral, só para quem é da equipe

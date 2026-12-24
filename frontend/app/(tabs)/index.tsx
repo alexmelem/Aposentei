@@ -56,7 +56,6 @@ export default function Home() {
         contentContainerStyle={[styles.scroll, { paddingTop: insets.top + spacing.lg, paddingHorizontal: wide ? spacing.xl : spacing.lg }]}
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => setRk((k) => k + 1)} tintColor={colors.brandPrimary} />}
       >
-        <OfficialBanner testID="home-official-banner" />
         <View style={styles.top}>
           <Logo size={44} horizontal perfil={pi} />
           <Pressable testID="home-avatar" accessibilityRole="button" accessibilityLabel="Abrir minha conta" onPress={() => router.push("/(tabs)/profile" as any)} hitSlop={8}>
@@ -82,6 +81,7 @@ export default function Home() {
           <ListRow testID="go-support" title="Falar com o suporte" sub="Tire suas dúvidas por mensagem" onPress={() => router.push((user ? "/support" : "/(auth)/ajuda") as any)} />
         </View>
         </>) : null}
+        <OfficialBanner testID="home-official-banner" />
       </ScrollView>
     </View>
   );

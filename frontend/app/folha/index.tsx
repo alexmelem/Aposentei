@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -22,9 +22,15 @@ export default function FolhaPainel() {
   const [nova, setNova] = useState(false);
   const [f, setF] = useState({ razao: "", cnpj: "", regime: "geral", rat_pct: "2" });
   const [bloq, setBloq] = useState(false);
+  const { ponto } = useLocalSearchParams<{ ponto?: string }>();
+  const soPonto = ponto === "1";  // “Ponto e presença”: abre o ponto da empresa, não a folha
+  const ir = (eid: string) => router.push((soPonto ? `/folha/${eid}?ponto=1` : `/folha/${eid}`) as any);
   const load = useCallback(() => {
-    api<any>("/folha/painel").then(setD).catch((e) => { const m = String(e?.message); if (m === "folha_adicional" || m === "folha_exige_assinatura") setBloq(true); else setErr(m === "folha_so_contador_empresa" ? "A folha de pagamento é do espaço do contador ou da empresa." : "Não foi possível carregar."); });
-  }, []);
+    api<any>("/folha/painel").then((r) => {
+      setD(r);
+      if (soPonto && r?.empresas?.length === 1) router.replace(`/folha/${r.empresas[0].empresa_id}?ponto=1` as any);  // uma empresa só: direto ao ponto
+    }).catch((e) => { const m = String(e?.message); if (m === "folha_adicional" || m === "folha_exige_assinatura") setBloq(true); else setErr(m === "folha_so_contador_empresa" ? "A folha de pagamento é do espaço do contador ou da empresa." : "Não foi possível carregar."); });
+  }, [soPonto, router]);
   useFocusEffect(load);
   const criar = async () => {
     if (f.razao.trim().length < 2) return;
@@ -35,7 +41,7 @@ export default function FolhaPainel() {
   };
   return (
     <View style={s.root}>
-      <ScreenHeader title="Folha de pagamento" />
+      <ScreenHeader title={soPonto ? "Ponto e presença" : "Folha de pagamento"} />
       <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         {bloq ? (
           <View style={s.card} testID="folha-bloq">
@@ -69,9 +75,9 @@ export default function FolhaPainel() {
               ))}
             </View>
           ) : null}
-          <Text style={s.h}>Empresas</Text>
+          <Text style={s.h}>{soPonto ? "Escolha a empresa para ver o ponto" : "Empresas"}</Text>
           {d.empresas.length ? d.empresas.map((e: any) => (
-            <Pressable key={e.empresa_id} testID={`folha-emp-${e.empresa_id}`} onPress={() => router.push(`/folha/${e.empresa_id}` as any)} style={s.card} accessibilityRole="button">
+            <Pressable key={e.empresa_id} testID={`folha-emp-${e.empresa_id}`} onPress={() => ir(e.empresa_id)} style={s.card} accessibilityRole="button">
               <Text style={s.t}>{e.razao}</Text>
               <Text style={s.small}>{e.funcionarios} funcionário{e.funcionarios === 1 ? "" : "s"} ativo{e.funcionarios === 1 ? "" : "s"}</Text>
               <View style={s.meses}>

@@ -111,7 +111,6 @@ export default function EntrarPin() {
     <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.root}>
       <ScrollView contentContainerStyle={[s.scroll, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <Logo size={44} horizontal />
-        <OfficialBanner testID="pin-official-banner" />
         <Text style={s.h1} accessibilityRole="header" testID="pin-titulo">{comSenha && modo !== "criar" ? { entrar: "Entrar com CPF e senha", pedir: "Esqueci a senha", confirmar: "Escolher uma senha nova", criar: "" }[modo] : TITULO[modo]}</Text>
         <Text style={s.lead}>{comSenha && modo !== "criar" ? LEAD_SENHA[modo] : LEAD[modo]}</Text>
         {modo === "entrar" ? (
@@ -204,6 +203,7 @@ export default function EntrarPin() {
         ) : null}
         <Pressable testID="pin-gratis" onPress={() => router.push("/gratis" as any)} style={s.link}><Text style={s.linkT}>Usar os serviços grátis sem conta</Text></Pressable>
         <Pressable testID="go-admin-login" onPress={() => router.push("/(auth)/admin-login" as any)} style={s.link}><Text style={s.equipe}>Acesso da equipe</Text></Pressable>
+        <OfficialBanner testID="pin-official-banner" />
       </ScrollView>
     </KeyboardAvoidingView>
   );

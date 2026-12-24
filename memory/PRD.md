@@ -1,5 +1,15 @@
 # Aposentei! (antigo INSS Fácil) — PRD
 
+## ⚠️ REGRA OBRIGATÓRIA: VERSÃO WEB (ler antes de qualquer publicação)
+- A versão web publicada (https://inss-facil-1.emergentagent.host/api/web/) NÃO é gerada pela publicação. Ela é a cópia estática em /app/backend/webapp. Publicar só atualiza o servidor e o app do celular (Expo Go / EAS).
+- Depois de QUALQUER mudança no frontend, e sempre antes de pedir ao usuário para publicar, rode: bash /app/scripts/build_web.sh (precisa terminar com "web build ok"). Confira que o entry-*.js em /app/backend/webapp/index.html mudou.
+- Se o usuário disser que algo "só aparece na prévia" ou "não aparece no publicado", NÃO use send_to_deployer primeiro. Compare antes:
+  1. grep -o 'entry-[a-f0-9]*.js' /app/backend/webapp/index.html
+  2. curl -s https://inss-facil-1.emergentagent.host/api/web/ | grep -o 'entry-[a-f0-9]*.js'
+  Se forem diferentes ou a cópia for anterior à mudança: rode build_web.sh e peça para publicar de novo. Se forem iguais, aí sim investigue.
+- O erro 520 em inss-facil-1.emergent.host é esperado e NÃO é a causa: esse endereço não é usado pelo app. Não culpe o cache do celular sem antes fazer a comparação acima.
+
+
 ## Problema original
 App para ajudar pessoas (idosos, baixa escolaridade) a fazer pedido no INSS sozinhas ou com advogado. Integração (simulada) com gov.br / Meu INSS; perguntar o que a pessoa tem, se tem laudo, orientar didaticamente; ajuda jurídica com análise online de documentos e reunião Google Meet. Benefícios: auxílio-doença, auxílio-acidente, BPC, pensão por morte e todas as aposentadorias. Tipo de pedido identificado por perguntas simples e análise de documentos (foto). Envio e resposta por áudio. Logo parecido com o Meu INSS. Cobrança: só se deferido e recebido; 15% (sem advogado) / 30% (com advogado) sobre retroativo em 12 parcelas; recurso/judicial exige advogado; formulário de adesão com aceite. Asaas para boletos. Armazenar documentos.
 
@@ -1168,3 +1178,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Planejamento em 3 passos (Situação de hoje, Como vai contribuir, Metas e ajustes), lâmpadas explicativas (tocar na explicação escolhe), atalhos de cenários prontos, botão grande Calcular, cartão "Melhor valor / Mais cedo", aviso de resultado desatualizado. Componentes em src/components/planejamento/PlanAjuda.tsx. Testado (iteration_445).
 - IA: chave Gemini própria da equipe (Gestão > IA) agora é a 1ª opção em chat, leituras, textos/peças (_llm_send), imagens, calibração e CRM; Emergent é a reserva. Após falha do Gemini, 5 min direto na Emergent.
 - Dez/2026: ao abrir um serviço (aba Serviços -> trilha, ou página Usar serviço) a tela desce sozinha até o preenchimento; também logo após usar o crédito.
+- Dez/2026: Empresa ganhou aba Estoque própria (fora do Financeiro), código EAN-13 interno gerado automaticamente, etiquetas PDF para etiquetadora (50x30, 40x25, 60x40, 100x50); menu lateral com Estoque, Serviços em aberto (/os?filtro=aberta) e Ponto e presença (/folha?ponto=1, só o ponto); aviso de app privado virou rodapé pequeno.

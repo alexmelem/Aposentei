@@ -141,7 +141,6 @@ export default function Servico() {
     <View style={s.root}>
       <ScreenHeader title={pg?.liberado ? "Seu serviço" : pg?.item && !(pg.item.preco_centavos || pg.item.preco_mensal_centavos) ? "Serviço gratuito" : "Contratar serviço"} />
       <ScrollView contentContainerStyle={s.scroll}>
-        <OfficialBanner testID="servico-official" />
         {slug === "bpc-loas" ? (
           <Pressable testID="servico-abrir-bpc" accessibilityRole="button" onPress={() => router.push({ pathname: "/bpc", params: { caso: "meu-caso" } } as never)} style={s.atalho}>
             <Text style={s.atalhoT}>Analisar o BPC pelas condições da família (renda, CadÚnico, gastos e relatório social) →</Text>
@@ -245,6 +244,7 @@ export default function Servico() {
             {busy ? <ActivityIndicator color={colors.brandPrimary} /> : null}
           </>)}
         </>)}
+        <OfficialBanner testID="servico-official" />
       </ScrollView>
     </View>
   );

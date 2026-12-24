@@ -74,13 +74,11 @@ export function OfficialLinks({ testID = "official-links" }: { testID?: string }
   );
 }
 
-/** Faixa curta, no topo das telas principais: app privado, não oficial, com acesso às fontes oficiais. */
+/** Rodapé discreto, no fim das telas principais: app privado, não oficial, com acesso às fontes oficiais. */
 export function OfficialBanner({ testID = "official-banner" }: { testID?: string }) {
   return (
     <Pressable onPress={() => router.push("/fontes")} style={styles.banner} accessibilityRole="link" testID={testID}>
-      <MaterialCommunityIcons name="alert-circle" size={20} color={colors.warning} />
-      <Text style={styles.bannerT}><Text style={styles.b}>App privado, não é do governo nem do INSS.</Text> Ver fontes oficiais (.gov.br)</Text>
-      <MaterialCommunityIcons name="chevron-right" size={20} color={colors.muted} />
+      <Text style={styles.bannerT}>App privado, não é do governo nem do INSS · <Text style={styles.bannerL}>Fontes oficiais (.gov.br)</Text></Text>
     </Pressable>
   );
 }
@@ -106,8 +104,9 @@ export function OfficialNotice({ testID = "official-notice" }: { testID?: string
 const styles = StyleSheet.create({
   box: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start", padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 2, borderColor: colors.warning },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
-  banner: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 44, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.md, borderWidth: 1, borderColor: colors.warning, backgroundColor: colors.surfaceSecondary },
-  bannerT: { flex: 1, fontSize: fontSize.sm, color: colors.onSurface, lineHeight: 20 },
+  banner: { minHeight: 44, justifyContent: "center", alignItems: "center", paddingHorizontal: spacing.sm, marginTop: spacing.lg },
+  bannerT: { fontSize: 12, color: colors.muted, lineHeight: 16, textAlign: "center" },
+  bannerL: { textDecorationLine: "underline" },
   t: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 22 },
   b: { fontWeight: "800", color: colors.onSurface },
   fontes: { borderTopWidth: 1, borderColor: colors.border, marginTop: spacing.sm },

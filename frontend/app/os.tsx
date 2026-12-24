@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { Dica } from "@/src/components/ui/Dica";
@@ -23,7 +23,8 @@ export default function OrdensServico() {
   const [aba, setAba] = useState<"os" | "rel">("os");
   const [d, setD] = useState<any>(null);
   const [rel, setRel] = useState<any>(null);
-  const [filtro, setFiltro] = useState("");
+  const { filtro: filtroIni } = useLocalSearchParams<{ filtro?: string }>();
+  const [filtro, setFiltro] = useState(FILTROS.some(([k]) => k === filtroIni) ? String(filtroIni) : "");
   const [novo, setNovo] = useState<any>(null);
   const router = useRouter();
   const [clientes, setClientes] = useState<any[]>([]);

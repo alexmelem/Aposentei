@@ -15,6 +15,7 @@ import { BotaoAcao } from "@/src/components/BotaoAcao";
 import { MovsItem, NotaXmlEntrada } from "./NotaXmlEntrada";
 import { LeitorCodigo } from "@/src/components/pdv/LeitorCodigo";
 import { parseNum } from "@/src/utils/numero";
+import { EtiquetasEstoque } from "./EtiquetasEstoque";
 
 const hojeBr = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`; };
 const iso = (br: string) => { const m = br.match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : ""; };
@@ -142,12 +143,14 @@ function NotasRecebidas() {
   );
 }
 
-function Estoque({ venda }: { venda?: boolean }) {
+export function Estoque({ venda }: { venda?: boolean }) {
   const { d, err, setErr, load } = useCarga<any>("/office/gestao/estoque");
   const [vendido, setVendido] = useState<string | null>(null);
   const [f, setF] = useState({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "", ncm: "" });
   const [qtd, setQtd] = useState<Record<string, string>>({});
-  const criar = async () => { try { await api("/office/gestao/estoque", { method: "POST", body: JSON.stringify({ nome: f.nome, unidade: f.unidade || "un", minimo: num(f.minimo || "0"), preco: num(f.preco || "0"), codigo_barras: f.codigo_barras.trim(), ncm: f.ncm.trim() }) }); setF({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "", ncm: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  const [gerado, setGerado] = useState<string | null>(null);
+  const criar = async () => { try { const r = await api<any>("/office/gestao/estoque", { method: "POST", body: JSON.stringify({ nome: f.nome, unidade: f.unidade || "un", minimo: num(f.minimo || "0"), preco: num(f.preco || "0"), codigo_barras: f.codigo_barras.trim(), ncm: f.ncm.trim() }) }); setGerado(f.codigo_barras.trim() ? null : `Código gerado: ${r.codigo_barras} (SKU ${r.sku}). Já dá para imprimir a etiqueta.`); setF({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "", ncm: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
+  const gerarCodigo = async (id: string) => { try { await api(`/office/gestao/estoque/${id}/gerar-codigo`, { method: "POST" }); load(); } catch (e) { setErr(msgErro(e)); } };
   const mov = async (id: string, tipo: string, ehVenda = false) => {
     try {
       const r = await api<any>(`/office/gestao/estoque/${id}/mov`, { method: "POST", body: JSON.stringify({ tipo, qtd: num(qtd[id] || "1"), venda: ehVenda }) });
@@ -170,13 +173,15 @@ function Estoque({ venda }: { venda?: boolean }) {
         <In testID="gest-est-nome" value={f.nome} onChangeText={(t: string) => setF({ ...f, nome: t })} placeholder="Produto" />
         <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-est-un" value={f.unidade} onChangeText={(t: string) => setF({ ...f, unidade: t })} placeholder="Unidade" /></View><View style={{ flex: 1 }}><In testID="gest-est-min" value={f.minimo} onChangeText={(t: string) => setF({ ...f, minimo: t })} placeholder="Estoque mínimo" keyboardType="decimal-pad" /></View></View>
         <In testID="gest-est-preco" value={f.preco} onChangeText={(t: string) => setF({ ...f, preco: t })} placeholder="Preço de venda (opcional)" keyboardType="decimal-pad" />
-        <In testID="gest-est-barras" value={f.codigo_barras} onChangeText={(t: string) => setF({ ...f, codigo_barras: t })} placeholder="Código de barras (opcional, para o PDV)" />
+        <In testID="gest-est-barras" value={f.codigo_barras} onChangeText={(t: string) => setF({ ...f, codigo_barras: t })} placeholder="Código de barras (vazio = o app gera)" />
         <In testID="gest-est-ncm" value={f.ncm} onChangeText={(t: string) => setF({ ...f, ncm: t })} placeholder="NCM (8 dígitos, para NFC-e)" keyboardType="number-pad" />
         <LeitorCodigo onLer={(c) => setF((x) => ({ ...x, codigo_barras: c }))} testID="gest-est-leitor" />
         <Text style={cs.p}>Entradas e saídas por nota fiscal acontecem sozinhas: a NF do fornecedor (XML em “Notas lançadas”) dá entrada, e a NF-e/NFC-e emitida com “Produtos do estoque” dá baixa (cancelada, volta ao estoque).</Text>
         <BotaoAcao testID="gest-est-criar" disabled={f.nome.length < 2} onPress={criar} icon="plus-circle-outline" title="Adicionar item" />
       </View>
       {err ? <Text style={cs.err}>{err}</Text> : null}
+      {gerado ? <Text style={[cs.p, { color: colors.success, fontWeight: "700" }]} testID="gest-est-gerado">{gerado}</Text> : null}
+      {!venda ? <EtiquetasEstoque itens={(d?.itens || []).filter((i: any) => i.codigo_barras || i.sku)} /> : null}
       {(venda && itens.length ? itens : d?.itens || []).map((i: any) => (
         <View key={i.item_id} style={[cs.card, i.baixo && { borderColor: colors.warning }]} testID="gest-est-item">
           <Text style={cs.t}>{i.nome} · saldo {i.saldo} {i.unidade}{i.preco ? ` · ${money(i.preco)}` : ""}{i.codigo_barras ? ` · ▮▮ ${i.codigo_barras}` : ""}{i.baixo ? " · ⚠ no mínimo, hora de repor" : ""}</Text>
@@ -185,6 +190,7 @@ function Estoque({ venda }: { venda?: boolean }) {
             <Pressable testID="gest-est-entrada" onPress={() => mov(i.item_id, "entrada")} style={cs.chip}><Text style={cs.chipT}>+ Entrada</Text></Pressable>
             <Pressable testID="gest-est-saida" onPress={() => mov(i.item_id, "saida")} style={cs.chip}><Text style={cs.chipT}>− Saída</Text></Pressable>
             {i.preco ? <Pressable testID="gest-est-venda" onPress={() => mov(i.item_id, "saida", true)} style={[cs.chip, cs.chipOn]}><Text style={[cs.chipT, cs.chipTOn]}>Vender (lança a receber)</Text></Pressable> : null}
+            {!i.codigo_barras ? <Pressable testID="gest-est-gerar-codigo" onPress={() => gerarCodigo(i.item_id)} style={cs.chip}><Text style={cs.chipT}>▮▮ Gerar código</Text></Pressable> : null}
           </View>
           <EditarItem i={i} onSalvo={load} />
           <MovsItem iid={i.item_id} />
@@ -248,9 +254,9 @@ export function GestaoCard({ kind, abaInicial, tipoInicial, fiscal }: { kind: st
   const todas: [string, string][] = [["fin", "Financeiro"], ...(servico ? [["nfse", "Notas fiscais"]] as [string, string][] : []),
     ...(kind === "empresa" ? [["nr", "Notas lançadas"]] as [string, string][] : []), ...(estoque ? [["est", "Estoque"]] as [string, string][] : []),
     ...(kind === "empresa" ? [["imp", "Impostos"]] as [string, string][] : [])];
-  // empresa: a área Fiscal mostra notas e impostos; a área Financeiro mostra caixa, notas lançadas e estoque (contábil e escritório veem tudo junto)
-  const abas = kind !== "empresa" ? todas : todas.filter(([k]) => (fiscal ? ["nfse", "imp"] : ["fin", "nr", "est"]).includes(k));
-  const ini = abaInicial === "venda" ? "est" : abaInicial || (fiscal ? "nfse" : "fin");
+  // empresa: a área Fiscal mostra notas e impostos; a área Financeiro mostra caixa e notas lançadas (o estoque tem aba própria); contábil e escritório veem tudo junto
+  const abas = kind !== "empresa" ? todas : todas.filter(([k]) => (fiscal ? ["nfse", "imp"] : ["fin", "nr"]).includes(k));
+  const ini = abaInicial || (fiscal ? "nfse" : "fin");
   const [aba, setAba] = useState(ini);
   const abaOk = abas.some(([k]) => k === aba) ? aba : abas[0]?.[0] || "fin";
   const [errAtiv, setErrAtiv] = useState<string | null>(null);

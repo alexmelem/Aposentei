@@ -7,7 +7,7 @@ import { RelatoriosCliente } from "@/src/components/office/RelatoriosCliente";
 import { RelatoriosEscritorio } from "@/src/components/office/RelatoriosEscritorio";
 import { Esqueleto } from "@/src/components/ui/Esqueleto";
 import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
-import { GestaoCard } from "@/src/components/office/GestaoCard";
+import { Estoque, GestaoCard } from "@/src/components/office/GestaoCard";
 import { EmpresaVisao } from "@/src/components/office/EmpresaVisao";
 import { EmpresaTopo } from "@/src/components/office/EmpresaTopo";
 import { useAuth } from "@/src/utils/auth";
@@ -73,7 +73,7 @@ const ERR: Record<string, string> = {
   sem_permissao: "Seu papel não permite esta ação.", acesso_recusado: "Seu papel não permite esta ação.",
 };
 const MOD_DA_ABA: Record<string, string> = { Agenda: "agenda", Fiscal: "notas", Gestão: "financeiro" };  // Gestão do app › Funções por perfil
-const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Planejamento", "Relatorios", "RelEscritorio", "WhatsApp", "Equipe", "Conta"] as const;
+const TABS = ["Carteira", "CRM", "Agenda", "Publicacoes", "Gestão", "Estoque", "Fiscal", "Clientes", "Acompanhamento", "Serviços", "Pecas", "Tempo", "Vínculos", "Planejamento", "Relatorios", "RelEscritorio", "WhatsApp", "Equipe", "Conta"] as const;
 type Aba = (typeof TABS)[number];
 // Correção v3.0: áreas da barra por perfil; Atendimento/Clientes têm sub-abas. Equipe e Ajustes ficam atrás do avatar (Ajustes).
 // Menu rápido inferior (desliza para os lados): todas as áreas do perfil; a seta do cabeçalho volta à página inicial do app.
@@ -90,10 +90,11 @@ const ACOMP: [string, string, Aba[]] = ["Acompanhamento", "timeline-clock-outlin
 const PECAS: [string, string, Aba[]] = ["Peças e análises", "file-document-edit-outline", ["Pecas"]];
 const RELS: [string, string, Aba[]] = ["Relatórios", "file-chart-outline", ["Relatorios"]];
 const WA: [string, string, Aba[]] = ["WhatsApp", "whatsapp", ["WhatsApp"]];  // dez/2026: caixa de conversas e conexão por QR code no menu
+const ESTOQUE: [string, string, Aba[]] = ["Estoque", "barcode-scan", ["Estoque"]];  // empresa: estoque em aba própria (fora do Financeiro)
 const AREAS: Record<string, [string, string, Aba[]][]> = {
   escritorio: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), PECAS, A("Tempo de contribuição"), A("Média e rendimentos"), A("Planejamento"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
   contabil: [A("Início"), A("Clientes"), ACOMP, A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
-  empresa: [A("Início"), A("Clientes"), A("Serviços"), A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
+  empresa: [A("Início"), A("Clientes"), A("Serviços"), ESTOQUE, A("Fiscal"), A("Calendário"), A("CRM"), WA, RELS, AREA_ADMIN, A("Conta")],
 };
 // Peças e análises: todas as peças, recursos, pareceres e análises, um por cartão
 const FAMILIAS_PECAS = ["prev-adm", "prev-jud", "defesa_e_parecer", "pecas_judiciais", "proprios-prev", "proprios-cont"];
@@ -170,6 +171,7 @@ export default function Escritorio() {
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (fiscalParam) setFiscalSel(fiscalParam); }, [fiscalParam]);  // serviço de integração tocado no catálogo
   // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { if (tab === "Estoque" && d?.office?.kind && d.office.kind !== "empresa") setTab("Carteira"); }, [tab, d?.office?.kind]);  // estoque é só da empresa
   useEffect(() => { if (abaParam === "Casos") setTab("Clientes"); else if (abaParam && (TABS as readonly string[]).includes(abaParam)) setTab(abaParam as Aba); }, [abaParam]);  // Casos agora fica dentro de Clientes  // atalho do menu da esquerda
   const { user: eu } = useAuth() as any;
   const perfilIni = perfilParam || (["escritorio", "contabil", "empresa"].includes(eu?.perfil_inicial) ? eu.perfil_inicial : undefined);  // não pergunta de novo o que já foi escolhido
@@ -270,7 +272,7 @@ export default function Escritorio() {
   );
 
   const areas = (AREAS[d?.office?.kind] || AREAS.escritorio)  // apoio não vê Financeiro nem Fiscal (sai a sub-aba; a área some se ficar vazia)
-    .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Gestão" && t !== "Fiscal") : ts] as [string, string, Aba[]])
+    .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Gestão" && t !== "Fiscal" && t !== "Estoque") : ts] as [string, string, Aba[]])
     .map(([n, i, ts]) => [n, i, ts.filter((t) => t !== "Publicacoes" || (!d?.modulos_desligados?.includes("djen") && (d?.office?.kind === "escritorio" ? ["advogado", "proprietario"].includes(d?.role) : d?.role !== "apoio")))] as [string, string, Aba[]])
     .map(([n, i, ts]) => [n, i, d?.role === "apoio" ? ts.filter((t) => t !== "Relatorios") : ts] as [string, string, Aba[]])
     .map(([n, i, ts]) => [n, i, ts.filter((t) => !(MOD_DA_ABA[t] && d?.modulos_desligados?.includes(MOD_DA_ABA[t])))] as [string, string, Aba[]])  // módulo desligado no perfil: a aba some
@@ -281,10 +283,11 @@ export default function Escritorio() {
   // computador: o menu rápido vira o menu da esquerda; celular: barra inferior que desliza
   const lado = width >= 1024;
 
-  const irArea = (nome: string) => { setFichaCli(null); setTab(areas.find(([n]) => n === nome)![2][0]); };
+  const irArea = (nome: string) => { setFichaCli(null); setGestIni(null); setTab(areas.find(([n]) => n === nome)![2][0]); };
   const barra = <BarraInferior lateral={lado} areas={[...areas.map(([nome, icone, ts]) => ({ id: nome, rotulo: !lado && nome === "Tempo de contribuição" ? "Tempo" : !lado && nome === "Média e rendimentos" ? "Média" : !lado && nome === "Administrador" ? "Admin" : nome, icone, testID: `office-tab-${ts[0]}` })),
+    ...(d?.office?.kind === "empresa" && lado ? [{ id: "/os?filtro=aberta", rotulo: "Serviços em aberto", icone: "clipboard-clock-outline", testID: "office-tab-os-abertas" }, { id: "/folha?ponto=1", rotulo: "Ponto e presença", icone: "fingerprint", testID: "office-tab-ponto" }] : []),
     { id: "__adicionais", rotulo: "Adicionais", icone: "cart-plus", testID: "office-tab-adicionais", destaque: true }]} ativa={tourDestaque || atual?.[0]}
-    aoTrocar={(nome) => { if (nome === "__adicionais") router.push("/adicionais" as any); else irArea(nome); }} />;
+    aoTrocar={(nome) => { if (nome === "__adicionais") router.push("/adicionais" as any); else if (nome.startsWith("/")) router.push(nome as any); else irArea(nome); }} />;
   // sem espaço ainda (tela de criar o escritório): o computador mantém o menu da esquerda do app
   const menuApp = <BarraInferior lateral areas={[["/(tabs)", "Início", "home-outline"], ["/(tabs)/documentos", "Documentos", "folder-outline"], ["/comecar", "Estou começando", "map-marker-path"], ["/(tabs)/profile", "Conta", "account-outline"]].map(([id, rotulo, icone]) => ({ id, rotulo, icone, testID: `office-menu-app-${rotulo}` }))}
     aoTrocar={(id) => router.push(id as any)} />;
@@ -431,11 +434,10 @@ export default function Escritorio() {
             </View>
           ) : null}
           {tab === "Carteira" && cur && owner ? <BoasVindasPerfil officeId={cur} /> : null}
-          {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
           {tab === "Carteira" && d.role !== "apoio" && (!d.areas || d.areas.includes("financeiro")) ? <PendenciasConferencia /> : null}
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{d.office?.kind === "escritorio" ? ((d.role === "advogado" || d.role === "proprietario") ? <DjenCalendario /> : null) : d.role !== "apoio" ? <DjenCalendario /> : null}</> : null}
           {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresasGrupo onTrocar={() => setEmpK((k) => k + 1)} /> : null}
-          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : "Gestão"); }} /> : null}
+          {tab === "Carteira" && d.office?.kind === "empresa" && d.role !== "apoio" ? <EmpresaVisao key={`ev-${empK}`} wide={wide} onAbrir={(aba, tipo) => { setGestIni({ aba, tipo, k: Date.now() }); if (aba === "nfse" || aba === "imp") setFiscalSel("nfse"); setTab(aba === "nfse" || aba === "imp" ? "Fiscal" : aba === "est" || aba === "venda" ? "Estoque" : "Gestão"); }} /> : null}
           {tab === "Carteira" && !(d.office?.kind === "empresa" && d.role !== "apoio") ? <PainelInicio permitida={(a) => !d.areas || !AREA_DA_ABA[a] || d.areas.includes(AREA_DA_ABA[a])} nome={eu?.name} escritorio={d.office?.name} kind={d.office?.kind} onIr={(a, f) => { setFichaCli(null); if (f) setFiscalSel(f); setTab(a as Aba); }} clients={clients} cases={cases} wide={wide} podeRelatorio={d.role !== "apoio"}
             onVerClientes={() => { setFichaCli(null); setTab("Clientes"); }} onVerAgenda={() => setTab("Agenda")} onAbrirCliente={(id) => { setFichaCli(id); setTab("Clientes"); }} /> : null}
           {tab === "Gestão" && cur && d.role !== "apoio" ? <>
@@ -446,6 +448,7 @@ export default function Escritorio() {
             {/* dez/2026: a Conta Digital é a principal; a conta Asaas própria fica numa faixa recolhida */}
             <Recolhivel testID="gestao-asaas-propria" titulo="Integrar a conta Asaas própria do escritório" resumo="Opcional: ligue a sua conta Asaas para ver o saldo e cobrar clientes por ela."><FinanceiroAsaas owner={owner} /></Recolhivel>
           </> : null}
+          {tab === "Estoque" && cur && d.role !== "apoio" && d.office?.kind === "empresa" ? <Estoque key={`est-${cur}-${gestIni?.k || 0}-${empK}`} venda={gestIni?.aba === "venda"} /> : null}
           {tab === "Fiscal" && cur && d.role !== "apoio" ? <>
             {/* uma tela por serviço: o usuário escolhe o serviço fiscal e a tela foca nele */}
             <View style={styles.card} testID="fiscal-escolha">
@@ -493,6 +496,7 @@ export default function Escritorio() {
         {!encerrado && !faltaEspaco && tab === "Carteira" ? <><Secao t="Plano e uso" /><PainelEspaco key={rk} /></> : null}
         {tab === "Carteira" ? <Pressable testID="office-gestao-app" onPress={() => router.push((eu?.role === "admin" ? "/admin" : "/admin-login") as any)} accessibilityRole="link" accessibilityLabel="Gestão do app"
           style={{ alignSelf: "center", minHeight: 44, justifyContent: "center", paddingHorizontal: spacing.sm, marginTop: spacing.md }}><Text style={{ fontSize: fontSize.sm, color: colors.muted }}>Gestão do app</Text></Pressable> : null}
+        {tab === "Carteira" ? <OfficialBanner testID="office-official-banner" /> : null}
       </ScrollView>
       </View>
       {d && !faltaEspaco && !lado ? barra : null}
