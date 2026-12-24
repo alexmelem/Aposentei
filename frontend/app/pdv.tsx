@@ -20,7 +20,7 @@ import { useEffect } from "react";
 const num = (t: string) => parseNum(t);
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const FORMAS: [string, string][] = [["dinheiro", "Dinheiro"], ["pix", "Pix"], ["credito", "Crédito"], ["debito", "Débito"], ["crediario", "Crediário"]];
-type Linha = { item_id: string; nome: string; preco: number; qtd: number; unidade: string };
+type Linha = { item_id: string; nome: string; preco: number; qtd: number; unidade: string; oferta?: boolean; cheio?: number };
 
 /** PDV (frente de caixa): leitor de código (câmera, USB ou Bluetooth), carrinho, desconto, vários pagamentos, troco e comprovante pelo WhatsApp. */
 export default function Pdv() {
@@ -52,7 +52,7 @@ export default function Pdv() {
   useEffect(() => onSincronizou(carregar), [carregar]);  // fila enviada: atualiza caixa, catálogo e OS
   const add = (i: any) => {
     setFim(null); setMsg(null);
-    setCart((c) => { const k = c.findIndex((x) => x.item_id === i.item_id); if (k >= 0) { const n = [...c]; n[k] = { ...n[k], qtd: n[k].qtd + 1 }; return n; } return [...c, { item_id: i.item_id, nome: i.nome, preco: Number(i.preco || 0), qtd: 1, unidade: i.unidade || "un" }]; });
+    setCart((c) => { const k = c.findIndex((x) => x.item_id === i.item_id); if (k >= 0) { const n = [...c]; n[k] = { ...n[k], qtd: n[k].qtd + 1 }; return n; } return [...c, { item_id: i.item_id, nome: i.nome, preco: Number(i.preco_vigente ?? i.preco ?? 0), qtd: 1, unidade: i.unidade || "un", oferta: !!i.em_oferta, cheio: Number(i.preco || 0) }]; });  // oferta válida: o caixa já usa o preço promocional
   };
   const porCodigo = (codigo: string) => {
     const c = codigo.trim();
@@ -138,7 +138,7 @@ export default function Pdv() {
             placeholder="Código de barras, SKU ou nome do produto" placeholderTextColor={colors.muted} autoFocus returnKeyType="search" blurOnSubmit={false} />
           {achados.map((i) => (
             <Pressable key={i.item_id} testID={`pdv-achado-${i.item_id}`} onPress={() => { add(i); setBusca(""); }} style={s.item}>
-              <Text style={[s.t, { flex: 1 }]}>{i.nome}</Text><Text style={s.p}>{money(i.preco)} · saldo {i.saldo}</Text>
+              <Text style={[s.t, { flex: 1 }]}>{i.nome}</Text><Text style={[s.p, i.em_oferta && { color: colors.success, fontWeight: "800" }]}>{i.em_oferta ? `🏷 ${money(i.preco_vigente)} (de ${money(i.preco)})` : money(i.preco)} · saldo {i.saldo}</Text>
             </Pressable>
           ))}
           {!cat.length ? <Pressable onPress={() => router.push("/escritorio" as any)}><Text style={s.p}>Nenhum produto no estoque ainda. Cadastre em Início → Financeiro → Estoque (com o código de barras).</Text></Pressable> : null}
@@ -147,7 +147,7 @@ export default function Pdv() {
             {osSel && Number(osSel.valor) ? <Text style={s.t}>Serviço OS nº {osSel.numero} · {money(osSel.valor)}</Text> : null}
             {!cart.length && !osSel ? <Text style={s.p}>Leia um código ou busque o produto para começar.</Text> : cart.map((l, k) => (
               <View key={l.item_id} style={s.linha} testID={`pdv-linha-${l.item_id}`}>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.t} numberOfLines={2}>{l.nome}</Text><Text style={s.p}>{money(l.preco)} / {l.unidade} · {money(l.preco * l.qtd)}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={s.t} numberOfLines={2}>{l.nome}</Text><Text style={[s.p, l.oferta && { color: colors.success, fontWeight: "700" }]} testID="pdv-linha-preco">{l.oferta ? `🏷 Oferta ${money(l.preco)} (de ${money(l.cheio || 0)})` : money(l.preco)} / {l.unidade} · {money(l.preco * l.qtd)}</Text></View>
                 <Pressable testID={`pdv-menos-${l.item_id}`} onPress={() => qtd(k, -1)} style={s.qb} accessibilityLabel="Menos um"><Text style={s.qbT}>−</Text></Pressable>
                 <Text style={[s.t, { minWidth: 28, textAlign: "center" }]} testID={`pdv-qtd-${l.item_id}`}>{l.qtd}</Text>
                 <Pressable testID={`pdv-mais-${l.item_id}`} onPress={() => qtd(k, 1)} style={s.qb} accessibilityLabel="Mais um"><Text style={s.qbT}>+</Text></Pressable>

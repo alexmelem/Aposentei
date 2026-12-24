@@ -26680,7 +26680,13 @@ class MovIn(BaseModel):
 async def gest_estoque(ctx=Depends(office_ctx)):
     _so_empresa(ctx)
     itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "removido_em": None}, {"_id": 0, "office_id": 0}).sort("nome", 1).to_list(1000)
-    return {"itens": [{**i, "baixo": i["saldo"] <= i.get("minimo", 0) and i.get("minimo", 0) > 0} for i in itens]}
+    return {"itens": [{**i, "baixo": i["saldo"] <= i.get("minimo", 0) and i.get("minimo", 0) > 0, **_preco_vigente(i)} for i in itens]}
+
+
+def _preco_vigente(i: dict) -> dict:
+    """Preço que vale hoje: a oferta enquanto a promoção estiver válida (horário de Brasília), senão o preço de venda."""
+    oferta = _promo_valida(i) and float(i.get("preco_promo") or 0) < float(i.get("preco") or 0)
+    return {"preco_vigente": round(float(i["preco_promo"] if oferta else i.get("preco") or 0), 2), "em_oferta": bool(oferta)}
 
 
 @api.post("/office/gestao/estoque")
@@ -26994,7 +27000,7 @@ async def gest_mov(iid: str, b: MovIn, ctx=Depends(office_ctx)):
     await db.gestao_mov.insert_one({"office_id": ctx["office_id"], "item_id": iid, "tipo": b.tipo, "qtd": b.qtd, "obs": b.obs, "venda": b.venda, "por": ctx["user_id"], "em": now_utc()})
     lanc = None
     if b.tipo == "saida" and b.venda and i.get("preco"):  # automação: venda do estoque vira conta a receber
-        lanc = await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"Venda: {b.qtd:g} {i.get('unidade') or 'un'} de {i['nome']}", valor=round(b.qtd * i["preco"], 2),
+        lanc = await _gest_lanc(ctx, LancIn(tipo="receber", descricao=f"Venda: {b.qtd:g} {i.get('unidade') or 'un'} de {i['nome']}", valor=round(b.qtd * _preco_vigente(i)["preco_vigente"], 2),
                                             vencimento=datetime.now(TZ).date(), categoria="vendas", client_id=b.client_id), "estoque")
     baixo = i.get("minimo", 0) > 0 and i["saldo"] <= i["minimo"]
     if baixo and i["saldo"] + b.qtd > i["minimo"] and ctx["office"].get("owner_user_id"):  # acabou de chegar ao mínimo: avisa uma vez
@@ -27251,12 +27257,12 @@ async def pdv_produto(codigo: str = Query(min_length=1, max_length=60), ctx=Depe
     i = await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "removido_em": None, "$or": [{"codigo_barras": c}, {"sku": c}, {"item_id": c}]}, {"_id": 0, "office_id": 0})
     if not i:
         raise HTTPException(status_code=404, detail={"codigo": "PD-05", "texto": f"Nenhum produto com o código {c}. Cadastre no Estoque."})
-    return {"item": i}
+    return {"item": {**i, **_preco_vigente(i)}}
 
 
 def _pdv_comprovante(v: dict, empresa: str) -> str:
     ls = [f"*{empresa}*", f"Comprovante de venda nº {v['numero']} · {_aware(v['em']).astimezone(TZ):%d/%m/%Y %H:%M}", ""]
-    ls += [f"{i['qtd']:g} x {i['nome']} — {_brl(i['subtotal'])}" for i in v["itens"]]
+    ls += [f"{i['qtd']:g} x {i['nome']}{' (oferta, de ' + _brl(i['preco_cheio']) + ')' if i.get('oferta') else ''} — {_brl(i['subtotal'])}" for i in v["itens"]]
     if v["desconto"]:
         ls.append(f"Desconto: −{_brl(v['desconto'])}")
     ls += [f"*Total: {_brl(v['total'])}*"] + [f"{p['forma'].capitalize()}: {_brl(p['valor'])}" for p in v["pagamentos"]]
@@ -27290,8 +27296,10 @@ async def pdv_vender(b: VendaIn, ctx=Depends(office_ctx)):
     itens = []
     for i in b.itens:
         p = cad[i.item_id]
-        preco = round(float(p.get("preco") or 0), 2)  # preço sempre o do cadastro; abatimento só pelo desconto
-        itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": round(preco * i.qtd, 2)})
+        pv = _preco_vigente(p)  # preço do cadastro, ou a oferta enquanto valer; abatimento extra só pelo desconto
+        preco = pv["preco_vigente"]
+        itens.append({"item_id": i.item_id, "nome": p["nome"], "unidade": p.get("unidade") or "un", "qtd": i.qtd, "preco": preco, "subtotal": round(preco * i.qtd, 2),
+                      **({"oferta": True, "preco_cheio": round(float(p.get("preco") or 0), 2)} if pv["em_oferta"] else {})})
     if os_ and float(os_.get("valor") or 0) > 0:
         itens.append({"item_id": None, "nome": f"Serviço OS nº {os_['numero']}: {os_['descricao'][:60]}", "unidade": "sv", "qtd": 1, "preco": round(float(os_["valor"]), 2), "subtotal": round(float(os_["valor"]), 2)})
     bruto = round(sum(i["subtotal"] for i in itens), 2)
