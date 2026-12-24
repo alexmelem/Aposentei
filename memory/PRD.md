@@ -1161,3 +1161,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter446: página do serviço: o cliente escolhido (param cliente) manda no caso — só casos dele nos chips, nunca fica caso de outro cliente (causa: setCasoId mantinha caso anterior / peça pegava r[0]). Tempo: botões Reanalisar (POST /api/casos/{id}/tempo-docs/{doc}/reanalisar: desfaz histórico do doc e lê de novo) e Substituir (DELETE /api/casos/{id}/tempo-docs/{doc}: desfaz e apaga). Histórico do tempo guarda doc_id.
 - Iter447: análise de tempo especial (consultas): upload confere nome/CPF do cliente do caso no PDF (_pre_titular_bytes) antes de guardar; 409 TD-07 e botão 'Anexar mesmo assim' (forcar=1).
 - Iter448: Planejamento incluído no menu lateral (MenuLateral GERAIS), só Jurídico.
+- Iter449: versão web publicada vem de backend/webapp (scripts/build_web.sh) — rodar antes de cada publicação.
