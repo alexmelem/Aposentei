@@ -29859,7 +29859,7 @@ async def _tempo_docs_raw(dc: dict) -> list:
     return [{**r, "k": inv.get(r["kind"], r["kind"])} for r in rows]
 
 
-def _tempo_hist(antes: dict, depois: dict, documento: str, arquivo: str, msgs: list) -> dict:
+def _tempo_hist(antes: dict, depois: dict, documento: str, arquivo: str, msgs: list, doc_id: str = "") -> dict:
     """Guarda no histórico o que o documento mudou (vínculos antes e os pids novos ou alterados), para mostrar no vínculo e poder desfazer."""
     a = {p["pid"]: p for p in antes.get("periodos") or []}
     d = {p["pid"]: p for p in depois.get("periodos") or []}
@@ -29869,7 +29869,7 @@ def _tempo_hist(antes: dict, depois: dict, documento: str, arquivo: str, msgs: l
     inc_mudou = (antes.get("incapacidade") or {}) != (depois.get("incapacidade") or {})
     if not mud and not velhos and not alvo_mudou and not inc_mudou:
         return depois
-    h = {"hid": f"h{uuid.uuid4().hex[:8]}", "documento": documento, "arquivo": (arquivo or documento)[:120], "quando": now_utc().isoformat(),
+    h = {"hid": f"h{uuid.uuid4().hex[:8]}", "doc_id": doc_id, "documento": documento, "arquivo": (arquivo or documento)[:120], "quando": now_utc().isoformat(),
          "texto": (" ".join(msgs) or f"Períodos incluídos pelo {documento}.")[:600], "pids": mud, "antes": velhos,
          "alvo_antes": antes.get("deficiencia_alvo") or "" if alvo_mudou else None, "inc_antes": (antes.get("incapacidade") or {}) if inc_mudou else None, "desfeito": False}
     return {**depois, "historico": ((depois.get("historico") or []) + [h])[-100:]}
@@ -29924,7 +29924,7 @@ async def _tempo_sync(dc: dict, user: dict):
     for d in await _tempo_docs_raw(dc):
         if d.get("leitura_tempo") and d["doc_id"] not in feitos:
             novo, msgs = _tempo_aplicar(per, d["k"], d["leitura_tempo"])
-            per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs)
+            per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs, d["doc_id"])
             feitos.add(d["doc_id"])
             await (db.office_client_docs if d.get("ofc") else db.documents).update_one(
                 {"doc_id": d["doc_id"]}, {"$set": {"leitura_tempo_resumo": (" ".join(msgs) or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos).")[:600]}})
@@ -30000,12 +30000,84 @@ async def tempo_doc_ler(caso_id: str, doc_id: str, req: Request, forcar: bool = 
             if isinstance(m, dict) and m.get("descricao"):
                 msgs.append(f"Atenção: mudança no ambiente de trabalho{(' em ' + str(m.get('data'))) if m.get('data') else ''}: {str(m['descricao'])[:120]}. "
                             "O LTCAT só vale para os períodos em que o ambiente avaliado era o mesmo.")
-        per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs)
+        per = _tempo_hist(per, novo, _TEMPO_DOCS[d["k"]][0], d.get("filename") or "", msgs, doc_id)
         feitos.add(doc_id)
         await _tempo_salvar(dc, per, feitos, user)
     resumo = " ".join(msgs) or d.get("leitura_tempo_resumo") or "Lido: nada muda no tempo (ex.: exposição abaixo do limite ou períodos já incluídos)."
     await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": lt, "leitura_tempo_resumo": resumo[:600]}, "$unset": {"nao_recomendado": ""}})
     return {"mudancas": msgs, "resumo": resumo, "periodos": await caso_periodos(caso_id, user)}
+
+
+async def _tempo_doc_desaplicar(caso_id: str, dc: dict, d: dict, user: dict, limpar: bool = True) -> int:
+    """Tira do tempo o que este documento mudou em todos os casos do cliente (o documento é da pasta do cliente) e o marca como não aplicado."""
+    casos = [caso_id]
+    if d.get("ofc") and dc.get("office_id"):
+        c = await db.office_cases.find_one({"case_id": caso_id}, {"_id": 0, "client_id": 1})
+        if (c or {}).get("client_id"):
+            casos += [x["case_id"] async for x in db.office_cases.find({"office_id": dc["office_id"], "client_id": c["client_id"], "case_id": {"$ne": caso_id}}, {"_id": 0, "case_id": 1})]
+    n = 0
+    for cid_ in casos:
+        n += await _tempo_doc_desaplicar_caso(cid_, {**dc, "caso_id": cid_}, d, user)
+    if limpar:
+        col = db.office_client_docs if d.get("ofc") else db.documents
+        await col.update_one({"doc_id": d["doc_id"]}, {"$unset": {"leitura_tempo": "", "leitura_tempo_resumo": "", "nao_recomendado": ""}})
+    return n
+
+
+async def _tempo_doc_desaplicar_caso(caso_id: str, dc: dict, d: dict, user: dict) -> int:
+    per = await _per_carregar(dc)
+    hs = [h for h in per.get("historico") or [] if not h.get("desfeito") and (h.get("doc_id") == d["doc_id"] or
+          (not h.get("doc_id") and h.get("documento") == _TEMPO_DOCS[d["k"]][0] and h.get("arquivo") == (d.get("filename") or _TEMPO_DOCS[d["k"]][0])[:120]))]
+    for h in reversed(hs):
+        await caso_periodos_desfazer(caso_id, h["hid"], user)
+    per = await _per_carregar(dc)
+    feitos = set(per.get("docs_aplicados") or []) - {d["doc_id"]}
+    if d["doc_id"] in set(per.get("docs_aplicados") or []):
+        await db.casos_periodos.update_one({"chave": dc["chave"], "caso_id": caso_id}, {"$set": {"docs_aplicados": sorted(feitos), "updated_at": now_utc()}})
+    return len(hs)
+
+
+async def _tempo_doc_achar(caso_id: str, doc_id: str, user: dict) -> tuple:
+    dc = await _caso_dono(caso_id, user)
+    d = next((x for x in await _tempo_docs_raw(dc) if x["doc_id"] == doc_id), None)
+    if not d:
+        raise HTTPException(status_code=404, detail={"codigo": "TD-01", "texto": "Documento não encontrado neste caso."})
+    return dc, d
+
+
+@api.post("/casos/{caso_id}/tempo-docs/{doc_id}/reanalisar")
+async def tempo_doc_reanalisar(caso_id: str, doc_id: str, req: Request, user=Depends(get_user)):
+    """Reanalisa o documento: desfaz o que ele mudou no tempo, lê de novo (o mesmo arquivo não cobra crédito de novo) e aplica a leitura nova."""
+    dc, d = await _tempo_doc_achar(caso_id, doc_id, user)
+    # lê primeiro: se a leitura nova falhar (ou acabar o saldo), o tempo e a leitura antiga continuam como estavam
+    if d.get("ofc"):
+        ctx = await office_ctx(req, user)
+        await _motor_limite_leitura({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "isento": ctx.get("isento")})
+    else:
+        await _motor_limite_leitura({"user_id": user["user_id"]})
+    novo_lt = await _ler_doc({**{k: v for k, v in d.items() if k != "leitura_tempo"}, "doc_id": f"ficha:{doc_id}"}, _TEMPO_DOCS[d["k"]][1] + _TITULAR_SUFIXO, "leitura_tempo")
+    if not novo_lt:
+        raise HTTPException(status_code=422, detail={"codigo": "TD-06", "texto": "Não foi possível ler o documento de novo. Nada foi mudado no tempo."})
+    try:
+        await _tempo_doc_desaplicar(caso_id, dc, d, user, limpar=False)
+        col = db.office_client_docs if d.get("ofc") else db.documents
+        await col.update_one({"doc_id": doc_id}, {"$set": {"leitura_tempo": novo_lt}, "$unset": {"leitura_tempo_resumo": "", "nao_recomendado": ""}})
+    except HTTPException as e:
+        raise HTTPException(status_code=409, detail={"codigo": "TD-05", "texto": (e.detail.get("texto") if isinstance(e.detail, dict) else "") or "Não foi possível desfazer a leitura anterior."})
+    return await tempo_doc_ler(caso_id, doc_id, req, forcar=False, user=user)
+
+
+@api.delete("/casos/{caso_id}/tempo-docs/{doc_id}")
+async def tempo_doc_remover(caso_id: str, doc_id: str, user=Depends(get_user)):
+    """Substituir: tira do tempo o que o documento mudou e apaga o arquivo; o novo é enviado no mesmo espaço."""
+    dc, d = await _tempo_doc_achar(caso_id, doc_id, user)
+    try:
+        n = await _tempo_doc_desaplicar(caso_id, dc, d, user)
+    except HTTPException as e:
+        raise HTTPException(status_code=409, detail={"codigo": "TD-05", "texto": (e.detail.get("texto") if isinstance(e.detail, dict) else "") or "Não foi possível desfazer a leitura anterior."})
+    col = db.office_client_docs if d.get("ofc") else db.documents
+    await col.update_one({"doc_id": doc_id}, {"$set": {"deleted_at": now_utc()}})
+    return {"ok": True, "desfeitas": n, "periodos": await caso_periodos(caso_id, user)}
 
 
 PPP_PERGUNTAS = [

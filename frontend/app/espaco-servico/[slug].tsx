@@ -44,7 +44,7 @@ export default function EspacoServico() {
   const [outro, setOutro] = useState(false);
   const [casos, setCasos] = useState<any[]>([]);
   const [casoId, setCasoId] = useState<string | null>(null);
-  const alvo = casoId || caso || null;
+  const alvo = casoId;  // só depois de conferir que o caso é do cliente escolhido (a lista de casos carrega antes)
   const checar = useCallback(() => { if (especie && alvo) api<any>(`/office/cases/${alvo}/prontidao?especie=${especie}`).then(setPront).catch(() => setPront(null)); }, [especie, alvo]);
   useFocusEffect(checar);
   const [versao, setVersao] = useState(0);
@@ -55,7 +55,12 @@ export default function EspacoServico() {
   useFocusEffect(useCallback(() => {  // o caso do cliente: arquivos, leituras e relatórios ficam guardados por caso
     api<any[]>("/office/cases").then((r) => {
       setCasos(r);
-      setCasoId((c) => c || (caso && r.find((x) => x.case_id === caso)?.case_id) || (cliente && r.find((x) => x.client_id === cliente)?.case_id) || (ehPeca ? r[0]?.case_id : null) || null);
+      // o cliente escolhido manda: nunca fica um caso (e os documentos) de outro cliente selecionado
+      const doCli = cliente ? r.filter((x) => x.client_id === cliente) : r;
+      setCasoId((c) => {
+        const ok = (id?: string | null) => (id && doCli.some((x) => x.case_id === id) ? id : null);
+        return ok(c) || ok(caso) || (cliente || ehPeca ? doCli[0]?.case_id || null : null);
+      });
     }).catch(() => {});
     if (!ehPeca) return;
     api<any[]>("/office/transferencias").then((r) => setTransfs(r.filter((t) => t.status === "vinculada" && t.itens.includes("relatorio")))).catch(() => {});
@@ -94,7 +99,7 @@ export default function EspacoServico() {
             <Text style={s.small}>Escolha o caso: os documentos, as leituras e o relatório ficam guardados nele.</Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
               <Pressable testID="espaco-caso-nenhum" onPress={() => setCasoId(null)} style={[s.chip, !casoId && s.chipOn]}><Text style={[s.small, !casoId && { color: colors.onBrandPrimary }]}>Sem caso</Text></Pressable>
-              {casos.slice(0, 20).map((c) => (
+              {casos.filter((c) => !cliente || c.client_id === cliente).slice(0, 20).map((c) => (
                 <Pressable key={c.case_id} testID={`espaco-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, { maxWidth: "100%" }, casoId === c.case_id && s.chipOn]}><Text numberOfLines={1} style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.client_name ? `${c.client_name} · ` : ""}{c.title}</Text></Pressable>
               ))}
             </View>
@@ -142,7 +147,7 @@ export default function EspacoServico() {
             {especie && caso ? null : <Text style={s.h2}>Caso</Text>}
             {especie && caso ? null : !casos.length ? <Text style={s.small}>Crie um caso em Escritório &gt; Casos para guardar o resultado.</Text> : (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
-                {casos.slice(0, 12).map((c) => (
+                {casos.filter((c) => !cliente || c.client_id === cliente).slice(0, 12).map((c) => (
                   <Pressable key={c.case_id} testID={`peca-caso-${c.case_id}`} onPress={() => setCasoId(c.case_id)} style={[s.chip, casoId === c.case_id && s.chipOn]}><Text style={[s.small, casoId === c.case_id && { color: colors.onBrandPrimary }]}>{c.title}</Text></Pressable>
                 ))}
               </View>
@@ -178,7 +183,7 @@ export default function EspacoServico() {
               </Pressable>
             </View>
           ) : null}
-          {slug === "mapa-tecnico-tempo-especial" && alvo ? <AnaliseEspecial key={casoId || "sem-caso"} modo="espaco" slug={slug} caseId={casoId || undefined} testID="espaco-especial" /> : null}
+          {slug === "mapa-tecnico-tempo-especial" && alvo && pg.trava?.pode ? <AnaliseEspecial key={casoId || "sem-caso"} modo="espaco" slug={slug} caseId={casoId || undefined} testID="espaco-especial" /> : null}
           {slug === "correcao-vinculos" ? <CorrecaoVinculos caseId={casoId || undefined} testID="espaco-vin" /> : null}
           {["simulacao-aposentadoria", "simulacao-aposentadoria-trabalhador"].includes(slug) ? <Simulador url="/office/simulacao" caseId={casoId || undefined} testID="espaco-sim" prefill={doCliente?.prefill} /> : null}
           {slug === "folha-pagamento" ? <Pressable testID="espaco-folha-abrir" onPress={() => router.push("/folha" as any)} style={s.btn} accessibilityRole="button"><Text style={s.btnT}>Abrir a folha de pagamento</Text></Pressable> : null}

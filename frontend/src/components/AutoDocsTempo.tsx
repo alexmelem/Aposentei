@@ -33,6 +33,21 @@ export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false
       setAviso(r.resumo); onAplicado(r.periodos); await carregar();
     } catch (e) { setErro(erroTxt(e)); } finally { setLendo(""); }
   };
+  const reanalisar = async (docId: string) => {
+    setLendo(docId); setErro(""); setAviso("");
+    try {
+      const r = await api<{ resumo: string; periodos: any }>(`${base}/tempo-docs/${encodeURIComponent(docId)}/reanalisar`, { method: "POST" });
+      setAviso(`Reanalisado: ${r.resumo}`); onAplicado(r.periodos); await carregar();
+    } catch (e) { setErro(erroTxt(e)); } finally { setLendo(""); }
+  };
+  const [subst, setSubst] = useState("");
+  const substituir = async (docId: string) => {
+    setLendo(docId); setErro(""); setAviso(""); setSubst("");
+    try {
+      const r = await api<{ periodos: any }>(`${base}/tempo-docs/${encodeURIComponent(docId)}`, { method: "DELETE" });
+      onAplicado(r.periodos); setAviso("Arquivo retirado e o que ele mudou no tempo foi desfeito. Envie o novo arquivo no mesmo espaço, logo abaixo."); await carregar();
+    } catch (e) { setErro(erroTxt(e)); } finally { setLendo(""); }
+  };
   const cnisEnviado = async () => { setErro(""); try { onAplicado(await api(`${base}/periodos`)); setAviso("CNIS lido: os vínculos entraram no Tempo de contribuição e os salários na Média e rendimentos."); await carregar(); } catch (e) { setErro(erroTxt(e)); } };
 
   return (
@@ -71,7 +86,22 @@ export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false
                       <Pressable onPress={() => ler(a.doc_id, true)} disabled={!!lendo} style={[s.bt2, { alignSelf: "flex-start", marginTop: 4 }]} testID={`autodocs-forcar-${a.doc_id}`} accessibilityRole="button"><Text style={s.bt2T}>Usar mesmo assim</Text></Pressable>
                     ) : null}
                   </View>
-                  {(!a.lido || !a.aplicado) && !a.nao_recomendado ? (
+                  {a.lido ? (
+                    <View style={{ gap: 4 }}>
+                      <Pressable onPress={() => reanalisar(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-reanalisar-${a.doc_id}`} accessibilityRole="button">
+                        {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Reanalisar</Text>}
+                      </Pressable>
+                      {subst === a.doc_id ? (
+                        <>
+                          <Pressable onPress={() => substituir(a.doc_id)} disabled={!!lendo} style={[s.bt2, { borderColor: colors.error }]} testID={`autodocs-substituir-ok-${a.doc_id}`} accessibilityRole="button"><Text style={[s.bt2T, { color: colors.error }]}>Confirmar</Text></Pressable>
+                          <Pressable onPress={() => setSubst("")} style={s.bt2} testID={`autodocs-substituir-cancelar-${a.doc_id}`} accessibilityRole="button"><Text style={s.bt2T}>Cancelar</Text></Pressable>
+                        </>
+                      ) : (
+                        <Pressable onPress={() => setSubst(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-substituir-${a.doc_id}`} accessibilityRole="button"><Text style={s.bt2T}>Substituir</Text></Pressable>
+                      )}
+                    </View>
+                  ) : null}
+                  {(!a.lido || !a.aplicado) && !a.nao_recomendado && !a.lido ? (
                     <Pressable onPress={() => ler(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-ler-${a.doc_id}`} accessibilityRole="button">
                       {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Analisar</Text>}
                     </Pressable>

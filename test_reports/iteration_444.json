@@ -1,0 +1,41 @@
+{
+  "summary": "Tested the fix for 'documents of another client' on the service page, plus the new Tempo de contribuição Reanalisar/Substituir for documents. Backend: 8/8 pytest pass (one test makes a real AI read for reanalisar). Frontend, mobile 390x844: on /espaco-servico/mapa-tecnico-tempo-especial?cliente=A, AnaliseEspecial asks only for A's case and shows none of B's PPP. Changing the URL to ?cliente=B in-app shows B's file, and going back to A is clean again. On leitura-cnis-ppp with ?cliente=A only A's chip shows and it is selected. A client with no case selects nothing and espaco-abrir-tempo is disabled. With no cliente, all chips show and 'Sem caso' is selected. With ?cliente=A&caso=<B case>, B's case is ignored and 'Abrir o Tempo' opens A's case. AutoDocsTempo: Reanalisar and Substituir show only for documents that were read, with 44px buttons. Reanalisar shows 'Reanalisado: ...' and the period appears once. Substituir > Confirmar undoes the period, the row disappears and the notice is shown. All test data was removed. The demo case was not changed.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/casos/{caso_id}/tempo-docs/{doc_id}/reanalisar", "issue": "Not safe if the new read fails. It undoes the document's changes and clears leitura_tempo before reading again. If the new read then fails (502 LD-01 from _ler_doc), or the read limit raises in _motor_limite_leitura, the periods from the previous read are already gone. The document goes back to 'Analisar' and the case quietly loses that time. Reference: server.py tempo_doc_reanalisar ~30035, tempo_doc_ler ~29954."},
+      {"endpoint": "DELETE /api/casos/{caso_id}/tempo-docs/{doc_id} and /reanalisar", "issue": "office_client_docs belong to the client and are shared by all of that client's cases. Undo only runs on the current case. Substituir in case X soft-deletes the document for every case of the client, so periods it applied in case Y stay without a document. Reanalisar in X clears the shared leitura_tempo, so case Y shows the document as not read while still applied."},
+      {"endpoint": "POST .../reanalisar (CTPS whose period was later split by a PPP)", "issue": "Returns 409 TD-05: 'Desfaça primeiro a mudança mais nova do PPP'. This is correct and changes nothing (checked). The UX cost: the user must first Substituir or reanalyze the newer document."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "espaco-servico/[slug].tsx alvo", "issue": "Brief flash before /office/cases returns: alvo = casoId || caso, so the raw ?caso param (even another client's case) is used. AnaliseEspecial makes one request with case_id='' (the office-level consulta with no case), and PrevDocs/prontidão use the raw caso. If that office-level consulta holds files of any client, they can flash for a moment. Fix: when cliente is set, only take caso into alvo after checking it belongs to that client.", "testID": "espaco-especial", "priority": "LOW"},
+      {"component": "espaco-servico/[slug].tsx line 186", "issue": "AnaliseEspecial (upload and analyse) shows even when pg.trava.pode is false. For example mapa-tecnico-tempo-especial in of_demo_escritorio is TR-09 'não faz parte do seu perfil', yet the file upload box appears below.", "testID": "espaco-especial", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "AutoDocsTempo", "issues": ["After tapping Substituir there is no Cancel; the button just turns into 'Confirmar'. Add a cancel button, or a clearer 'Confirmar substituição' label."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter445_cliente_docs_reanalisar.py", "/app/backend/tests/ui_setup_iter445.py", "/app/test_reports/pytest/pytest_iter445.xml"],
+  "action_items": [
+    "Reanalisar: read first, then undo and apply. Or save the old leitura_tempo, history and periods and put them back if tempo_doc_ler raises (LD-01 or the read limit).",
+    "Decide what Substituir/Reanalisar do for a client document applied in several cases: undo in every case of the client, or block with a warning.",
+    "espaco-servico: when cliente is set, ignore a caso param from another client in alvo (avoids the case_id='' request and the brief flash).",
+    "Hide AnaliseEspecial when pg.trava.pode is false.",
+    "Optional: add Cancel to the Substituir confirm."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 39k lines and should be split into modules.",
+    "_tempo_doc_desaplicar undoes several history entries one by one. If a later entry fails with TH-03, the earlier ones stay undone, so the undo can stop halfway when a document has more than one history entry."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter445_cliente_docs_reanalisar.py (new)", "/app/backend/tests/ui_setup_iter445.py (new)"],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "100% of requested flows"},
+  "seed_data_creation": "TEST_ clients, cases, documents and consultas in of_demo_escritorio, created and then removed (count 0 confirmed). cs_demo_escritorio was not touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use tests/ui_setup_iter445.py setup|clean. It creates clients A and B; B gets a PPP in the mapa consulta and a CTPS already read with preset leitura_tempo, so /ler does not call AI. mapa-tecnico-tempo-especial is TR-09 (no case chips) in of_demo_escritorio; use leitura-cnis-ppp to test the chips. In-app param change: history.pushState + dispatch a popstate event.",
+  "rca_of_issue": "Original bug: the case chosen earlier, or r[0] of another client, stayed selected when cliente changed. Now fixed: the useFocusEffect filters the cases by client_id and re-runs when cliente changes. Verified when opening the page, on in-app param change and on back."
+}
