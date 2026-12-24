@@ -1,5 +1,5 @@
 import { CobrarLanc } from "./CobrarLanc";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { colors, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
@@ -149,6 +149,22 @@ export function Estoque({ venda }: { venda?: boolean }) {
   const [f, setF] = useState({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "", ncm: "" });
   const [qtd, setQtd] = useState<Record<string, string>>({});
   const [gerado, setGerado] = useState<string | null>(null);
+  const [busca, setBusca] = useState<{ busy?: boolean; t?: string } | null>(null);
+  const ultBusca = useRef({ c: "", t: 0 });
+  const buscar = async (codigo: string) => {  // lê o código da embalagem e já traz o nome do produto
+    setF((x) => ({ ...x, codigo_barras: codigo }));
+    if (!/^\d{8,14}$/.test(codigo)) return;
+    if (ultBusca.current.c === codigo && Date.now() - ultBusca.current.t < 3000) return;  // toque + fim da edição: uma busca só
+    ultBusca.current = { c: codigo, t: Date.now() };
+    setBusca({ busy: true, t: "Procurando o produto…" });
+    try {
+      const r = await api<any>(`/office/gestao/produto-busca?codigo=${codigo}`);
+      if (r.ja_cadastrado) setBusca({ t: `Esse código já é do produto “${r.nome}” no seu estoque.` });
+      else if (r.encontrado) { setF((x) => ({ ...x, nome: x.nome || r.nome, ncm: x.ncm || r.ncm || "", unidade: r.unidade ? r.unidade.toLowerCase() : x.unidade })); setBusca({ t: `Encontrado (${r.fonte}): confira o nome e complete o preço.` }); }
+      else if (r.codigo_invalido) setBusca({ t: "Esse código não confere (dígito verificador). Leia de novo ou digite com atenção." });
+      else setBusca({ t: "Produto não encontrado nas bases. Digite o nome." });
+    } catch (e) { setBusca({ t: msgErro(e) }); }
+  };
   const criar = async () => { try { const r = await api<any>("/office/gestao/estoque", { method: "POST", body: JSON.stringify({ nome: f.nome, unidade: f.unidade || "un", minimo: num(f.minimo || "0"), preco: num(f.preco || "0"), codigo_barras: f.codigo_barras.trim(), ncm: f.ncm.trim() }) }); setGerado(f.codigo_barras.trim() ? null : `Código gerado: ${r.codigo_barras} (SKU ${r.sku}). Já dá para imprimir a etiqueta.`); setF({ nome: "", unidade: "un", minimo: "", preco: "", codigo_barras: "", ncm: "" }); load(); } catch (e) { setErr(msgErro(e)); } };
   const gerarCodigo = async (id: string) => { try { await api(`/office/gestao/estoque/${id}/gerar-codigo`, { method: "POST" }); load(); } catch (e) { setErr(msgErro(e)); } };
   const mov = async (id: string, tipo: string, ehVenda = false) => {
@@ -158,6 +174,7 @@ export function Estoque({ venda }: { venda?: boolean }) {
     } catch (e) { setErr(msgErro(e)); }
   };
   const itens = (d?.itens || []).filter((i: any) => !venda || i.preco);  // na venda, só o que tem preço
+  const hoje = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();  // data local
   return (
     <View style={{ gap: spacing.md }} testID="gest-est">
       {venda ? (
@@ -173,9 +190,11 @@ export function Estoque({ venda }: { venda?: boolean }) {
         <In testID="gest-est-nome" value={f.nome} onChangeText={(t: string) => setF({ ...f, nome: t })} placeholder="Produto" />
         <View style={cs.row}><View style={{ flex: 1 }}><In testID="gest-est-un" value={f.unidade} onChangeText={(t: string) => setF({ ...f, unidade: t })} placeholder="Unidade" /></View><View style={{ flex: 1 }}><In testID="gest-est-min" value={f.minimo} onChangeText={(t: string) => setF({ ...f, minimo: t })} placeholder="Estoque mínimo" keyboardType="decimal-pad" /></View></View>
         <In testID="gest-est-preco" value={f.preco} onChangeText={(t: string) => setF({ ...f, preco: t })} placeholder="Preço de venda (opcional)" keyboardType="decimal-pad" />
-        <In testID="gest-est-barras" value={f.codigo_barras} onChangeText={(t: string) => setF({ ...f, codigo_barras: t })} placeholder="Código de barras (vazio = o app gera)" />
+        <In testID="gest-est-barras" value={f.codigo_barras} onChangeText={(t: string) => setF({ ...f, codigo_barras: t })} onEndEditing={() => buscar(f.codigo_barras.trim())} placeholder="Código de barras (vazio = o app gera)" />
         <In testID="gest-est-ncm" value={f.ncm} onChangeText={(t: string) => setF({ ...f, ncm: t })} placeholder="NCM (8 dígitos, para NFC-e)" keyboardType="number-pad" />
-        <LeitorCodigo onLer={(c) => setF((x) => ({ ...x, codigo_barras: c }))} testID="gest-est-leitor" />
+        <LeitorCodigo onLer={(c) => buscar(c)} testID="gest-est-leitor" />
+        {f.codigo_barras.length >= 8 ? <Pressable testID="gest-est-buscar" onPress={() => buscar(f.codigo_barras.trim())} style={cs.chip}><Text style={cs.chipT}>🔎 Buscar o nome pelo código</Text></Pressable> : null}
+        {busca ? <View style={[cs.row, { alignItems: "center" }]}>{busca.busy ? <ActivityIndicator color={colors.brandPrimary} /> : null}<Text style={cs.p} testID="gest-est-busca-msg">{busca.t}</Text></View> : null}
         <Text style={cs.p}>Entradas e saídas por nota fiscal acontecem sozinhas: a NF do fornecedor (XML em “Notas lançadas”) dá entrada, e a NF-e/NFC-e emitida com “Produtos do estoque” dá baixa (cancelada, volta ao estoque).</Text>
         <BotaoAcao testID="gest-est-criar" disabled={f.nome.length < 2} onPress={criar} icon="plus-circle-outline" title="Adicionar item" />
       </View>
@@ -185,6 +204,7 @@ export function Estoque({ venda }: { venda?: boolean }) {
       {(venda && itens.length ? itens : d?.itens || []).map((i: any) => (
         <View key={i.item_id} style={[cs.card, i.baixo && { borderColor: colors.warning }]} testID="gest-est-item">
           <Text style={cs.t}>{i.nome} · saldo {i.saldo} {i.unidade}{i.preco ? ` · ${money(i.preco)}` : ""}{i.codigo_barras ? ` · ▮▮ ${i.codigo_barras}` : ""}{i.baixo ? " · ⚠ no mínimo, hora de repor" : ""}</Text>
+          {i.preco_promo && i.promo_ate ? <Text style={[cs.p, { color: i.promo_ate >= hoje ? colors.success : colors.muted, fontWeight: "700" }]} testID="gest-est-promo">🏷 Oferta {money(i.preco_promo)} até {i.promo_ate.split("-").reverse().join("/")}{i.promo_ate < hoje ? " (vencida)" : ""}</Text> : null}
           <View style={[cs.row, { flexWrap: "wrap" }]}>
             <In testID="gest-est-qtd" value={qtd[i.item_id] || ""} onChangeText={(t: string) => setQtd({ ...qtd, [i.item_id]: t })} placeholder="Qtd" keyboardType="decimal-pad" style={{ width: 90 }} />
             <Pressable testID="gest-est-entrada" onPress={() => mov(i.item_id, "entrada")} style={cs.chip}><Text style={cs.chipT}>+ Entrada</Text></Pressable>
@@ -204,16 +224,21 @@ function EditarItem({ i, onSalvo }: { i: any; onSalvo: () => void }) {
   const [f, setF] = useState<any>(null);
   const [err, setErr] = useState<string | null>(null);
   const salvar = async () => {
+    const ate = /^\d{2}\/\d{2}\/\d{4}$/.test(f.promo_ate) ? f.promo_ate.split("/").reverse().join("-") : "";
+    if (f.promo_ate && !ate) { setErr("Validade da oferta: use DD/MM/AAAA."); return; }
+    if (ate) { const [y, mo, da] = ate.split("-").map(Number); const t = new Date(y, mo - 1, da); if (t.getMonth() !== mo - 1 || t.getDate() !== da) { setErr("Validade da oferta: data inexistente."); return; } }
+    if (num(f.preco_promo || "0") && num(f.preco || "0") && num(f.preco_promo) >= num(f.preco)) { setErr("O preço de oferta deve ser menor que o preço de venda."); return; }
+    if (num(f.preco_promo || "0") && !ate) { setErr("Informe até quando vale a oferta."); return; }
     try {
-      await api(`/office/gestao/estoque/${i.item_id}`, { method: "PATCH", body: JSON.stringify({ nome: f.nome, preco: num(f.preco || "0"), custo: num(f.custo || "0"), minimo: num(f.minimo || "0"), unidade: f.unidade || "un", sku: f.sku, categoria: f.categoria, codigo_barras: f.codigo_barras, ncm: f.ncm }) });
+      await api(`/office/gestao/estoque/${i.item_id}`, { method: "PATCH", body: JSON.stringify({ nome: f.nome, preco: num(f.preco || "0"), custo: num(f.custo || "0"), minimo: num(f.minimo || "0"), unidade: f.unidade || "un", sku: f.sku, categoria: f.categoria, codigo_barras: f.codigo_barras, ncm: f.ncm, preco_promo: num(f.preco_promo || "0"), promo_ate: num(f.preco_promo || "0") ? ate : "" }) });
       setF(null); setErr(null); onSalvo();
     } catch (e) { setErr(msgErro(e)); }
   };
-  if (!f) return <Pressable testID="gest-est-editar" onPress={() => setF({ nome: i.nome, preco: String(i.preco || ""), custo: String(i.custo || ""), minimo: String(i.minimo || ""), unidade: i.unidade || "un", sku: i.sku || "", categoria: i.categoria || "", codigo_barras: i.codigo_barras || "", ncm: i.ncm || "" })} style={cs.chip}><Text style={cs.chipT}>Editar produto</Text></Pressable>;
+  if (!f) return <Pressable testID="gest-est-editar" onPress={() => setF({ nome: i.nome, preco: String(i.preco || ""), custo: String(i.custo || ""), minimo: String(i.minimo || ""), unidade: i.unidade || "un", sku: i.sku || "", categoria: i.categoria || "", codigo_barras: i.codigo_barras || "", ncm: i.ncm || "", preco_promo: i.preco_promo ? String(i.preco_promo) : "", promo_ate: i.promo_ate ? i.promo_ate.split("-").reverse().join("/") : "" })} style={cs.chip}><Text style={cs.chipT}>Editar produto</Text></Pressable>;
   return (
     <View style={{ gap: spacing.xs }} testID="gest-est-edit-form">
-      {([["nome", "Nome"], ["preco", "Preço de venda"], ["custo", "Custo"], ["minimo", "Estoque mínimo"], ["unidade", "Unidade"], ["sku", "SKU (código interno)"], ["categoria", "Categoria"], ["codigo_barras", "Código de barras"], ["ncm", "NCM (8 dígitos, para NFC-e)"]] as const).map(([k, t]) => (
-        <In key={k} testID={`gest-est-edit-${k}`} value={f[k]} onChangeText={(v: string) => setF({ ...f, [k]: v })} placeholder={t} keyboardType={["preco", "custo", "minimo"].includes(k) ? "decimal-pad" : "default"} accessibilityLabel={t} />
+      {([["nome", "Nome"], ["preco", "Preço de venda"], ["custo", "Custo"], ["minimo", "Estoque mínimo"], ["unidade", "Unidade"], ["sku", "SKU (código interno)"], ["categoria", "Categoria"], ["codigo_barras", "Código de barras"], ["ncm", "NCM (8 dígitos, para NFC-e)"], ["preco_promo", "Preço de oferta (etiqueta promocional)"], ["promo_ate", "Oferta válida até (DD/MM/AAAA)"]] as const).map(([k, t]) => (
+        <In key={k} testID={`gest-est-edit-${k}`} value={f[k]} onChangeText={(v: string) => setF({ ...f, [k]: k === "promo_ate" ? v.replace(/\D/g, "").slice(0, 8).replace(/^(\d{2})(\d)/, "$1/$2").replace(/^(\d{2}\/\d{2})(\d)/, "$1/$2") : v })} placeholder={t} keyboardType={["preco", "custo", "minimo", "preco_promo", "promo_ate"].includes(k) ? "decimal-pad" : "default"} accessibilityLabel={t} />
       ))}
       <LeitorCodigo onLer={(c) => setF((x: any) => ({ ...x, codigo_barras: c }))} testID="gest-est-edit-leitor" />
       {err ? <Text style={cs.err}>{err}</Text> : null}

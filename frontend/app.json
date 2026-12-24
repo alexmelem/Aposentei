@@ -21,7 +21,8 @@
         ],
         "NSCalendarsUsageDescription": "Salve os prazos do diário no seu calendário",
         "NSCalendarsFullAccessUsageDescription": "Salve os prazos do diário no seu calendário",
-        "NSLocationWhenInUseUsageDescription": "Registre o ponto no local de trabalho"
+        "NSLocationWhenInUseUsageDescription": "Registre o ponto no local de trabalho",
+        "NSBluetoothAlwaysUsageDescription": "Imprima etiquetas na etiquetadora Bluetooth"
       },
       "usesAppleSignIn": true,
       "buildNumber": "10"
@@ -38,7 +39,11 @@
         "android.permission.READ_CALENDAR",
         "android.permission.WRITE_CALENDAR",
         "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.ACCESS_COARSE_LOCATION"
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN"
       ],
       "blockedPermissions": [
         "android.permission.FOREGROUND_SERVICE",
@@ -133,6 +138,14 @@
           "locationWhenInUsePermission": "Registre o ponto no local de trabalho",
           "isAndroidBackgroundLocationEnabled": false,
           "isIosBackgroundLocationEnabled": false
+        }
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [],
+          "bluetoothAlwaysPermission": "Imprima etiquetas na etiquetadora Bluetooth"
         }
       ]
     ],

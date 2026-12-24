@@ -1,0 +1,46 @@
+{
+  "summary": "Iter447: tested product lookup by barcode, offer price (preco_promo/promo_ate), promo labels (PDF) and TSPL output for Bluetooth on the backend (14/14 pytest after one assertion was adjusted) and the frontend web (390x844, Estoque tab of of_demo_empresa). Everything requested works: own-stock lookup (ja_cadastrado), cache, Open Food Facts, not found {encontrado:false}, 422 for bad code, 403 in a non-empresa space, 401 without auth, preco_promo/promo_ate on POST and PATCH (422 on bad format), promo PDF (DE/POR/'Oferta válida até'; expired or missing offer falls back to normal price), TSPL (SIZE/GAP/CLS, ASCII only, EAN13 sent as 12 digits, Code128, PRINT 1,100 cap, one block per item). UI: gest-est-buscar fills the name and gest-est-busca-msg shows 'Encontrado (Open Food Facts)'; an already-registered code shows its message; the date mask DD/MM/AAAA and both validation errors work; the gest-est-promo line shows (and adds '(vencida)' when expired); gest-etq-promo and gest-etq-normal toggles, gest-etq-sem-promo and gest-etq-bt-aviso all work on web with no page errors. Expected-result change: 7891000100103 (Moça) is now FOUND BY OPEN FOOD FACTS ('Leite Condensado Integral moça lata 395 g', ncm ''), so the endpoint no longer reaches GTIN for it. I verified the GTIN path by calling _gtin_busca directly once: 'LEITE COND MOCA LT 395G' ncm 04029900, fonte GTIN. The v4 token endpoint returns 403 and v3 returns 200, and the fallback handles this. A consumos record motor:produto-busca:<hash> (status ilimitado) was written for the not-found GTIN lookup. GTIN calls used: 3 lookups, all with a valid check digit. No deprecated Expo packages found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/gestao/produto-busca", "issue": "The check digit is never validated before calling the paid GTIN API. Any 8-14 digit string (a typo or a bad camera read) is sent to GTIN, and the provider suspends the account after 10 invalid GTINs in 20 min. Validate the EAN-8/12/13/14 check digit (_ean13_dv) first and return {encontrado:false} or 422 without calling GTIN. Also skip GTIN for internal codes with prefix 2 (store-internal range)."},
+      {"endpoint": "GET /api/office/gestao/produto-busca", "issue": "Not-found results are not cached, so every repeated lookup of an unknown code calls GTIN again: one more provider call and one more 'invalid' hit each time. The automation usage is charged every time too (a consumos row was created even though GTIN returned 404). Cache negatives for a short time (e.g. 24h) and/or skip the charge when GTIN returns 404."},
+      {"endpoint": "GET /api/office/gestao/produto-busca", "issue": "When Open Food Facts finds the product, ncm comes back empty and GTIN is never asked. NCM is required for NFC-e, and GTIN would return it (04029900 for Moça). Consider asking GTIN when OFF has no NCM, or tell the user to fill the NCM."},
+      {"endpoint": "GET /api/office/gestao/produto-busca", "issue": "Cosmetic: the OFF name appends the quantity even when the name already contains it ('Refrigerante Coca-Cola 2Lt 2l')."},
+      {"endpoint": "GET /api/office/gestao/estoque/etiquetas.tspl", "issue": "On the TSPL promo label the DE price is not struck through (the PDF draws a line). Add a BAR command over the DE text for consistency."},
+      {"endpoint": "_promo_valida / ItemIn", "issue": "Offer validity uses the server date (date.today(), UTC). An offer valid until today stops printing the promo price after 21:00 in Brazil. The frontend uses toISOString (UTC), so the list shows '(vencida)' in the evening. Use the TZ (America/Sao_Paulo) date. There is also no check that promo_ate is a real date (2026-02-31 passes the regex) or that preco_promo is lower than preco."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "EtiquetasEstoque comPromo", "issue": "In 'Promocional' mode the list includes items whose offer has EXPIRED, because the filter only checks that preco_promo and promo_ate exist. The user can select such an item and the backend then prints a normal-price label. The empty-state text also says 'Nenhum produto com oferta válida'. Filter with promo_ate >= today (local date). Reference: /app/frontend/src/components/office/EtiquetasEstoque.tsx:24", "testID": "gest-etq-promo", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [
+      {"flow": "Bluetooth TSPL print (native only, code review)", "issue": "imprimirTspl writes 100-byte chunks without negotiating the MTU. The Android BLE default MTU is 23 (20-byte payload), so writeWithoutResponse/writeWithResponse of 100 bytes may fail or be truncated. Use connectToDevice(id,{requestMTU:185}) or dev.requestMTU() and chunk to (mtu-3), or use 20-byte chunks. It also picks the FIRST writable characteristic of ANY service, which can be a generic service instead of the printer's data channel. Prefer known printer service UUIDs (FF00/FFE0/18F0/49535343-FE7D-4AE5-8FA9-9FAFD205E455). Note: many cheap TSPL printers are Bluetooth Classic (SPP) only and cannot be reached with ble-plx. Reference: /app/frontend/src/utils/etiquetaBluetooth.ts:56-72", "affected_testIDs": ["gest-etq-bt"]},
+      {"flow": "Lookup on native", "issue": "gest-est-barras has onEndEditing={buscar} and gest-est-buscar calls buscar too. On native, tapping the button while the input is focused fires both, which sends 2 concurrent lookups and can mean 2 GTIN calls/charges because the cache is not written yet. On web only 1 request was observed. Guard with an in-flight ref or a last-code check. Reference: /app/frontend/src/components/office/GestaoCard.tsx:189-192", "affected_testIDs": ["gest-est-barras", "gest-est-buscar"]}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter447_produto_busca_promo_tspl.py", "/app/test_reports/pytest/pytest_iter447.xml"],
+  "action_items": [
+    "Validate the GTIN/EAN check digit in gest_produto_busca before calling GTIN (protects the account from suspension), and skip internal codes with prefix 2.",
+    "Cache not-found lookups briefly and do not charge automation credit when GTIN returns 404.",
+    "Consider asking GTIN for NCM when Open Food Facts finds the product without NCM (or show a hint to fill NCM).",
+    "EtiquetasEstoque: in promo mode, list only items with a still-valid offer (promo_ate >= today's local date).",
+    "etiquetaBluetooth.ts: negotiate MTU / chunk to mtu-3 bytes, prefer the printer's service UUIDs, and test on a real device with an Elgin/Knup printer.",
+    "Avoid duplicate lookups (onEndEditing + button) with an in-flight guard.",
+    "Use the America/Sao_Paulo date for offer validity (backend _promo_valida and frontend 'hoje')."
+  ],
+  "critical_code_review_comments": [
+    "server.py is ~39.5k lines (far above 700): keep moving gestao/estoque into modules.",
+    "GestaoCard.tsx has very long one-line handlers (criar, EditarItem onPress), which are hard to maintain."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter447_produto_busca_promo_tspl.py"],
+  "success_rate": {"backend": "100% (14/14; the Moça assertion now accepts OFF or GTIN because OFF has the product; GTIN parsing checked directly)", "frontend": "100% of requested web flows; 1 medium UI logic bug (expired offers listed in promo mode)"},
+  "seed_data_creation": "Only TEST_ items in of_demo_empresa, deleted by item_id. The produtos_gtin cache got the entry 7891000100103 (from OFF); the 7894900011517 entry already existed. The active space was left as of_demo_empresa.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with: pytest -n 0 tests/test_iter447_produto_busca_promo_tspl.py (one class; the 403 test switches the demo user's active space and restores it). test_busca_nao_encontrado calls GTIN once per run with a valid check-digit code: avoid running it repeatedly. 7891000100103 is now cached with fonte 'Open Food Facts'. GTIN uses v3 (v4 token returns 403). Bluetooth can only be tested on a native build.",
+  "rca_of_issue": ""
+}

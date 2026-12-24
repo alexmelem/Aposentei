@@ -21393,7 +21393,7 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
 
 # ---- motor pesado da Empresa: mesma métrica da IA (crédito ÷ custo médio × 2) com franquia do plano e pacotes extras
 MOTOR_PESADO = {"folha-fechar": "Fechamento da folha", "folha-importar": "Importação da planilha da folha", "folha-esocial": "Recálculo do INSS com o eSocial",
-                "ponto-lancar": "Ponto levado para a folha", "plr": "Cálculo da PLR", "rpa": "Cálculo do RPA"}
+                "ponto-lancar": "Ponto levado para a folha", "plr": "Cálculo da PLR", "rpa": "Cálculo do RPA", "produto-busca": "Busca do produto pelo código (base GTIN)"}
 _MP_REQ: _cv.ContextVar = _cv.ContextVar("motor_pesado_req", default=None)
 CUSTO_MS_BRL = 0.00002  # interno: custo de infraestrutura por milissegundo de processamento (servidor + banco)
 _UPC = {"n": 1, "em": None}
@@ -26650,9 +26650,13 @@ class ItemIn(BaseModel):
     sku: str = Field("", max_length=40)
     categoria: str = Field("", max_length=60)
     ncm: str = Field("", max_length=10)  # obrigatório para NFC-e
+    preco_promo: float = Field(0, ge=0)  # preço de oferta (etiqueta promocional)
+    promo_ate: str = Field("", pattern=r"^(\d{4}-\d{2}-\d{2})?$")  # validade da oferta (AAAA-MM-DD)
 
 
 class ItemEditIn(BaseModel):
+    preco_promo: Optional[float] = Field(None, ge=0)
+    promo_ate: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")
     nome: Optional[str] = Field(None, min_length=2, max_length=120)
     unidade: Optional[str] = Field(None, max_length=10)
     minimo: Optional[float] = Field(None, ge=0)
@@ -26732,18 +26736,15 @@ ETIQUETA_TAM = {"50x30": (50, 30), "40x25": (40, 25), "60x40": (60, 40), "100x50
 
 
 @api.get("/office/gestao/estoque/etiquetas.pdf")
-async def gest_etiquetas(ids: str, qtd: int = 1, tam: str = "50x30", preco: bool = True, ctx=Depends(office_ctx)):
-    """Etiquetas para etiquetadora térmica: uma página por etiqueta no tamanho do rolo (mm), com nome, preço e código de barras."""
+async def gest_etiquetas(ids: str, qtd: int = 1, tam: str = "50x30", preco: bool = True, promo: bool = False, ctx=Depends(office_ctx)):
+    """Etiquetas para etiquetadora térmica: uma página por etiqueta no tamanho do rolo (mm), com nome, preço (ou oferta) e código de barras."""
     _so_empresa(ctx)
     from reportlab.pdfgen import canvas as _cv
     from reportlab.lib.units import mm
     from reportlab.graphics.barcode import eanbc, code128
     from reportlab.graphics.shapes import Drawing
     from reportlab.graphics import renderPDF
-    lista = [x for x in ids.split(",") if x][:200]
-    itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": lista}, "removido_em": None}, {"_id": 0}).to_list(200)
-    if not itens:
-        raise HTTPException(status_code=404, detail="not_found")
+    itens, lista = await _itens_etiqueta(ctx, ids)
     w, h = ETIQUETA_TAM.get(tam, ETIQUETA_TAM["50x30"])
     W, H = w * mm, h * mm
     buf = io.BytesIO()
@@ -26761,11 +26762,21 @@ async def gest_etiquetas(ids: str, qtd: int = 1, tam: str = "50x30", preco: bool
                 nome = nome[:-1] + "…"
             c.drawString(m, H - m - fn, nome)
             y_top = H - m - fn - 1 * mm
-            if preco and it.get("preco"):
+            oferta = promo and _promo_valida(it)
+            if oferta:  # etiqueta promocional: DE (riscado) · POR · validade
+                c.setFont("Helvetica", fn - 1)
+                de = f"DE {_brl_pdf(it.get('preco') or 0)}"
+                c.drawString(m, m + 1, de)
+                c.line(m, m + 1 + (fn - 1) / 3, m + c.stringWidth(de, "Helvetica", fn - 1), m + 1 + (fn - 1) / 3)
+                c.setFont("Helvetica-Bold", fn + 3)
+                c.drawRightString(W - m, m, f"POR {_brl_pdf(it['preco_promo'])}")
+                c.setFont("Helvetica", max(5, fn - 2))
+                c.drawString(m, m + fn + 4, f"Oferta válida até {_br_data(it['promo_ate'])}")
+            elif preco and it.get("preco"):
                 c.setFont("Helvetica-Bold", fn + 3)
                 c.drawRightString(W - m, m, _brl_pdf(it["preco"]))
             cod = str(it.get("codigo_barras") or "")
-            base = m + (fn + 4 if preco and it.get("preco") else 0)
+            base = m + (2 * fn + 6 if oferta else fn + 4 if preco and it.get("preco") else 0)
             if cod:
                 alt = max(6 * mm, y_top - base - 3 * mm)
                 if cod.isdigit() and len(cod) in (8, 13) and _ean13_dv(cod[:-1].zfill(12)) == cod[-1]:  # dígito errado: Code128 imprime o código exato que o PDV procura
@@ -26792,6 +26803,169 @@ async def gest_etiquetas(ids: str, qtd: int = 1, tam: str = "50x30", preco: bool
 
 def _brl_pdf(v) -> str:
     return "R$ " + f"{float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _br_data(iso: str) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if len(iso or "") == 10 else ""
+
+
+def _promo_valida(it: dict) -> bool:
+    hoje = (now_utc() - timedelta(hours=3)).date().isoformat()  # horário de Brasília
+    return bool(it.get("preco_promo")) and bool(it.get("promo_ate")) and it["promo_ate"] >= hoje
+
+
+def _gtin_dv_ok(cod: str) -> bool:
+    """Dígito verificador GS1 (GTIN-8/12/13/14): evita mandar código mal lido para a base paga (10 inválidos suspendem a conta)."""
+    if not cod.isdigit() or len(cod) not in (8, 12, 13, 14):
+        return False
+    s = sum(int(c) * (3 if i % 2 == 0 else 1) for i, c in enumerate(reversed(cod[:-1])))
+    return str((10 - s % 10) % 10) == cod[-1]
+
+
+async def _itens_etiqueta(ctx: dict, ids: str) -> tuple:
+    lista = [x for x in ids.split(",") if x][:200]
+    itens = await db.gestao_estoque.find({"office_id": ctx["office_id"], "item_id": {"$in": lista}, "removido_em": None}, {"_id": 0}).to_list(200)
+    if not itens:
+        raise HTTPException(status_code=404, detail="not_found")
+    return sorted(itens, key=lambda x: lista.index(x["item_id"])), lista
+
+
+def _tspl_txt(s: str) -> str:
+    """TSPL só aceita texto simples nas fontes internas: tira acentos e aspas."""
+    import unicodedata
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().replace('"', "'")
+
+
+@api.get("/office/gestao/estoque/etiquetas.tspl")
+async def gest_etiquetas_tspl(ids: str, qtd: int = 1, tam: str = "50x30", preco: bool = True, promo: bool = False, ctx=Depends(office_ctx)):
+    """Comandos TSPL (Elgin, Argox, Knup e térmicas chinesas) para mandar direto à etiquetadora pelo Bluetooth do celular. 203 dpi = 8 pontos por mm."""
+    _so_empresa(ctx)
+    itens, _ = await _itens_etiqueta(ctx, ids)
+    w, h = ETIQUETA_TAM.get(tam, ETIQUETA_TAM["50x30"])
+    W, H = w * 8, h * 8
+    fonte = "2" if h <= 30 else "3"  # fonte interna 2 = 12x20 pontos, 3 = 16x24
+    alt_f = 20 if fonte == "2" else 24
+    out = []
+    for it in itens:
+        oferta = promo and _promo_valida(it)
+        cmds = [f"SIZE {w} mm,{h} mm", "GAP 2 mm,0 mm", "DIRECTION 1", "REFERENCE 0,0", "CLS",
+                f'TEXT 16,12,"{fonte}",0,1,1,"{_tspl_txt(it["nome"])[: max(8, (W - 32) // (12 if fonte == "2" else 16))]}"']
+        y_preco = H - alt_f - 12
+        if oferta:
+            cmds += [f'TEXT 16,{y_preco - alt_f - 6},"1",0,1,1,"OFERTA ATE {_br_data(it["promo_ate"])}"',
+                     f'TEXT 16,{y_preco},"1",0,1,1,"DE {_tspl_txt(_brl_pdf(it.get("preco") or 0))}"',
+                     f'BAR 16,{y_preco + 6},{8 * (3 + len(_brl_pdf(it.get("preco") or 0)))},2',  # risco sobre o preço antigo
+                     f'TEXT {W // 2 - 8},{y_preco - 6},"{fonte}",0,1,1,"POR {_tspl_txt(_brl_pdf(it["preco_promo"]))}"']
+            fundo = y_preco - alt_f - 14
+        elif preco and it.get("preco"):
+            cmds.append(f'TEXT {W // 2},{y_preco},"{fonte}",0,1,1,"{_tspl_txt(_brl_pdf(it["preco"]))}"')
+            fundo = y_preco - 10
+        else:
+            fundo = H - 16
+        cod = str(it.get("codigo_barras") or "")
+        topo = 12 + alt_f + 10
+        alt = max(40, fundo - topo - 28)
+        if cod:
+            tipo = "EAN13" if cod.isdigit() and len(cod) == 13 and _ean13_dv(cod[:-1]) == cod[-1] else "EAN8" if cod.isdigit() and len(cod) == 8 and _ean13_dv(cod[:-1].zfill(12)) == cod[-1] else "128"
+            cmds.append(f'BARCODE 24,{topo},"{tipo}",{alt},1,0,2,2,"{cod if tipo == "128" else cod[:-1]}"')
+        elif it.get("sku"):
+            cmds.append(f'TEXT 16,{topo},"{fonte}",0,1,1,"SKU {_tspl_txt(it["sku"])}"')
+        cmds.append(f"PRINT 1,{max(1, min(int(qtd), 100))}")
+        out.append("\r\n".join(cmds))
+    return Response(content="\r\n".join(out) + "\r\n", media_type="text/plain; charset=ascii")
+
+
+_GTIN_TOKEN: dict = {"t": None, "ate": 0.0}
+GTIN_BASE = "https://gtin.rscsistemas.com.br"
+GTIN_UA = {"User-Agent": "Aposentei/1.0", "Accept": "application/json"}
+
+
+async def _gtin_token(cli: httpx.AsyncClient) -> Optional[str]:
+    if _GTIN_TOKEN["t"] and time.time() < _GTIN_TOKEN["ate"] - 60:
+        return _GTIN_TOKEN["t"]
+    u, p = os.environ.get("GTIN_USUARIO"), os.environ.get("GTIN_SENHA")
+    if not (u and p):
+        return None
+    for v in ("v4", "v3"):  # o plano pode liberar só uma das versões
+        r = await cli.post(f"{GTIN_BASE}/api/{v}/oauth/token", auth=(u, p), headers={**GTIN_UA, "Content-Length": "0"})
+        if r.status_code == 200:
+            j = r.json()
+            _GTIN_TOKEN.update(t=j.get("access_token") or j.get("token"), ate=time.time() + float(j.get("expires_in") or 3600), v=v)
+            return _GTIN_TOKEN["t"]
+    logger.warning("GTIN: token recusado (%s)", r.status_code)
+    return None
+
+
+async def _gtin_busca(cli: httpx.AsyncClient, cod: str) -> Optional[dict]:
+    tok = await _gtin_token(cli)
+    if not tok:
+        return None
+    v = _GTIN_TOKEN.get("v", "v4")
+    r = await cli.get(f"{GTIN_BASE}/api/{v}/gtin/{cod}", headers={**GTIN_UA, "Authorization": f"Bearer {tok}"})
+    if r.status_code == 401:
+        _GTIN_TOKEN.update(t=None)
+    if r.status_code != 200:
+        return None
+    j = r.json()
+    p = j.get("produto") if isinstance(j.get("produto"), dict) else j
+    nome = p.get("nome_acento") or p.get("nome")
+    if not nome:
+        return None
+    fis = p.get("classificacao_fiscal") or {}
+    return {"nome": str(nome)[:120], "marca": p.get("marca") or "", "ncm": re.sub(r"\D", "", str(fis.get("ncm") or p.get("ncm") or ""))[:8],  # NF-e: 8 dígitos sem pontos
+            "unidade": (p.get("unid_abr") or (p.get("unidade_comercial") or {}).get("codigo") or "UN")[:10], "categoria": str(p.get("categoria") or "")[:60], "fonte": "GTIN"}
+
+
+async def _off_busca(cli: httpx.AsyncClient, cod: str) -> Optional[dict]:
+    r = await cli.get(f"https://world.openfoodfacts.org/api/v2/product/{cod}.json", params={"fields": "product_name,product_name_pt,brands,quantity"}, headers=GTIN_UA)
+    if r.status_code != 200 or r.json().get("status") != 1:
+        return None
+    p = r.json().get("product") or {}
+    nome = p.get("product_name_pt") or p.get("product_name")
+    if not nome:
+        return None
+    q = (p.get("quantity") or "").strip()
+    if q and not re.search(re.escape(re.sub(r"\D", "", q) or "§"), nome):  # não repete o tamanho que já está no nome
+        nome = f"{nome} {q}"
+    return {"nome": nome[:120], "marca": (p.get("brands") or "").split(",")[0], "ncm": "", "unidade": "UN", "categoria": "", "fonte": "Open Food Facts"}
+
+
+@api.get("/office/gestao/produto-busca")
+async def gest_produto_busca(codigo: str = Query(pattern=r"^\d{8,14}$"), ctx=Depends(office_ctx)):
+    """Lê o código da embalagem e traz o nome: 1) produtos já cadastrados no espaço, 2) consultas anteriores (cache),
+    3) base gratuita Open Food Facts, 4) base GTIN brasileira (com NCM), que usa crédito de automação."""
+    _so_empresa(ctx)
+    meu = await db.gestao_estoque.find_one({"office_id": ctx["office_id"], "codigo_barras": codigo, "removido_em": None}, {"_id": 0, "nome": 1, "item_id": 1})
+    if meu:
+        return {"encontrado": True, "ja_cadastrado": True, "item_id": meu["item_id"], "nome": meu["nome"], "fonte": "Seu estoque"}
+    cache = await db.produtos_gtin.find_one({"codigo": codigo}, {"_id": 0})
+    if cache and cache.get("nome") and (cache.get("ncm") or cache.get("gtin_tentado") or not os.environ.get("GTIN_USUARIO")):
+        return {"encontrado": True, **{k: cache.get(k, "") for k in ("nome", "marca", "ncm", "unidade", "categoria")}, "fonte": cache.get("fonte", "")}
+    if cache and cache.get("nao_achou") and (now_utc() - _aware(cache["em"])).days < 30:
+        return {"encontrado": False}  # já procurado sem sucesso: não cobra de novo
+    if not _gtin_dv_ok(codigo):
+        return {"encontrado": False, "codigo_invalido": True}
+    interno = codigo[0] == "2" and len(codigo) in (8, 13)  # código interno de loja/peso variável: não existe nas bases
+    async with httpx.AsyncClient(timeout=10) as cli:
+        achou, gtin_tentado = None, False
+        with suppress(Exception):
+            achou = None if interno else await _off_busca(cli, codigo)
+        if not interno and (not achou or not achou.get("ncm")) and os.environ.get("GTIN_USUARIO"):
+            t0 = await _motor_pesado(ctx, "produto-busca", codigo)  # crédito de automação: base gratuita não achou ou veio sem NCM
+            g = None
+            with suppress(Exception):
+                g = await _gtin_busca(cli, codigo)
+            await _motor_custo(ctx, "produto-busca", t0)
+            gtin_tentado = True
+            if g:
+                achou = {**g, "nome": (achou or {}).get("nome") or g["nome"]} if achou else g
+    if not achou:
+        with suppress(Exception):
+            await db.produtos_gtin.update_one({"codigo": codigo}, {"$set": {"codigo": codigo, "nao_achou": True, "em": now_utc()}}, upsert=True)
+        return {"encontrado": False}
+    with suppress(Exception):
+        await db.produtos_gtin.update_one({"codigo": codigo}, {"$set": {**achou, "codigo": codigo, "nao_achou": False, "gtin_tentado": gtin_tentado, "em": now_utc()}}, upsert=True)
+    return {"encontrado": True, **achou}
 
 
 @api.patch("/office/gestao/estoque/{iid}")
