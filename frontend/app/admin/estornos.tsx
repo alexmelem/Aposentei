@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -17,7 +18,7 @@ export default function AdminEstornos() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Estornos" />
-      <ScrollView contentContainerStyle={s.scroll}>
+      <ScrollView contentContainerStyle={s.scroll}><Blocos>
         {rows === null ? <ActivityIndicator color={colors.brandPrimary} /> : !rows.length ? <Text style={s.small}>Nenhum estorno.</Text> : rows.map((e) => (
           <View key={e.estorno_id} style={s.card} testID={`adm-estorno-${e.estorno_id}`}>
             <Text style={s.t}>{e.titular} · {e.servico}</Text>
@@ -33,7 +34,7 @@ export default function AdminEstornos() {
             </>) : null}
           </View>
         ))}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }

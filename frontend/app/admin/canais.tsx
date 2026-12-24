@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,7 +26,7 @@ export default function Canais() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Canais: cadastros e pagamentos" />
-      <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
+      <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}><Blocos>
         <View style={s.row} accessibilityRole="radiogroup">
           {PERIODOS.map(([n, t]) => (
             <Pressable key={n} testID={`canais-dias-${n}`} onPress={() => setDias(n)} style={[s.chip, dias === n && s.chipOn]} accessibilityRole="radio" accessibilityState={{ selected: dias === n }}>
@@ -56,7 +57,7 @@ export default function Canais() {
           ))}
           <Text style={s.small}>{"O canal é registrado a partir de agora, no primeiro acesso de cada pessoa. Cadastros e pagamentos anteriores aparecem como “Sem registro”."}</Text>
         </>)}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }

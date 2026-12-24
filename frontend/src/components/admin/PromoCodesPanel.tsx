@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -17,6 +18,7 @@ const ERR: Record<string, string> = {
   carteira_invalida: "Confira o ID da carteira Asaas (walletId) do dono do código.",
   data_invalida: "Use a data no formato DD/MM/AAAA.",
   codigo_ja_existe: "Este código já existe. Escolha outro.",
+  "RP-06": "Confira a chave PIX: ela não combina com o tipo escolhido.",
 };
 const toIso = (d: string) => { const m = d.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : d.trim() ? "x" : ""; };
 const toBr = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
@@ -80,7 +82,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
 
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} keyboardShouldPersistTaps="handled"
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}><Blocos>
       <RepassesPainel />
       <View style={styles.card} testID="promo-form">
         <Text style={styles.title}>Novo código de desconto</Text>
@@ -171,7 +173,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
           )}
         </View>
       ))}
-    </ScrollView>
+    </Blocos></ScrollView>
   );
 }
 
@@ -188,7 +190,7 @@ function TiposPix({ v, on, id }: { v: string; on: (t: string) => void; id: strin
 }
 
 const styles = StyleSheet.create({
-  chip: { minHeight: 40, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, justifyContent: "center" },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, justifyContent: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border },
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   hint: { fontSize: fontSize.sm, color: colors.muted },

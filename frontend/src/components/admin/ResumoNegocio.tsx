@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -28,7 +29,7 @@ export function ResumoNegocio({ bottom, abrir }: { bottom: number; abrir: (tab: 
     { k: "escritorios", rot: "Espaços", v: String(d.escritorios), nota: `${d.escritorios_novos_mes} novo(s) no mês`, icone: "office-building", ir: () => abrir("escritorios") },
   ];
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={ref} onRefresh={() => { setRef(true); load(); }} />} testID="admin-resumo">
+    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={ref} onRefresh={() => { setRef(true); load(); }} />} testID="admin-resumo"><Blocos>
       <Text style={s.h}>Como está o negócio neste mês</Text>
       <View style={s.grid}>
         {kpis.map((x) => (
@@ -40,7 +41,7 @@ export function ResumoNegocio({ bottom, abrir }: { bottom: number; abrir: (tab: 
           </Pressable>
         ))}
       </View>
-    </ScrollView>
+    </Blocos></ScrollView>
   );
 }
 

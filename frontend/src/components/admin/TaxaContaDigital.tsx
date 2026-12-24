@@ -35,8 +35,8 @@ export function TaxaContaDigital() {
 
 const s = StyleSheet.create({
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  t: { fontSize: fontSize.md, fontWeight: "800", color: colors.onSurface },
+  t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  in: { width: 90, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, color: colors.onSurface, fontSize: fontSize.md },
+  in: { width: 90, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.sm, color: colors.onSurface, fontSize: fontSize.base },
 });

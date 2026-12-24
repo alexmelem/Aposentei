@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -20,7 +21,7 @@ export default function AdminContaDigital() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Conta Digital" />
-      <ScrollView contentContainerStyle={s.scroll} testID="admin-conta-digital">
+      <ScrollView contentContainerStyle={s.scroll} testID="admin-conta-digital"><Blocos>
         <ContasDigitais />
         <SaquesAuto />
         <TaxaContaDigital />
@@ -50,7 +51,7 @@ export default function AdminContaDigital() {
             ))}
           </View>
         </>)}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }

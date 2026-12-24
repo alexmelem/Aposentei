@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -63,7 +64,7 @@ export default function PerfilFuncoes() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Funções por perfil" />
-      <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled"><Blocos>
         <Text style={s.d}>Toque no perfil para ligar ou desligar a função. Vale para todos os espaços desse perfil em até 30 segundos. * = diferente do padrão. — = não existe nesse perfil.</Text>
         <TextInput testID="pf-busca" value={busca} onChangeText={setBusca} placeholder="Buscar função" placeholderTextColor={colors.muted} style={s.input} />
         {msg ? <Text style={msg.ok ? s.ok : s.err} testID="pf-msg">{msg.t}</Text> : null}
@@ -73,7 +74,7 @@ export default function PerfilFuncoes() {
             {bloco("Serviços", svcs, "pf-servicos")}
           </>
         )}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }

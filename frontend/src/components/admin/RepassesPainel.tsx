@@ -4,14 +4,14 @@ import { useFocusEffect } from "expo-router";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api, API_URL, getToken } from "@/src/utils/api";
 
-const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }).replace(/\s/g, "\u00a0").replace("-", "\u2011");
 
 /** Equipe: repasses aos indicadores. O PIX só sai depois que o indicador envia a nota fiscal do mês. */
 export function RepassesPainel() {
   const [d, setD] = useState<any>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const load = useCallback(() => { api<any>("/admin/parceiros/repasses").then(setD).catch(() => setD({ repasses: [], acumulando: {} })); }, []);
+  const load = useCallback(() => { api<any>("/admin/parceiros/repasses").then(setD).catch(() => setD({ repasses: [], acumulando: {}, erro: true })); }, []);
   useFocusEffect(load);
   const acao = async (k: string, fn: () => Promise<any>, ok: string | ((r: any) => string)) => {
     setBusy(k); setMsg(null);
@@ -33,6 +33,12 @@ export function RepassesPainel() {
       <Text style={s.title}>Repasses aos indicadores</Text>
       <Text style={s.hint}>A parte de cada indicador fica guardada. No último dia do mês o app soma, avisa o indicador por e-mail e no app com o link para enviar a NF; com a NF enviada, o PIX sai sozinho para a chave cadastrada no código.</Text>
       {acum.length ? <Text style={s.line} testID="repasses-acumulando">Acumulando: {acum.map(([c, v]) => `${c} ${brl(v)}`).join(" · ")}</Text> : <Text style={s.line}>Nada acumulando neste mês.</Text>}
+      {d.erro ? <Text style={[s.line, { color: colors.error }]} testID="repasses-erro">Não foi possível carregar os repasses e a reserva agora. Puxe para atualizar.</Text> : null}
+      <View style={[s.reserva, d.saldo_livre != null && d.saldo_livre < 0 && { borderColor: colors.error }]} testID="repasses-reserva">
+        <Text style={[s.line, { color: colors.onSurface, fontWeight: "800" }]}>Reservado para os indicadores: {brl(d.reservado || 0)}</Text>
+        <Text style={s.line}>{d.saldo_asaas == null ? "Saldo do Asaas indisponível agora." : `Saldo no Asaas: ${brl(d.saldo_asaas)} · livre para o app: ${brl(d.saldo_livre)}`}</Text>
+        {d.saldo_livre != null && d.saldo_livre < 0 ? <Text style={[s.line, { color: colors.error, fontWeight: "700" }]}>O saldo não cobre a reserva: deposite a diferença para os PIX saírem.</Text> : <Text style={s.line}>Não use o valor reservado: ele é dos indicadores e sai por PIX quando a NF chega.</Text>}
+      </View>
       <Pressable testID="repasses-fechar" onPress={() => acao("fechar", () => api("/admin/parceiros/repasses/fechar", { method: "POST" }), "Mês fechado: indicadores avisados para enviar a NF.")} disabled={!!busy} style={s.link} accessibilityRole="button">
         {busy === "fechar" ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.linkText}>Fechar agora e pedir as notas fiscais</Text>}
       </Pressable>
@@ -62,5 +68,6 @@ const s = StyleSheet.create({
   line: { fontSize: fontSize.sm, color: colors.muted },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: spacing.xs },
   link: { minHeight: 44, justifyContent: "center" },
+  reserva: { gap: 2, padding: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   linkText: { color: colors.brandPrimary, fontWeight: "700", fontSize: fontSize.base },
 });

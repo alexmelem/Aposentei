@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,7 +26,7 @@ export default function CustosIa() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Custo de IA" />
-      <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}>
+      <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: insets.bottom + spacing.xl }]}><Blocos>
         <View style={s.row}>
           <Pressable testID="custos-mes-ant" onPress={() => mover(-1)} style={s.nav} accessibilityRole="button" accessibilityLabel="Mês anterior"><Text style={s.navT}>‹</Text></Pressable>
           <Text style={s.h} testID="custos-mes">{mes.split("-").reverse().join("/")}</Text>
@@ -54,7 +55,7 @@ export default function CustosIa() {
             </View>
           ))}
         </>)}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }

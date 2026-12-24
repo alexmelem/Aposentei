@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { useFocusEffect } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -56,6 +56,7 @@ export default function Parceiro() {
             ) : null}
             <View style={s.card} testID={`parceiro-repasses-${c.code}`}>
               <Text style={s.t}>Repasses do mês e nota fiscal</Text>
+              <PixParceiro code={c.code} atual={c.pix} tipoAtual={c.pix_tipo} onMudou={load} />
               <Text style={s.small}>Acumulando neste mês: {brl(c.acumulando || 0)}. No último dia do mês você recebe o valor por e-mail e aqui; envie a nota fiscal desse valor e o PIX sai logo depois.</Text>
               {(c.repasses || []).map((r: any) => <RepasseLinha key={r.repasse_id} r={r} onMudou={load} />)}
             </View>
@@ -63,6 +64,50 @@ export default function Parceiro() {
         ))}
         <Text style={s.small}>O pagamento sai por PIX somente depois do envio da nota fiscal do mês. Só aparece o primeiro nome dos clientes, para proteger os dados deles.</Text>
       </ScrollView>
+    </View>
+  );
+}
+
+const TIPOS: [string, string][] = [["CPF", "CPF"], ["CNPJ", "CNPJ"], ["EMAIL", "E-mail"], ["PHONE", "Celular"], ["EVP", "Aleatória"]];
+
+function PixParceiro({ code, atual, tipoAtual, onMudou }: { code: string; atual?: string | null; tipoAtual?: string | null; onMudou: () => void }) {
+  const [aberto, setAberto] = useState(!atual);
+  const [chave, setChave] = useState("");
+  const [tipo, setTipo] = useState(tipoAtual || "CPF");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const salvar = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await api<any>(`/parceiro/codigos/${code}/pix`, { method: "PUT", body: JSON.stringify({ chave: chave.trim(), tipo }) });
+      setMsg({ ok: true, t: `Chave salva: ${r.chave}.${r.pagos ? ` ${r.pagos} repasse(s) pago(s) agora.` : ""}` }); setChave(""); setAberto(false); onMudou();
+    } catch (e: any) { setMsg({ ok: false, t: String(e?.message || "").includes("RP-06") ? "Confira a chave PIX: ela não combina com o tipo escolhido." : "Não foi possível salvar. Tente de novo." }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: spacing.xs }} testID={`parceiro-pix-${code}`}>
+      <Text style={s.p}>Chave PIX para receber: <Text style={{ fontWeight: "800" }} testID={`parceiro-pix-atual-${code}`}>{atual ? `${atual} (${TIPOS.find(([k]) => k === tipoAtual)?.[1] || tipoAtual})` : "não cadastrada"}</Text></Text>
+      {!aberto ? <Pressable testID={`parceiro-pix-trocar-${code}`} onPress={() => setAberto(true)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={{ color: colors.brandPrimary, fontWeight: "700" }}>{atual ? "Trocar a chave PIX" : "Cadastrar a chave PIX"}</Text></Pressable> : (
+        <>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.xs }}>
+            {TIPOS.map(([k, t]) => (
+              <Pressable key={k} testID={`parceiro-pix-tipo-${k}`} onPress={() => setTipo(k)} style={[s.chip, tipo === k && { backgroundColor: colors.brandPrimary }]} accessibilityRole="radio" accessibilityState={{ checked: tipo === k }}>
+                <Text style={{ fontSize: fontSize.sm, fontWeight: "700", color: tipo === k ? colors.onBrandPrimary : colors.brandPrimary }}>{t}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <TextInput testID={`parceiro-pix-input-${code}`} value={chave} onChangeText={setChave} placeholder="Digite a chave PIX" placeholderTextColor={colors.muted} autoCapitalize="none" style={s.input}
+            keyboardType={tipo === "EMAIL" ? "email-address" : tipo === "EVP" ? "default" : "number-pad"} />
+          <Text style={s.small}>Confira bem: o PIX dos repasses sai para esta chave, que deve estar no mesmo CPF ou CNPJ da nota fiscal.</Text>
+          <View style={{ flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" }}>
+          <Pressable testID={`parceiro-pix-salvar-${code}`} onPress={salvar} disabled={busy || chave.trim().length < 3} style={[s.btn, { opacity: busy || chave.trim().length < 3 ? 0.5 : 1 }]} accessibilityRole="button">
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Salvar a chave PIX</Text>}
+          </Pressable>
+          {atual ? <Pressable testID={`parceiro-pix-cancelar-${code}`} onPress={() => { setAberto(false); setChave(""); setMsg(null); }} style={[s.btn, { backgroundColor: colors.surfaceSecondary }]} accessibilityRole="button"><Text style={[s.btnT, { color: colors.brandPrimary }]}>Cancelar</Text></Pressable> : null}
+          </View>
+        </>
+      )}
+      {msg ? <Text style={[s.small, { color: msg.ok ? colors.success : colors.error }]} testID={`parceiro-pix-msg-${code}`}>{msg.t}</Text> : null}
     </View>
   );
 }
@@ -114,4 +159,6 @@ const s = StyleSheet.create({
   linha: { flexDirection: "row", alignItems: "center", gap: spacing.xs, minHeight: 40, borderTopWidth: 1, borderTopColor: colors.divider },
   btn: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" },
   btnT: { fontSize: fontSize.sm, fontWeight: "800", color: colors.onBrandPrimary },
+  chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.brandPrimary, justifyContent: "center" },
+  input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, paddingHorizontal: spacing.md, fontSize: fontSize.base, color: colors.onSurface, backgroundColor: colors.surface, maxWidth: 480 },
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Linking, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { WhatsAppSync } from "@/src/components/WhatsAppSync";
@@ -18,7 +19,7 @@ export function CreditsPanel({ bottom }: { bottom: number }) {
   if (d.error) return <Text style={[styles.t, { padding: spacing.md }]}>Não foi possível carregar os créditos.</Text>;
   const t = d.totals;
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="admin-credits">
+    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={false} onRefresh={load} />} testID="admin-credits"><Blocos>
       <WhatsAppSync />
       <PrimaryButton testID="admin-compliance-pdf" title="Baixar dossiê de compliance (PDF)" variant="outline" onPress={async () => { const tk = await getToken(); Linking.openURL(`${API_URL}/api/admin/compliance.pdf?token=${encodeURIComponent(tk || "")}`); }} />
       <View style={styles.grid}>
@@ -32,7 +33,7 @@ export function CreditsPanel({ bottom }: { bottom: number }) {
           <Text style={styles.small}>{KIND[r.kind] || r.kind}: {r.qty > 0 ? `+${r.qty}` : r.qty} crédito(s){r.value ? ` · ${brl(r.value)}` : ""}{r.installments > 1 ? ` em ${r.installments}x` : ""} · {STATUS[r.status] || r.status} · {new Date(r.created_at).toLocaleDateString("pt-BR")}</Text>
         </View>
       ))}
-    </ScrollView>
+    </Blocos></ScrollView>
   );
 }
 

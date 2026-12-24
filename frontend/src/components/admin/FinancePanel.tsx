@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -50,7 +51,7 @@ export function FinancePanel({ bottom }: { bottom: number }) {
   const wa = (n?: string) => n && Linking.openURL(`https://wa.me/55${n.replace(/^55/, "")}`);
 
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
+    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}><Blocos>
       <View style={styles.grid} testID="finance-totals">
         <Box label="Total cobrado" value={brl(t.total)} color={colors.brandPrimary} />
         <Box label="Recebido" value={brl(t.paid)} color={colors.success} />
@@ -92,7 +93,7 @@ export function FinancePanel({ bottom }: { bottom: number }) {
           </Pressable>
         );
       })}
-    </ScrollView>
+    </Blocos></ScrollView>
   );
 }
 

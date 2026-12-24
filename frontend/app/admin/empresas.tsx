@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
@@ -26,7 +27,7 @@ export default function AdminEmpresas() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Gestão das empresas" />
-      <ScrollView contentContainerStyle={s.scroll} testID="admin-empresas">
+      <ScrollView contentContainerStyle={s.scroll} testID="admin-empresas"><Blocos>
         {!d ? <ActivityIndicator color={colors.brandPrimary} /> : d.erro ? <Text style={s.err}>{d.erro}</Text> : (<>
           <View style={s.kpis}>
             <Kpi rot="Empresas" v={String(d.total)} id="emp-total" />
@@ -51,7 +52,7 @@ export default function AdminEmpresas() {
             </View>
           ))}
         </>)}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }
@@ -116,7 +117,7 @@ const s = StyleSheet.create({
   scroll: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl },
   kpis: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   kpi: { flexGrow: 1, minWidth: 100, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 2 },
-  rot: { fontSize: fontSize.xs, color: colors.muted, fontWeight: "700" },
+  rot: { fontSize: fontSize.sm, color: colors.muted, fontWeight: "700" },
   val: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   card: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   lin: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 32 },

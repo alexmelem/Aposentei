@@ -5210,7 +5210,7 @@ async def _parceiro_uid(email: Optional[str]) -> Optional[str]:
 @api.get("/parceiro/resumo")
 async def parceiro_resumo(user=Depends(get_user)):
     """Relatório do dono do código: clientes indicados (nome parcial), pagamentos divididos e quanto já recebeu."""
-    codes = await db.promo_codes.find({"parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1}).to_list(50)
+    codes = await db.promo_codes.find({"parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1, "parceiro_pix_chave": 1, "parceiro_pix_tipo": 1}).to_list(50)
     out = []
     for c in codes:
         cli = await db.users.find({"promo_code": c["code"]}, {"_id": 0, "name": 1, "promo_em": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(500)
@@ -5218,7 +5218,7 @@ async def parceiro_resumo(user=Depends(get_user)):
         reps = [{**r, "em": r.get("pago_em") or r["em"]} for r in reps]  # pago_em: quando o PIX saiu (depois da NF)
         nome = lambda n: (lambda p: p[0] + (f" {p[-1][0]}." if len(p) > 1 else ""))((n or "").split() or ["Cliente"])  # só o primeiro nome e a inicial
         mes = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        out.append({"code": c["code"], "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
+        out.append({"code": c["code"], "pix": _pix_mascara(c.get("parceiro_pix_chave"), c.get("parceiro_pix_tipo")), "pix_tipo": c.get("parceiro_pix_tipo"), "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
                     "clientes": [{"nome": nome(x.get("name")), "desde": _iso_all({"x": x.get("promo_em") or x.get("created_at")})["x"]} for x in cli],
                     "total_recebido": round(sum(r["valor"] for r in reps), 2), "recebido_mes": round(sum(r["valor"] for r in reps if _aware(r["em"]) >= mes), 2),
                     "pagamentos": len(reps), "ultimos": [{"valor": r["valor"], "em": _iso_all({"x": r["em"]})["x"]} for r in reps[:12]],
@@ -5271,12 +5271,39 @@ async def _repasses_fechar_mes(mes: Optional[str] = None) -> int:
                 await send_email(to=pc["parceiro_email"], subject=f"Aposentei!: envie a NF do repasse de {_mes_txt(mes)} ({_brl(total)})",
                                  html=f"<p>Olá, {_esc((pc.get('parceiro_nome') or '').split(' ')[0] or 'parceiro')}!</p><p>{_esc(txt)}</p>"
                                       f"<p><a href='{_esc(link)}'>Enviar a nota fiscal</a></p><p style='font-size:12px;color:#888'>O pagamento sai por PIX logo depois do envio da nota.</p>", force=True)
+    with suppress(Exception):  # reserva maior que o saldo: avisa a equipe antes das NFs chegarem
+        rv = await _reserva_repasses()
+        if rv["saldo_livre"] is not None and rv["saldo_livre"] < 0:
+            for adm in await db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}).to_list(10):
+                await _notify(adm["user_id"], "Saldo abaixo da reserva dos indicadores", f"Reservado para indicadores: {_brl(rv['reservado'])}; saldo no Asaas: {_brl(rv['saldo_asaas'])}. Deposite a diferença para os PIX saírem.", "billing")
     return criados
+
+
+async def _repasses_lembrar() -> int:
+    """5 dias sem a NF: pede de novo, uma vez (e-mail + aviso no app)."""
+    n = 0
+    lim = now_utc() - timedelta(days=5)
+    async for r in db.parceiro_repasses.find({"status": "aguardando_nf", "criado_em": {"$lt": lim}, "lembrete_em": None}, {"_id": 0}):
+        if not (await db.parceiro_repasses.update_one({"repasse_id": r["repasse_id"], "lembrete_em": None}, {"$set": {"lembrete_em": now_utc()}})).modified_count:
+            continue
+        pc = await db.promo_codes.find_one({"code": r["code"]}, {"_id": 0}) or {}
+        txt = f"Ainda falta a nota fiscal do repasse de {_mes_txt(r['mes'])} ({_brl(r['valor'])}) do código {r['code']}. O PIX sai logo depois do envio."
+        if pc.get("parceiro_user_id"):
+            with suppress(Exception):
+                await _notify(pc["parceiro_user_id"], "Lembrete: envie a nota fiscal", txt, "pagamento", url="/parceiro", botao="Enviar a nota fiscal")
+        if pc.get("parceiro_email"):
+            with suppress(Exception):
+                await send_email(to=pc["parceiro_email"], subject=f"Lembrete Aposentei!: falta a NF do repasse de {_mes_txt(r['mes'])}",
+                                 html=f"<p>{_esc(txt)}</p><p><a href='{_esc(_link_curto_base())}/api/web/i/nf'>Enviar a nota fiscal</a></p>", force=True)
+        n += 1
+    return n
 
 
 async def _repasses_loop():
     while True:
         await asyncio.sleep(900)
+        with suppress(Exception):
+            await _repasses_lembrar()
         with suppress(Exception):
             amanha = datetime.now(TZ).date() + timedelta(days=1)
             if amanha.day == 1 and datetime.now(TZ).hour >= 9:  # último dia do mês, a partir das 9h
@@ -5347,7 +5374,76 @@ async def parceiro_repasse_nf(rid: str, file: UploadFile = File(...), user=Depen
 async def admin_repasses(admin=Depends(require_admin)):
     rows = await db.parceiro_repasses.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(300)
     pend = {x["_id"]: round(x["v"], 2) async for x in db.rateios.aggregate([{"$match": {"status": "aguardando_nf", "repasse_id": None}}, {"$group": {"_id": "$code", "v": {"$sum": "$valor"}}}])}
-    return {"repasses": [_repasse_out(r, True) for r in rows], "acumulando": pend}
+    return {"repasses": [_repasse_out(r, True) for r in rows], "acumulando": pend, **await _reserva_repasses()}
+
+
+async def _reserva_repasses() -> dict:
+    """Valor reservado: tudo o que é dos indicadores e ainda não saiu (acumulando + aguardando NF + PIX pendente).
+    O saldo livre do app é o saldo do Asaas menos essa reserva."""
+    acum = sum(x["valor"] for x in await db.rateios.find({"status": "aguardando_nf", "repasse_id": None}, {"_id": 0, "valor": 1}).to_list(20000))
+    abertos = sum(x["valor"] for x in await db.parceiro_repasses.find({"status": {"$ne": "pago"}}, {"_id": 0, "valor": 1}).to_list(5000))
+    reservado = round(acum + abertos, 2)
+    saldo = None
+    if _asaas_on():
+        with suppress(Exception):
+            saldo = round(float((await _asaas("GET", "/finance/balance")).get("balance") or 0), 2)
+    return {"reservado": reservado, "saldo_asaas": saldo, "saldo_livre": round(saldo - reservado, 2) if saldo is not None else None}
+
+
+class PixParceiroIn(BaseModel):
+    chave: str = Field(..., min_length=3, max_length=140)
+    tipo: str = Field(..., pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")
+
+
+def _dv_ok(d: str) -> bool:
+    """Dígitos verificadores de CPF (11) ou CNPJ (14)."""
+    if len(set(d)) == 1:
+        return False
+    if len(d) == 11:
+        for n in (9, 10):
+            s = sum(int(d[i]) * (n + 1 - i) for i in range(n))
+            if (s * 10 % 11) % 10 != int(d[n]):
+                return False
+        return True
+    if len(d) == 14:
+        for n, pesos in ((12, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]), (13, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2])):
+            r = sum(int(d[i]) * pesos[i] for i in range(n)) % 11
+            if (0 if r < 2 else 11 - r) != int(d[n]):
+                return False
+        return True
+    return False
+
+
+def _pix_valida(chave: str, tipo: str) -> str:
+    c = chave.strip()
+    d = re.sub(r"\D", "", c)
+    ok = {"CPF": len(d) == 11 and _dv_ok(d), "CNPJ": len(d) == 14 and _dv_ok(d), "EMAIL": bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", c)),
+          "PHONE": 10 <= len(d) <= 13, "EVP": bool(re.fullmatch(r"[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}", c))}[tipo]
+    if not ok:
+        raise HTTPException(status_code=400, detail={"codigo": "RP-06", "texto": "Confira a chave PIX: ela não combina com o tipo escolhido."})
+    return d if tipo in ("CPF", "CNPJ", "PHONE") else c.lower() if tipo == "EMAIL" else c
+
+
+@api.put("/parceiro/codigos/{code}/pix")
+async def parceiro_pix(code: str, body: PixParceiroIn, user=Depends(get_user)):
+    """O indicador cadastra/troca a própria chave PIX. Repasse com NF parado por falta de chave é pago na hora."""
+    pc = await db.promo_codes.find_one({"code": _norm_code(code), "parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1})
+    if not pc:
+        raise HTTPException(status_code=404, detail={"codigo": "RP-01", "texto": "Código não encontrado na sua conta."})
+    chave = _pix_valida(body.chave, body.tipo)
+    await db.promo_codes.update_one({"code": pc["code"]}, {"$set": {"parceiro_pix_chave": chave, "parceiro_pix_tipo": body.tipo, "pix_por": "parceiro", "pix_em": now_utc()}})
+    pagos = 0
+    async for r in db.parceiro_repasses.find({"code": pc["code"], "status": {"$in": ["sem_pix", "erro_pix"]}}, {"_id": 0, "repasse_id": 1}):
+        pagos += (await _repasse_pagar(r["repasse_id"])).get("status") == "pago"
+    return {"ok": True, "chave": _pix_mascara(chave, body.tipo), "tipo": body.tipo, "pagos": pagos}
+
+
+def _pix_mascara(chave: Optional[str], tipo: Optional[str]) -> Optional[str]:
+    if not chave:
+        return None
+    if tipo == "CPF" and len(chave) == 11:
+        return f"***.{chave[3:6]}.{chave[6:9]}-**"
+    return chave[:3] + "•••" + chave[-3:] if len(chave) > 8 else chave
 
 
 @api.post("/admin/parceiros/repasses/fechar")
@@ -5496,6 +5592,8 @@ class PromoIn(BaseModel):
 
 
 def _check_promo_fields(body: PromoIn):
+    if body.parceiro_pix_chave:  # chave digitada pela equipe passa pela mesma conferência da do indicador
+        body.parceiro_pix_chave = _pix_valida(body.parceiro_pix_chave, body.parceiro_pix_tipo or "CPF")
     if body.rateio_pct is not None and not (0 <= body.rateio_pct <= 50):
         raise HTTPException(status_code=400, detail="rateio_invalido")
     if body.parceiro_wallet and not re.fullmatch(r"[0-9a-fA-F-]{20,40}", body.parceiro_wallet.strip()):

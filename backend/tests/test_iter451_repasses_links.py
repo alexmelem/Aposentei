@@ -82,7 +82,7 @@ class TestPromoRenameAndRepasse:
             r = requests.post(f"{BASE}/admin/promo-codes", headers=adm, json={"code": code, "pct": 5, "rateio_pct": 10, "parceiro_email": "teste@inssfacil.com",
                                                                             "parceiro_nome": "TEST Maria", "parceiro_pix_chave": "TEST_chave_invalida@x.com", "parceiro_pix_tipo": "EMAIL"})
             assert r.status_code == 200, r.text
-            assert r.json()["parceiro_pix_chave"] == "TEST_chave_invalida@x.com" and r.json()["parceiro_user_id"] == uid
+            assert r.json()["parceiro_pix_chave"] == "test_chave_invalida@x.com" and r.json()["parceiro_user_id"] == uid
             assert requests.post(f"{BASE}/admin/promo-codes", headers=adm, json={"code": other, "pct": 5}).status_code == 200
             run(db.users.insert_one({"user_id": fake_uid, "email": f"{fake_uid}@exemplo.com", "name": "TEST Cliente", "promo_code": code}))
             run(db.rateios.insert_one({"payment_id": pid, "code": code, "valor": 12.5, "cliente_ref": fake_uid, "em": __import__("datetime").datetime.utcnow(), "status": "aguardando_nf", "repasse_id": None}))

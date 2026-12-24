@@ -1,0 +1,46 @@
+{
+  "summary": "Iter 452: tested indicator PIX key (PUT /api/parceiro/codigos/{code}/pix), the repasse reserve (GET /api/admin/parceiros/repasses), the one-time NF reminder after 5 days (_repasses_lembrar), the /parceiro PIX card UI, the RepassesPainel reserve box, and the admin 'Blocos' layout at 1600px and 390px. Backend: 26/26 pytest pass (new file plus the 3 existing repasse files run together). Frontend: the PIX card flow works end to end (invalid key gives the RP-06 message, valid EMAIL/PHONE save shows the masked key, Trocar opens the form). repasses-reserva shows the reserved amount, the Asaas balance and the free balance, with a red warning when the free balance is negative. blocos-web renders on all 5 tabs and 7 screens at 1600px. At 390px everything is one column with no horizontal scroll. Two layout issues: /admin/empresas shows only ONE block, because its content is wrapped in a Fragment; /admin/perfil-funcoes puts the hint text and the search box in their own 1/3 blocks, and Módulos and Serviços are stacked in one 1/3 column (also a Fragment). Admin promo-code PATCH/POST accepts PIX keys that are not validated.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PATCH/POST /api/admin/promo-codes", "issue": "parceiro_pix_chave/parceiro_pix_tipo from the team are not passed through _pix_valida. PATCH {parceiro_pix_chave:'abc', parceiro_pix_tipo:'CPF'} -> 200 and is stored raw (not normalized, so CPF keys keep the punctuation). The automatic PIX would then fail with erro_pix."},
+      {"endpoint": "PUT /api/parceiro/codigos/{code}/pix", "issue": "_pix_valida is loose: a CPF/CNPJ with a wrong check digit is accepted (11111111111 -> 200), and EVP accepts 32 dashes ('--------------------------------' -> 200). Validate the CPF/CNPJ check digits and use the UUID format for EVP."},
+      {"endpoint": "PUT /api/parceiro/codigos/{code}/pix", "issue": "Only sem_pix repasses are retried after a key change. A repasse in erro_pix because of a wrong key stays erro_pix until the team taps 'Tentar o PIX de novo'. Consider retrying erro_pix too (product decision)."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/admin/empresas.tsx Blocos", "issue": "At 1600px blocos-web has only 1 child: everything sits inside <>...</>, so Children.toArray sees a single element and nothing is side by side (KPIs, Aviso, filters and company cards all span the full width). Remove the Fragment, mark KPIs/Aviso/filters as <Largo>, or make Blocos flatten Fragments.", "testID": "blocos-web", "priority": "MEDIUM"},
+      {"component": "app/admin/perfil-funcoes.tsx Blocos", "issue": "At 1600px the hint Text and the pf-busca TextInput are each their own 1/3 block (lots of empty space), and bloco('Módulos')+bloco('Serviços') are inside a Fragment, so both stack in the 3rd column. Wrap the hint, search and msg in <Largo> and drop the Fragment so Módulos and Serviços sit side by side.", "testID": "blocos-web", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "/parceiro PIX card", "issues": ["The parceiro-pix-tipo-* chips are 40px tall (below 44)", "After tapping Trocar there is no Cancelar button to close the form without saving"]},
+      {"screen": "Admin Cupons RepassesPainel", "issues": ["At 390px the negative value breaks across lines ('livre para o app: -' / 'R$ 4,34'); use a non-breaking space or put the value on its own line", "If the load fails, the catch sets {repasses:[],acumulando:{}}, so the screen shows 'Reservado R$ 0,00' instead of an error state"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter452_pix_reserva_lembrete.py", "/app/backend/tests/ui_setup_iter452.py", "/app/test_reports/pytest/pytest_iter452.xml"],
+  "action_items": [
+    "Fix the Blocos layout in /admin/empresas (remove the Fragment wrapper, use <Largo> for KPIs/Aviso/filters) so the company cards sit side by side at >=1100px",
+    "Fix the Blocos layout in /admin/perfil-funcoes: <Largo> for the hint, search and msg; no Fragment around the Módulos and Serviços blocks",
+    "Optional: make Blocos flatten React.Fragment children so other screens don't hit the same problem",
+    "Validate parceiro_pix_chave with _pix_valida in admin POST/PATCH /api/admin/promo-codes (and store the normalized key)",
+    "Tighten _pix_valida: check CPF/CNPJ digits and use the UUID regex for EVP",
+    "Minor: make the PIX tipo chips at least 44px tall, add a Cancelar button to the PIX form, and keep the negative R$ value on one line"
+  ],
+  "critical_code_review_comments": [
+    "server.py is ~40k lines and needs to be split into modules (repasses/parceiro would be a natural router).",
+    "test_repasses_pix_lembrete.py (and the new test) call server._repasses_lembrar() directly. That processes ALL real repasses older than 5 days and may e-mail real indicators during tests. There were none at test time (the reserve was 0 without TEST data).",
+    "test_repasses_pix_lembrete.py uses asyncio.get_event_loop() and fails with RuntimeError if another test closes the loop first. The new test no longer closes its loop.",
+    "_reserva_repasses correctly sums the rateios with status aguardando_nf and no repasse_id, plus the parceiro_repasses with status != pago (including pagando, nf_recebida, sem_pix, erro_pix).",
+    "The lembrete is atomic: update_one is filtered on lembrete_em None, so the reminder goes out only once even with concurrent loops. Verified: sent once after 6 days, not sent at 4 days, the second run does not resend, and exactly 1 notification is created."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter452_pix_reserva_lembrete.py (new)", "/app/backend/tests/ui_setup_iter452.py (new)"],
+  "success_rate": {"backend": "100% (26/26)", "frontend": "~90% (PIX card, reserve box and 390px all OK; 2 of 12 wide screens show the layout problems above)"},
+  "seed_data_creation": "Temporary TEST promo codes (TSTI452*, TSTUI8E41) with rateios and parceiro_repasses, all deleted by code. users.promo_code of teste@inssfacil.com was never set. Leftover check: 0.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)) (values are JSON-serialized). The admin then hits /choose-profile: click 'Equipe de Suporte Administrativo'. Run `python /app/backend/tests/ui_setup_iter452.py setup` (tokens, TEST code and repasse in /tmp/iter452.json), then `... clean`. The Asaas sandbox balance is about R$ 2,16, so PIX attempts end in erro_pix.",
+  "rca_of_issue": "The Blocos component splits children with Children.toArray, which does not flatten React Fragments. Screens that wrap their content in <>...</> (empresas, and the Módulos/Serviços pair in perfil-funcoes) end up as a single block."
+}

@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import * as Clipboard from "expo-clipboard";
@@ -30,7 +31,7 @@ export default function TesteLinks() {
   return (
     <View style={s.root}>
       <ScreenHeader title="Links de teste grátis" />
-      <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled"><Blocos>
         <View style={s.card} testID="teste-form">
           <Text style={s.t}>Novo link</Text>
           <View style={s.row}>
@@ -68,7 +69,7 @@ export default function TesteLinks() {
             <Text style={s.d}>{l.usado_em ? `Ativado em ${new Date(l.usado_em).toLocaleString("pt-BR")}` : new Date(l.valido_ate) < new Date() ? "Venceu sem uso" : `Aguardando ativação até ${new Date(l.valido_ate).toLocaleDateString("pt-BR")}`}</Text>
           </View>
         ))}
-      </ScrollView>
+      </Blocos></ScrollView>
     </View>
   );
 }

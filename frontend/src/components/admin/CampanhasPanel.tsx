@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { Blocos } from "@/src/components/ui/Blocos";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
@@ -43,7 +44,7 @@ export function CampanhasPanel({ bottom }: { bottom: number }) {
 
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} keyboardShouldPersistTaps="handled"
-      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}>
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}><Blocos>
       <View style={s.card} testID="camp-form">
         <Text style={s.title}>Nova campanha grátis</Text>
         <Text style={s.hint}>Quem entra pelo link ou digita o código ganha o serviço escolhido grátis pelos dias de acesso. Vale uma vez por CPF, até o último dia ou até acabarem as vagas.</Text>
@@ -87,7 +88,7 @@ export function CampanhasPanel({ bottom }: { bottom: number }) {
           </Pressable>
         </View>
       ))}
-    </ScrollView>
+    </Blocos></ScrollView>
   );
 }
 
