@@ -1162,3 +1162,4 @@ gov.br simulado (tutorial) · Claude Sonnet 5 · Google Calendar API para Meet �
 - Iter447: análise de tempo especial (consultas): upload confere nome/CPF do cliente do caso no PDF (_pre_titular_bytes) antes de guardar; 409 TD-07 e botão 'Anexar mesmo assim' (forcar=1).
 - Iter448: Planejamento incluído no menu lateral (MenuLateral GERAIS), só Jurídico.
 - Iter449: versão web publicada vem de backend/webapp (scripts/build_web.sh) — rodar antes de cada publicação.
+- Iter450: /admin/normas com ErrorBoundary da rota (mostra o erro em vez de voltar ao início); web refeita.

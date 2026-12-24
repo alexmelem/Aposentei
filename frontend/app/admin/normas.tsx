@@ -14,6 +14,18 @@ const SERIE: Record<string, string> = {
   reajuste: "Reajuste anual dos benefícios", juros_mora: "Juros de mora (SELIC mensal)", indice_correcao: "Índice de correção",
 };
 
+/** Se algo falhar ao desenhar a tela, mostra o erro aqui (em vez de fechar a tela e voltar ao início). */
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => Promise<void> }) {
+  return (
+    <View style={[styles.root, { padding: spacing.lg, gap: spacing.md }]} testID="normas-erro">
+      <ScreenHeader title="Base normativa" />
+      <Text style={styles.h}>Não foi possível abrir esta tela</Text>
+      <Text style={styles.small} selectable>{String(error?.message || error)}</Text>
+      <Pressable onPress={retry} style={styles.btn} testID="normas-erro-tentar"><Text style={styles.btnText}>Tentar de novo</Text></Pressable>
+    </View>
+  );
+}
+
 /** Base normativa: carga oficial em quarentena, aprovação pela equipe e o que já vale. */
 export default function NormasAdmin() {
   const insets = useSafeAreaInsets();
