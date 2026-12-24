@@ -12,14 +12,14 @@ const MODULO_DO_ITEM: Record<string, string> = { "@Fiscal": "notas", "@Agenda": 
 const ABAS: [string, string, string][] = [["index", "Início", "home-outline"], ["meu-caso", "Meu caso", "file-document-outline"], ["documentos", "Documentos", "folder-outline"]];
 // funções gerais do aparelho: abrem a área certa do escritório (quem ainda não tem espaço vê a criação dele)
 const GERAIS: [string, string, string][] = [["Clientes", "Clientes", "account-search-outline"], ["Serviços|prev", "Serviços previdenciários", "account-clock-outline"], ["Serviços|cont", "Serviços contábeis", "calculator-variant-outline"], ["Serviços|adm", "Serviços administrativos", "briefcase-outline"],
-  ["Tempo", "Tempo de contribuição", "timer-sand"], ["Vínculos", "Média e rendimentos", "cash-multiple"], ["Fiscal", "Fiscal", "file-document-outline"], ["Agenda", "Calendário", "calendar-month-outline"], ["CRM", "CRM", "view-column-outline"], ["Gestão", "Financeiro", "finance"], ["Equipe", "Equipe", "account-group-outline"]];
+  ["Tempo", "Tempo de contribuição", "timer-sand"], ["Vínculos", "Média e rendimentos", "cash-multiple"], ["Planejamento", "Planejamento", "chart-timeline-variant"], ["Fiscal", "Fiscal", "file-document-outline"], ["Agenda", "Calendário", "calendar-month-outline"], ["CRM", "CRM", "view-column-outline"], ["Gestão", "Financeiro", "finance"], ["Equipe", "Equipe", "account-group-outline"]];
 
 /** Menu da esquerda no computador: áreas do app + funções gerais, todos os perfis. */
 // menu por perfil (como no escritório): advocacia e contabilidade juntam CRM, Financeiro e Equipe em Administrador; contabilidade e empresa não têm Tempo nem Média
 // dez/2026 (v2): CRM e Relatórios soltos; Administrador = fluxo de caixa e gestão do escritório; Acompanhamento (advocacia e contabilidade); Peças e análises (advocacia)
 const geraisDo = (perfil?: string): [string, string, string][] => [
   ...(perfil !== "empresa" ? [["Acompanhamento", "Acompanhamento", "timeline-clock-outline"] as [string, string, string]] : []),
-  ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !((perfil === "contabil" || perfil === "empresa") && (a === "Tempo" || a === "Vínculos"))),
+  ...GERAIS.filter(([a]) => !["CRM", "Gestão", "Equipe"].includes(a) && !((perfil === "contabil" || perfil === "empresa") && (a === "Tempo" || a === "Vínculos" || a === "Planejamento"))),
   ...(perfil !== "contabil" && perfil !== "empresa" ? [["Pecas", "Peças e análises", "file-document-edit-outline"] as [string, string, string]] : []),
   ["CRM", "CRM", "view-column-outline"], ["WhatsApp", "WhatsApp", "whatsapp"], ["Relatorios", "Relatórios", "file-chart-outline"], ["Gestão", "Administrador", "shield-account-outline"]];
 
