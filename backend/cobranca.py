@@ -237,6 +237,11 @@ MAIOR_KIND = {"consumidor": MAIOR_PF, **{k: max((int(i.get("creditos") or 0) for
 CREDITOS_NIVEL = {"Básico": 5, "Intermediário": 10, "Pró": 20}
 # profissional: créditos de IA do mês = leituras da franquia do plano (core/precos.franquia); consumidor segue 5/10/20
 LIMITE_MES.update({k: (p["franquia"].get("leituras", 0) if p.get("franquia") is not None else CREDITOS_NIVEL.get(p.get("nivel") or "", 5)) for k, p in ILIMITADOS.items()})
+# link interno da equipe: 30 dias grátis com créditos limitados ao ofertado (1 do "mês" + o restante em usos extras, que não renovam)
+TESTE30 = {k: f"teste30_{k}" for k in TESTE_PLANO}
+for _k, _pk in TESTE30.items():
+    ILIMITADOS[_pk] = {**ILIMITADOS[TESTE_PLANO[_k]], "nome": "Teste grátis (30 dias)", "legado": True, "teste": True}
+    LIMITE_MES[_pk] = 1
 PACOTES_IA = {5: 49.90, 10: 99.80, 20: 199.60}  # consumidor: pacote adicional de créditos de IA (vale no mês da compra)
 PACOTES_PROF = {n: float(_P.q(_P.EXCEDENTE["ia"] * n)) for n in (5, 10, 20)}  # profissional: excedente de IA de core/precos (R$ 3,60 por leitura)
 

@@ -11405,6 +11405,7 @@ async def office_create(body: OfficeIn, user=Depends(get_user)):
     await db.offices.insert_one({"office_id": oid, "name": body.name.strip(), "kind": body.kind, "owner_user_id": user["user_id"], "active": True, "created_at": now_utc()})
     await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"perfil": body.kind}})
+    await _teste_todos_novo_espaco(user["user_id"], oid, body.kind)
     return {"office_id": oid}
 
 
@@ -11564,6 +11565,7 @@ async def espaco_criar(body: EspacoIn, req: Request, user=Depends(get_user)):
                                  "owner_user_id": user["user_id"], "active": True, "created_at": now_utc(), "origem": "primeiro_ato"})
     await db.office_members.insert_one({"office_id": oid, "user_id": user["user_id"], "email": user.get("email"), "role": "proprietario", "status": "ativo", "created_at": now_utc()})
     await _gravar_espaco_ativo(req, user, oid)  # o espaço recém-criado vira o ativo da sessão
+    await _teste_todos_novo_espaco(user["user_id"], oid, body.catalogo)
     return {"office_id": oid, "kind": body.catalogo}
 
 
@@ -20501,6 +20503,8 @@ async def office_ai_ask(body: OfficeAiIn, ctx=Depends(office_ctx)):
             ask_key = f"ask:{uuid.uuid4().hex}"
             ask_uso = await _cob.consumir(db, ctx["office_id"], ask_key, "ia-conversa", False, False, ctx["user_id"], ctx["office"]["kind"])
         except (_cob.LimiteUso, _cob.SaldoInsuficiente):
+            if await db.subscriptions.find_one({"office_id": ctx["office_id"], "plano": {"$regex": "^teste30_"}}, {"_id": 1}):
+                raise HTTPException(status_code=402, detail={"codigo": "TS-01", "texto": "Os créditos do seu teste grátis acabaram. Assine um plano para continuar conversando com a IA.", "planos": True})
             raise HTTPException(status_code=402, detail={"codigo": "IA-02", "texto": "Os créditos acabaram. Compre um pacote de créditos avulsos para continuar conversando com a IA."})
         except _cob.Bloqueado:
             raise HTTPException(status_code=402, detail="bloqueado")
@@ -21376,6 +21380,8 @@ async def _cobrar_leitura_ia(cota: dict, slug: str, fs: list):
             try:
                 st = await _cob.debitar_extra(db, cota["office_id"], n, f"leitura:{slug}")
             except _cob.LimiteUso:
+                if str(sub.get("plano") or "").startswith("teste30_"):
+                    raise HTTPException(status_code=402, detail={"codigo": "TS-01", "texto": "Os créditos do seu teste grátis acabaram. Assine um plano para continuar usando a IA.", "planos": True})
                 raise HTTPException(status_code=402, detail={"codigo": "MO-07", "texto": "Os créditos de IA do mês acabaram. Compre um pacote adicional ou preencha à mão (o cálculo segue liberado)."})
         with suppress(DuplicateKeyError):
             await db.consumos.insert_one({"office_id": cota["office_id"], "key": f"leitura:{h}", "servico": f"leitura:{slug}", "creditos": 0, "status": st, "custo_normal": n, "at": now_utc()})
@@ -21432,6 +21438,8 @@ async def _motor_pesado(ctx: dict, funcao: str, chave: str) -> float:
         try:
             st = await _cob.debitar_extra(db, oid, n, f"motor:{funcao}")
         except _cob.LimiteUso:
+            if str(sub.get("plano") or "").startswith("teste30_"):
+                raise HTTPException(status_code=402, detail={"codigo": "TS-01", "texto": "Os créditos do seu teste grátis acabaram. Assine um plano para continuar.", "planos": True})
             raise HTTPException(status_code=402, detail={"codigo": "MO-10", "texto": f"Os créditos do mês para {MOTOR_PESADO.get(funcao, 'este cálculo')} acabaram. "
                                                                                        "Compre um pacote adicional para continuar agora.", "funcao": funcao})
     with suppress(DuplicateKeyError):
@@ -23486,27 +23494,31 @@ async def folha_envio_situacao(eid: str, comp: str, ctx=Depends(office_ctx)):
 
 
 class TesteLinkIn(BaseModel):
-    perfil: str = Field(pattern=r"^(escritorio|contabil|empresa)$")
+    perfil: str = Field(pattern=r"^(escritorio|contabil|empresa|todos)$")  # todos = cada espaço profissional do convidado
+    dias: int = Field(30, ge=1, le=30)  # 1 = teste de 24 h (créditos do plano); 30 = mês grátis com créditos limitados
+    creditos: int = Field(20, ge=1, le=500)  # só no teste de 30 dias
     nome: Optional[str] = Field(default=None, max_length=120)
     email: Optional[str] = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=160)
 
 
-_PERFIL_NOME = {"escritorio": "advogado e escritório", "contabil": "contador", "empresa": "empresa"}
+_PERFIL_NOME = {"escritorio": "advogado e escritório", "contabil": "contador", "empresa": "empresa", "todos": "todos os perfis (jurídico, contador e empresa)"}
 
 
 @api.post("/admin/teste-links")
 async def admin_teste_link_criar(body: TesteLinkIn, admin=Depends(require_admin)):
     """Equipe: cria o link de teste grátis de 24 horas (uso único, vale 7 dias para ativar). Com e-mail, já envia."""
     tok = pysecrets.token_urlsafe(18)
-    doc = {"token": tok, "perfil": body.perfil, "nome": body.nome, "email": (body.email or "").lower() or None, "criado_por": admin["user_id"],
+    doc = {"token": tok, "perfil": body.perfil, "dias": 30 if body.dias > 1 else 1, "creditos": body.creditos if body.dias > 1 else None, "nome": body.nome, "email": (body.email or "").lower() or None, "criado_por": admin["user_id"],
            "criado_em": now_utc(), "valido_ate": now_utc() + timedelta(days=7), "usado_em": None, "office_id": None}
     await db.teste_links.insert_one(dict(doc))
     url = f"{PUBLIC_BASE['url'] or ''}/api/web/teste/{tok}"  # versão web completa (abre direto no navegador)
     enviado = False
     if doc["email"]:
-        enviado = bool(await send_email(to=doc["email"], subject="Seu teste grátis do Aposentei! (24 horas)",
+        prazo = "30 dias" if doc["dias"] == 30 else "24 horas"
+        extra = f", com {doc['creditos']} créditos para os serviços com IA" if doc["dias"] == 30 else ""
+        enviado = bool(await send_email(to=doc["email"], subject=f"Seu teste grátis do Aposentei! ({prazo})",
                                         html=f"<p>Olá{(', ' + _esc(body.nome)) if body.nome else ''}! Preparamos um acesso completo ao Aposentei! para {_PERFIL_NOME[body.perfil]}, "
-                                             f"liberado por 24 horas e sem custo.</p><p><a href='{url}'>Ativar meu teste grátis</a></p><p style='font-size:12px;color:#888'>O link vale por 7 dias e pode ser usado uma vez.</p>"))
+                                             f"liberado por {prazo} e sem custo{extra}. Nenhum cartão é pedido.</p><p><a href='{url}'>Ativar meu teste grátis</a></p><p style='font-size:12px;color:#888'>O link vale por 7 dias e pode ser usado uma vez.</p>"))
     return {"token": tok, "url": url, "enviado": enviado}
 
 
@@ -23522,13 +23534,15 @@ async def teste_link_ver(token: str):
     t = await db.teste_links.find_one({"token": token}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="link_invalido")
+    dias = int(t.get("dias") or 1)
     return {"perfil": t["perfil"], "perfil_nome": _PERFIL_NOME[t["perfil"]], "nome": t.get("nome"), "usado": bool(t.get("usado_em")),
-            "vencido": _aware_dt(t["valido_ate"]) < now_utc(), "horas": 24}
+            "vencido": _aware_dt(t["valido_ate"]) < now_utc(), "horas": 24 * dias, "dias": dias, "creditos": t.get("creditos")}
 
 
 @api.post("/teste/{token}/ativar")
 async def teste_link_ativar(token: str, user=Depends(get_user)):
-    """Ativa o teste: o espaço do perfil fica com a Assinatura completa (folha e peças inclusas) por 24 horas, sem cobrança."""
+    """Ativa o teste sem cobrança: 24 h com a Assinatura completa, ou 30 dias com os créditos ofertados (acabou o prazo ou os créditos, o app oferece os planos).
+    Perfil "todos": vale para cada espaço profissional do convidado que ainda não tem assinatura."""
     t = await db.teste_links.find_one({"token": token}, {"_id": 0})
     if not t:
         raise HTTPException(status_code=404, detail="link_invalido")
@@ -23536,24 +23550,69 @@ async def teste_link_ativar(token: str, user=Depends(get_user)):
         raise HTTPException(status_code=409, detail="link_usado")
     if _aware_dt(t["valido_ate"]) < now_utc():
         raise HTTPException(status_code=410, detail="link_vencido")
-    off = await db.offices.find_one({"owner_user_id": user["user_id"], "kind": t["perfil"], "active": {"$ne": False}}, {"_id": 0}) or \
-        await db.offices.find_one({"owner_user_id": user["user_id"], "kind": {"$in": list(_cob.TESTE_PLANO)}, "active": {"$ne": False}}, {"_id": 0})  # o perfil escolhido vale
-    if not off:
+    kinds = list(_cob.TESTE_PLANO) if t["perfil"] == "todos" else [t["perfil"]]
+    offs = await db.offices.find({"owner_user_id": user["user_id"], "kind": {"$in": kinds}, "active": {"$ne": False}}, {"_id": 0}).to_list(10)
+    if not offs and t["perfil"] != "todos":  # o perfil escolhido vale; sem ele, o primeiro espaço profissional do convidado
+        offs = await db.offices.find({"owner_user_id": user["user_id"], "kind": {"$in": list(_cob.TESTE_PLANO)}, "active": {"$ne": False}}, {"_id": 0}).limit(1).to_list(1)
+    if not offs:
         raise HTTPException(status_code=409, detail="crie_o_espaco")
-    sub = await db.subscriptions.find_one({"office_id": off["office_id"]}, {"_id": 0}) or {}
-    if sub.get("teste_24h") and sub.get("status") == "ativa":
-        raise HTTPException(status_code=409, detail="ja_em_teste")
-    if sub.get("status") == "ativa" and (sub.get("ilimitado") or (sub.get("plano") and sub.get("pago_ate") and _aware_dt(sub["pago_ate"]) > now_utc())):
-        raise HTTPException(status_code=409, detail="ja_assinante")  # Assinatura ou plano por crédito em vigor
-    r = await db.teste_links.update_one({"token": token, "usado_em": None}, {"$set": {"usado_em": now_utc(), "office_id": off["office_id"], "user_id": user["user_id"]}})
+    livres = []
+    for off in offs:
+        sub = await db.subscriptions.find_one({"office_id": off["office_id"]}, {"_id": 0}) or {}
+        if sub.get("teste_24h") and sub.get("status") == "ativa":
+            continue
+        if sub.get("status") == "ativa" and (sub.get("ilimitado") or (sub.get("plano") and sub.get("pago_ate") and _aware_dt(sub["pago_ate"]) > now_utc())):
+            continue  # Assinatura ou plano por crédito em vigor
+        livres.append(off)
+    if not livres:
+        ja = await db.subscriptions.find_one({"office_id": {"$in": [o["office_id"] for o in offs]}, "teste_24h": True, "status": "ativa"}, {"_id": 1})
+        raise HTTPException(status_code=409, detail="ja_em_teste" if ja else "ja_assinante")
+    r = await db.teste_links.update_one({"token": token, "usado_em": None}, {"$set": {"usado_em": now_utc(), "office_id": livres[0]["office_id"], "offices": [o["office_id"] for o in livres], "user_id": user["user_id"]}})
     if not r.modified_count:
         raise HTTPException(status_code=409, detail="link_usado")
-    ate = now_utc() + timedelta(hours=24)
-    await db.subscriptions.update_one({"office_id": off["office_id"]}, {"$set": {"status": "ativa", "ilimitado": True, "plano": _cob.TESTE_PLANO[off["kind"]], "periodicidade": "mensal",
-                                                                             "pago_ate": ate, "teste_24h": True, "bloqueado": False,
-                                                                             "folha": {"ativa": off["kind"] in _cob.FOLHA_KINDS}, "peca": {"ativa": off["kind"] in _cob.PECA_KINDS},
-                                                                             "atualizado_em": now_utc()}}, upsert=True)
-    return {"ok": True, "office_id": off["office_id"], "ate": ate.isoformat()}
+    dias = int(t.get("dias") or 1)
+    ate = now_utc() + (timedelta(days=30) if dias == 30 else timedelta(hours=24))
+    for off in livres:
+        extra = {"plano": _cob.TESTE30[off["kind"]], "usos_extras": max(0, int(t.get("creditos") or 1) - 1), "teste_dias": 30, "teste_creditos": int(t.get("creditos") or 1)} \
+            if dias == 30 else {"plano": _cob.TESTE_PLANO[off["kind"]], "teste_dias": 1}
+        await db.subscriptions.update_one({"office_id": off["office_id"]}, {"$set": {"status": "ativa", "ilimitado": True, "periodicidade": "mensal",
+                                                                                 "pago_ate": ate, "teste_24h": True, "bloqueado": False, "teste_inicio": now_utc(),
+                                                                                 "folha": {"ativa": off["kind"] in _cob.FOLHA_KINDS}, "peca": {"ativa": off["kind"] in _cob.PECA_KINDS},
+                                                                                 "atualizado_em": now_utc(), **extra}}, upsert=True)
+    return {"ok": True, "office_id": livres[0]["office_id"], "espacos": len(livres), "ate": ate.isoformat(), "dias": dias}
+
+
+async def _teste_todos_novo_espaco(user_id: str, oid: str, kind: str):
+    """Link "todos os perfis" já ativado: espaço profissional criado depois, dentro do prazo, entra no mesmo teste (mesma data final e créditos ofertados)."""
+    if kind not in _cob.TESTE_PLANO:
+        return
+    t = await db.teste_links.find_one({"user_id": user_id, "perfil": "todos", "usado_em": {"$ne": None}}, {"_id": 0}, sort=[("usado_em", DESCENDING)])
+    if not t or not t.get("offices"):
+        return
+    base = await db.subscriptions.find_one({"office_id": {"$in": t["offices"]}, "teste_24h": True}, {"_id": 0, "pago_ate": 1})
+    if not base or not base.get("pago_ate") or _aware_dt(base["pago_ate"]) <= now_utc():
+        return
+    dias = int(t.get("dias") or 1)
+    extra = {"plano": _cob.TESTE30[kind], "usos_extras": max(0, int(t.get("creditos") or 1) - 1), "teste_dias": 30, "teste_creditos": int(t.get("creditos") or 1)} \
+        if dias == 30 else {"plano": _cob.TESTE_PLANO[kind], "teste_dias": 1}
+    await db.subscriptions.update_one({"office_id": oid}, {"$set": {"status": "ativa", "ilimitado": True, "periodicidade": "mensal", "pago_ate": base["pago_ate"], "teste_24h": True,
+                                                                   "bloqueado": False, "teste_inicio": now_utc(), "folha": {"ativa": kind in _cob.FOLHA_KINDS},
+                                                                   "peca": {"ativa": kind in _cob.PECA_KINDS}, "atualizado_em": now_utc(), **extra}}, upsert=True)
+    await db.teste_links.update_one({"token": t["token"]}, {"$addToSet": {"offices": oid}})
+
+
+@api.get("/office/teste-status")
+async def office_teste_status(ctx=Depends(office_ctx)):
+    """Faixa do teste grátis: dias e créditos que restam; acabou um dos dois, o app oferece os planos pagos."""
+    sub = await db.subscriptions.find_one({"office_id": ctx["office_id"]}, {"_id": 0}) or {}
+    if not sub.get("teste_24h"):
+        return {"em_teste": False}
+    ate = _aware_dt(sub["pago_ate"]) if sub.get("pago_ate") else now_utc()
+    ativo = sub.get("status") == "ativa" and ate > now_utc()
+    restam = (await _creditos_restam(ctx["office_id"], sub))[3] if ativo else 0
+    seg = max(0, (ate - now_utc()).total_seconds())
+    return {"em_teste": True, "ativo": ativo, "dias": int(sub.get("teste_dias") or 1), "ate": ate.isoformat(), "dias_restam": int(seg // 86400), "horas_restam": int(seg // 3600),
+            "creditos_restam": restam, "creditos": sub.get("teste_creditos"), "acabou": not ativo or (int(sub.get("teste_dias") or 1) == 30 and restam <= 0)}
 
 
 async def _testes_expirar():
@@ -39532,6 +39591,11 @@ _cob.AO_USO_80 = _aviso_uso_80
 @app.exception_handler(_cob.LimiteUso)
 async def _limite_handler(req: Request, exc):
     from fastapi.responses import JSONResponse
+    with suppress(Exception):  # teste grátis sem créditos: oferece os planos pagos
+        user = await get_user(req)
+        oid = await _espaco_ativo(req, user)
+        if oid and await db.subscriptions.find_one({"office_id": oid, "plano": {"$regex": "^teste30_"}}, {"_id": 1}):
+            return JSONResponse(status_code=402, content={"detail": {"codigo": "TS-01", "texto": "Os créditos do seu teste grátis acabaram. Assine um plano para continuar.", "planos": True}})
     return JSONResponse(status_code=402, content={"detail": "limite_uso_mes"})
 
 

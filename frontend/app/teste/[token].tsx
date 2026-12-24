@@ -26,11 +26,12 @@ export default function TesteGratis() {
     try {
       const r = await api<any>(`/teste/${token}/ativar`, { method: "POST" });
       setFeito(true); await AsyncStorage.removeItem("teste_pendente");
+      if (r.office_id) await api("/espacos/ativo", { method: "POST", body: JSON.stringify({ office_id: r.office_id }) }).catch(() => {});  // abre no espaço que recebeu o teste
       setMsg({ ok: true, t: `Teste liberado até ${new Date(r.ate).toLocaleString("pt-BR")}. Aproveite todos os serviços do seu perfil.` });
       setTimeout(() => router.replace("/escritorio" as any), 1800);
     } catch (e: any) {
       const m = String(e?.message || "");
-      if (m === "crie_o_espaco") { await AsyncStorage.setItem("teste_pendente", String(token)); setMsg({ ok: true, t: "Crie o seu espaço profissional: o teste de 24 horas liberado assim que ele estiver pronto." }); setTimeout(() => router.push("/escritorio" as any), 1800); }
+      if (m === "crie_o_espaco") { await AsyncStorage.setItem("teste_pendente", String(token)); setMsg({ ok: true, t: "Crie o seu espaço profissional: o teste é liberado assim que ele estiver pronto." }); setTimeout(() => router.push("/escritorio" as any), 1800); }
       else setMsg({ ok: false, t: ERR[m] || "Não foi possível ativar agora." });
     } finally { setBusy(false); }
   };
@@ -39,11 +40,11 @@ export default function TesteGratis() {
       <ScreenHeader title="Teste grátis" />
       <View style={s.wrap}>
         {t === null ? <ActivityIndicator color={colors.brandPrimary} /> : t === false ? <Text style={s.d} testID="teste-invalido">Link inválido.</Text> : (<>
-          <Text style={s.h} testID="teste-titulo">{t.nome ? `${t.nome}, seu` : "Seu"} acesso completo por 24 horas</Text>
-          <Text style={s.d}>Perfil {t.perfil_nome}: todos os serviços da Assinatura liberados por 24 horas, sem custo e sem cartão. Ao final, nada é cobrado.</Text>
+          <Text style={s.h} testID="teste-titulo">{t.nome ? `${t.nome}, seu` : "Seu"} acesso completo por {t.dias === 30 ? "30 dias" : "24 horas"}</Text>
+          <Text style={s.d}>{t.perfil === "todos" ? "Todos os perfis (jurídico, contador e empresa)" : `Perfil ${t.perfil_nome}`}: todos os serviços da Assinatura liberados por {t.dias === 30 ? `30 dias, com ${t.creditos} créditos para os serviços com IA` : "24 horas"}, sem custo e sem cartão. Ao final{t.dias === 30 ? " (ou quando os créditos acabarem)" : ""}, nada é cobrado: você escolhe se quer assinar.</Text>
           {!user ? <Text style={s.d}>Escolha o seu perfil e conheça os serviços sem senha. A conta só é pedida quando você for emitir um relatório ou contratar; o teste é liberado nesse momento.</Text> : null}
           {t.usado || t.vencido ? <Text style={[s.d, { color: colors.error }]} testID="teste-indisponivel">{t.usado ? "Este link já foi usado." : "Este link venceu. Peça um novo à equipe."}</Text> : (
-            <Pressable testID="teste-ativar" disabled={busy || feito} onPress={ativar} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>{user ? "Ativar meu teste de 24 horas" : "Começar: escolher meu perfil"}</Text></Pressable>
+            <Pressable testID="teste-ativar" disabled={busy || feito} onPress={ativar} style={s.cta} accessibilityRole="button"><Text style={s.ctaT}>{user ? (t.dias === 30 ? "Ativar meus 30 dias grátis" : "Ativar meu teste de 24 horas") : "Começar: escolher meu perfil"}</Text></Pressable>
           )}
           {msg ? <Text testID="teste-msg" style={[s.d, { color: msg.ok ? colors.success : colors.error, fontWeight: "700" }]}>{msg.t}</Text> : null}
         </>)}

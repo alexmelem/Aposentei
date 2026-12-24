@@ -8,6 +8,7 @@ import { RelatoriosEscritorio } from "@/src/components/office/RelatoriosEscritor
 import { Esqueleto } from "@/src/components/ui/Esqueleto";
 import { IntegraContadorCard } from "@/src/components/office/IntegraContadorCard";
 import { Estoque, GestaoCard } from "@/src/components/office/GestaoCard";
+import { FaixaTeste } from "@/src/components/office/FaixaTeste";
 import { EmpresaVisao } from "@/src/components/office/EmpresaVisao";
 import { EmpresaTopo } from "@/src/components/office/EmpresaTopo";
 import { useAuth } from "@/src/utils/auth";
@@ -433,6 +434,7 @@ export default function Escritorio() {
               </Pressable> : null}
             </View>
           ) : null}
+          {tab === "Carteira" && cur ? <FaixaTeste oid={cur} /> : null}
           {tab === "Carteira" && cur && owner ? <BoasVindasPerfil officeId={cur} /> : null}
           {tab === "Carteira" && d.role !== "apoio" && (!d.areas || d.areas.includes("financeiro")) ? <PendenciasConferencia /> : null}
           {tab === "Agenda" ? <><AgendaEscritorio key={`ag-${cliAtivo || ""}`} clients={clients} clienteAtivo={cliAtivo} onNovoCliente={novoClienteRapido} />{d.office?.kind === "escritorio" ? ((d.role === "advogado" || d.role === "proprietario") ? <DjenCalendario /> : null) : d.role !== "apoio" ? <DjenCalendario /> : null}</> : null}

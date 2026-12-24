@@ -1,0 +1,47 @@
+{
+  "summary": "Tested the internal team link for the 30-day free trial with limited credits (perfil todos/escritorio/contabil/empresa). Backend: 15 of 15 pytest pass. Covered admin create/list/validation/403, public GET, activation with perfil 'todos' across 3 spaces (teste30_<kind>, usos_extras=N-1, pago_ate +30d), skipping paid spaces (ja_assinante), demo account unchanged, link_usado, crie_o_espaco, dias=1 kept at the 24h behaviour, teste-status (active / credits used up / expired) and email send (enviado true, extra to/subject/html ignored). A separate in-process script confirmed that _cobrar_leitura_ia returns 402 TS-01 with planos:true for a trial with no credits left, MO-07 for a paid plan, and that the extra credit is deducted when available. Frontend in the Expo preview (390x844): the admin teste-links screen works (4 perfil chips incl. Todos, 30d/24h toggle hides the credits field, row shows '30 dias, 9 créditos'); /teste/{token} shows the 30-day and credits wording, plus used and invalid states; FaixaTeste on the /escritorio Carteira tab shows days and credits left and the Planos button goes to /planos; with credits used up it says 'Os créditos do teste grátis acabaram' with a red 'Ver planos'; when expired it says 'Seu teste grátis terminou'. Issues: (1) HIGH: the URL the team shares (/api/web/teste/{token}) is served from the static build in backend/webapp, built 12:47, before the 13:00 changes. That build has none of the new code (no FaixaTeste, no 30-day wording, no 'Todos os perfis'). (2) HIGH: with a 'todos' link, a pending activation (visitor flow) runs as soon as the first space exists, so spaces created later never get the trial. (3) After activating, the app opens /escritorio in the current active space, not the space the link activated (r.office_id).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/teste/{token}/ativar + _creditos_restam", "issue": "TESTE30 has LIMITE_MES=1 and creditos_usados_mes resets at inicio_mes(). A 30-day trial that crosses into a new month (e.g. activated 24/12, ends 23/01) gets 1 extra credit in the new month, so the guest gets N+1 credits instead of N. Usage from the previous month also stops counting."},
+      {"endpoint": "Other credit-consuming routes (POST /api/office/ai/ask -> IA-02; _cob.consumir -> generic 402 'limite_uso_mes')", "issue": "When trial credits run out, only document reading (_cobrar_leitura_ia) and the heavy engine (_motor_pesado) return TS-01 with planos:true. The AI chat and catalog services still show 'compre um pacote de créditos avulsos' or a generic limit message instead of offering the paid plans."},
+      {"endpoint": "cobranca.py:653 (purchase after trial)", "issue": "Buying a plan clears teste_24h but keeps the trial's leftover usos_extras. Unused trial credits carry over into the paid plan as bonus credits. Confirm this is intended."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Shared link /api/web/teste/{token} (backend/webapp static build)", "issue": "The static web build is stale (index.html and bundles dated 12:47; teste-links.tsx, teste/[token].tsx and FaixaTeste.tsx changed at 13:00). grep finds no 'Ativar meus 30 dias', 'faixa-teste' or 'Todos os perfis' in backend/webapp/_expo/static/js/web. Guests who open the shared link get the old 24h page. Rebuild with /app/scripts/build_web.sh.", "testID": "teste-titulo", "priority": "HIGH"},
+      {"component": "app/admin/index.tsx:323", "issue": "Menu label is still 'Links de teste grátis (24 horas)'. It should mention 30 days.", "testID": "admin-open-teste-links", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Visitor flow with a 'todos' link (app/_layout.tsx:89-100)", "issue": "teste_pendente is activated as soon as the user has any professional space, because the effect runs on every segment change. For a new guest this happens right after the first space is created, which consumes the link. Spaces created later (contabil/empresa) never get the trial, which goes against 'em todos os perfis'. Options: delay the activation, let a 'todos' link also cover spaces created later during the trial, or grant the trial when a new space is created by a user with an active teste30.", "affected_testIDs": ["teste-ativar"]},
+      {"flow": "/teste/{token} activate -> /escritorio (app/teste/[token].tsx:27-30)", "issue": "After a successful activation the page goes to /escritorio without switching the active space to r.office_id. Verified: a contabil link activated the Contador space, but the user landed in the Jurídico space and saw the old 'Seu teste grátis terminou' banner. Call POST /api/espacos/ativo {office_id: r.office_id} before redirecting.", "affected_testIDs": ["teste-ativar", "faixa-teste"]}
+    ],
+    "design_issues": [
+      {"screen": "/teste/{token}", "issues": ["Wording reads 'Perfil todos os perfis (jurídico, contador e empresa): ...'. Consider 'Todos os perfis (...)' when perfil == todos."]},
+      {"screen": "/admin/teste-links", "issues": ["Chips use accessibilityRole radio, but the web render has no aria-checked (accessibilityState not exposed). Minor a11y issue."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter448_teste30_links.py", "/app/backend/tests/adhoc_iter448_ts01.py", "/app/backend/tests/ui_setup_iter448_teste30.py", "/app/test_reports/pytest/iter448.xml"],
+  "action_items": [
+    "HIGH: Rebuild the static web app (/app/scripts/build_web.sh -> backend/webapp) so the shared /api/web/teste/{token} link and the web version include the 30-day trial UI (teste/[token], FaixaTeste, admin teste-links).",
+    "HIGH: With perfil 'todos', make sure spaces created after activation also get the trial (or delay the pending activation until the user finishes creating their spaces). Today only the first space created gets it.",
+    "MEDIUM: In app/teste/[token].tsx, switch the active space to r.office_id (POST /api/espacos/ativo) before router.replace('/escritorio').",
+    "MEDIUM: Return TS-01 {planos:true} when trial credits run out in /office/ai/ask (IA-02) and in _cob.consumir callers (generic 'limite_uso_mes'), so the paid plans are offered everywhere.",
+    "LOW: Fix the month-boundary extra credit for teste30 (e.g. count trial usage from teste_inicio instead of inicio_mes, or set LIMITE_MES=0 and put all credits in usos_extras).",
+    "LOW: Update the admin menu label '(24 horas)' to cover the 30-day option; polish the 'Perfil todos os perfis' wording."
+  ],
+  "critical_code_review_comments": [
+    "teste_link_ativar sets usos_extras with $set, which overwrites any existing usos_extras on a reused or expired subscription. Acceptable, but note it.",
+    "A user whose earlier trial expired (status expirada, teste_24h true) can activate a new link. This is intended for admin-issued links but has no limit.",
+    "server.py has ~39.8k lines, well above the 700-line guideline."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter448_teste30_links.py", "/app/backend/tests/adhoc_iter448_ts01.py", "/app/backend/tests/ui_setup_iter448_teste30.py"],
+  "success_rate": {"backend": "100% (15/15 pytest + TS-01 in-process check)", "frontend": "~85% (admin, teste page, FaixaTeste states pass; stale /api/web build; wrong active space after activation)"},
+  "seed_data_creation": "TEST_i448 users, offices, subscriptions and teste_links were created and deleted by id (cleanup verified: 0 left). Demo account subscriptions were checked before and after the ja_assinante call and did not change.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run `python /app/backend/tests/ui_setup_iter448_teste30.py setup` (TEST_ user with 3 spaces and a 'todos' 30d/5-credit link already activated; JWT in /tmp/iter448.json; on web set localStorage inss_facil_token = JSON.stringify(token)). Other modes: exhaust | expire | newlink | clean. Admin UI: log in at /admin-login, pick 'Equipe de Suporte Administrativo' on /choose-profile, then go to /admin/teste-links. The admin login token key is session_token.",
+  "rca_of_issue": "Stale shared page: PUBLIC link = /api/web/teste/{token}, served by web_app() from backend/webapp (static export built 12:47), while the feature code changed at 13:00 and the build was not re-run. Wrong space after activation: teste/[token].tsx ignores r.office_id. 'Todos' coverage gap: teste_link_ativar only covers spaces that exist when it runs, and _layout.tsx activates the pending link as soon as the first space exists."
+}

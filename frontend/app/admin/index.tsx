@@ -320,7 +320,7 @@ export default function AdminHome() {
           <Item testID="admin-open-canais" icon="chart-box-outline" label="Cadastros e pagamentos por canal (site, web, Android, iPhone)" onPress={() => router.push("/admin/canais" as any)} />
           <Item testID="admin-open-perfil-funcoes" icon="toggle-switch-outline" label="Funções por perfil: ligar e desligar no Jurídico, Contador e Empresa" onPress={() => router.push("/admin/perfil-funcoes" as any)} />
           <Item testID="admin-open-custos-ia" icon="chart-line" label="Custo de IA por perfil e margem das assinaturas" onPress={() => router.push("/admin/custos-ia" as any)} />
-          <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />
+          <Item testID="admin-open-teste-links" icon="ticket-confirmation-outline" label="Links de teste grátis (30 dias ou 24 horas)" onPress={() => router.push("/admin/teste-links" as any)} />
           <Item testID="admin-open-estornos" icon="cash-refund" label="Cancelamentos e estornos (estado, prazo e decisão)" onPress={() => router.push("/admin/estornos" as any)} />
           <Text style={styles.secao}>Serviços, textos e relatórios</Text>
           <Item testID="admin-open-textos-servicos" icon="text-box-edit-outline" label="Textos dos serviços (editar e aprovar)" onPress={() => router.push("/admin/textos-servicos" as any)} />
