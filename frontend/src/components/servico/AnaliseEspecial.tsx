@@ -64,12 +64,18 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
     const p = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "image/*"], multiple: varios, copyToCacheDirectory: true });
     if (p.canceled || !p.assets?.length) return;
     const novos: LocalFile[] = p.assets.slice(0, 6).map((a) => ({ uri: a.uri, name: a.name, mimeType: a.mimeType || (a.name?.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg") }));
-    setAnexando(kind); setErr("");
+    await anexar(kind, varios, novos, false);
+  };
+  // o servidor confere o nome e o CPF do cliente no PDF antes de guardar (sem IA, sem crédito); se for de outra pessoa, pergunta antes
+  const [outro, setOutro] = useState<{ kind: string; varios: boolean; novos: LocalFile[]; texto: string } | null>(null);
+  const anexar = async (kind: string, varios: boolean, novos: LocalFile[], forcar: boolean) => {
+    setAnexando(kind); setErr(""); setOutro(null);
     try {
-      if (!varios) for (const a of doTipo(kind)) await api(`/office/consultas/${cq.consulta_id}/arquivos/${a.arq_id}`, { method: "DELETE" });
-      const resp = await uploadForm(`${API_URL}/api/office/consultas/servico/${slug}/arquivos`, { fields: { kind, case_id: caseId || "" }, files: { file: varios ? novos : novos.slice(0, 1) },
+      if (!varios && cq) for (const a of doTipo(kind)) await api(`/office/consultas/${cq.consulta_id}/arquivos/${a.arq_id}`, { method: "DELETE" });
+      const resp = await uploadForm(`${API_URL}/api/office/consultas/servico/${slug}/arquivos`, { fields: { kind, case_id: caseId || "", ...(forcar ? { forcar: "1" } : {}) }, files: { file: varios ? novos : novos.slice(0, 1) },
         headers: { Authorization: `Bearer ${await getToken()}` } });
       const j = await resp.json().catch(() => null);
+      if (resp.status === 409 && j?.detail?.codigo === "TD-07") { setOutro({ kind, varios, novos, texto: j.detail.texto }); return; }
       if (!resp.ok) throw new Error(String(j?.detail || resp.status));
       setCq(j);
     } catch (e: any) { setErr(msgErro(e, "Não foi possível anexar o arquivo. Envie PDF ou foto de até 15 MB.")); } finally { setAnexando(null); }
@@ -127,6 +133,15 @@ export function AnaliseEspecial({ modo, caseId, slug = "relatorio-caso-especial"
       </Pressable>
       {rodando ? <View style={s.row} testID={`${testID}-rodando`}><ActivityIndicator color={colors.brandPrimary} /><Text style={[s.small, { flex: 1 }]}>Lendo e cruzando os documentos. Pode levar alguns minutos; pode sair desta tela.</Text></View> : null}
       {err ? <Text style={[s.small, { color: colors.error }]} testID={`${testID}-erro`}>{err}</Text> : null}
+      {outro ? (
+        <View style={{ gap: spacing.xs }} testID={`${testID}-outro-titular`}>
+          <Text style={[s.small, { color: colors.warning, fontWeight: "700" }]}>{outro.texto}</Text>
+          <View style={s.row}>
+            <Pressable onPress={() => anexar(outro.kind, outro.varios, outro.novos, true)} style={[s.btnO, { flex: 1 }]} testID={`${testID}-anexar-assim`} accessibilityRole="button"><Text style={s.btnOT}>Anexar mesmo assim</Text></Pressable>
+            <Pressable onPress={() => setOutro(null)} style={[s.btnO, { flex: 1 }]} testID={`${testID}-anexar-cancelar`} accessibilityRole="button"><Text style={s.btnOT}>Cancelar</Text></Pressable>
+          </View>
+        </View>
+      ) : null}
       {job?.status === "pronto" && job.resultado ? (<>
         <RelatorioEspecial r={job.resultado} testID={`${testID}-relatorio`} />
         <Pressable testID={`${testID}-pdf`} onPress={pdf} style={s.btnO} accessibilityRole="button"><Text style={s.btnOT}>Baixar o relatório em PDF</Text></Pressable>

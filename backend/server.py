@@ -21038,6 +21038,15 @@ async def consulta_arquivos_espaco(slug: str, req: Request, ctx=Depends(office_c
             arqs.append((b, v.content_type, v.filename, kind))
     if not arqs:
         raise HTTPException(status_code=422, detail="sem_arquivo")
+    if case_id and str(form.get("forcar") or "") != "1":  # o arquivo é do cliente do caso? (nome ou CPF no texto do PDF; sem IA e sem crédito)
+        cs_ = await db.office_cases.find_one({"case_id": case_id, "office_id": ctx["office_id"]}, {"_id": 0, "client_id": 1})
+        cl_ = await db.office_clients.find_one({"office_id": ctx["office_id"], "client_id": (cs_ or {}).get("client_id")}, {"_id": 0, "name": 1, "cpf": 1}) if cs_ else None
+        if cl_:
+            for b_, _t, fn_, _k in arqs:
+                outro = await _pre_titular_bytes(b_, cl_.get("name") or "", cl_.get("cpf") or "")
+                if outro:
+                    raise HTTPException(status_code=409, detail={"codigo": "TD-07", "arquivo": (fn_ or "")[:120],
+                                                                 "texto": f"{(fn_ or 'Arquivo')[:80]}: {outro} Nada foi anexado e nenhum crédito foi gasto. Se for mesmo do cliente, toque em “Anexar mesmo assim”."})
     c = await _consulta(slug, ctx["user_id"], ctx["office_id"], case_id)
     await _consulta_guardar(c, arqs, TE_ARQ_MAX if slug in ("leitura-cnis-ppp", "mapa-tecnico-tempo-especial") else CONSULTA_ARQ_MAX)
     return _consulta_out(c)
@@ -30657,11 +30666,19 @@ async def _pre_titular(d: dict, nome: str, cpf: str) -> str:
     PDF de foto (sem texto) não é conferido aqui: a conferência fica para depois da leitura, e aí o crédito não é cobrado se não for do cliente."""
     if not (nome or cpf) or not d.get("storage_path"):
         return ""
-    import io
     try:
         content, _m = await run_in_threadpool(_get_object_sync, d["storage_path"])
-        if content[:4] != b"%PDF":
-            return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    return await _pre_titular_bytes(content, nome, cpf)
+
+
+async def _pre_titular_bytes(content: bytes, nome: str, cpf: str) -> str:
+    """Mesma conferência, direto no arquivo enviado (antes de guardar e de qualquer leitura com IA)."""
+    if not (nome or cpf) or content[:4] != b"%PDF":
+        return ""
+    import io
+    try:
         from pypdf import PdfReader
         text = await run_in_threadpool(lambda: "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(content)).pages[:8]))
     except Exception:  # noqa: BLE001
