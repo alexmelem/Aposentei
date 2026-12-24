@@ -62,7 +62,7 @@ export const cs = StyleSheet.create({
   chipT: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface, textAlign: "center" },
   chipTOn: { color: colors.onSurfaceInverse },
   modalBg: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "flex-end" },
-  sheet: { maxHeight: "92%", backgroundColor: colors.surfaceSecondary, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, overflow: "hidden", width: "100%", maxWidth: 760, alignSelf: "center" },
+  sheet: { maxHeight: "92%", backgroundColor: colors.surfaceSecondary, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, overflow: "hidden", width: "100%", maxWidth: "100%", alignSelf: "center" },
   sheetHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.md, backgroundColor: colors.surfaceInverse, borderBottomWidth: 3, borderBottomColor: colors.accent },
   vazio: { padding: spacing.lg, alignItems: "center", gap: spacing.sm },
   err: { fontSize: fontSize.sm, fontWeight: "700", color: colors.error, lineHeight: 24 },

@@ -91,7 +91,7 @@ export default function AdminSettings() {
     <View style={styles.root}>
       <ScreenHeader title={section === "integracoes" ? "Chaves de integração" : "Ajustes do app"} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
           {msg ? <Text style={[styles.msg, { color: msg.ok ? colors.success : colors.error }]} testID="admin-settings-msg">{msg.text}</Text> : null}
           {section === "integracoes" ? <><Text style={styles.muted}>Chaves de integração: a chave do Gemini fica guardada com segurança e só aparece mascarada; Asaas e Google Agenda logo abaixo.</Text><GeminiKeyCard /><IaSaldoCard /><EntesRppsCard />{integrations}</> : (
             <>

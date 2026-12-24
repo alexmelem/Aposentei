@@ -83,7 +83,7 @@ export default function PerfilInicial() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, paddingHorizontal: spacing.lg, width: "100%", maxWidth: 640, alignSelf: "center" },
+  scroll: { gap: spacing.md, paddingHorizontal: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center" },
   h1: { fontSize: 28, lineHeight: 36, fontWeight: "800", color: colors.onSurface },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   card: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 88, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },

@@ -64,7 +64,7 @@ export default function QualidadeIA() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },

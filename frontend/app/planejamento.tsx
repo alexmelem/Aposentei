@@ -12,7 +12,7 @@ export default function Planejamento() {
   return (
     <View style={s.tela}>
       <ScreenHeader title="Planejamento previdenciário" />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1100, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
         <PlanejamentoPrevidenciario casoId={caso || "meu-caso"} />
       </ScrollView>
     </View>

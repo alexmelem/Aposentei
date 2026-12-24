@@ -55,7 +55,7 @@ export default function TesteGratis() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  wrap: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 720, alignSelf: "center" },
+  wrap: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center" },
   h: { fontSize: 24, lineHeight: 32, fontWeight: "800", color: colors.onSurface },
   d: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
   cta: { minHeight: 52, borderRadius: radius.sm, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center", paddingHorizontal: spacing.md },

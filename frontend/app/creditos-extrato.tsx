@@ -55,7 +55,7 @@ export default function CreditosExtrato() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 820, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center", paddingBottom: spacing.xxl },
   card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm, paddingBottom: spacing.xs, borderBottomWidth: 2, borderBottomColor: colors.divider },

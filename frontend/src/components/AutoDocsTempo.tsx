@@ -17,7 +17,21 @@ const NOMES: Record<string, string> = { ppp: "PPP (um por empresa)", ltcat: "LTC
 
 /** Autopreenchimento do tempo, recolhido: um espaço por documento (CNIS, PPP, LTCAT, DTS, DTC, CTC, CTPS, laudo), com lâmpada em cada.
  * O documento lido já muda o tempo (normal, especial ou da pessoa com deficiência) e vale para todas as telas do caso. */
-export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false }: { casoId: string; onAplicado: (periodos: any) => void; texto?: string; abertoInicial?: boolean }) {
+export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false, origem = "tempo", so }: { casoId: string; onAplicado: (periodos: any) => void; texto?: string; abertoInicial?: boolean; origem?: "tempo" | "media"; so?: string[] }) {
+  const [cumprido, setCumprido] = useState("");
+  const cumprir = async () => {  // vincula a análise ao serviço mais completo e registra como realizado
+    setErro(""); setCumprido("");
+    try {
+      const r = await api<any>(`/office/casos/${encodeURIComponent(casoId)}/cumprir`, { method: "POST", body: JSON.stringify({ origem }) });
+      setCumprido(r.ja ? "Serviço já registrado como realizado." : r.ok ? `Registrado como realizado: ${r.nome}.` : "Este perfil não tem um serviço para esta análise.");
+    } catch (e) { setErro(erroTxt(e)); }
+  };
+  const [exc, setExc] = useState("");
+  const excluir = async (docId: string) => {
+    setLendo(docId); setErro(""); setAviso(""); setExc("");
+    try { const r = await api<{ periodos: any }>(`${base}/tempo-docs/${encodeURIComponent(docId)}`, { method: "DELETE" }); onAplicado(r.periodos); setAviso("Documento excluído e o que ele mudou foi desfeito."); await carregar(); }
+    catch (e) { setErro(erroTxt(e)); } finally { setLendo(""); }
+  };
   const [aberto, setAberto] = useState(abertoInicial);
   const [l, setL] = useState<Lista | null>(null);
   const [lendo, setLendo] = useState("");
@@ -72,14 +86,14 @@ export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false
             <DocLampada kind="cnis" testID="autodocs-lamp-cnis" />
             <EnviarDoc kind="cnis" caso={casoId} onSent={(r) => (!r || r.lido ? cnisEnviado() : undefined)} testID="autodocs-enviar-cnis" />
           </View>
-          {!l ? <ActivityIndicator color={colors.brandPrimary} /> : l.itens.map((it) => (
+          {!l ? <ActivityIndicator color={colors.brandPrimary} /> : l.itens.filter((it) => !so || so.includes(it.kind)).map((it) => (
             <View key={it.kind} style={s.slot} testID={`autodocs-${it.kind}`}>
               <View style={s.slotCab}><Text style={s.lab}>{NOMES[it.kind] || it.nome}</Text>{it.arquivos.length ? <Text style={s.tag}>{it.arquivos.length} anexado(s)</Text> : null}</View>
               <DocLampada kind={it.kind} nome={it.nome} testID={`autodocs-lamp-${it.kind}`} />
               {it.arquivos.map((a) => (
-                <View key={a.doc_id} style={s.arq} testID={`autodocs-arq-${a.doc_id}`}>
+                <View key={a.doc_id} style={[s.arq, { flexWrap: "wrap" }]} testID={`autodocs-arq-${a.doc_id}`}>
                   <MaterialCommunityIcons name={a.aplicado ? "check-circle" : "file-outline"} size={20} color={a.aplicado ? colors.success : colors.muted} />
-                  <View style={{ flex: 1 }}>
+                  <View style={{ flex: 1, minWidth: 200 }}>
                     <Text style={[s.p, { color: colors.onSurface }]} numberOfLines={1}>{a.arquivo}</Text>
                     {a.resumo ? <Text style={[s.p, a.nao_recomendado ? { color: colors.warning, fontWeight: "700" } : null]} testID={a.nao_recomendado ? `autodocs-nao-usar-${a.doc_id}` : undefined}>{a.resumo}</Text> : null}
                     {a.nao_recomendado && !a.aplicado ? (
@@ -87,7 +101,7 @@ export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false
                     ) : null}
                   </View>
                   {a.lido ? (
-                    <View style={{ gap: 4 }}>
+                    <View style={{ gap: 4, flexDirection: "row", flexWrap: "wrap" }}>
                       <Pressable onPress={() => reanalisar(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-reanalisar-${a.doc_id}`} accessibilityRole="button">
                         {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Reanalisar</Text>}
                       </Pressable>
@@ -101,6 +115,11 @@ export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false
                       )}
                     </View>
                   ) : null}
+                  {exc === a.doc_id ? (
+                    <Pressable onPress={() => excluir(a.doc_id)} disabled={!!lendo} style={[s.bt2, { borderColor: colors.error }]} testID={`autodocs-excluir-ok-${a.doc_id}`} accessibilityRole="button"><Text style={[s.bt2T, { color: colors.error }]}>Excluir?</Text></Pressable>
+                  ) : (
+                    <Pressable onPress={() => setExc(a.doc_id)} disabled={!!lendo} style={[s.bt2, { minWidth: 44 }]} testID={`autodocs-excluir-${a.doc_id}`} accessibilityRole="button" accessibilityLabel="Excluir documento"><MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.error} /></Pressable>
+                  )}
                   {(!a.lido || !a.aplicado) && !a.nao_recomendado && !a.lido ? (
                     <Pressable onPress={() => ler(a.doc_id)} disabled={!!lendo} style={s.bt2} testID={`autodocs-ler-${a.doc_id}`} accessibilityRole="button">
                       {lendo === a.doc_id ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={s.bt2T}>Analisar</Text>}
@@ -112,6 +131,13 @@ export function AutoDocsTempo({ casoId, onAplicado, texto, abertoInicial = false
               {it.kind === "ppp" ? <PppQuestionario casoId={casoId} /> : null}
             </View>
           ))}
+          {casoId !== "meu-caso" ? (
+            <View style={{ gap: 4 }}>
+              <Pressable onPress={cumprir} style={[s.bt2, { alignSelf: "stretch" }]} testID="autodocs-cumprir" accessibilityRole="button"><Text style={s.bt2T}>✓ Registrar o serviço como realizado</Text></Pressable>
+              {cumprido ? <Text style={s.ok} testID="autodocs-cumprido">{cumprido}</Text> : null}
+              {erro ? <Text style={s.erro} testID="autodocs-cumprir-erro">{erro}</Text> : null}
+            </View>
+          ) : null}
         </View>
       ) : null}
     </View>

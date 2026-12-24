@@ -48,7 +48,7 @@ function Item({ icone, t, d, onPress, testID }: { icone: string; t: string; d: s
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 820, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center", paddingBottom: spacing.xxl },
   lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, marginTop: spacing.sm },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: 72, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },

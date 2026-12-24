@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import MaterialCommunityIcons from "@react-native-vector-icons/material-design-icons";
 import { colors, fontSize, radius, spacing } from "@/src/theme";
@@ -32,6 +32,10 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
   const [casoSel, setCasoSel] = useState<string>("");
   const selId = doCli.some((c) => c.case_id === casoSel) ? casoSel : doCli[0]?.case_id || "";
   const [novo, setNovo] = useState(false);
+  const criou = useRef("");
+  useEffect(() => {  // sem exigir caso: a pasta do cliente é criada sozinha, invisível
+    if (fixo && cliente && !doCli.length && criou.current !== cli) { criou.current = cli; onNovoCaso(cli, `Pasta de ${cliente.name}`); }
+  }, [fixo, cliente, doCli.length, cli, onNovoCaso]);
   const agir = (a: string, caso: string) => {
     if (a === "tempo") return onTempo(caso);
     if (a === "media") return onMedia(caso);
@@ -42,14 +46,7 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
   };
   return (
     <View style={{ gap: spacing.md }} testID="casos-cliente">
-      {fixo ? ((
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }} testID="casos-escolha">
-          {doCli.map((c) => { const on = c.case_id === selId; return (
-            <Pressable key={c.case_id} onPress={() => { setCasoSel(c.case_id); setNovo(false); }} style={[s.chip, on && !novo && s.chipOn]} testID={`casos-sel-${c.case_id}`} accessibilityRole="button" accessibilityState={{ selected: on }}>
-              <Text style={[s.chipT, on && !novo && s.chipTOn]} numberOfLines={1}>{c.title}</Text>
-            </Pressable>); })}
-          <Pressable onPress={() => setNovo(!novo)} style={[s.chip, novo && s.chipOn]} testID="casos-sel-novo" accessibilityRole="button"><Text style={[s.chipT, novo && s.chipTOn]}>+ Novo caso</Text></Pressable>
-        </ScrollView>)) : <View style={s.card}>
+      {fixo ? null : <View style={s.card}>
         <Text style={s.h}>Casos por cliente</Text>
         <TextInput value={busca} onChangeText={setBusca} placeholder="Buscar cliente: nome ou CPF" placeholderTextColor={colors.muted} style={s.in} testID="casos-busca-cliente" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.xs }}>
@@ -63,7 +60,7 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
       {cliente ? (<>
         {doCli.filter((c) => !fixo || (!novo && c.case_id === selId)).map((c) => (
           <View key={c.case_id} style={s.card} testID={`casos-caso-${c.case_id}`}>
-            <View style={s.row}><MaterialCommunityIcons name="folder-account-outline" size={24} color={colors.brandPrimary} /><Text style={[s.h, { flex: 1 }]} numberOfLines={2}>{c.title}</Text></View>
+            {!fixo ? <View style={s.row}><MaterialCommunityIcons name="folder-account-outline" size={24} color={colors.brandPrimary} /><Text style={[s.h, { flex: 1 }]} numberOfLines={2}>{c.title}</Text></View> : null}
             <ProcessoCaso caseId={c.case_id} processo={c.processo} headers={headers} />
             <View style={s.acoes}>
               {ACOES.map((a) => (
@@ -75,7 +72,7 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
             </View>
             {resultados ? <View style={{ gap: spacing.sm }} testID={`casos-resultados-${c.case_id}`}><Text style={s.lab}>Resultados prontos</Text>{resultados(c.case_id)}</View> : null}
             {verificar ? verificar(c.case_id) : null}
-            {onExcluir ? (
+            {onExcluir && !fixo ? (
               <Pressable onPress={() => { if (conf === c.case_id) { setConf(""); onExcluir(c.case_id); } else setConf(c.case_id); }} style={s.exc} testID={`casos-excluir-${c.case_id}`} accessibilityRole="button">
                 <MaterialCommunityIcons name="trash-can-outline" size={20} color={colors.error} />
                 <Text style={s.excT}>{conf === c.case_id ? "Toque de novo para excluir este caso" : "Excluir caso"}</Text>
@@ -83,8 +80,8 @@ export function CasosCliente({ clientes, casos, headers, onTempo, onMedia, onNov
             ) : null}
           </View>
         ))}
-        {!doCli.length ? <Text style={s.p} testID="casos-sem-caso">{cliente.name} ainda não tem caso.</Text> : null}
-        {!fixo || novo || !doCli.length ? <View style={s.card}>
+        {!doCli.length ? (fixo ? (criou.current === cli ? <Text style={s.p}>Preparando a pasta do cliente… Se demorar, abra o cliente de novo.</Text> : <ActivityIndicator color={colors.brandPrimary} />) : <Text style={s.p} testID="casos-sem-caso">{cliente.name} ainda não tem caso.</Text>) : null}
+        {!fixo ? <View style={s.card}>
           <Text style={s.lab}>Novo caso para {cliente.name}</Text>
           <TextInput value={titulo} onChangeText={setTitulo} placeholder="Título do caso (ex.: Aposentadoria por idade)" placeholderTextColor={colors.muted} style={s.in} testID="casos-novo-titulo" />
           <Pressable onPress={() => { onNovoCaso(cli, titulo.trim() || `Atendimento de ${cliente.name}`); setTitulo(""); }} style={s.bt} testID="casos-novo" accessibilityRole="button"><Text style={s.btT}>Abrir caso</Text></Pressable>

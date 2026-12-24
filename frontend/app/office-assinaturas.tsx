@@ -91,7 +91,7 @@ export default function OfficeAssinaturas() {
 
 const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  wrap: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 760, alignSelf: "center" },
+  wrap: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   lab: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted },

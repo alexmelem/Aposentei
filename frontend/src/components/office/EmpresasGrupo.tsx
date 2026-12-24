@@ -90,7 +90,7 @@ export function EmpresasGrupo({ onTrocar }: { onTrocar?: () => void }) {
 }
 
 const s = StyleSheet.create({
-  card: { maxWidth: 1100, width: "100%", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
+  card: { maxWidth: "100%", width: "100%", gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.brandPrimary, backgroundColor: colors.surface, boxShadow: "0px 1px 6px rgba(15, 23, 42, 0.08)" },
   topo: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: 13, color: colors.muted, lineHeight: 18 },

@@ -17293,6 +17293,7 @@ def _filtro_consumo(slug: str) -> dict:
 
 class EspacoUsarIn(BaseModel):
     key: str = Field(min_length=8, max_length=120)
+    caso_id: Optional[str] = Field(None, max_length=60)  # cliente do serviço (pasta do cliente): organiza contratados/realizados
 
 
 @api.post("/espaco/servico/{slug}/usar")
@@ -17317,8 +17318,128 @@ async def espaco_servico_usar(slug: str, body: EspacoUsarIn, ctx=Depends(office_
             raise HTTPException(status_code=402, detail="saldo_insuficiente")
         if _slug_cobranca(slug) != slug:  # cobrado como outro serviço: guarda qual foi pedido (página e liberação da peça olham este slug)
             await db.consumos.update_many({"office_id": ctx.get("cobra_office_id") or ctx["office_id"], "key": f"svc:{body.key}"}, {"$set": {"slug_pedido": slug}})
+    if body.caso_id and r.get("status") not in ("isento",):
+        c = await db.office_cases.find_one(_repo(ctx).f({"case_id": body.caso_id}), {"_id": 0, "client_id": 1})
+        if c:
+            await db.servicos_cliente.update_one({"office_id": ctx["office_id"], "key": body.key}, {"$setOnInsert": {"office_id": ctx["office_id"], "key": body.key, "slug": slug, "case_id": body.caso_id,
+                                                                                                                    "client_id": c.get("client_id"), "em": now_utc(), "status": "contratado"}}, upsert=True)
     return {"consumo": r, "exigencias": _exg.exigencias(slug)}
 
+
+# ---------------------------------------------------------------- Pasta do cliente (caso invisível) e serviços do cliente
+# autopreenchimento cumpre o serviço mais completo: cada um engloba os da lista
+SERV_ENGLOBA = {"simulacao-aposentadoria": ["leitura-cnis-ppp", "leitura-cnis"], "leitura-cnis-ppp": ["leitura-cnis"], "leitura-cnis": []}
+
+
+@api.post("/office/clientes/{cid}/pasta")
+async def cliente_pasta(cid: str, ctx=Depends(office_ctx)):
+    """Sem exigir caso: devolve a pasta do cliente (o caso mais recente) ou cria uma, invisível para o usuário."""
+    cli = await db.office_clients.find_one(_repo(ctx).f({"client_id": cid}), {"_id": 0, "name": 1})
+    if not cli:
+        raise HTTPException(status_code=404, detail="not_found")
+    c = await db.office_cases.find_one(_repo(ctx).f({"client_id": cid, "deleted_at": None}), {"_id": 0, "case_id": 1}, sort=[("created_at", DESCENDING)])
+    if c:
+        return {"case_id": c["case_id"], "nova": False}
+    case_id = f"case_{uuid.uuid4().hex[:12]}"
+    await db.office_cases.insert_one({"case_id": case_id, "office_id": ctx["office_id"], "client_id": cid, "title": f"Pasta de {cli.get('name') or 'cliente'}", "pasta": True,
+                                      "status": "aberto", "created_by": ctx["user_id"], "created_at": now_utc(), "deleted_at": None})
+    return {"case_id": case_id, "nova": True}
+
+
+class CumprirIn(BaseModel):
+    origem: str = Field(pattern=r"^(tempo|media)$")
+
+
+@api.post("/office/casos/{caso_id}/cumprir")
+async def caso_cumprir(caso_id: str, b: CumprirIn, ctx=Depends(office_ctx)):
+    """Botão do autopreenchimento: registra como realizado o serviço mais completo que a análise cobre (e usa o crédito dele, uma vez por cliente)."""
+    _no_apoio(ctx)
+    c = await db.office_cases.find_one(_repo(ctx).f({"case_id": caso_id, "deleted_at": None}), {"_id": 0, "client_id": 1})
+    if not c:
+        raise HTTPException(status_code=404, detail="not_found")
+    per = await db.casos_periodos.find_one({"caso_id": caso_id}, {"_id": 0, "docs_aplicados": 1}) or {}
+    aplic = per.get("docs_aplicados") or []
+    especial = await db.office_client_docs.find_one({"office_id": ctx["office_id"], "client_id": c["client_id"], "kind": {"$in": ["ppp", "ltcat", "laudos"]}, "deleted_at": None, "leitura_tempo": {"$ne": None}}, {"_id": 1})
+    if not aplic and b.origem == "tempo":
+        raise HTTPException(status_code=409, detail={"codigo": "SC-01", "texto": "Analise pelo menos um documento antes de registrar o serviço."})
+    if b.origem == "media" and not (any(str(x).startswith("cnis:") for x in aplic) or await db.casos_salarios.find_one({"caso_id": caso_id, "itens.0": {"$exists": True}}, {"_id": 1})):
+        raise HTTPException(status_code=409, detail={"codigo": "SC-03", "texto": "Envie o CNIS ou lance os salários antes de registrar o serviço."})
+    slug = "simulacao-aposentadoria" if b.origem == "media" else "leitura-cnis-ppp" if especial else "leitura-cnis"
+    perfil = _perfil_servico(ctx, slug)
+    if not _cat_item(perfil, slug).get("nome"):
+        return {"ok": False, "motivo": "fora_do_catalogo"}
+    feitos = {x["slug"]: x async for x in db.servicos_cliente.find({"office_id": ctx["office_id"], "client_id": c["client_id"], "status": "realizado"}, {"_id": 0})}
+    if slug in feitos or any(slug in SERV_ENGLOBA.get(f, []) for f in feitos):
+        return {"ok": True, "slug": slug, "ja": True}  # já cumprido (ou coberto por um mais completo)
+    cobrado = 0
+    if not ctx.get("isento"):
+        try:
+            r = await _cob.consumir(db, ctx.get("cobra_office_id") or ctx["office_id"], f"svc:auto:{c['client_id']}:{slug}", _slug_cobranca(slug), False, False, ctx["user_id"], perfil)
+            cobrado = r.get("creditos", 0) if isinstance(r, dict) else 0
+        except _cob.SaldoInsuficiente:
+            raise HTTPException(status_code=402, detail={"codigo": "SC-02", "texto": "Sem créditos para registrar o serviço. Os dados continuam salvos."})
+        except (KeyError, LookupError):
+            return {"ok": False, "motivo": "fora_do_catalogo"}
+    englobados = SERV_ENGLOBA.get(slug, [])
+    await db.servicos_cliente.update_many({"office_id": ctx["office_id"], "client_id": c["client_id"], "slug": {"$in": englobados + [slug]}, "status": "contratado"},
+                                          {"$set": {"status": "realizado", "realizado_em": now_utc(), "por": slug}})
+    await db.servicos_cliente.update_one({"office_id": ctx["office_id"], "key": f"auto:{c['client_id']}:{slug}"},
+                                         {"$set": {"office_id": ctx["office_id"], "key": f"auto:{c['client_id']}:{slug}", "slug": slug, "case_id": caso_id, "client_id": c["client_id"],
+                                                   "status": "realizado", "realizado_em": now_utc(), "origem": b.origem, "englobados": englobados}, "$setOnInsert": {"em": now_utc()}}, upsert=True)
+    return {"ok": True, "slug": slug, "nome": _cat_item(perfil, slug).get("nome"), "englobados": englobados, "creditos": cobrado}
+
+
+@api.get("/office/clientes/{cid}/servicos")
+async def cliente_servicos(cid: str, ctx=Depends(office_ctx)):
+    """Serviços do cliente em 3 grupos: contratados (crédito usado, sem resultado), pendentes (sugeridos) e realizados."""
+    kind = ctx["office"]["kind"]
+    perfil = kind if kind in ("contabil", "empresa") else "escritorio"
+    casos = [c["case_id"] async for c in db.office_cases.find(_repo(ctx).f({"client_id": cid, "deleted_at": None}), {"_id": 0, "case_id": 1})]
+    nome = lambda sl: _cat_item(perfil, sl).get("nome") or sl
+    real = {}
+    for d in await db.motor_resultados.find({"office_id": ctx["office_id"], "case_id": {"$in": casos}}, {"_id": 0, "slug": 1, "em": 1}).sort("em", DESCENDING).to_list(300):
+        real.setdefault(d["slug"], d.get("em"))
+    for p in await db.pecas.find({"office_id": ctx["office_id"], "case_id": {"$in": casos}}, {"_id": 0, "slug": 1, "created_at": 1}).to_list(200):
+        real.setdefault(p.get("slug") or "recurso-indeferimento", p.get("created_at"))
+    contr = {}
+    async for x in db.servicos_cliente.find({"office_id": ctx["office_id"], "client_id": cid}, {"_id": 0}).sort("em", DESCENDING):
+        if x["status"] == "realizado":
+            real.setdefault(x["slug"], x.get("realizado_em"))
+            for e in x.get("englobados") or []:
+                real.setdefault(e, x.get("realizado_em"))
+        else:
+            contr.setdefault(x["slug"], x.get("em"))
+    contr = {k: v for k, v in contr.items() if k not in real}
+    sug = _sugestoes(perfil, set(real) | set(contr)) if (real or contr) else _compat.prateleira(perfil)[:3]  # cliente novo: por onde começar
+    pend = [s_["slug"] for s_ in sug if s_.get("slug") not in real and s_.get("slug") not in contr][:5]
+    iso = lambda v: _aware(v).isoformat() if isinstance(v, datetime) else None
+    return {"contratados": [{"slug": k, "nome": nome(k), "em": iso(v)} for k, v in contr.items()], "pendentes": [{"slug": k, "nome": nome(k)} for k in pend],
+            "realizados": [{"slug": k, "nome": nome(k), "em": iso(v)} for k, v in real.items()], "caso_id": casos[0] if casos else None}
+
+
+@api.get("/office/documentos")
+async def office_documentos(q: str = "", ctx=Depends(office_ctx)):
+    """Aba Documentos: todos os arquivos dos clientes do espaço, por cliente, para abrir ou baixar."""
+    if ctx["role"] == "apoio":
+        raise HTTPException(status_code=403, detail="apoio_sem_conteudo")
+    cli = {c["client_id"]: c.get("name") or "Cliente" async for c in db.office_clients.find(_repo(ctx).f({"deleted_at": None}), {"_id": 0, "client_id": 1, "name": 1})}
+    docs = await db.office_client_docs.find({"office_id": ctx["office_id"], "deleted_at": None, "client_id": {"$in": list(cli)}},
+                                            {"_id": 0, "doc_id": 1, "client_id": 1, "kind": 1, "filename": 1, "created_at": 1, "content_type": 1}).sort("created_at", DESCENDING).to_list(2000)
+    t = _norm_txt(q).lower().strip() if q else ""
+    tipos = {k: n for k, n, *_ in _ficha.CHECKLIST}
+    por = {}
+    for d in docs:
+        nm = cli[d["client_id"]]
+        if t and t not in _norm_txt(f"{nm} {d.get('filename') or ''} {d.get('kind') or ''} {tipos.get(d.get('kind')) or ''}").lower():  # busca sem diferenciar maiúsculas, também pelo nome do tipo
+            continue
+        g = por.setdefault(d["client_id"], {"client_id": d["client_id"], "cliente": nm, "docs": []})
+        g["docs"].append({"doc_id": d["doc_id"], "kind": d.get("kind"), "tipo": tipos.get(d.get("kind"), d.get("kind")),
+                          "arquivo": d.get("filename") or "arquivo", "em": iso_or_none(d.get("created_at")), "url": f"/office/clients/{d['client_id']}/docs/{d['doc_id']}"})
+    return {"clientes": sorted(por.values(), key=lambda g: g["cliente"].lower()), "total": sum(len(g["docs"]) for g in por.values())}
+
+
+def iso_or_none(v):
+    return _aware(v).isoformat() if isinstance(v, datetime) else None
 
 # ---------------------------------------------------------------- Motor de Conferência (regra por regra, com âncora)
 MOTOR_PROMPT = {

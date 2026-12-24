@@ -71,7 +71,7 @@ export default function AssistenteIa() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 720, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center" },
   small: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },
   bolha: { padding: spacing.md, borderRadius: radius.md, maxWidth: "92%", gap: spacing.sm },
   eu: { alignSelf: "flex-end", backgroundColor: colors.brandPrimary },

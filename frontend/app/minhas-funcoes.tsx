@@ -98,7 +98,7 @@ export default function MinhasFuncoes() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1200, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted, lineHeight: 20 },

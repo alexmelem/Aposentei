@@ -94,7 +94,7 @@ export default function Guia() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  content: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 720, alignSelf: "center" },
+  content: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },

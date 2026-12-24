@@ -52,7 +52,7 @@ export default function RegistroScreen() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, gap: spacing.xs },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   small: { fontSize: fontSize.sm, lineHeight: 22, color: colors.muted },

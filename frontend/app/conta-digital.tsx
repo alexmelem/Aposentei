@@ -15,5 +15,5 @@ export default function ContaDigital() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, width: "100%", maxWidth: 820, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { padding: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center", paddingBottom: spacing.xxl },
 });

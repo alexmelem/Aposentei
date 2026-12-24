@@ -63,7 +63,7 @@ export default function Canais() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 1200, alignSelf: "center" },
+  scroll: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   chip: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, justifyContent: "center" },
   chipOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },

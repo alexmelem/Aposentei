@@ -72,7 +72,7 @@ export default function EspacoServico() {
 
   const usar = async () => {
     setBusy(true); setErr(null);
-    try { const r = await api<any>(`/espaco/servico/${slug}/usar`, { method: "POST", body: JSON.stringify({ key: key.current }) }); setFeito(r.exigencias); setOutro(false); key.current = `${slug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; load(); }
+    try { const r = await api<any>(`/espaco/servico/${slug}/usar`, { method: "POST", body: JSON.stringify({ key: key.current, caso_id: alvo || null }) }); setFeito(r.exigencias); setOutro(false); key.current = `${slug}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; load(); }
     catch (e: any) {
       const m = String(e?.message || "");
       setErr(m === "limite_uso_mes" ? "Os créditos de IA do mês acabaram. Compre um pacote de créditos adicionais para continuar agora." :

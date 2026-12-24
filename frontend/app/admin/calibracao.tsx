@@ -19,5 +19,5 @@ export default function CalibracaoAdmin() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 960, alignSelf: "center" },
+  scroll: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
 });

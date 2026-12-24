@@ -116,7 +116,7 @@ function Btn({ id, label, busy, onPress, outline }: { id: string; label: string;
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 1000, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.md, gap: spacing.sm },
   aut: { gap: spacing.sm, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary },
   h: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

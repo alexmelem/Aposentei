@@ -7,6 +7,7 @@ import { api, getToken } from "@/src/utils/api";
 import { FuncaoCard } from "@/src/components/funcoes/FuncaoCard";
 import { FichaCliente } from "@/src/components/office/FichaCliente";
 import { AcoesCliente, LixeiraClientes } from "@/src/components/office/AcoesCliente";
+import { ServicosDoCliente } from "@/src/components/office/ServicosDoCliente";
 
 const iniciais = (n: string) => n.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
 
@@ -57,7 +58,7 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
                   <Text style={s.t} numberOfLines={2}>{c.name}</Text>
                   <Text style={s.p} numberOfLines={1}>{c.contact || "sem contato"}</Text>
                   <View style={[s.pill, { backgroundColor: cs.length ? colors.brandTertiary : colors.surfaceTertiary }]}>
-                    <Text style={[s.pillT, { color: cs.length ? colors.onBrandTertiary : colors.muted }]}>{cs.length ? `${cs.length} caso(s) · ${fs.length} resultado(s) pronto(s)` : "Sem caso aberto"}</Text>
+                    <Text style={[s.pillT, { color: cs.length ? colors.onBrandTertiary : colors.muted }]}>{fs.length ? `${fs.length} serviço(s) com resultado` : "Nenhum serviço feito ainda"}</Text>
                   </View>
                 </View>
               </Pressable>
@@ -77,7 +78,8 @@ export function ClientesServicos({ abrirId, clients, onCadastrar, onAbrirCaso, p
                 <Text style={s.sec} testID={`clientes-${c.client_id}-sec-cliente`}>Cliente</Text>
                 <AcoesCliente c={c} podeApagar={podeApagar} onMudou={onMudou} />
                 <FichaCliente cid={c.client_id} />
-                <Text style={s.sec} testID={`clientes-${c.client_id}-sec-casos`}>Casos</Text>
+                <Text style={s.sec} testID={`clientes-${c.client_id}-sec-casos`}>Serviços</Text>
+                <ServicosDoCliente cid={c.client_id} />
                 {casosDoCliente ? casosDoCliente(c.client_id, (caseId) => {
                   const x = cs.find((k) => k.case_id === caseId);
                   return x?.funcoes?.length ? x.funcoes.map((f: any) => <FuncaoCard key={f.slug} f={f} pro tok={tok} />) : <Text style={s.p}>Nenhum resultado pronto neste caso ainda.</Text>;

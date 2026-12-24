@@ -488,7 +488,7 @@ export function SalariosContribuicao({ casoId, onAbrirTempo }: { casoId: string;
       </>}
       {pen ? outrosBloco : null}
       <View style={{ gap: spacing.xs }} testID="sal-alertas">{r.alertas.map((a) => <Text key={a} style={s.info}>ⓘ {a}</Text>)}</View>
-      <AutoDocsTempo casoId={casoId} texto="Anexe cada documento no seu espaço. O CNIS já traz os salários mês a mês; os demais ajustam os vínculos usados na média." onAplicado={() => rodar(api<Dados>(url), () => "Documento aplicado: salários e vínculos atualizados.")} />
+      <AutoDocsTempo casoId={casoId} origem="media" so={["ctps", "ctc", "dtc", "dts"]} texto="Só os documentos que mudam a média: CNIS (salários mês a mês), carteira e certidões. O que já foi apresentado para o cliente vale aqui também." onAplicado={() => rodar(api<Dados>(url), () => "Documento aplicado: salários e vínculos atualizados.")} />
       <Text style={s.aviso}>Este sistema apura e organiza os salários de contribuição com base nos documentos analisados. Não calcula valor definitivo de benefício, não cria direito e não substitui a apuração oficial do INSS.</Text>
     </View>
   );

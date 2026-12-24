@@ -57,7 +57,7 @@ export default function ConsentimentoIa() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  body: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
+  body: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   h: { fontSize: fontSize.xl, fontWeight: "800", color: colors.onSurface, lineHeight: 36 },
   lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 26 },
   item: { flexDirection: "row", alignItems: "flex-start", gap: spacing.xs, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary },

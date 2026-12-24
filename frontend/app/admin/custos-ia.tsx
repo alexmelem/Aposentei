@@ -61,7 +61,7 @@ export default function CustosIa() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 760, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center" },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.md },
   row2: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   nav: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center" },

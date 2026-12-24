@@ -1,0 +1,41 @@
+{
+  "summary": "Retest of the iteration 449 fixes plus the web full-width change. Backend: 17/17 passed (iter449 suite with 1 outdated test updated, plus a new iter450 SC-03 suite). Frontend: 9 of 11 checks passed. Passed: (1) menu-documentos goes to /documentos-clientes (search, client folders and download buttons work). (2) Opening a client with no case calls only POST /office/clientes/{cid}/pasta, with no 'Caso aberto.' message. (3) With 2 cases only one case card shows and there are no chips. (4) The autofill message is short ('Registrado como realizado: <nome>.' then 'Serviço já registrado como realizado.'). (5) At 390px the Tempo file-row buttons wrap under the filename (name 250px wide). (6) The Documents page shows an error with no spinner when the load fails. (7) At 1440px, /planejamento, /os, /pdv, /documentos-clientes, /servico/[slug] and /gastos all use the full width, with no horizontal overflow and no broken layout. Failed: (a) the client card still collapses the first time a client without a case is opened. (b) Errors from 'Registrar o serviço como realizado' (SC-01/SC-03/SC-02) show about 1000px above the button, off-screen.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/office/casos/{id}/cumprir", "issue": "Works as specified: origem=media returns 409 SC-03 with no CNIS and no salaries, and also when only a PPP is applied or the salary list is empty. It returns 200 with salaries or with a cnis: entry. Nothing is written to servicos_cliente or consumos on 409. The iter449 test expected media to succeed with only a PPP, so it was updated."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "escritorio.tsx Clientes tab / ClientesServicos", "issue": "Opening a client without a case for the first time: POST /pasta runs, then setCases changes cases.length. ClientesServicos is keyed with `${cases.length}-${clients.length}-${fichaCli}` (app/escritorio.tsx:485), so it remounts and the open card (aberto state) collapses. The user has to tap again. On the second open the card stays open because the folder already exists. This was the HIGH item from iteration 449 and it is not fixed.", "testID": "clientes-{cid}-abrir", "priority": "HIGH"},
+      {"component": "AutoDocsTempo cumprir error placement", "issue": "Tapping autodocs-cumprir on a case with no data puts the error (e.g. 'Envie o CNIS ou lance os salários...') at y=-404 while the button is at y=610. The error is rendered at the top of the AutoDocs card, so the user sees nothing happen. Render erro next to the cumprir button, like autodocs-cumprido.", "testID": "autodocs-cumprir", "priority": "MEDIUM"},
+      {"component": "CasosCliente fixo spinner", "issue": "If POST /pasta fails, onNovoCaso swallows the error (.catch(() => {})) and CasosCliente keeps showing an ActivityIndicator forever (fixo && !doCli.length). Show an error or a retry instead.", "testID": "casos-cliente", "priority": "LOW"},
+      {"component": "PeriodosContribuicao", "issue": "Crashes with 'Cannot read properties of null (reading find)' and shows 'Algo deu errado' if a casos_periodos doc has no periodos field. This happened only with hand-planted test data, because backend upserts set periodos: []. Adding a null guard would make it more robust.", "testID": "aba-tempo", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Web 1440px full-width pages", "issues": ["Full width works. Single form controls now stretch very wide: PDV 'Troco inicial (R$)' input is 1387px, planejamento inputs are 1289-1326px, full-width primary buttons are ~1400px. Consider a multi-column grid or capping the width of form controls (not the page) on wide screens.", "Documentos dos clientes (desktop): the side menu is not shown on this page (it only exists inside the (tabs) layout), so the user goes back with the header arrow."]},
+      {"screen": "Documentos dos clientes (390px)", "issues": ["The type and date line is cut off ('PPP (Perfil Profissiográfico) · 24/1…'). Put the date on its own line or shorten the type.", "On web, the search TextInput shows a black focus outline inside the rounded box (outlineStyle)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter450_cumprir_media_sc03.py", "/app/backend/tests/test_iter449_pasta_servicos_cumprir_docs.py", "/app/test_reports/pytest/pytest_iter450.xml"],
+  "action_items": [
+    "HIGH: in app/escritorio.tsx:485, remove cases.length from the ClientesServicos key (or keep the open client, e.g. setFichaCli(clientId) after the pasta POST), so the card stays open when the folder is created silently on first open.",
+    "MEDIUM: in AutoDocsTempo.tsx, render the cumprir error (erro) right under the 'Registrar o serviço como realizado' button, so SC-01/SC-02/SC-03 are visible where the user tapped.",
+    "LOW: in CasosCliente (fixo), handle a failed POST /pasta (show an error or retry, not an endless spinner).",
+    "LOW (design): on wide web screens, cap the width of individual inputs and buttons, or use columns, so the full-width pages don't have 1300px+ single inputs."
+  ],
+  "critical_code_review_comments": [
+    "CasosCliente fixo shows doCli[0] (the newest case) with no chooser. If a regular case is created later, the hidden pasta case and any analysis on it can no longer be reached from the Clientes card. Intended, but confirm this.",
+    "The iter449 test fixture did not delete consumos 'svc:auto:<cid>:*'. Cleanup was added, and 5 orphan consumos from deleted TEST_ clients were removed."
+  ],
+  "updated_files": ["/app/frontend/app/documentos-clientes.tsx (clear stale error after a successful load; verified)", "/app/backend/tests/test_iter449_pasta_servicos_cumprir_docs.py (media test now plants cnis:, cleanup of consumos)", "/app/backend/tests/test_iter450_cumprir_media_sc03.py (new)"],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "82% (9/11 checks)"},
+  "seed_data_creation": "TEST_UI449 Cliente and TEST_UI450 SemDados (demo Jurídico), with cases, planted casos_periodos and 2 uploaded docs. All deleted by id after testing, together with their consumos and servicos_cliente. The demo active espaço was switched to of_demo_empresa for /os and /pdv and then set back to of_demo_escritorio.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: cd /app/backend && pytest -n 0 -p no:randomly tests/test_iter449_pasta_servicos_cumprir_docs.py tests/test_iter450_cumprir_media_sc03.py. UI: python tests/ui_setup_iter449.py setup (token + TEST_ client in /tmp/iter449.json), then open /escritorio?aba=Clientes and tap clientes-{cid}-abrir: on the first tap the card collapses (bug). Tempo autofill test: plant casos_periodos {chave:'o:of_demo_escritorio', caso_id, docs_aplicados:[...], periodos:[], originais:[]}; periodos is required or PeriodosContribuicao crashes. tempo-docs lists only ppp/ltcat/ctc/dtc/dts/ctps/laudo kinds, not cnis. Use /escritorio?aba=Tempo&caso=<id>&docs=1 and V%C3%ADnculos for Média. For /servico use a consumer slug, e.g. diagnostico-caso. /os and /pdv need the active espaço of_demo_empresa (switch back afterwards).",
+  "rca_of_issue": "Card collapse: CasosCliente's useEffect calls onNovoCaso, which POSTs /pasta, then GETs /office/cases and calls setCases. cases.length changes, so the ClientesServicos key changes, React remounts it, and useState(aberto) resets to abrirId (null). Reproduced 1/1 on a fresh TEST_ client. Mitigation: drop cases.length from the key."
+}

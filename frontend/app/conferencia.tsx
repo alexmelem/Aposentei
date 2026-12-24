@@ -199,7 +199,7 @@ export default function Conferencia() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: 880, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" },
   secao: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   pend: { gap: spacing.sm },
   lead: { fontSize: fontSize.base, color: colors.onSurface, lineHeight: 26 },

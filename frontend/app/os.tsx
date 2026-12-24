@@ -174,7 +174,7 @@ export default function OrdensServico() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl * 2, maxWidth: 760, width: "100%", alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl * 2, maxWidth: "100%", width: "100%", alignSelf: "center" },
   card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   t: { fontSize: fontSize.base, fontWeight: "700", color: colors.onSurface },

@@ -56,7 +56,7 @@ export default function ConviteClientePagina() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { paddingHorizontal: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { paddingHorizontal: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center", paddingBottom: spacing.xxl },
   h1: { fontSize: 28, lineHeight: 36, fontWeight: "800", color: colors.onSurface },
   lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },

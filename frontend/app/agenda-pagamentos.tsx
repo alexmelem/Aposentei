@@ -80,7 +80,7 @@ export default function AgendaPagamentos() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  scroll: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, maxWidth: 720, width: "100%", alignSelf: "center" },
+  scroll: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, maxWidth: "100%", width: "100%", alignSelf: "center" },
   nav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   navB: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   resumo: { flexDirection: "row", gap: spacing.sm },

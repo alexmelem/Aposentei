@@ -489,7 +489,7 @@ const s = StyleSheet.create({
   cardMeio: { borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.border },
   resultados: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   veu: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)" },
-  modalC: { flexGrow: 1, justifyContent: "center", padding: spacing.md, width: "100%", maxWidth: 640, alignSelf: "center" },
+  modalC: { flexGrow: 1, justifyContent: "center", padding: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   histLin: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", minHeight: 44, flexShrink: 1, maxWidth: "100%" },
   histT: { fontSize: 12, color: colors.muted, flexShrink: 1 },
   histCab: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: spacing.sm },

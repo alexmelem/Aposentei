@@ -88,7 +88,7 @@ export function PainelCasoConteudo({ casoId, aoIr }: { casoId: string; aoIr?: (r
 
 const s = StyleSheet.create({
   tela: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  wrap: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 960, alignSelf: "center" },
+  wrap: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   linha: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
   cardLinha: { flexGrow: 1, flexBasis: 280 },
   card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },

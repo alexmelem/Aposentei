@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
   chip: { minHeight: 48, justifyContent: "center", paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 2, borderColor: colors.border, backgroundColor: colors.surface },
   root: { flex: 1, backgroundColor: colors.surface },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  content: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 720, alignSelf: "center" },
+  content: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   intro: { fontSize: fontSize.lg, color: colors.onSurface, lineHeight: 30 },
   card: { padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surfaceSecondary, gap: spacing.sm },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },

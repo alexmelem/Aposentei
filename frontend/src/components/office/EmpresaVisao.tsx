@@ -39,7 +39,7 @@ export function EmpresaVisao({ onAbrir, wide }: { onAbrir: AbrirGestao; wide?: b
   const sobe = d.mov_mes >= 0;
 
   return (
-    <View style={[s.root, wide && { maxWidth: 720, alignSelf: "center", width: "100%" }]} testID="empresa-visao">
+    <View style={[s.root, wide && { maxWidth: "100%", alignSelf: "center", width: "100%" }]} testID="empresa-visao">
       <View style={s.topo}>
         <Text style={s.titulo}>Visão Geral</Text>
         <Pressable testID="visao-atualizar" onPress={load} accessibilityRole="button" accessibilityLabel="Atualizar" style={s.iconBtn} disabled={carregando}>

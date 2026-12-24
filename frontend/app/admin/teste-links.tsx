@@ -66,7 +66,7 @@ export default function TesteLinks() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 900, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   t: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },
   d: { fontSize: fontSize.sm, lineHeight: 20, color: colors.muted },

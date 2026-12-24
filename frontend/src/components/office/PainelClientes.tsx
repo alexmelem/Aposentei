@@ -42,7 +42,7 @@ export function PainelClientes({ wide, onAbrirCliente, onNovoCaso }: { wide: boo
       </>) : <Text style={s.p}>Cadastre clientes para acompanhar aqui a melhor regra e as pendências de cada um.</Text>}
       <View style={[s.grade, wide && { flexDirection: "row", flexWrap: "wrap" }]}>
         {lista.map((c) => (
-          <View key={c.client_id} style={[s.card, wide && { flexBasis: 420, flexGrow: 1, maxWidth: 640 }]} testID={`painel-cliente-${c.client_id}`}>
+          <View key={c.client_id} style={[s.card, wide && { flexBasis: 420, flexGrow: 1, maxWidth: "100%" }]} testID={`painel-cliente-${c.client_id}`}>
             <Pressable onPress={() => onAbrirCliente(c.client_id)} style={s.topo} accessibilityRole="button" testID={`painel-cliente-${c.client_id}-abrir`}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={s.nome} numberOfLines={2}>{c.nome}</Text>

@@ -91,7 +91,7 @@ export default function Previa() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: 900, alignSelf: "center" },
+  scroll: { gap: spacing.md, padding: spacing.lg, width: "100%", maxWidth: "100%", alignSelf: "center" },
   tag: { alignSelf: "flex-start", backgroundColor: colors.brandTertiary, color: colors.onBrandTertiary, fontWeight: "700", fontSize: 14, borderRadius: 999, paddingHorizontal: spacing.sm, paddingVertical: 4 },
   h1: { fontSize: 26, lineHeight: 34, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },

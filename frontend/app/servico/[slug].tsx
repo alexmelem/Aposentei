@@ -254,7 +254,7 @@ const s = StyleSheet.create({
   atalho: { minHeight: 52, justifyContent: "center", padding: spacing.md, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.brandPrimary, backgroundColor: colors.surface },
   atalhoT: { fontSize: fontSize.base, fontWeight: "800", color: colors.brandPrimary },
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 880, alignSelf: "center" },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   card: { padding: spacing.lg, borderRadius: radius.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, gap: spacing.xs },
   ato: { fontSize: fontSize.sm, fontWeight: "600", color: colors.brandPrimary },
   h1: { fontSize: 26, lineHeight: 32, fontWeight: "800", color: colors.onSurface },

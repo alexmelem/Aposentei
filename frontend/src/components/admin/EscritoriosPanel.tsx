@@ -91,7 +91,7 @@ export function EscritoriosPanel({ bottom }: { bottom: number }) {
   const load = useCallback(async (t: string) => { try { setRows(await api<any[]>(`/admin/escritorios?q=${encodeURIComponent(t.trim())}`)); } catch { setRows([]); } }, []);
   useEffect(() => { const h = setTimeout(() => load(q), 300); return () => clearTimeout(h); }, [q, load]);
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl, width: "100%", maxWidth: 900, alignSelf: "center" }} keyboardShouldPersistTaps="handled" testID="admin-escritorios">
+    <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.sm, paddingBottom: bottom + spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled" testID="admin-escritorios">
       {aberto ? <Ficha oid={aberto} voltar={() => { setAberto(null); load(q); }} /> : (<>
         <TextInput testID="admin-esc-busca" value={q} onChangeText={setQ} placeholder="Buscar pelo nome do espaço ou e-mail da equipe" placeholderTextColor={colors.muted} style={s.in} />
         {rows === null ? <ActivityIndicator color={colors.brandPrimary} /> : !rows.length ? <Text style={s.p}>Nenhum espaço encontrado.</Text> : rows.map((r) => (

@@ -20,6 +20,6 @@ export default function Consultas() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 900, alignSelf: "center" },
+  scroll: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   lead: { fontSize: fontSize.base, lineHeight: 24, color: colors.muted },
 });

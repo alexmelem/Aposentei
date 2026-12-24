@@ -1,0 +1,47 @@
+{
+  "summary": "Tested the client folder (hidden case), the client services view (contracted/pending/done), the autofill 'register as done' (cumprir) button on the Tempo and Média screens, and the new Documents page. Backend: 11/11 pytest pass after 1 fix (document search was case-sensitive and ignored the document type name). Covered: pasta create + reuse with pasta:true, 404/401; new client gets 3 pending suggestions; usar with caso_id records 'contratado'; cumprir returns 409 SC-01 when tempo has no applied doc, 422 for a bad origin and 404 for an unknown case; tempo picks leitura-cnis or leitura-cnis-ppp (when a PPP has been read); media picks simulacao-aposentadoria and marks the smaller services it covers; a repeat call returns ja:true with no second consumption; documents are grouped by client and the ?token= download returns the PDF while an unauthenticated request gets 401. Credit consumption was also checked on a non-exempt TEST_ trial office: a consumos record is written once per client and service and a repeat does not duplicate it ('ilimitado' status, so a 402/SC-02 was not reachable). Frontend (390x844): the Serviços section shows the 3 boxes and tapping one lists its services; no case chips, 'Novo caso', case title or delete button; no 'ainda não tem caso' text. Tempo autofill: Reanalisar, Substituir with confirm/cancel, Excluir with confirm and Analisar all render per file; Excluir works; cumprir shows the PPP-level service and the repeat message. Média autofill shows only the CNIS, DTS, DTC, CTC and CTPS slots, and cumprir registers the retirement simulation. Documents page loaded directly at /documentos: search, client groups and download (the opened URL carries ?token=) all work. CRITICAL: the side-menu item menu-documentos opens the consumer 'Meus documentos' tab instead, because of a /documentos route collision. HIGH: the automatic folder calls POST /office/cases, not /pasta, and shows a 'Caso aberto.' message.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/office/documentos?q=", "issue": "FIXED by T1: search was case-sensitive (_norm_txt does not lowercase), so q=PPP or a lowercase client name returned 0, and it ignored the displayed type label ('Perfil', 'Carteira'). It now lowercases both sides and includes the CHECKLIST type name."},
+      {"endpoint": "POST /api/office/casos/{caso_id}/cumprir origem=media", "issue": "There is no data check: on a client with no CNIS, salaries or documents it still registers simulacao-aposentadoria as done, marks the smaller services as done too, and uses its credit. Tempo requires an applied document (SC-01) but Média has no equivalent check."},
+      {"endpoint": "POST /api/espaco/servico/{slug}/usar", "issue": "A servicos_cliente 'contratado' record is written even when the result is status na_ferramenta or isento (no credit used). The 'Contratados' box is described as 'crédito usado, sem resultado', so it can show services that were never paid for."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "MenuLateral / routes", "issue": "Route collision: app/documentos.tsx (new 'Documentos dos clientes') and app/(tabs)/documentos.tsx (consumer 'Meus documentos') both resolve to /documentos. On desktop, menu-documentos from /profile opened the consumer 'Meus documentos' screen with upload buttons, not the client documents list. Loading the URL directly from outside the tabs shows the new page.", "testID": "menu-documentos", "priority": "CRITICAL"},
+      {"component": "CasosCliente auto-folder (app/escritorio.tsx:490)", "issue": "The automatic folder calls POST /office/cases (title 'Pasta de X'), not the new POST /office/clientes/{cid}/pasta. The case is saved without pasta:true, the green 'Caso aberto.' message appears (so the folder is not invisible), and ClientesServicos remounts (its key includes cases.length), which collapses the client card on the first open. The user has to tap the client a second time.", "testID": "clientes-{cid}-abrir", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Client folder", "issue": "The frontend never calls the backend endpoint /office/clientes/{cid}/pasta.", "affected_testIDs": ["casos-cliente"]}
+    ],
+    "design_issues": [
+      {"screen": "Tempo autofill file row (390px)", "issues": ["The Reanalisar/Substituir button column plus the trash icon leave about 90px for the file name and summary: the name is cut off ('TEST_ppp…') and the summary wraps into a tall, narrow column (row is about 160px high). Put the buttons on a row below the file name."]},
+      {"screen": "Documentos", "issues": ["If loading fails, d stays null, so the spinner keeps showing next to the error text.", "Debounced searches can come back out of order (no request id or abort)."]},
+      {"screen": "AutoDocsTempo", "issues": ["Substituir and Excluir call the same DELETE. Substituir does not open the file picker for the new file; it only shows a hint to upload below."]},
+      {"screen": "CasosCliente fixo", "issues": ["Clients with more than 1 case (older data) still see the case selector chips (casos-escolha). The request says the case should be invisible."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter449_pasta_servicos_cumprir_docs.py", "/app/backend/tests/ui_setup_iter449.py", "/app/test_reports/pytest/pytest_iter449.xml"],
+  "action_items": [
+    "CRITICAL: resolve the /documentos route collision. Rename app/documentos.tsx (e.g. app/documentos-clientes.tsx) and update the MenuLateral id to '/documentos-clientes', or rename the consumer tab.",
+    "HIGH: in app/escritorio.tsx, use POST /office/clientes/{cid}/pasta for the automatic folder instead of POST /office/cases. Do it silently (no 'Caso aberto.' message) and keep the client card open: don't remount ClientesServicos, since its key includes cases.length.",
+    "MEDIUM: add a data check to cumprir origem=media (e.g. 409 when there are no salaries or CNIS for the case), so the simulation is not registered and charged with no data.",
+    "LOW: only write servicos_cliente 'contratado' when a credit was actually used (status debitado, teste_gratis or ilimitado), or rename the box.",
+    "LOW: lay out the Tempo autofill file row in 2 lines on mobile. On the Documentos page, clear the spinner on error."
+  ],
+  "critical_code_review_comments": [
+    "server.py is about 40k lines and escritorio.tsx is very large. Keep new code in modules.",
+    "cliente_servicos and caso_cumprir query servicos_cliente by office_id + client_id without _repo scope. That is fine because office_id comes from ctx, but it differs from the other endpoints.",
+    "caso_cumprir: a client that already has leitura-cnis done and later gets a PPP read is charged the full leitura-cnis-ppp. That may be intended as an upgrade; confirm the business rule."
+  ],
+  "updated_files": ["/app/backend/server.py (office_documentos: case-insensitive search + type label)", "/app/backend/tests/test_iter449_pasta_servicos_cumprir_docs.py", "/app/backend/tests/ui_setup_iter449.py"],
+  "success_rate": {"backend": "100% (11/11 after 1 minor fix)", "frontend": "about 75% (Serviços boxes, Tempo/Média autofill and the /documentos page work; the menu link and the invisible auto-folder fail)"},
+  "seed_data_creation": "Created TEST_ clients, cases and docs in of_demo_escritorio, plus a TEST_ trial user (iter448 setup). All were removed by id, together with the servicos_cliente and consumos records my runs created. The demo office now has 0 servicos_cliente records.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend: pytest -n 0 tests/test_iter449_pasta_servicos_cumprir_docs.py (plants casos_periodos and office_client_docs leitura_tempo directly in the DB to avoid AI reads). UI: python tests/ui_setup_iter449.py setup (demo token + TEST_ client in /tmp/iter449.json; on web set localStorage inss_facil_token = JSON.stringify(tok)), then clean. The demo office uses the 'ilimitado' credit status, so cumprir writes consumos 'svc:auto:<cid>:<slug>'. Delete those by key after testing. menu-documentos is only rendered inside the (tabs) layout at width >= 1024 (e.g. /profile), not on /escritorio.",
+  "rca_of_issue": "Documents menu: Expo Router resolves '/documentos' to the (tabs)/documentos.tsx screen when navigating from inside the tabs navigator, so the new root app/documentos.tsx is shadowed. Auto-folder: the CasosCliente onNovoCaso prop is wired to the generic case creation via run(), which shows a message and triggers load(). The changed cases.length then changes the ClientesServicos key and remounts it, so the open card collapses."
+}

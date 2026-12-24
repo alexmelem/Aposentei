@@ -122,7 +122,7 @@ export default function PortalFuncionario() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceSecondary },
-  scroll: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, maxWidth: 760, width: "100%", alignSelf: "center" },
+  scroll: { padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xl, maxWidth: "100%", width: "100%", alignSelf: "center" },
   card: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   item: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 52, borderTopWidth: 1, borderTopColor: colors.divider },
   abas: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" },

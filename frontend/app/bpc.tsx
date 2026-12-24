@@ -12,7 +12,7 @@ export default function Bpc() {
   return (
     <View style={s.tela}>
       <ScreenHeader title="BPC/LOAS" />
-      <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: 1100, alignSelf: "center" }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.xl, width: "100%", maxWidth: "100%", alignSelf: "center" }} keyboardShouldPersistTaps="handled">
         <BpcCaso casoId={caso || "meu-caso"} />
       </ScrollView>
     </View>

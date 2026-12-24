@@ -57,7 +57,7 @@ export default function AdminContaDigital() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 820, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { padding: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center", paddingBottom: spacing.xxl },
   card: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   t: { fontSize: fontSize.sm, fontWeight: "700", color: colors.onSurface },
   p: { fontSize: fontSize.sm, color: colors.muted },

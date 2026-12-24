@@ -92,7 +92,7 @@ export function ClienteInicio() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  scroll: { paddingHorizontal: spacing.lg, gap: spacing.md, width: "100%", maxWidth: 720, alignSelf: "center", paddingBottom: spacing.xxl },
+  scroll: { paddingHorizontal: spacing.lg, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center", paddingBottom: spacing.xxl },
   h1: { fontSize: 30, lineHeight: 38, fontWeight: "800", color: colors.onSurface },
   h2: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface },
   lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 24 },

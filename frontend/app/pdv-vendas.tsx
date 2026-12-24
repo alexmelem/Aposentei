@@ -56,7 +56,7 @@ export default function PdvVendas() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  body: { padding: spacing.md, gap: spacing.md, maxWidth: 760, width: "100%", alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, maxWidth: "100%", width: "100%", alignSelf: "center" },
   card: { gap: 4, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.divider, backgroundColor: colors.surface },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   h: { fontSize: fontSize.base, fontWeight: "800", color: colors.onSurface },

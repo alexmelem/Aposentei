@@ -46,7 +46,7 @@ export default function Gratis() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
-  body: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: 900, alignSelf: "center" },
+  body: { padding: spacing.md, gap: spacing.md, width: "100%", maxWidth: "100%", alignSelf: "center" },
   lead: { fontSize: fontSize.base, color: colors.muted, lineHeight: 26 },
   card: { flexDirection: "row", alignItems: "center", gap: spacing.md, padding: spacing.md, minHeight: 88, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   t: { fontSize: fontSize.lg, fontWeight: "800", color: colors.onSurface, lineHeight: 28 },
