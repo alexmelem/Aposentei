@@ -57,6 +57,7 @@ export default function Parceiro() {
             <View style={s.card} testID={`parceiro-repasses-${c.code}`}>
               <Text style={s.t}>Repasses do mês e nota fiscal</Text>
               <PixParceiro code={c.code} atual={c.pix} tipoAtual={c.pix_tipo} onMudou={load} />
+              <DocParceiro code={c.code} atual={c.doc} tomador={d?.tomador_cnpj} onMudou={load} />
               <Text style={s.small}>Acumulando neste mês: {brl(c.acumulando || 0)}. No último dia do mês você recebe o valor por e-mail e aqui; envie a nota fiscal desse valor e o PIX sai logo depois.</Text>
               {(c.repasses || []).map((r: any) => <RepasseLinha key={r.repasse_id} r={r} onMudou={load} />)}
             </View>
@@ -112,6 +113,35 @@ function PixParceiro({ code, atual, tipoAtual, onMudou }: { code: string; atual?
   );
 }
 
+function DocParceiro({ code, atual, tomador, onMudou }: { code: string; atual?: string | null; tomador?: string; onMudou: () => void }) {
+  const [v, setV] = useState("");
+  const [aberto, setAberto] = useState(!atual);
+  const [busy, setBusy] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const salvar = async () => {
+    setBusy(true); setErro(null);
+    try { await api(`/parceiro/codigos/${code}/doc`, { method: "PUT", body: JSON.stringify({ doc: v }) }); setV(""); setAberto(false); onMudou(); }
+    catch { setErro("Confira o CPF ou CNPJ."); }
+    finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: spacing.xs }} testID={`parceiro-doc-${code}`}>
+      <Text style={s.p}>CPF/CNPJ que emite as suas notas: <Text style={{ fontWeight: "800" }} testID={`parceiro-doc-atual-${code}`}>{atual || "não informado"}</Text></Text>
+      {!aberto ? <Pressable testID={`parceiro-doc-trocar-${code}`} onPress={() => setAberto(true)} style={{ minHeight: 44, justifyContent: "center" }} accessibilityRole="button"><Text style={{ color: colors.brandPrimary, fontWeight: "700" }}>Trocar o CPF/CNPJ</Text></Pressable> : (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, alignItems: "center" }}>
+          <TextInput testID={`parceiro-doc-input-${code}`} value={v} onChangeText={setV} placeholder="CPF ou CNPJ do emissor" placeholderTextColor={colors.muted} keyboardType="number-pad" style={[s.input, { flex: 1, minWidth: 200 }]} />
+          <Pressable testID={`parceiro-doc-salvar-${code}`} onPress={salvar} disabled={busy || v.replace(/\D/g, "").length < 11} style={[s.btn, { opacity: busy || v.replace(/\D/g, "").length < 11 ? 0.5 : 1 }]} accessibilityRole="button">
+            {busy ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Salvar</Text>}
+          </Pressable>
+          {atual ? <Pressable testID={`parceiro-doc-cancelar-${code}`} onPress={() => { setAberto(false); setV(""); setErro(null); }} style={[s.btn, { backgroundColor: colors.surfaceSecondary }]} accessibilityRole="button"><Text style={[s.btnT, { color: colors.brandPrimary }]}>Cancelar</Text></Pressable> : null}
+        </View>
+      )}
+      <Text style={s.small}>A nota deve ser emitida por este CPF/CNPJ para a empresa do app (CNPJ {tomador || "do app"}), com o valor exato do repasse. Assim o PIX sai na hora.</Text>
+      {erro ? <Text style={[s.small, { color: colors.error }]} testID={`parceiro-doc-erro-${code}`}>{erro}</Text> : null}
+    </View>
+  );
+}
+
 function RepasseLinha({ r, onMudou }: { r: any; onMudou: () => void }) {
   const [env, setEnv] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -137,6 +167,7 @@ function RepasseLinha({ r, onMudou }: { r: any; onMudou: () => void }) {
       <View style={{ flex: 1, minWidth: 180 }}>
         <Text style={[s.p, { fontWeight: "700" }]}>{r.mes.split("-").reverse().join("/")} · {brl(r.valor)}</Text>
         <Text style={[s.small, { color: cor }]}>{r.status_texto}{r.nf_nome ? ` · ${r.nf_nome}` : ""}</Text>
+        {r.recusa ? <Text style={[s.small, { color: colors.error }]} testID={`repasse-recusa-${r.repasse_id}`}>Envie de novo: {r.recusa}</Text> : null}
       </View>
       {pode ? <Pressable testID={`repasse-nf-${r.repasse_id}`} onPress={enviar} disabled={env} style={s.btn} accessibilityRole="button">
         {env ? <ActivityIndicator color={colors.onBrandPrimary} /> : <Text style={s.btnT}>Enviar nota fiscal</Text>}

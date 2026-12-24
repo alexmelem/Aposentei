@@ -5198,7 +5198,7 @@ async def _rateio_registrar(p: dict):
     if val <= 0:
         return
     await db.rateios.update_one({"payment_id": p["id"], "code": pc["code"]}, {"$setOnInsert": {"payment_id": p["id"], "code": pc["code"], "valor": val, "cliente_ref": uid,
-                                "em": now_utc(), "status": "aguardando_nf", "repasse_id": None}}, upsert=True)
+                                "bruto": round(float(p.get("value") or p.get("netValue") or 0), 2), "em": now_utc(), "status": "aguardando_nf", "repasse_id": None}}, upsert=True)
 
 
 async def _parceiro_uid(email: Optional[str]) -> Optional[str]:
@@ -5210,7 +5210,7 @@ async def _parceiro_uid(email: Optional[str]) -> Optional[str]:
 @api.get("/parceiro/resumo")
 async def parceiro_resumo(user=Depends(get_user)):
     """Relatório do dono do código: clientes indicados (nome parcial), pagamentos divididos e quanto já recebeu."""
-    codes = await db.promo_codes.find({"parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1, "parceiro_pix_chave": 1, "parceiro_pix_tipo": 1}).to_list(50)
+    codes = await db.promo_codes.find({"parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1, "rateio_pct": 1, "active": 1, "pct": 1, "parceiro_pix_chave": 1, "parceiro_pix_tipo": 1, "parceiro_doc": 1}).to_list(50)
     out = []
     for c in codes:
         cli = await db.users.find({"promo_code": c["code"]}, {"_id": 0, "name": 1, "promo_em": 1, "created_at": 1}).sort("created_at", DESCENDING).to_list(500)
@@ -5218,23 +5218,140 @@ async def parceiro_resumo(user=Depends(get_user)):
         reps = [{**r, "em": r.get("pago_em") or r["em"]} for r in reps]  # pago_em: quando o PIX saiu (depois da NF)
         nome = lambda n: (lambda p: p[0] + (f" {p[-1][0]}." if len(p) > 1 else ""))((n or "").split() or ["Cliente"])  # só o primeiro nome e a inicial
         mes = now_utc().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        out.append({"code": c["code"], "pix": _pix_mascara(c.get("parceiro_pix_chave"), c.get("parceiro_pix_tipo")), "pix_tipo": c.get("parceiro_pix_tipo"), "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
+        out.append({"code": c["code"], "doc": _fmt_doc(c["parceiro_doc"]) if c.get("parceiro_doc") else None, "pix": _pix_mascara(c.get("parceiro_pix_chave"), c.get("parceiro_pix_tipo")), "pix_tipo": c.get("parceiro_pix_tipo"), "rateio_pct": c.get("rateio_pct") or 0, "desconto_pct": c.get("pct") or 0, "ativo": bool(c.get("active")),
                     "clientes": [{"nome": nome(x.get("name")), "desde": _iso_all({"x": x.get("promo_em") or x.get("created_at")})["x"]} for x in cli],
                     "total_recebido": round(sum(r["valor"] for r in reps), 2), "recebido_mes": round(sum(r["valor"] for r in reps if _aware(r["em"]) >= mes), 2),
                     "pagamentos": len(reps), "ultimos": [{"valor": r["valor"], "em": _iso_all({"x": r["em"]})["x"]} for r in reps[:12]],
                     "acumulando": round(sum(r["valor"] for r in await db.rateios.find({"code": c["code"], "status": "aguardando_nf", "repasse_id": None}, {"_id": 0, "valor": 1}).to_list(5000)), 2),
                     "repasses": [_repasse_out(r) for r in await db.parceiro_repasses.find({"code": c["code"]}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(24)]})
-    return {"parceiro": bool(out), "codigos": out}
+    return {"parceiro": bool(out), "codigos": out, "tomador_cnpj": _fmt_doc(await _tomador_cnpj())}
 
 
 # ---------------------------------------------------------------- Repasse ao indicador: só com a nota fiscal do mês
 _REPASSE_STATUS = {"aguardando_nf": "Aguardando a sua nota fiscal", "nf_recebida": "Nota recebida, pagamento em andamento", "pago": "Pago por PIX",
-                   "erro_pix": "Nota recebida; o PIX não saiu, a equipe vai resolver", "sem_pix": "Nota recebida; falta a chave PIX, fale com a equipe"}
+                   "erro_pix": "Nota recebida; o PIX não saiu, a equipe vai resolver", "sem_pix": "Nota recebida; falta a chave PIX, fale com a equipe",
+                   "nf_em_analise": "Nota em conferência pela equipe", "pagando": "Pagamento em andamento"}
 
 
 def _repasse_out(r: dict, equipe: bool = False) -> dict:
     return {"repasse_id": r["repasse_id"], "code": r["code"], "mes": r["mes"], "valor": r["valor"], "status": r["status"], "status_texto": _REPASSE_STATUS.get(r["status"], r["status"]),
-            "nf_nome": r.get("nf_nome"), "nf_em": _iso(r.get("nf_em")), "pago_em": _iso(r.get("pago_em")), "erro": r.get("erro") if equipe and r["status"] == "erro_pix" else None}
+            "nf_nome": r.get("nf_nome"), "nf_em": _iso(r.get("nf_em")), "pago_em": _iso(r.get("pago_em")), "erro": r.get("erro") if equipe and r["status"] == "erro_pix" else None,
+            "conferencia": r.get("conferencia") if equipe else None, "recusa": r.get("recusa_motivo") if r["status"] == "aguardando_nf" else None}
+
+
+_TOMADOR_PADRAO = "29242165000151"  # CNPJ da empresa do app (informado pelo dono); a equipe pode trocar no painel
+
+
+async def _tomador_cnpj() -> str:
+    c = await db.config.find_one({"_id": "repasses"}, {"_id": 0, "tomador_cnpj": 1})
+    return (c or {}).get("tomador_cnpj") or _TOMADOR_PADRAO
+
+
+def _docs_no_texto(t: str) -> set:
+    """Todos os CPFs/CNPJs que aparecem no texto da nota (com ou sem pontuação), só dígitos."""
+    achados = set(re.findall(r"(?<!\d)(\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}|\d{3}\.?\d{3}\.?\d{3}-?\d{2})(?!\d)", t))
+    return {_so_digitos(x) for x in achados} | {x for x in re.findall(r"(?<!\d)\d{11}(?!\d)|(?<!\d)\d{14}(?!\d)", t)}
+
+
+_PREST_TAGS = r"(?:Prestador\w*|prest|emit)"
+_TOMA_TAGS = r"(?:Tomador\w*|toma|dest)"
+
+
+def _docs_xml_papel(x: str) -> tuple:
+    """CPFs/CNPJs dentro da seção do prestador (emitente) e da do tomador (cliente), separados."""
+    def secao(tags):
+        out = set()
+        for m in re.finditer(fr"<(?:\w+:)?({tags})\b[^>]*>(.*?)</(?:\w+:)?\1>", x, re.S):
+            out |= {_so_digitos(t) for t in re.findall(r"<(?:\w+:)?(?:CNPJ|Cnpj|CPF|Cpf)>\s*([\d./-]+)\s*<", m.group(2))}
+        return out
+    return secao(_PREST_TAGS), secao(_TOMA_TAGS)
+
+
+def _docs_texto_papel(t: str) -> tuple:
+    """PDF com texto: o que vem depois de "PRESTADOR" (até "TOMADOR") é do prestador e vice-versa. Sem os títulos, nada é aceito."""
+    up = t.upper()
+    marcas = sorted([(m.start(), "p") for m in re.finditer(r"PRESTADOR|EMITENTE", up)] + [(m.start(), "t") for m in re.finditer(r"TOMADOR", up)])
+    prest, toma = set(), set()
+    for i, (ini, k) in enumerate(marcas):
+        fim = marcas[i + 1][0] if i + 1 < len(marcas) else min(len(t), ini + 1500)
+        (prest if k == "p" else toma).update(_docs_no_texto(t[ini:fim]))
+    return prest - toma, toma - prest
+
+
+def _valores_no_texto(t: str) -> set:
+    out = set()
+    for v in re.findall(r"(?<![\d,.])(\d{1,3}(?:\.\d{3})*,\d{2}|\d+\.\d{2})(?![\d,])", t):
+        with suppress(ValueError):
+            out.add(round(float(v.replace(".", "").replace(",", ".")) if "," in v else float(v), 2))
+    return out
+
+
+async def _conferir_nf(data: bytes, ct: str, valor: float, prestador: Optional[str], tomador: str) -> dict:
+    """Confere sozinho a NF do repasse: valor igual ao repasse, tomador = CNPJ do app e prestador = CPF/CNPJ do indicador.
+    XML e PDF com texto: lidos pelo app; PDF escaneado ou foto: lidos pela IA."""
+    import io
+    prest, toma, valores, fonte = set(), set(), set(), "texto"
+    texto = ""
+    if ct in ("text/xml", "application/xml") or data.lstrip(b"\xef\xbb\xbf \r\n\t")[:1] == b"<":
+        texto = data.decode("utf-8-sig", "ignore")
+        fonte = "xml"
+        prest, toma = _docs_xml_papel(texto)
+        v = _nota_xml(texto).get("valor")
+        valores = {round(v, 2)} if v else set()
+        for t in re.findall(r"<(?:\w+:)?(?:vServ|ValorServicos|vLiq|ValorLiquidoNfse|vNF)>\s*([\d.]+)\s*<", texto):
+            with suppress(ValueError):
+                valores.add(round(float(t), 2))
+    elif ct == "application/pdf":
+        with suppress(Exception):
+            from pypdf import PdfReader
+            texto = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)
+        prest, toma = _docs_texto_papel(texto)
+        valores = _valores_no_texto(texto)
+    if fonte != "xml" and (not prest or not toma or not valores):  # escaneado, foto ou PDF sem as seções: IA
+        fonte = "ia"
+        prest, toma, valores = set(), set(), set()
+        try:
+            out = await _analyze_image_ai(data, ct, "Leia esta nota fiscal de serviço (NFS-e). Responda só JSON: "
+                                          '{"prestador_doc": "CPF ou CNPJ do PRESTADOR (quem emitiu a nota e prestou o serviço)", "tomador_doc": "CPF ou CNPJ do TOMADOR (quem contratou e paga)", '
+                                          '"valor": valor total dos serviços em reais como número}. Use null no que não estiver legível.')
+            m = re.search(r"\{.*\}", out or "", re.S)
+            j = json.loads(m.group(0)) if m else {}
+            prest = {d for d in [_so_digitos(str(j.get("prestador_doc") or ""))] if d}
+            toma = {d for d in [_so_digitos(str(j.get("tomador_doc") or ""))] if d}
+            vv = j.get("valor")
+            if isinstance(vv, str):
+                vv = vv.replace("R$", "").strip()
+                vv = float(vv.replace(".", "").replace(",", ".")) if "," in vv else float(vv)
+            valores = {round(float(vv), 2)} if vv is not None else set()
+        except Exception as e:
+            logger.warning("conferência NF repasse: %s", e)
+    problemas = []
+    if not any(abs(v - valor) <= 0.01 for v in valores):
+        problemas.append(f"O valor da nota não é {_brl(valor)}" + (f" (li {', '.join(_brl(v) for v in sorted(valores)[:3])})" if valores else " (não consegui ler o valor)"))
+    if tomador not in toma:
+        problemas.append(f"A nota não foi emitida para o CNPJ do app ({_fmt_doc(tomador)})")
+    if not prestador:
+        problemas.append("Falta o CPF/CNPJ do indicador no cadastro para conferir quem emitiu")
+    elif prestador not in prest:
+        problemas.append(f"Quem emitiu a nota não é o CPF/CNPJ do indicador ({_fmt_doc(prestador)})")
+    return {"ok": not problemas, "problemas": problemas, "fonte": fonte, "valores_lidos": sorted(valores)[:5], "em": _iso(now_utc())}
+
+
+def _fmt_doc(d: str) -> str:
+    if len(d) == 14:
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    if len(d) == 11:
+        return f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}"
+    return d
+
+
+def _doc_indicador(pc: dict) -> Optional[str]:
+    """CPF/CNPJ do indicador: o cadastrado; senão a chave PIX, quando ela é CPF ou CNPJ."""
+    if pc.get("parceiro_doc"):
+        return pc["parceiro_doc"]
+    if pc.get("parceiro_pix_tipo") in ("CPF", "CNPJ"):
+        return _so_digitos(pc.get("parceiro_pix_chave") or "") or None
+    return None
 
 
 def _mes_txt(mes: str) -> str:
@@ -5366,15 +5483,114 @@ async def parceiro_repasse_nf(rid: str, file: UploadFile = File(...), user=Depen
         raise HTTPException(status_code=413, detail={"codigo": "RP-04", "texto": "A nota precisa ter até 10 MB."})
     path = f"aposentei/repasses/{r['code']}/{rid}.{_NF_TIPOS[ct]}"
     await run_in_threadpool(_put_object_sync, path, data, ct)
-    await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": "nf_recebida", "nf_path": path, "nf_tipo": ct, "nf_nome": (file.filename or "nota")[:120], "nf_em": now_utc()}})
+    pcd = await db.promo_codes.find_one({"code": r["code"]}, {"_id": 0}) or {}
+    conf = await _conferir_nf(data, ct, r["valor"], _doc_indicador(pcd), await _tomador_cnpj())
+    novo = "nf_recebida" if conf["ok"] else "nf_em_analise"
+    await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": novo, "nf_path": path, "nf_tipo": ct, "nf_nome": (file.filename or "nota")[:120], "nf_em": now_utc(),
+                                                                       "conferencia": conf, "recusa_motivo": None}})
+    if not conf["ok"]:  # não bateu: PIX parado, só a equipe decide (aprovar mesmo assim ou pedir outra nota)
+        for adm in await db.users.find({"role": "admin"}, {"_id": 0, "user_id": 1}).to_list(10):
+            with suppress(Exception):
+                await _notify(adm["user_id"], "NF de indicador para conferir", f"{r['code']} ({_mes_txt(r['mes'])}, {_brl(r['valor'])}): " + "; ".join(conf["problemas"]), "billing")
+        return _repasse_out(await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0}))
     return _repasse_out(await _repasse_pagar(rid))
+
+
+class RecusaNfIn(BaseModel):
+    motivo: str = Field(..., min_length=3, max_length=400)
+
+
+@api.post("/admin/parceiros/repasses/{rid}/aprovar")
+async def admin_repasse_aprovar(rid: str, admin=Depends(require_admin)):
+    """Equipe conferiu a nota que não bateu e aprova mesmo assim: o PIX sai."""
+    r = await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0, "status": 1})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    if r["status"] != "nf_em_analise":
+        raise HTTPException(status_code=409, detail={"codigo": "RP-07", "texto": "Esta nota não está em conferência."})
+    await db.parceiro_repasses.update_one({"repasse_id": rid, "status": "nf_em_analise"}, {"$set": {"status": "nf_recebida", "aprovado_por": admin["user_id"], "aprovado_em": now_utc()}})
+    return _repasse_out(await _repasse_pagar(rid), True)
+
+
+@api.post("/admin/parceiros/repasses/{rid}/recusar")
+async def admin_repasse_recusar(rid: str, body: RecusaNfIn, admin=Depends(require_admin)):
+    """Equipe pede outra nota: o repasse volta a aguardar a NF e o indicador recebe o motivo."""
+    r = await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0})
+    if not r:
+        raise HTTPException(status_code=404, detail="not_found")
+    if r["status"] != "nf_em_analise":
+        raise HTTPException(status_code=409, detail={"codigo": "RP-07", "texto": "Esta nota não está em conferência."})
+    await db.parceiro_repasses.update_one({"repasse_id": rid}, {"$set": {"status": "aguardando_nf", "recusa_motivo": body.motivo.strip(), "nf_em": None, "lembrete_em": None, "nf_nome": None, "nf_path": None, "conferencia": None},
+                                                               "$push": {"notas_recusadas": {"path": r.get("nf_path"), "nome": r.get("nf_nome"), "motivo": body.motivo.strip(), "em": now_utc()}}})
+    pc = await db.promo_codes.find_one({"code": r["code"]}, {"_id": 0}) or {}
+    txt = f"A nota do repasse de {_mes_txt(r['mes'])} ({_brl(r['valor'])}) precisa ser enviada de novo: {body.motivo.strip()}"
+    if pc.get("parceiro_user_id"):
+        with suppress(Exception):
+            await _notify(pc["parceiro_user_id"], "Envie a nota fiscal de novo", txt, "pagamento", url="/parceiro", botao="Enviar a nota fiscal")
+    if pc.get("parceiro_email"):
+        with suppress(Exception):
+            await send_email(to=pc["parceiro_email"], subject="Aposentei!: envie a nota fiscal do repasse de novo",
+                             html=f"<p>{_esc(txt)}</p><p><a href='{_esc(_link_curto_base())}/api/web/i/nf'>Enviar a nota fiscal</a></p>", force=True)
+    return _repasse_out(await db.parceiro_repasses.find_one({"repasse_id": rid}, {"_id": 0}), True)
+
+
+class ConfigRepasseIn(BaseModel):
+    tomador_cnpj: str
+
+
+@api.put("/admin/parceiros/config")
+async def admin_repasse_config(body: ConfigRepasseIn, admin=Depends(require_admin)):
+    d = _so_digitos(body.tomador_cnpj)
+    if len(d) != 14 or not _dv_ok(d):
+        raise HTTPException(status_code=400, detail={"codigo": "RP-08", "texto": "Confira o CNPJ do app."})
+    await db.config.update_one({"_id": "repasses"}, {"$set": {"tomador_cnpj": d}}, upsert=True)
+    return {"tomador_cnpj": _fmt_doc(d)}
+
+
+class DocParceiroIn(BaseModel):
+    doc: str
+
+
+@api.put("/parceiro/codigos/{code}/doc")
+async def parceiro_doc(code: str, body: DocParceiroIn, user=Depends(get_user)):
+    """O indicador informa o CPF/CNPJ que emite as notas (a conferência compara com o emissor da NF)."""
+    pc = await db.promo_codes.find_one({"code": _norm_code(code), "parceiro_user_id": user["user_id"]}, {"_id": 0, "code": 1})
+    if not pc:
+        raise HTTPException(status_code=404, detail={"codigo": "RP-01", "texto": "Código não encontrado na sua conta."})
+    d = _so_digitos(body.doc)
+    if len(d) not in (11, 14) or not _dv_ok(d):
+        raise HTTPException(status_code=400, detail={"codigo": "RP-09", "texto": "Confira o CPF ou CNPJ."})
+    await db.promo_codes.update_one({"code": pc["code"]}, {"$set": {"parceiro_doc": d}})
+    return {"ok": True, "doc": _fmt_doc(d)}
+
+
+@api.get("/admin/parceiros/ranking")
+async def admin_parceiros_ranking(mes: Optional[str] = None, admin=Depends(require_admin)):
+    """Quem mais indicou no mês: clientes novos com o código, total de clientes, quanto os indicados pagaram e a parte do indicador."""
+    mes = mes if mes and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mes) else datetime.now(TZ).strftime("%Y-%m")
+    a, m = int(mes[:4]), int(mes[5:])
+    ini = datetime(a, m, 1, tzinfo=TZ).astimezone(timezone.utc)
+    fim = datetime(a + (m == 12), m % 12 + 1, 1, tzinfo=TZ).astimezone(timezone.utc)
+    codes = await db.promo_codes.find({"$or": [{"parceiro_user_id": {"$ne": None}}, {"rateio_pct": {"$gt": 0}}, {"parceiro_nome": {"$nin": [None, ""]}}]},
+                                      {"_id": 0, "code": 1, "parceiro_nome": 1, "rateio_pct": 1, "active": 1}).to_list(500)
+    linhas = []
+    for c in codes:
+        rs = await db.rateios.find({"code": c["code"], "em": {"$gte": ini, "$lt": fim}}, {"_id": 0, "valor": 1, "bruto": 1}).to_list(20000)
+        pct = float(c.get("rateio_pct") or 0)
+        gerado = sum(x.get("bruto") or (x["valor"] * 100 / pct if pct else 0) for x in rs)
+        linhas.append({"code": c["code"], "nome": c.get("parceiro_nome") or c["code"], "ativo": c.get("active", True),
+                       "novos": await db.users.count_documents({"promo_code": c["code"], "promo_em": {"$gte": ini, "$lt": fim}}),
+                       "clientes": await db.users.count_documents({"promo_code": c["code"]}),
+                       "pagamentos": len(rs), "gerado": round(gerado, 2), "parte": round(sum(x["valor"] for x in rs), 2)})
+    linhas.sort(key=lambda x: (-x["gerado"], -x["novos"], x["code"]))
+    return {"mes": mes, "ranking": linhas, "total_gerado": round(sum(x["gerado"] for x in linhas), 2), "total_novos": sum(x["novos"] for x in linhas)}
 
 
 @api.get("/admin/parceiros/repasses")
 async def admin_repasses(admin=Depends(require_admin)):
     rows = await db.parceiro_repasses.find({}, {"_id": 0}).sort("criado_em", DESCENDING).to_list(300)
     pend = {x["_id"]: round(x["v"], 2) async for x in db.rateios.aggregate([{"$match": {"status": "aguardando_nf", "repasse_id": None}}, {"$group": {"_id": "$code", "v": {"$sum": "$valor"}}}])}
-    return {"repasses": [_repasse_out(r, True) for r in rows], "acumulando": pend, **await _reserva_repasses()}
+    return {"repasses": [_repasse_out(r, True) for r in rows], "acumulando": pend, "tomador_cnpj": _fmt_doc(await _tomador_cnpj()), **await _reserva_repasses()}
 
 
 async def _reserva_repasses() -> dict:
@@ -5586,6 +5802,7 @@ class PromoIn(BaseModel):
     parceiro_pix_chave: Optional[str] = Field(None, max_length=140)  # PIX do repasse mensal (sai depois da NF)
     parceiro_pix_tipo: Optional[str] = Field(None, pattern=r"^(CPF|CNPJ|EMAIL|PHONE|EVP)$")
     novo_code: Optional[str] = None  # equipe personaliza (renomeia) o código do indicador
+    parceiro_doc: Optional[str] = None  # CPF/CNPJ que emite as NFs do indicador (conferência)
     active: Optional[bool] = None
     valid_until: Optional[str] = None  # AAAA-MM-DD; vazio = sem validade
     note: Optional[str] = None
@@ -5594,6 +5811,10 @@ class PromoIn(BaseModel):
 def _check_promo_fields(body: PromoIn):
     if body.parceiro_pix_chave:  # chave digitada pela equipe passa pela mesma conferência da do indicador
         body.parceiro_pix_chave = _pix_valida(body.parceiro_pix_chave, body.parceiro_pix_tipo or "CPF")
+    if body.parceiro_doc:
+        body.parceiro_doc = _so_digitos(body.parceiro_doc)
+        if len(body.parceiro_doc) not in (11, 14) or not _dv_ok(body.parceiro_doc):
+            raise HTTPException(status_code=400, detail={"codigo": "RP-09", "texto": "Confira o CPF ou CNPJ do indicador."})
     if body.rateio_pct is not None and not (0 <= body.rateio_pct <= 50):
         raise HTTPException(status_code=400, detail="rateio_invalido")
     if body.parceiro_wallet and not re.fullmatch(r"[0-9a-fA-F-]{20,40}", body.parceiro_wallet.strip()):
@@ -5739,7 +5960,7 @@ async def admin_promo_create(body: PromoIn, admin=Depends(require_admin)):
            "parceiro_nome": (body.parceiro_nome or "").strip()[:120] or None, "parceiro_wallet": (body.parceiro_wallet or "").strip() or None,
            "rateio_pct": round(float(body.rateio_pct), 2) if body.rateio_pct else None, "parceiro_email": (body.parceiro_email or "").strip().lower() or None,
            "parceiro_user_id": await _parceiro_uid(body.parceiro_email),
-           "parceiro_pix_chave": (body.parceiro_pix_chave or "").strip() or None, "parceiro_pix_tipo": body.parceiro_pix_tipo or None}
+           "parceiro_pix_chave": (body.parceiro_pix_chave or "").strip() or None, "parceiro_pix_tipo": body.parceiro_pix_tipo or None, "parceiro_doc": body.parceiro_doc or None}
     await db.promo_codes.insert_one(dict(doc))
     doc.pop("created_at")
     return doc
@@ -5753,7 +5974,7 @@ async def admin_promo_update(code: str, body: PromoIn, admin=Depends(require_adm
                              "parceiro_wallet": (body.parceiro_wallet or "").strip() if body.parceiro_wallet is not None else None,
                              "parceiro_email": (body.parceiro_email or "").strip().lower() if body.parceiro_email is not None else None,
                              "parceiro_pix_chave": (body.parceiro_pix_chave or "").strip() if body.parceiro_pix_chave is not None else None,
-                             "parceiro_pix_tipo": body.parceiro_pix_tipo}.items() if v is not None}
+                             "parceiro_pix_tipo": body.parceiro_pix_tipo, "parceiro_doc": body.parceiro_doc}.items() if v is not None}
     code = _norm_code(code)
     novo = _norm_code(body.novo_code) if body.novo_code is not None else code
     if novo != code:  # código personalizado: troca em todo lugar (clientes indicados, adesões, repasses)

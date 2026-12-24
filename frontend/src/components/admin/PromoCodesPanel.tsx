@@ -7,6 +7,7 @@ import { colors, fontSize, radius, spacing } from "@/src/theme";
 import { api } from "@/src/utils/api";
 import { PrimaryButton } from "@/src/components/PrimaryButton";
 import { RepassesPainel } from "@/src/components/admin/RepassesPainel";
+import { RankingIndicadores } from "@/src/components/admin/RankingIndicadores";
 
 const PIX_TIPOS = ["CPF", "CNPJ", "EMAIL", "PHONE", "EVP"];
 const PIX_NOME: Record<string, string> = { CPF: "CPF", CNPJ: "CNPJ", EMAIL: "E-mail", PHONE: "Celular", EVP: "Aleatória" };
@@ -19,6 +20,7 @@ const ERR: Record<string, string> = {
   data_invalida: "Use a data no formato DD/MM/AAAA.",
   codigo_ja_existe: "Este código já existe. Escolha outro.",
   "RP-06": "Confira a chave PIX: ela não combina com o tipo escolhido.",
+  "RP-09": "Confira o CPF ou CNPJ do indicador.",
 };
 const toIso = (d: string) => { const m = d.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? `${m[3]}-${m[2]}-${m[1]}` : d.trim() ? "x" : ""; };
 const toBr = (d?: string) => (d ? d.split("-").reverse().join("/") : "");
@@ -45,6 +47,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
   const [edEmail, setEdEmail] = useState("");
   const [edCode, setEdCode] = useState("");
   const [edPix, setEdPix] = useState("");
+  const [edDoc, setEdDoc] = useState("");
   const [edPixTipo, setEdPixTipo] = useState("CPF");
   const [pix, setPix] = useState("");
   const [pixTipo, setPixTipo] = useState("CPF");
@@ -77,13 +80,14 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
     const iso = toIso(edUntil);
     if (iso === "x") return setError(ERR.data_invalida);
     patch(c, { pct: Number(edPct.replace(",", ".")), valid_until: iso, rateio_pct: edRateio ? Number(edRateio.replace(",", ".")) : 0,
-      parceiro_nome: edParc, parceiro_email: edEmail, parceiro_pix_chave: edPix, parceiro_pix_tipo: edPix ? edPixTipo : null, novo_code: edCode && edCode !== c ? edCode : null });
+      parceiro_nome: edParc, parceiro_email: edEmail, parceiro_pix_chave: edPix, parceiro_pix_tipo: edPix ? edPixTipo : null, parceiro_doc: edDoc, novo_code: edCode && edCode !== c ? edCode : null });
   };
 
   return (
     <ScrollView contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: bottom + spacing.xl }} keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brandPrimary} />}><Blocos>
       <RepassesPainel />
+      <RankingIndicadores />
       <View style={styles.card} testID="promo-form">
         <Text style={styles.title}>Novo código de desconto</Text>
         <Text style={styles.hint}>O cliente digita no cadastro (campo do código de indicação) ou ao escolher o plano. O desconto vale no preço do plano e no % do retroativo. Não soma com outros descontos: vale o maior.</Text>
@@ -160,6 +164,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
                 <TextInput testID={`promo-edit-rateio-${p.code}`} style={[styles.input, { flex: 1 }]} value={edRateio} onChangeText={setEdRateio} keyboardType="decimal-pad" placeholder="Parte %" placeholderTextColor={colors.muted} maxLength={5} />
                 <TextInput testID={`promo-edit-parceiro-${p.code}`} style={[styles.input, { flex: 1.6 }]} value={edParc} onChangeText={setEdParc} placeholder="Nome do dono" placeholderTextColor={colors.muted} />
               </View>
+              <TextInput testID={`promo-edit-doc-${p.code}`} style={styles.input} value={edDoc} onChangeText={(v) => setEdDoc(v.replace(/\D/g, ""))} placeholder="CPF/CNPJ que emite as notas do dono" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={14} />
               <TextInput testID={`promo-edit-pix-${p.code}`} style={styles.input} value={edPix} onChangeText={(v) => setEdPix(v.trim())} placeholder="Chave PIX do dono (repasse)" placeholderTextColor={colors.muted} autoCapitalize="none" />
               <TiposPix v={edPixTipo} on={setEdPixTipo} id={`promo-edit-pixtipo-${p.code}`} />
               <TextInput testID={`promo-edit-email-${p.code}`} style={styles.input} value={edEmail} onChangeText={(v) => setEdEmail(v.trim())} placeholder="E-mail da conta do dono no app (vê o relatório)" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" />
@@ -167,7 +172,7 @@ export function PromoCodesPanel({ bottom }: { bottom: number }) {
             </View>
           ) : (
             <Pressable testID={`promo-edit-${p.code}`} onPress={() => { setEditing(p.code); setEdCode(p.code); setEdPct(String(p.pct)); setEdUntil(toBr(p.valid_until)); setEdRateio(p.rateio_pct ? String(p.rateio_pct) : "");
-              setEdParc(p.parceiro_nome || ""); setEdPix(p.parceiro_pix_chave || ""); setEdPixTipo(p.parceiro_pix_tipo || "CPF"); setEdEmail(p.parceiro_email || ""); }} style={styles.link}>
+              setEdParc(p.parceiro_nome || ""); setEdPix(p.parceiro_pix_chave || ""); setEdDoc(p.parceiro_doc || ""); setEdPixTipo(p.parceiro_pix_tipo || "CPF"); setEdEmail(p.parceiro_email || ""); }} style={styles.link}>
               <Text style={styles.linkText}>Alterar código, desconto, validade ou repasse</Text>
             </Pressable>
           )}

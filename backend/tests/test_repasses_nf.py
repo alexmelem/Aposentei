@@ -54,7 +54,7 @@ def test_fluxo():
     # NF enviada: sem chave PIX -> sem_pix
     r = requests.post(f"{B}/parceiro/repasses/{rep['repasse_id']}/nf", headers=cli, files={"file": ("nf.pdf", b"%PDF-1.4 teste", "application/pdf")})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] in ("sem_pix", "pago", "erro_pix")
+    assert r.json()["status"] in ("sem_pix", "pago", "erro_pix", "nf_em_analise")
     assert requests.get(f"{B}/admin/parceiros/repasses/{rep['repasse_id']}/nf", headers=adm).status_code == 200
     # limpeza
     run(db.users.update_one({"user_id": uid}, {"$unset": {"promo_code": ""}}))

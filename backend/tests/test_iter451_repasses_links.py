@@ -121,12 +121,12 @@ class TestPromoRenameAndRepasse:
             r = requests.post(f"{BASE}/parceiro/repasses/{rid}/nf", headers=cli, files={"file": ("nf.png", b"\x89PNG\r\n\x1a\nTEST", "image/png")}, timeout=60)
             assert r.status_code == 200, r.text
             print("status after NF:", r.json()["status"], r.json().get("erro"))
-            assert r.json()["status"] in ("pago", "erro_pix", "sem_pix") and r.json()["nf_nome"] == "nf.png"
+            assert r.json()["status"] in ("pago", "erro_pix", "sem_pix", "nf_em_analise") and r.json()["nf_nome"] == "nf.png"
             g = requests.get(f"{BASE}/admin/parceiros/repasses/{rid}/nf", headers=adm)
             assert g.status_code == 200 and g.headers["content-type"].startswith("image/png") and g.content.startswith(b"\x89PNG")
             if r.json()["status"] != "pago":
                 rp = requests.post(f"{BASE}/admin/parceiros/repasses/{rid}/pagar", headers=adm, timeout=60)
-                assert rp.status_code == 200 and rp.json()["status"] in ("erro_pix", "sem_pix", "pago"), rp.text
+                assert rp.status_code == 200 and rp.json()["status"] in ("erro_pix", "sem_pix", "pago", "nf_em_analise"), rp.text
         finally:
             run(db.users.delete_one({"user_id": fake_uid}))
             run(db.rateios.delete_one({"payment_id": pid}))

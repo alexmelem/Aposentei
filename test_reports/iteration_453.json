@@ -1,0 +1,44 @@
+{
+  "summary": "Tested the NF check (XML, text PDF and PNG read by AI), team approve/reject, the app CNPJ (tomador) setting, the partner CPF/CNPJ field and the partner ranking. Backend: 10 of 12 pytest cases pass against the public URL, plus the old test_repasses_conferencia.py. When the note does not match, the status goes to nf_em_analise, admins get a notification and no transfer_id is written (PIX held). When it matches, the PIX is attempted and ends as sem_pix or erro_pix in preview. The 2 failures: GET /admin/parceiros/ranking?mes=2026-13 and ?mes=2026-00 return 500. An ad-hoc test showed a gap: the check passes an XML with prestador and tomador swapped. Frontend admin Cupons tab (390px): the tomador input loads, an invalid CNPJ shows 'Confira o CNPJ do app.' and a valid one saves; check text, approve and reject (motivo pre-filled) all work; ranking rows, month back/forward and the blocked next month work. Frontend /parceiro: the doc card validates, saves and shows the formatted CPF; the reject reason shows with the 'Enviar nota fiscal' button. No page errors.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/admin/parceiros/ranking?mes=YYYY-MM", "issue": "mes=2026-13 or 2026-00 passes the regex \\d{4}-\\d{2}, then datetime(a, 13, 1) raises ValueError and the endpoint returns 500. Check 1<=month<=12 (fall back to the current month or return 400). server.py:5543-5546"},
+      {"endpoint": "POST /api/parceiro/repasses/{rid}/nf (_conferir_nf)", "issue": "Each document number is only checked for being present anywhere in the note, not for its role. An XML with Prestador=CNPJ 29242165000151 and Tomador=CPF of the partner gets ok=True and the PIX goes out. Same for PDF and AI (prestador_doc/tomador_doc are merged into one set). In XML, compare inside the PrestadorServico/Prestador vs TomadorServico/Tomador blocks; for AI, use the returned prestador_doc and tomador_doc separately. server.py:5264-5310"},
+      {"endpoint": "POST /api/parceiro/repasses/{rid}/nf (PDF)", "issue": "_valores_no_texto collects every money value in the PDF. Any line equal to the repasse value (tax, deduction) passes the value check. Accepted risk, but worth a note."},
+      {"endpoint": "POST /api/admin/parceiros/repasses/{rid}/recusar", "issue": "nf_nome/nf_path/nf_tipo are not cleared on reject. The partner row then shows 'Aguardando a sua nota fiscal · nf.xml', and 'Ver NF' in admin still opens the rejected note while status is aguardando_nf."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "RepassesPainel acao()", "issue": "Errors from aprovar/recusar (409 RP-07, 422 motivo) are not mapped and show 'Não foi possível agora. Tente de novo.'. Map RP-07 to 'Esta nota não está em conferência.'", "testID": "repasses-msg", "priority": "low"},
+      {"component": "parceiro.tsx DocParceiro", "issue": "The error text 'Confira o CPF ou CNPJ.' has no testID. Once a doc exists there is no Cancelar button when editing (PixParceiro has one).", "testID": "parceiro-doc-<CODE>", "priority": "low"},
+      {"component": "RepassesPainel recusa Cancelar", "issue": "The Cancelar Pressable in the reject form has no testID.", "testID": "repasse-adm-recusar-<rid>", "priority": "low"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Admin Financeiro > Códigos de desconto", "issues": ["The sticky red banner '5 cliente(s) com pagamento em atraso' covers about 60px of the scrolled content in RepassesPainel and Ranking at 390px (already present before this change)."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_iter453_nf_conferencia_ranking.py", "/app/backend/tests/adhoc_iter453_nf_ia_swap.py", "/app/backend/tests/ui_setup_iter453.py", "/app/test_reports/pytest/pytest_iter453.xml"],
+  "action_items": [
+    "Fix 500 in GET /api/admin/parceiros/ranking when mes has month 00 or 13+ (validate 1-12).",
+    "_conferir_nf: check the tomador and prestador documents in their own roles (XML blocks; AI prestador_doc/tomador_doc), so a note with the roles swapped does not release the PIX.",
+    "On recusar, clear nf_nome (and keep the rejected file only in notas_recusadas) so the partner/admin row does not show the rejected file as current.",
+    "Map RP-07 in the RepassesPainel error message; add testIDs to the DocParceiro error and the reject Cancelar button.",
+    "Leftover data not created by this test run: promo code TST68B2BX (parceiro_email teste@inssfacil.com, created 20:07 UTC), parceiro_repasse rp_7da45e887799 (nf_em_analise) and its rateios. They show up in the ranking and in the reserve. Clean them by id if they are yours.",
+    "backend/tests/test_repasses_conferencia.py uses hardcoded http://localhost:8001; switch to EXPO_PUBLIC_BACKEND_URL."
+  ],
+  "critical_code_review_comments": [
+    "admin_repasse_aprovar ignores modified_count on the status change. A double click is safe only because of the 'pagando' guard in _repasse_pagar; OK as is.",
+    "server.py is about 40.5k lines: way over the 700-line guideline (known)."
+  ],
+  "updated_files": ["/app/backend/tests/test_iter453_nf_conferencia_ranking.py", "/app/backend/tests/adhoc_iter453_nf_ia_swap.py", "/app/backend/tests/ui_setup_iter453.py"],
+  "success_rate": {"backend": "83% (10/12; the 2 failures are the ranking 500 on an invalid month)", "frontend": "100% of the requested flows"},
+  "seed_data_creation": "Only TEST promo codes (TESTNF*, TESTIA*, TESTUI*), their parceiro_repasses, rateios and one TEST_ user. All deleted by id; tomador_cnpj restored to 29242165000151; users.promo_code of teste@inssfacil.com untouched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Web auth: localStorage.setItem('inss_facil_token', JSON.stringify(token)), then go to /admin. If choose-profile appears, click 'Equipe de Suporte Administrativo', then admin-group-financeiro > admin-tab-cupons. Run python /app/backend/tests/ui_setup_iter453.py setup|clean (3 repasses in nf_em_analise, one rejected, plus a ranking rateio; state in /tmp/iter453.json). PIX in preview ends sem_pix (no key) or erro_pix (sandbox balance R$ 2,16).",
+  "rca_of_issue": "Ranking 500: re.fullmatch(r'\\d{4}-\\d{2}') accepts month 13/00, and datetime(a, m, 1, tzinfo=TZ) raises ValueError. Swapped roles: _conferir_nf builds one set of all CPF/CNPJ found and checks membership for both tomador and prestador."
+}
